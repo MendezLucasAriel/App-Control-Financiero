@@ -15,7 +15,8 @@ import {
   Info, 
   X, 
   Check,
-  CreditCard
+  CreditCard,
+  AlertTriangle
 } from 'lucide-react';
 import { 
   fetchFixedExpenses, 
@@ -202,7 +203,10 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
   const totalPaid = fixedExpenses
     .filter(item => item.payment_status === 'paid')
     .reduce((acc, item) => acc + (Number(item.current_amount) || 0), 0);
-  const totalPending = totalFixed - totalPaid;
+  const overdueItems = fixedExpenses.filter(item => item.payment_status === 'overdue');
+  const totalOverdue = overdueItems.reduce((acc, item) => acc + (Number(item.current_amount) || 0), 0);
+  const pendingItems = fixedExpenses.filter(item => item.payment_status === 'pending');
+  const totalPending = pendingItems.reduce((acc, item) => acc + (Number(item.current_amount) || 0), 0);
 
   const expenseCategories = categories.filter(c => c.type === 'gasto');
   const selectedNewCat = expenseCategories.find(c => String(c.id) === String(newCategoryId));
@@ -235,7 +239,7 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
       </div>
 
       {/* Summary Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="p-4 rounded-xl bg-slate-900/80 border border-slate-800 shadow-md">
           <p className="text-xs text-slate-400 font-medium">Total Fijos Mes</p>
           <p className="text-xl font-bold text-white mt-1">{formatCurrency(totalFixed)}</p>
@@ -251,10 +255,33 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
         </div>
 
         <div className="p-4 rounded-xl bg-amber-950/20 border border-amber-800/40 shadow-md">
-          <p className="text-xs text-amber-400 font-medium">Pendientes de Pago</p>
+          <p className="text-xs text-amber-400 font-medium">Pendientes (A vencer)</p>
           <p className="text-xl font-bold text-amber-300 mt-1">{formatCurrency(totalPending)}</p>
           <p className="text-[11px] text-amber-500/80 mt-0.5">
-            {fixedExpenses.filter(i => i.payment_status !== 'paid').length} pendientes este mes
+            {pendingItems.length} obligaciones a término
+          </p>
+        </div>
+
+        <div className={`p-4 rounded-xl shadow-md border transition ${
+          overdueItems.length > 0 
+            ? 'bg-rose-950/30 border-rose-800/60' 
+            : 'bg-slate-900/80 border-slate-800'
+        }`}>
+          <div className="flex items-center justify-between">
+            <p className={`text-xs font-medium ${overdueItems.length > 0 ? 'text-rose-400' : 'text-slate-400'}`}>
+              Obligaciones Vencidas
+            </p>
+            {overdueItems.length > 0 && (
+              <span className="p-1 rounded-md bg-rose-500/20 text-rose-400 animate-pulse">
+                <AlertTriangle className="w-3.5 h-3.5" />
+              </span>
+            )}
+          </div>
+          <p className={`text-xl font-bold mt-1 ${overdueItems.length > 0 ? 'text-rose-300' : 'text-slate-400'}`}>
+            {formatCurrency(totalOverdue)}
+          </p>
+          <p className={`text-[11px] mt-0.5 ${overdueItems.length > 0 ? 'text-rose-400 font-semibold' : 'text-slate-500'}`}>
+            {overdueItems.length > 0 ? `${overdueItems.length} vencida${overdueItems.length > 1 ? 's' : ''} sin abonar` : 'Al día, sin vencimientos impagos'}
           </p>
         </div>
       </div>
@@ -290,28 +317,45 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
           <div className="divide-y divide-slate-800/60">
             {fixedExpenses.map(item => {
               const isPaid = item.payment_status === 'paid';
+              const isOverdue = item.payment_status === 'overdue';
               return (
                 <div 
                   key={item.id} 
-                  className="p-4 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-slate-850/50 transition"
+                  className={`p-4 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition ${
+                    isOverdue ? 'bg-rose-950/15 hover:bg-rose-950/25 border-l-2 border-l-rose-500' : 'hover:bg-slate-850/50'
+                  }`}
                 >
                   {/* Left: Info */}
                   <div className="flex items-start gap-3">
                     <button
                       onClick={() => handleTogglePayment(item)}
-                      title={isPaid ? 'Marcar como pendiente' : 'Marcar como pagado'}
+                      title={
+                        isPaid 
+                          ? 'Marcar como pendiente' 
+                          : isOverdue 
+                            ? 'Vencida: Marcar como pagado' 
+                            : 'Marcar como pagado'
+                      }
                       className={`p-2 rounded-xl border transition mt-0.5 ${
                         isPaid 
                           ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30' 
-                          : 'bg-slate-800 text-slate-400 border-slate-700 hover:text-emerald-400 hover:border-emerald-500/30'
+                          : isOverdue
+                            ? 'bg-rose-500/20 text-rose-400 border-rose-500/40 hover:bg-emerald-500/20 hover:text-emerald-400 hover:border-emerald-500/30'
+                            : 'bg-slate-800 text-slate-400 border-slate-700 hover:text-emerald-400 hover:border-emerald-500/30'
                       }`}
                     >
-                      {isPaid ? <CheckCircle2 className="w-5 h-5" /> : <Clock className="w-5 h-5" />}
+                      {isPaid ? (
+                        <CheckCircle2 className="w-5 h-5" />
+                      ) : isOverdue ? (
+                        <AlertTriangle className="w-5 h-5" />
+                      ) : (
+                        <Clock className="w-5 h-5" />
+                      )}
                     </button>
 
                     <div>
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className={`font-semibold text-sm ${isPaid ? 'text-slate-300 line-through decoration-slate-500' : 'text-white'}`}>
+                        <span className={`font-semibold text-sm ${isPaid ? 'text-slate-300 line-through decoration-slate-500' : isOverdue ? 'text-rose-200' : 'text-white'}`}>
                           {item.name}
                         </span>
 
@@ -321,12 +365,19 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
                           </span>
                         )}
 
-                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border flex items-center gap-1 ${
                           isPaid 
                             ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' 
-                            : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                            : isOverdue
+                              ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
+                              : 'bg-amber-500/15 text-amber-300 border-amber-500/30'
                         }`}>
-                          {isPaid ? 'Pagado' : 'Pendiente'}
+                          {isOverdue && <AlertTriangle className="w-3 h-3" />}
+                          {isPaid 
+                            ? 'Pagado' 
+                            : isOverdue 
+                              ? (item.days_overdue > 0 ? `Vencida (${item.days_overdue}d)` : 'Vencida') 
+                              : 'Pendiente'}
                         </span>
                       </div>
 
@@ -334,7 +385,11 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
                         {item.is_installment ? (
                           <>
                             <span className="text-purple-300 font-medium">{item.card_or_entity}</span>
-                            <span>• Vence el día {item.due_day}</span>
+                            {isOverdue ? (
+                              <span className="text-rose-400 font-semibold">• Venció el día {item.due_day} {item.days_overdue > 0 ? `(hace ${item.days_overdue} días)` : ''}</span>
+                            ) : (
+                              <span>• Vence el día {item.due_day}</span>
+                            )}
                             <span className="text-slate-500 font-mono">Total financiado: {formatCurrency(item.total_amount)}</span>
                           </>
                         ) : (
@@ -342,7 +397,11 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
                             {item.category_name && (
                               <span>{item.category_name} {item.subdivision_name ? `› ${item.subdivision_name}` : ''}</span>
                             )}
-                            <span>• Vence el día {item.due_day}</span>
+                            {isOverdue ? (
+                              <span className="text-rose-400 font-semibold">• Venció el día {item.due_day} {item.days_overdue > 0 ? `(hace ${item.days_overdue} días)` : ''}</span>
+                            ) : (
+                              <span>• Vence el día {item.due_day}</span>
+                            )}
                             {item.version_effective_from && (
                               <span className="text-[11px] text-slate-500 font-mono">
                                 (precio desde: {item.version_effective_from})

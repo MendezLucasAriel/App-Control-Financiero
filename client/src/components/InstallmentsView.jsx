@@ -14,7 +14,8 @@ import {
   Check, 
   ArrowRight,
   ShieldAlert,
-  Percent
+  Percent,
+  AlertTriangle
 } from 'lucide-react';
 import { 
   ResponsiveContainer, 
@@ -235,7 +236,13 @@ export default function InstallmentsView({ currentMonth, categories, refreshKey,
 
             <div className="pt-2 border-t border-slate-800 flex items-center justify-between text-[11px] text-slate-400">
               <span>Reflejado en Gastos Fijos</span>
-              <span className="text-indigo-400 font-mono text-[10px]">{currentMonth}</span>
+              {summary.this_month_overdue_count > 0 ? (
+                <span className="text-rose-400 font-semibold flex items-center gap-1">
+                  <AlertTriangle className="w-3 h-3" /> {summary.this_month_overdue_count} cuota{summary.this_month_overdue_count > 1 ? 's' : ''} vencida{summary.this_month_overdue_count > 1 ? 's' : ''}
+                </span>
+              ) : (
+                <span className="text-indigo-400 font-mono text-[10px]">{currentMonth}</span>
+              )}
             </div>
           </div>
 
@@ -353,32 +360,49 @@ export default function InstallmentsView({ currentMonth, categories, refreshKey,
           <div className="divide-y divide-slate-800/60">
             {installments.map(item => {
               const isPaidThisMonth = item.status_for_month === 'paid';
+              const isOverdue = item.status_for_month === 'overdue';
               const isDueThisMonth = item.is_due_this_month;
               const isCompleted = item.status_for_month === 'completed';
               const isUpcoming = item.status_for_month === 'upcoming';
 
               return (
-                <div key={item.id} className="p-5 sm:px-6 hover:bg-slate-850/40 transition flex flex-col gap-4">
+                <div key={item.id} className={`p-5 sm:px-6 transition flex flex-col gap-4 ${
+                  isOverdue ? 'bg-rose-950/15 hover:bg-rose-950/25 border-l-2 border-l-rose-500' : 'hover:bg-slate-850/40'
+                }`}>
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     {/* Title & Card Info */}
                     <div className="flex items-start gap-3">
                       {isDueThisMonth && (
                         <button
                           onClick={() => handleTogglePayment(item)}
-                          title={isPaidThisMonth ? 'Marcar cuota del mes como pendiente' : 'Marcar cuota del mes como pagada'}
+                          title={
+                            isPaidThisMonth 
+                              ? 'Marcar cuota del mes como pendiente' 
+                              : isOverdue
+                                ? 'Vencida: Marcar cuota del mes como pagada'
+                                : 'Marcar cuota del mes como pagada'
+                          }
                           className={`p-2 rounded-xl border transition mt-0.5 ${
                             isPaidThisMonth
                               ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'
-                              : 'bg-slate-800 text-slate-400 border-slate-700 hover:text-emerald-400'
+                              : isOverdue
+                                ? 'bg-rose-500/20 text-rose-400 border-rose-500/40 hover:bg-emerald-500/20 hover:text-emerald-400 hover:border-emerald-500/30'
+                                : 'bg-slate-800 text-slate-400 border-slate-700 hover:text-emerald-400'
                           }`}
                         >
-                          {isPaidThisMonth ? <CheckCircle2 className="w-5 h-5" /> : <Clock className="w-5 h-5" />}
+                          {isPaidThisMonth ? (
+                            <CheckCircle2 className="w-5 h-5" />
+                          ) : isOverdue ? (
+                            <AlertTriangle className="w-5 h-5" />
+                          ) : (
+                            <Clock className="w-5 h-5" />
+                          )}
                         </button>
                       )}
 
                       <div>
                         <div className="flex items-center gap-2 flex-wrap">
-                          <h4 className="font-bold text-base text-white">{item.description}</h4>
+                          <h4 className={`font-bold text-base ${isOverdue ? 'text-rose-100' : 'text-white'}`}>{item.description}</h4>
                           <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-purple-500/20 text-purple-300 border border-purple-500/30">
                             {item.card_or_entity || 'Tarjeta'}
                           </span>
@@ -392,11 +416,31 @@ export default function InstallmentsView({ currentMonth, categories, refreshKey,
                               Comienza en {item.start_month}
                             </span>
                           )}
+                          {isDueThisMonth && isPaidThisMonth && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                              Cuota Pagada
+                            </span>
+                          )}
+                          {isDueThisMonth && isOverdue && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/20 text-rose-300 border border-rose-500/30 flex items-center gap-1">
+                              <AlertTriangle className="w-3 h-3" />
+                              Vencida {item.days_overdue > 0 ? `(hace ${item.days_overdue}d)` : ''}
+                            </span>
+                          )}
+                          {isDueThisMonth && !isPaidThisMonth && !isOverdue && (
+                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                              Pendiente
+                            </span>
+                          )}
                         </div>
 
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400 mt-1">
                           <span>Vigencia: <strong>{item.start_month}</strong> hasta <strong>{item.end_month}</strong></span>
-                          <span>• Vence el día {item.due_day}</span>
+                          {isOverdue ? (
+                            <span className="text-rose-400 font-semibold">• Venció el día {item.due_day} {item.days_overdue > 0 ? `(hace ${item.days_overdue} días)` : ''}</span>
+                          ) : (
+                            <span>• Vence el día {item.due_day}</span>
+                          )}
                           {isDueThisMonth && (
                             <span className="text-purple-300 font-semibold">
                               (Cuota {item.current_installment_number} de {item.total_installments})

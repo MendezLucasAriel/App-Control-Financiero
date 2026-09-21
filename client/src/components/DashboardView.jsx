@@ -13,7 +13,8 @@ import {
   Receipt,
   PieChart as PieChartIcon,
   BarChart3,
-  Landmark
+  Landmark,
+  AlertTriangle
 } from 'lucide-react';
 import { 
   PieChart, 
@@ -207,11 +208,17 @@ export default function DashboardView({
         </div>
 
         {/* 4. Estado Gastos Fijos */}
-        <div className="p-5 rounded-2xl bg-slate-900/90 border border-slate-800 shadow-xl relative overflow-hidden flex flex-col justify-between">
+        <div className={`p-5 rounded-2xl bg-slate-900/90 border shadow-xl relative overflow-hidden flex flex-col justify-between ${
+          summary.overdue_fixed_expenses > 0 ? 'border-rose-800/60' : 'border-slate-800'
+        }`}>
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-slate-400">Gastos Fijos del Mes</span>
-            <div className="p-2 rounded-xl bg-amber-500/10 text-amber-400 border border-amber-500/20">
-              <Pin className="w-4 h-4" />
+            <div className={`p-2 rounded-xl border ${
+              summary.overdue_fixed_expenses > 0
+                ? 'bg-rose-500/15 text-rose-400 border-rose-500/30'
+                : 'bg-amber-500/10 text-amber-400 border-amber-500/20'
+            }`}>
+              {summary.overdue_fixed_expenses > 0 ? <AlertTriangle className="w-4 h-4" /> : <Pin className="w-4 h-4" />}
             </div>
           </div>
 
@@ -219,18 +226,32 @@ export default function DashboardView({
             <p className="text-2xl font-black text-slate-100 tracking-tight">
               {formatCurrency(summary.total_fixed_expenses)}
             </p>
-            <div className="flex items-center gap-2 mt-1 text-[11px]">
+            <div className="flex items-center gap-2 mt-1 text-[11px] flex-wrap">
               <span className="text-emerald-400 font-semibold">Pagados: {formatCurrency(summary.paid_fixed_expenses)}</span>
               <span className="text-slate-500">•</span>
               <span className="text-amber-400 font-semibold">Pend: {formatCurrency(summary.pending_fixed_expenses)}</span>
+              {summary.overdue_fixed_expenses > 0 && (
+                <>
+                  <span className="text-slate-500">•</span>
+                  <span className="text-rose-400 font-bold flex items-center gap-0.5">
+                    ⚠️ {summary.overdue_fixed_expenses} vencida{summary.overdue_fixed_expenses > 1 ? 's' : ''}
+                  </span>
+                </>
+              )}
             </div>
           </div>
 
           <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between text-[11px]">
-            <span className="text-slate-400">Vigencia histórica activa</span>
+            {summary.overdue_fixed_expenses > 0 ? (
+              <span className="text-rose-400 font-semibold flex items-center gap-1">
+                Atención: Pagos vencidos
+              </span>
+            ) : (
+              <span className="text-slate-400">Vigencia histórica activa</span>
+            )}
             <button
               onClick={() => onNavigateToTab('fixed-expenses')}
-              className="text-amber-400 hover:text-amber-300 font-medium inline-flex items-center gap-0.5"
+              className={`${summary.overdue_fixed_expenses > 0 ? 'text-rose-400 hover:text-rose-300' : 'text-amber-400 hover:text-amber-300'} font-medium inline-flex items-center gap-0.5`}
             >
               Controlar pagos ›
             </button>

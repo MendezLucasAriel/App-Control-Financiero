@@ -1,16 +1,19 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { 
   X, 
   Settings, 
   Key, 
   Download, 
+  Upload,
   Check, 
   ExternalLink, 
   AlertCircle, 
+  AlertTriangle,
   ShieldCheck, 
-  Save 
+  Save,
+  Loader2
 } from 'lucide-react';
-import { fetchSettings, saveSettings } from '../services/api';
+import { fetchSettings, saveSettings, restoreBackup } from '../services/api';
 
 export default function SettingsModal({ isOpen, onClose, onSettingsUpdated }) {
   const [apiKey, setApiKey] = useState('');
@@ -22,6 +25,12 @@ export default function SettingsModal({ isOpen, onClose, onSettingsUpdated }) {
   const [saving, setSaving] = useState(false);
   const [successMsg, setSuccessMsg] = useState(null);
   const [error, setError] = useState(null);
+
+  // Restore backup state
+  const fileInputRef = useRef(null);
+  const [restoring, setRestoring] = useState(false);
+  const [restoreMsg, setRestoreMsg] = useState(null);
+  const [restoreErr, setRestoreErr] = useState(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -77,8 +86,94 @@ export default function SettingsModal({ isOpen, onClose, onSettingsUpdated }) {
     }
   };
 
-  const handleDownloadBackup = () => {
-    window.location.href = '/api/settings/backup';
+  const handleDownloadBackup = async () => {
+    try {
+      const res = await fetch('/api/settings/backup');
+      if (!res.ok) throw new Error('Error al generar la copia de seguridad');
+      const blob = await res.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `finanzas_backup_${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      console.error('Error al descargar backup:', err);
+      window.location.href = '/api/settings/backup';
+    }
+  };
+
+  const handleFileRestore = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    // Reset input so user can reselect the same file if needed
+    e.target.value = '';
+
+    if (!file.name.endsWith('.json')) {
+      setRestoreErr('Por favor selecciona un archivo de copia de seguridad con formato .json');
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = async (event) => {
+      try {
+        const text = event.target?.result;
+        if (!text) throw new Error('El archivo seleccionado está vacío.');
+
+        let jsonData;
+        try {
+          jsonData = JSON.parse(text);
+        } catch {
+          throw new Error('El archivo no contiene un formato JSON válido.');
+        }
+
+        if (!jsonData || !Array.isArray(jsonData.categories) || !Array.isArray(jsonData.transactions)) {
+          throw new Error('El archivo JSON no corresponde a un backup válido del sistema (faltan tablas requeridas).');
+        }
+
+        const confirmMsg = `⚠️ ATENCIÓN: Esta acción reemplazará la totalidad de tus categorías, gastos fijos, cuotas y transacciones actuales con las del archivo "${file.name}".\n\n¿Estás seguro de que deseas continuar?`;
+        if (!window.confirm(confirmMsg)) {
+          return;
+        }
+
+        setRestoring(true);
+        setRestoreErr(null);
+        setRestoreMsg(null);
+
+        const res = await restoreBackup(jsonData);
+        if (!res.success) {
+          throw new Error(res.error || 'Error al restaurar la copia de seguridad.');
+        }
+
+        const instCount = res.stats?.installments;
+        const instText = res.stats?.installments_preserved 
+          ? '(planes de cuotas actuales preservados)'
+          : `${instCount ?? 0} planes de cuotas`;
+
+        setRestoreMsg(
+          `¡Copia de seguridad restaurada exitosamente! Se importaron ${res.stats?.transactions ?? 0} transacciones, ${res.stats?.categories ?? 0} categorías y ${instText}.`
+        );
+
+        if (onSettingsUpdated) {
+          onSettingsUpdated();
+        }
+        await loadSettings();
+      } catch (err) {
+        console.error('Error restaurando backup:', err);
+        setRestoreErr(err.message || 'Ocurrió un error inesperado al restaurar.');
+      } finally {
+        setRestoring(false);
+      }
+    };
+
+    reader.onerror = () => {
+      setRestoreErr('No se pudo leer el archivo seleccionado.');
+    };
+
+    reader.readAsText(file);
   };
 
   return (
@@ -206,19 +301,66 @@ export default function SettingsModal({ isOpen, onClose, onSettingsUpdated }) {
           </form>
 
           {/* Backup Database Section */}
-          <div className="pt-4 border-t border-slate-800">
-            <h4 className="text-xs font-bold text-slate-300 mb-1">Copia de Seguridad</h4>
-            <p className="text-[11px] text-slate-400 mb-3">
-              Descarga una copia completa de tus transacciones, gastos fijos, versiones y categorías en formato JSON local.
-            </p>
-            <button
-              type="button"
-              onClick={handleDownloadBackup}
-              className="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-750 text-slate-200 border border-slate-700 font-semibold text-xs transition flex items-center justify-center gap-2"
-            >
-              <Download className="w-4 h-4 text-indigo-400" />
-              <span>Exportar Base de Datos (Backup JSON)</span>
-            </button>
+          <div className="pt-4 border-t border-slate-800 space-y-3">
+            <div>
+              <h4 className="text-xs font-bold text-slate-300 mb-1">Copia de Seguridad y Restauración</h4>
+              <p className="text-[11px] text-slate-400">
+                Descarga una copia completa de tus transacciones, gastos fijos, cuotas y categorías en formato JSON, o restaura un backup descargado previamente.
+              </p>
+            </div>
+
+            {restoreMsg && (
+              <div className="p-3 rounded-xl bg-emerald-950/40 border border-emerald-800 text-xs text-emerald-200 flex items-start gap-2">
+                <Check className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                <span>{restoreMsg}</span>
+              </div>
+            )}
+
+            {restoreErr && (
+              <div className="p-3 rounded-xl bg-red-950/40 border border-red-800 text-xs text-red-200 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                <span>{restoreErr}</span>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={handleDownloadBackup}
+                className="w-full py-2.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-750 text-slate-200 border border-slate-700 font-semibold text-xs transition flex items-center justify-center gap-2"
+              >
+                <Download className="w-4 h-4 text-indigo-400" />
+                <span>Exportar Backup (JSON)</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={restoring}
+                onClick={() => fileInputRef.current?.click()}
+                className="w-full py-2.5 px-3 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 font-semibold text-xs transition flex items-center justify-center gap-2 disabled:opacity-50"
+              >
+                {restoring ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin text-amber-400" />
+                    <span>Restaurando...</span>
+                  </>
+                ) : (
+                  <>
+                    <Upload className="w-4 h-4 text-amber-400" />
+                    <span>Restaurar Copia (Subir JSON)</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            {/* Hidden file input */}
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".json,application/json"
+              onChange={handleFileRestore}
+              className="hidden"
+            />
           </div>
         </div>
       </div>

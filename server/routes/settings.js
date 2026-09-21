@@ -59,17 +59,21 @@ router.get('/backup', (req, res) => {
     const fixed_expenses = db.prepare('SELECT * FROM fixed_expenses').all();
     const fixed_expense_versions = db.prepare('SELECT * FROM fixed_expense_versions').all();
     const fixed_expense_payments = db.prepare('SELECT * FROM fixed_expense_payments').all();
+    const installments = db.prepare('SELECT * FROM installments').all();
+    const installment_payments = db.prepare('SELECT * FROM installment_payments').all();
     const transactions = db.prepare('SELECT * FROM transactions').all();
     const settings = db.prepare('SELECT * FROM settings').all();
 
     const backupData = {
-      version: '1.0',
+      version: '1.1',
       exported_at: new Date().toISOString(),
       categories,
       subdivisions,
       fixed_expenses,
       fixed_expense_versions,
       fixed_expense_payments,
+      installments,
+      installment_payments,
       transactions,
       settings
     };
@@ -79,6 +83,211 @@ router.get('/backup', (req, res) => {
     res.send(JSON.stringify(backupData, null, 2));
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// POST /api/settings/restore (Restore full database from JSON backup)
+router.post('/restore', (req, res) => {
+  try {
+    const backupData = req.body;
+    if (!backupData || typeof backupData !== 'object') {
+      return res.status(400).json({ success: false, error: 'El archivo de backup no tiene un formato JSON válido.' });
+    }
+
+    const {
+      categories = [],
+      subdivisions = [],
+      fixed_expenses = [],
+      fixed_expense_versions = [],
+      fixed_expense_payments = [],
+      installments = [],
+      installment_payments = [],
+      transactions = [],
+      settings = []
+    } = backupData;
+
+    // Validate that at least basic arrays exist
+    if (!Array.isArray(categories) || !Array.isArray(transactions)) {
+      return res.status(400).json({ success: false, error: 'Estructura de backup incompatible o inválida.' });
+    }
+
+    // Execute restore inside transaction with foreign keys disabled temporarily during bulk insert
+    db.exec('PRAGMA foreign_keys = OFF;');
+    db.exec('BEGIN TRANSACTION;');
+
+    try {
+      // Clear existing records for tables included in backup
+      db.exec(`
+        DELETE FROM fixed_expense_payments;
+        DELETE FROM fixed_expense_versions;
+        DELETE FROM fixed_expenses;
+        DELETE FROM transactions;
+        DELETE FROM subdivisions;
+        DELETE FROM categories;
+      `);
+
+      // If backup has installments explicitly defined, replace them
+      const hasInstallmentsInBackup = Array.isArray(backupData.installments);
+      if (hasInstallmentsInBackup) {
+        db.exec(`
+          DELETE FROM installment_payments;
+          DELETE FROM installments;
+        `);
+      }
+
+      // 1. Categories
+      if (categories.length > 0) {
+        const stmtCat = db.prepare(`
+          INSERT INTO categories (id, name, type, icon, color, is_default)
+          VALUES (?, ?, ?, ?, ?, ?)
+        `);
+        for (const c of categories) {
+          stmtCat.run(c.id, c.name, c.type, c.icon ?? 'tag', c.color ?? '#6366f1', c.is_default ?? 0);
+        }
+      }
+
+      // 2. Subdivisions
+      if (subdivisions.length > 0) {
+        const stmtSub = db.prepare(`
+          INSERT INTO subdivisions (id, category_id, name, is_default)
+          VALUES (?, ?, ?, ?)
+        `);
+        for (const s of subdivisions) {
+          stmtSub.run(s.id, s.category_id, s.name, s.is_default ?? 0);
+        }
+      }
+
+      // 3. Fixed Expenses
+      if (fixed_expenses.length > 0) {
+        const stmtFE = db.prepare(`
+          INSERT INTO fixed_expenses (id, name, category_id, subdivision_id, due_day, notes, is_active, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `);
+        for (const fe of fixed_expenses) {
+          stmtFE.run(fe.id, fe.name, fe.category_id ?? null, fe.subdivision_id ?? null, fe.due_day ?? 10, fe.notes ?? null, fe.is_active ?? 1, fe.created_at ?? new Date().toISOString());
+        }
+      }
+
+      // 4. Fixed Expense Versions
+      if (fixed_expense_versions.length > 0) {
+        const stmtFEV = db.prepare(`
+          INSERT INTO fixed_expense_versions (id, fixed_expense_id, amount, effective_from, effective_to, created_at)
+          VALUES (?, ?, ?, ?, ?, ?)
+        `);
+        for (const fev of fixed_expense_versions) {
+          stmtFEV.run(fev.id, fev.fixed_expense_id, fev.amount, fev.effective_from, fev.effective_to ?? null, fev.created_at ?? new Date().toISOString());
+        }
+      }
+
+      // 5. Fixed Expense Payments
+      if (fixed_expense_payments.length > 0) {
+        const stmtFEP = db.prepare(`
+          INSERT INTO fixed_expense_payments (id, fixed_expense_id, month, status, paid_at, transaction_id)
+          VALUES (?, ?, ?, ?, ?, ?)
+        `);
+        for (const fep of fixed_expense_payments) {
+          stmtFEP.run(fep.id, fep.fixed_expense_id, fep.month, fep.status ?? 'pending', fep.paid_at ?? null, fep.transaction_id ?? null);
+        }
+      }
+
+      // 6. Installments
+      if (installments.length > 0) {
+        const stmtInst = db.prepare(`
+          INSERT INTO installments (id, description, total_amount, installment_amount, total_installments, start_month, end_month, due_day, card_or_entity, category_id, subdivision_id, notes, is_active, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `);
+        for (const inst of installments) {
+          stmtInst.run(
+            inst.id,
+            inst.description,
+            inst.total_amount,
+            inst.installment_amount,
+            inst.total_installments,
+            inst.start_month,
+            inst.end_month,
+            inst.due_day ?? 10,
+            inst.card_or_entity ?? 'Tarjeta de Crédito',
+            inst.category_id ?? null,
+            inst.subdivision_id ?? null,
+            inst.notes ?? null,
+            inst.is_active ?? 1,
+            inst.created_at ?? new Date().toISOString()
+          );
+        }
+      }
+
+      // 7. Installment Payments
+      if (installment_payments.length > 0) {
+        const stmtInstP = db.prepare(`
+          INSERT INTO installment_payments (id, installment_id, month, installment_number, status, paid_at, transaction_id)
+          VALUES (?, ?, ?, ?, ?, ?, ?)
+        `);
+        for (const ip of installment_payments) {
+          stmtInstP.run(ip.id, ip.installment_id, ip.month, ip.installment_number, ip.status ?? 'pending', ip.paid_at ?? null, ip.transaction_id ?? null);
+        }
+      }
+
+      // 8. Transactions
+      if (transactions.length > 0) {
+        const stmtTx = db.prepare(`
+          INSERT INTO transactions (id, type, amount, date, time, category_id, subdivision_id, description, payment_method, is_microexpense, fixed_expense_id, receipt_url, extracted_data_json, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `);
+        for (const tx of transactions) {
+          stmtTx.run(
+            tx.id,
+            tx.type,
+            tx.amount,
+            tx.date,
+            tx.time ?? null,
+            tx.category_id ?? null,
+            tx.subdivision_id ?? null,
+            tx.description ?? '',
+            tx.payment_method ?? 'Efectivo',
+            tx.is_microexpense ?? 0,
+            tx.fixed_expense_id ?? null,
+            tx.receipt_url ?? null,
+            tx.extracted_data_json ?? null,
+            tx.created_at ?? new Date().toISOString()
+          );
+        }
+      }
+
+      // 9. Settings
+      if (Array.isArray(settings) && settings.length > 0) {
+        const stmtSet = db.prepare(`
+          INSERT INTO settings (key, value) VALUES (?, ?)
+          ON CONFLICT(key) DO UPDATE SET value = excluded.value
+        `);
+        for (const s of settings) {
+          if (s.key && s.value !== undefined) {
+            stmtSet.run(s.key, String(s.value));
+          }
+        }
+      }
+
+      db.exec('COMMIT;');
+    } catch (innerErr) {
+      db.exec('ROLLBACK;');
+      throw innerErr;
+    } finally {
+      db.exec('PRAGMA foreign_keys = ON;');
+    }
+
+    res.json({
+      success: true,
+      message: 'Copia de seguridad restaurada exitosamente.',
+      stats: {
+        categories: categories.length,
+        subdivisions: subdivisions.length,
+        fixed_expenses: fixed_expenses.length,
+        installments: hasInstallmentsInBackup ? installments.length : 0,
+        installments_preserved: !hasInstallmentsInBackup,
+        transactions: transactions.length
+      }
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: 'Error al restaurar base de datos: ' + err.message });
   }
 });
 
