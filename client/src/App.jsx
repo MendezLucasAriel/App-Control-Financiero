@@ -4,6 +4,7 @@ import DashboardView from './components/DashboardView';
 import TransactionsView from './components/TransactionsView';
 import FixedExpensesView from './components/FixedExpensesView';
 import InstallmentsView from './components/InstallmentsView';
+import CategoryAnalyticsView from './components/CategoryAnalyticsView';
 import CategoriesManager from './components/CategoriesManager';
 import SmartUploadModal from './components/SmartUploadModal';
 import QuickExpenseModal from './components/QuickExpenseModal';
@@ -117,6 +118,13 @@ export default function App() {
               setIsQuickExpenseOpen(true);
             }}
             onOpenSmartUpload={() => setIsSmartUploadOpen(true)}
+          />
+        )}
+
+        {activeTab === 'distribution' && (
+          <CategoryAnalyticsView
+            currentMonth={currentMonth}
+            refreshKey={refreshKey}
           />
         )}
 

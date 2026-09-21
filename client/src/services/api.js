@@ -193,8 +193,12 @@ export async function fetchCapitalProjection(params = {}) {
   const searchParams = new URLSearchParams();
   if (params.month) searchParams.append('month', params.month);
   if (params.months_ahead) searchParams.append('months_ahead', params.months_ahead);
+  if (params.mode) searchParams.append('mode', params.mode);
   if (params.base_income !== undefined && params.base_income !== null && params.base_income !== '') {
     searchParams.append('base_income', params.base_income);
+  }
+  if (params.variable_expense !== undefined && params.variable_expense !== null && params.variable_expense !== '') {
+    searchParams.append('variable_expense', params.variable_expense);
   }
   if (params.include_salary !== undefined) {
     searchParams.append('include_salary', String(params.include_salary));
@@ -202,3 +206,24 @@ export async function fetchCapitalProjection(params = {}) {
   const res = await fetch(`${API_BASE}/analytics/projection?${searchParams.toString()}`);
   return res.json();
 }
+
+export async function fetchCategoryDistribution(params = {}) {
+  const searchParams = new URLSearchParams();
+  if (params.type) searchParams.append('type', params.type);
+  if (params.period) searchParams.append('period', params.period);
+  if (params.month) searchParams.append('month', params.month);
+  if (params.from) searchParams.append('from', params.from);
+  if (params.to) searchParams.append('to', params.to);
+  const res = await fetch(`${API_BASE}/analytics/distribution?${searchParams.toString()}`);
+  return res.json();
+}
+
+export async function restoreBackup(backupData) {
+  const res = await fetch(`${API_BASE}/settings/restore`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(backupData)
+  });
+  return res.json();
+}
+

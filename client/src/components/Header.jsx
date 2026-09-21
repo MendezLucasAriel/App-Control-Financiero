@@ -12,7 +12,8 @@ import {
   Tags, 
   Settings, 
   Coffee,
-  CreditCard 
+  CreditCard,
+  PieChart
 } from 'lucide-react';
 import { formatMonthName } from '../utils/format';
 
@@ -158,6 +159,18 @@ export default function Header({
           >
             <Receipt className="w-3.5 h-3.5" />
             Transacciones
+          </button>
+
+          <button
+            onClick={() => onTabChange('distribution')}
+            className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition whitespace-nowrap ${
+              activeTab === 'distribution'
+                ? 'bg-indigo-600 text-white shadow-sm'
+                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+            }`}
+          >
+            <PieChart className="w-3.5 h-3.5 text-indigo-300" />
+            <span>Distribución & Porcentajes</span>
           </button>
 
           <button

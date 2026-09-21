@@ -9,6 +9,10 @@ router.get('/', (req, res) => {
   try {
     const currentMonth = req.query.month || new Date().toISOString().slice(0, 7);
 
+    const todayDate = new Date().toISOString().slice(0, 10);
+    const todayMonth = todayDate.slice(0, 7);
+    const todayDay = parseInt(todayDate.slice(8, 10), 10);
+
     // 1. Get all active regular fixed expenses
     const fixedExpenses = db.prepare(`
       SELECT fe.*, 
@@ -22,7 +26,9 @@ router.get('/', (req, res) => {
     `).all();
 
     // Attach current version for this month and payment status
-    const regularResult = fixedExpenses.map(item => {
+    // EXCLUDE any fixed expense that did not exist yet in this month (no active version)
+    const regularResult = [];
+    for (const item of fixedExpenses) {
       // Find the version applicable to the queried month
       const version = db.prepare(`
         SELECT * FROM fixed_expense_versions
@@ -33,23 +39,49 @@ router.get('/', (req, res) => {
         LIMIT 1
       `).get(item.id, currentMonth, currentMonth);
 
+      // If no version exists for this month, this fixed expense did not exist yet!
+      if (!version || Number(version.amount) <= 0) {
+        continue;
+      }
+
       // Payment status for this specific month
       const payment = db.prepare(`
         SELECT * FROM fixed_expense_payments
         WHERE fixed_expense_id = ? AND month = ?
       `).get(item.id, currentMonth);
 
-      return {
+      const isPaid = Boolean(payment && payment.status === 'paid');
+      let paymentStatus = isPaid ? 'paid' : 'pending';
+      let isOverdue = false;
+      let daysOverdue = 0;
+
+      if (!isPaid) {
+        if (currentMonth < todayMonth) {
+          isOverdue = true;
+          paymentStatus = 'overdue';
+        } else if (currentMonth === todayMonth) {
+          if (todayDay > item.due_day) {
+            isOverdue = true;
+            paymentStatus = 'overdue';
+            daysOverdue = todayDay - item.due_day;
+          }
+        }
+      }
+
+      regularResult.push({
         ...item,
         is_installment: false,
-        current_amount: version ? version.amount : 0,
-        version_effective_from: version ? version.effective_from : null,
-        version_effective_to: version ? version.effective_to : null,
-        payment_status: payment ? payment.status : 'pending',
+        current_amount: version.amount,
+        version_effective_from: version.effective_from,
+        version_effective_to: version.effective_to,
+        payment_status: paymentStatus,
+        is_paid: isPaid,
+        is_overdue: isOverdue,
+        days_overdue: daysOverdue,
         paid_at: payment ? payment.paid_at : null,
         payment_transaction_id: payment ? payment.transaction_id : null
-      };
-    });
+      });
+    }
 
     // 2. Query installments that are active during this specific month
     const activeInstallments = db.prepare(`
@@ -73,6 +105,24 @@ router.get('/', (req, res) => {
         WHERE installment_id = ? AND month = ?
       `).get(inst.id, currentMonth);
 
+      const isPaid = Boolean(payment && payment.status === 'paid');
+      let paymentStatus = isPaid ? 'paid' : 'pending';
+      let isOverdue = false;
+      let daysOverdue = 0;
+
+      if (!isPaid) {
+        if (currentMonth < todayMonth) {
+          isOverdue = true;
+          paymentStatus = 'overdue';
+        } else if (currentMonth === todayMonth) {
+          if (todayDay > inst.due_day) {
+            isOverdue = true;
+            paymentStatus = 'overdue';
+            daysOverdue = todayDay - inst.due_day;
+          }
+        }
+      }
+
       return {
         id: `inst-${inst.id}`,
         real_installment_id: inst.id,
@@ -88,7 +138,10 @@ router.get('/', (req, res) => {
         due_day: inst.due_day,
         current_amount: inst.installment_amount,
         total_amount: inst.total_amount,
-        payment_status: payment ? payment.status : 'pending',
+        payment_status: paymentStatus,
+        is_paid: isPaid,
+        is_overdue: isOverdue,
+        days_overdue: daysOverdue,
         paid_at: payment ? payment.paid_at : null,
         payment_transaction_id: payment ? payment.transaction_id : null
       };

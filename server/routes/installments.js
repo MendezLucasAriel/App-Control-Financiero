@@ -20,6 +20,10 @@ router.get('/', (req, res) => {
       ORDER BY i.end_month DESC, i.description ASC
     `).all();
 
+    const todayDate = new Date().toISOString().slice(0, 10);
+    const todayMonth = todayDate.slice(0, 7);
+    const todayDay = parseInt(todayDate.slice(8, 10), 10);
+
     const result = items.map(item => {
       const monthDiff = getMonthDifference(item.start_month, currentMonth);
       const isDueThisMonth = item.start_month <= currentMonth && item.end_month >= currentMonth;
@@ -31,6 +35,34 @@ router.get('/', (req, res) => {
         WHERE installment_id = ? AND month = ?
       `).get(item.id, currentMonth);
 
+      const isPaid = Boolean(payment && payment.status === 'paid');
+      let statusForMonth = 'pending';
+      let isOverdue = false;
+      let daysOverdue = 0;
+
+      if (isDueThisMonth) {
+        if (isPaid) {
+          statusForMonth = 'paid';
+        } else {
+          if (currentMonth < todayMonth) {
+            isOverdue = true;
+            statusForMonth = 'overdue';
+          } else if (currentMonth === todayMonth) {
+            if (todayDay > item.due_day) {
+              isOverdue = true;
+              statusForMonth = 'overdue';
+              daysOverdue = todayDay - item.due_day;
+            } else {
+              statusForMonth = 'pending';
+            }
+          } else {
+            statusForMonth = 'pending';
+          }
+        }
+      } else {
+        statusForMonth = currentMonth > item.end_month ? 'completed' : 'upcoming';
+      }
+
       // Calculate how many months have elapsed / how many cuotas were paid
       const paidPaymentsCount = db.prepare(`
         SELECT COUNT(*) as count FROM installment_payments
@@ -38,8 +70,6 @@ router.get('/', (req, res) => {
       `).get(item.id)?.count || 0;
 
       // Completed cuotas calculation relative to current month:
-      // If current month is after start_month, elapsed cuotas is min(total, max(0, monthDiff + 1))
-      const elapsedInstallments = Math.min(item.total_installments, Math.max(0, monthDiff + (payment?.status === 'paid' ? 1 : 0)));
       const paidAmount = Math.min(item.total_amount, paidPaymentsCount * item.installment_amount);
       const remainingDebt = Math.max(0, item.total_amount - paidAmount);
       const progressPercent = Math.min(100, Math.round((paidAmount / item.total_amount) * 100));
@@ -48,7 +78,10 @@ router.get('/', (req, res) => {
         ...item,
         is_due_this_month: isDueThisMonth,
         current_installment_number: isDueThisMonth ? installmentNumber : null,
-        status_for_month: isDueThisMonth ? (payment ? payment.status : 'pending') : (currentMonth > item.end_month ? 'completed' : 'upcoming'),
+        status_for_month: statusForMonth,
+        is_paid: isPaid,
+        is_overdue: isOverdue,
+        days_overdue: daysOverdue,
         paid_at: payment ? payment.paid_at : null,
         transaction_id: payment ? payment.transaction_id : null,
         paid_installments_count: paidPaymentsCount,
@@ -68,6 +101,9 @@ router.get('/', (req, res) => {
 router.get('/summary', (req, res) => {
   try {
     const currentMonth = req.query.month || new Date().toISOString().slice(0, 7);
+    const todayDate = new Date().toISOString().slice(0, 10);
+    const todayMonth = todayDate.slice(0, 7);
+    const todayDay = parseInt(todayDate.slice(8, 10), 10);
 
     const items = db.prepare(`
       SELECT * FROM installments WHERE is_active = 1
@@ -77,6 +113,9 @@ router.get('/summary', (req, res) => {
     let totalRemainingDebt = 0;
     let totalPaid = 0;
     let thisMonthCommitment = 0;
+    let thisMonthPaid = 0;
+    let thisMonthOverdueCount = 0;
+    let thisMonthOverdueAmount = 0;
     let latestEndMonth = currentMonth;
 
     for (const item of items) {
@@ -95,6 +134,15 @@ router.get('/summary', (req, res) => {
       // Active this month?
       if (item.start_month <= currentMonth && item.end_month >= currentMonth) {
         thisMonthCommitment += Number(item.installment_amount);
+        const pThisMonth = db.prepare('SELECT status FROM installment_payments WHERE installment_id = ? AND month = ?').get(item.id, currentMonth);
+        if (pThisMonth && pThisMonth.status === 'paid') {
+          thisMonthPaid += Number(item.installment_amount);
+        } else {
+          if (currentMonth < todayMonth || (currentMonth === todayMonth && todayDay > item.due_day)) {
+            thisMonthOverdueCount++;
+            thisMonthOverdueAmount += Number(item.installment_amount);
+          }
+        }
       }
 
       if (item.end_month > latestEndMonth) {
@@ -130,6 +178,10 @@ router.get('/summary', (req, res) => {
         total_paid: totalPaid,
         total_remaining_debt: totalRemainingDebt,
         this_month_commitment: thisMonthCommitment,
+        this_month_paid: thisMonthPaid,
+        this_month_pending: Math.max(0, thisMonthCommitment - thisMonthPaid),
+        this_month_overdue_count: thisMonthOverdueCount,
+        this_month_overdue_amount: thisMonthOverdueAmount,
         debt_free_month: latestEndMonth,
         active_plans_count: items.filter(i => i.end_month >= currentMonth).length,
         timeline

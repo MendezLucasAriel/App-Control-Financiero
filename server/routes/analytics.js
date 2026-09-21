@@ -59,13 +59,19 @@ router.get('/monthly', (req, res) => {
 
     // 2. Fixed Expenses for this month based on historical versions
     const activeFixedExpenses = db.prepare(`
-      SELECT fe.id, fe.name, fe.category_id, fe.subdivision_id
+      SELECT fe.id, fe.name, fe.category_id, fe.subdivision_id, fe.due_day
       FROM fixed_expenses fe
       WHERE fe.is_active = 1
     `).all();
 
+    const todayDate = new Date().toISOString().slice(0, 10);
+    const todayMonth = todayDate.slice(0, 7);
+    const todayDay = parseInt(todayDate.slice(8, 10), 10);
+
     let regularFixedTotal = 0;
     let paidFixedExpenses = 0;
+    let overdueFixedExpensesCount = 0;
+    let overdueFixedExpensesAmount = 0;
     const fixedExpensesList = [];
 
     for (const fe of activeFixedExpenses) {
@@ -78,7 +84,12 @@ router.get('/monthly', (req, res) => {
         LIMIT 1
       `).get(fe.id, month, month);
 
-      const amount = version ? Number(version.amount) : 0;
+      // If no active version for this month, this expense did NOT exist yet in this month!
+      if (!version || Number(version.amount) <= 0) {
+        continue;
+      }
+
+      const amount = Number(version.amount);
       regularFixedTotal += amount;
 
       const payment = db.prepare(`
@@ -86,16 +97,35 @@ router.get('/monthly', (req, res) => {
         WHERE fixed_expense_id = ? AND month = ?
       `).get(fe.id, month);
 
-      const isPaid = payment && payment.status === 'paid';
+      const isPaid = Boolean(payment && payment.status === 'paid');
+      let isOverdue = false;
+      let daysOverdue = 0;
+
       if (isPaid) {
         paidFixedExpenses += amount;
+      } else {
+        if (month < todayMonth) {
+          isOverdue = true;
+          overdueFixedExpensesCount++;
+          overdueFixedExpensesAmount += amount;
+        } else if (month === todayMonth) {
+          if (todayDay > (fe.due_day || 10)) {
+            isOverdue = true;
+            daysOverdue = todayDay - (fe.due_day || 10);
+            overdueFixedExpensesCount++;
+            overdueFixedExpensesAmount += amount;
+          }
+        }
       }
 
       fixedExpensesList.push({
         id: fe.id,
         name: fe.name,
         amount,
+        due_day: fe.due_day || 10,
         is_paid: isPaid,
+        is_overdue: isOverdue,
+        days_overdue: daysOverdue,
         paid_at: payment ? payment.paid_at : null
       });
     }
@@ -118,16 +148,35 @@ router.get('/monthly', (req, res) => {
         WHERE installment_id = ? AND month = ?
       `).get(inst.id, month);
 
-      const isPaid = instPayment && instPayment.status === 'paid';
+      const isPaid = Boolean(instPayment && instPayment.status === 'paid');
+      let isOverdue = false;
+      let daysOverdue = 0;
+
       if (isPaid) {
         paidFixedExpenses += instAmount;
+      } else {
+        if (month < todayMonth) {
+          isOverdue = true;
+          overdueFixedExpensesCount++;
+          overdueFixedExpensesAmount += instAmount;
+        } else if (month === todayMonth) {
+          if (todayDay > (inst.due_day || 10)) {
+            isOverdue = true;
+            daysOverdue = todayDay - (inst.due_day || 10);
+            overdueFixedExpensesCount++;
+            overdueFixedExpensesAmount += instAmount;
+          }
+        }
       }
 
       fixedExpensesList.push({
         id: `inst-${inst.id}`,
         name: `${inst.description} (${inst.card_or_entity})`,
         amount: instAmount,
+        due_day: inst.due_day || 10,
         is_paid: isPaid,
+        is_overdue: isOverdue,
+        days_overdue: daysOverdue,
         paid_at: instPayment ? instPayment.paid_at : null,
         is_installment: true
       });
@@ -196,7 +245,6 @@ router.get('/monthly', (req, res) => {
       });
     }
 
-      const todayMonth = new Date().toISOString().slice(0, 7);
       const allTimeIncRow = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso'").get();
       const allTimeExpRow = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto'").get();
       const initialBalanceRow = db.prepare("SELECT value FROM settings WHERE key = 'initial_balance'").get();
@@ -297,6 +345,8 @@ router.get('/monthly', (req, res) => {
             installment_fixed_expenses: installmentFixedTotal,
             paid_fixed_expenses: paidFixedExpenses,
             pending_fixed_expenses: pendingFixedExpenses,
+            overdue_fixed_expenses: overdueFixedExpensesCount,
+            overdue_fixed_expenses_amount: overdueFixedExpensesAmount,
             total_variable_expenses: totalVariableExpenses,
             total_micro_expenses: totalMicroExpenses,
             savings_rate: totalIncome > 0 ? ((netBalance / totalIncome) * 100).toFixed(1) : 0
@@ -324,25 +374,38 @@ router.get('/monthly', (req, res) => {
   }
 });
 
-// GET /api/analytics/projection?month=YYYY-MM&months_ahead=6&base_income=500000&include_salary=false
+// GET /api/analytics/projection?month=YYYY-MM&months_ahead=6&base_income=500000&mode=realistic&variable_expense=400000
 router.get('/projection', (req, res) => {
   try {
     const startMonth = req.query.month || new Date().toISOString().slice(0, 7);
     const monthsAhead = Math.min(Math.max(parseInt(req.query.months_ahead, 10) || 6, 1), 24);
-    const includeSalary = req.query.include_salary === 'true' || req.query.mode === 'with_salary';
+
+    // Determine projection mode: 'runway', 'with_salary', or 'realistic'
+    let mode = req.query.mode;
+    if (!mode) {
+      if (req.query.include_variable === 'true') {
+        mode = 'realistic';
+      } else if (req.query.include_salary === 'true') {
+        mode = 'with_salary';
+      } else {
+        mode = 'runway';
+      }
+    }
+    const includeSalary = mode === 'with_salary' || mode === 'realistic';
 
     // 1. Calculate real current balance (all-time income - all-time expenses + initial_balance)
     const incomeRow = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso'").get();
     const expenseRow = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto'").get();
     const initialBalanceRow = db.prepare("SELECT value FROM settings WHERE key = 'initial_balance'").get();
     const savedBaseIncomeRow = db.prepare("SELECT value FROM settings WHERE key = 'projected_base_income'").get();
+    const savedVariableExpenseRow = db.prepare("SELECT value FROM settings WHERE key = 'projected_variable_expense'").get();
 
     const initialBalance = initialBalanceRow ? parseFloat(initialBalanceRow.value) || 0 : 0;
     const totalIncomeAllTime = Number(incomeRow.total);
     const totalExpensesAllTime = Number(expenseRow.total);
     const currentBalance = initialBalance + totalIncomeAllTime - totalExpensesAllTime;
 
-    // 2. Determine base income (for simulation mode with salary)
+    // 2. Determine base income (for simulation modes)
     let baseIncome = req.query.base_income ? parseFloat(req.query.base_income) : null;
     if (baseIncome === null || isNaN(baseIncome)) {
       if (savedBaseIncomeRow && parseFloat(savedBaseIncomeRow.value)) {
@@ -369,7 +432,55 @@ router.get('/projection', (req, res) => {
       }
     }
 
-    // 3. Pending commitments for current/start month
+    // 3. Calculate historical variable (non-fixed) expenses average for last 3 and 6 months
+    const recentVariableHistory = [];
+    let sumVar3m = 0;
+    let countVar3m = 0;
+
+    for (let k = 1; k <= 3; k++) {
+      const hM = addMonths(startMonth, -k);
+      const varExp = db.prepare(`
+        SELECT COALESCE(SUM(amount), 0) as total FROM transactions
+        WHERE type = 'gasto' AND fixed_expense_id IS NULL AND strftime('%Y-%m', date) = ?
+      `).get(hM);
+      const val = Number(varExp.total);
+      if (val > 0) {
+        countVar3m++;
+        sumVar3m += val;
+      }
+      const [y, mn] = hM.split('-').map(Number);
+      const label = new Date(y, mn - 1, 1).toLocaleDateString('es-ES', { month: 'short', year: 'numeric' });
+      recentVariableHistory.push({ month: hM, label, amount: val });
+    }
+
+    let sumVar6m = sumVar3m;
+    let countVar6m = countVar3m;
+    for (let k = 4; k <= 6; k++) {
+      const hM = addMonths(startMonth, -k);
+      const varExp = db.prepare(`
+        SELECT COALESCE(SUM(amount), 0) as total FROM transactions
+        WHERE type = 'gasto' AND fixed_expense_id IS NULL AND strftime('%Y-%m', date) = ?
+      `).get(hM);
+      const val = Number(varExp.total);
+      if (val > 0) {
+        countVar6m++;
+        sumVar6m += val;
+      }
+    }
+
+    const avgVariable3m = countVar3m > 0 ? Math.round(sumVar3m / countVar3m) : 0;
+    const avgVariable6m = countVar6m > 0 ? Math.round(sumVar6m / countVar6m) : 0;
+
+    let theoreticalVariableExpense = null;
+    if (req.query.variable_expense !== undefined && req.query.variable_expense !== null && req.query.variable_expense !== '') {
+      theoreticalVariableExpense = parseFloat(req.query.variable_expense);
+    } else if (savedVariableExpenseRow && parseFloat(savedVariableExpenseRow.value)) {
+      theoreticalVariableExpense = parseFloat(savedVariableExpenseRow.value);
+    } else {
+      theoreticalVariableExpense = avgVariable3m;
+    }
+
+    // 4. Pending commitments for current/start month
     const activeFixedExpenses = db.prepare(`
       SELECT fe.id, fe.name, fe.category_id, fe.subdivision_id
       FROM fixed_expenses fe
@@ -401,10 +512,6 @@ router.get('/projection', (req, res) => {
     }
 
     const projections = [];
-    // If NOT including salary:
-    // Month 0 (current month): today you have currentBalance (900k). After pending fijos (100k), you will have 800k for next month.
-    // Month 1 (next month): starts with 800k, pays 100k -> 700k.
-    // Month 2: starts with 700k, pays 100k -> 600k.
     let runningAccumulated = currentBalance - pendingStartMonth;
 
     for (let i = 0; i <= monthsAhead; i++) {
@@ -462,17 +569,25 @@ router.get('/projection', (req, res) => {
 
       const totalCommitments = fixedTotal + installmentsTotal;
 
-      if (i > 0) {
-        if (includeSalary) {
-          runningAccumulated += (baseIncome - totalCommitments);
-        } else {
-          // Pure runway (900k -> 800k -> 700k -> 600k)
-          const booked = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso' AND strftime('%Y-%m', date) = ?").get(targetMonth);
-          runningAccumulated = runningAccumulated - totalCommitments + Number(booked.total);
-        }
+      let monthlyDelta = -totalCommitments;
+      if (mode === 'realistic') {
+        monthlyDelta = baseIncome - totalCommitments - theoreticalVariableExpense;
+      } else if (includeSalary) {
+        monthlyDelta = baseIncome - totalCommitments;
       }
 
-      const monthlyDelta = includeSalary ? (baseIncome - totalCommitments) : -totalCommitments;
+      if (i > 0) {
+        if (mode === 'realistic') {
+          runningAccumulated += monthlyDelta;
+        } else if (includeSalary) {
+          runningAccumulated += monthlyDelta;
+        } else {
+          // Pure runway (no salary, counting any booked income)
+          const booked = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso' AND strftime('%Y-%m', date) = ?").get(targetMonth);
+          runningAccumulated = runningAccumulated - totalCommitments + Number(booked.total);
+          monthlyDelta = -totalCommitments + Number(booked.total);
+        }
+      }
 
       projections.push({
         month: targetMonth,
@@ -485,6 +600,7 @@ router.get('/projection', (req, res) => {
         installments_total: installmentsTotal,
         installments_items: installmentItems,
         total_commitments: totalCommitments,
+        theoretical_variable_expense: mode === 'realistic' ? theoreticalVariableExpense : 0,
         monthly_delta: monthlyDelta,
         monthly_surplus: monthlyDelta,
         accumulated_balance: runningAccumulated,
@@ -496,16 +612,261 @@ router.get('/projection', (req, res) => {
     res.json({
       success: true,
       data: {
+        mode,
         current_balance: currentBalance,
         total_income_all_time: totalIncomeAllTime,
         total_expenses_all_time: totalExpensesAllTime,
         initial_balance: initialBalance,
         base_income: baseIncome,
         include_salary: includeSalary,
+        theoretical_variable_expense: theoreticalVariableExpense,
+        avg_variable_3m: avgVariable3m,
+        avg_variable_6m: avgVariable6m,
+        recent_variable_history: recentVariableHistory,
         start_month: startMonth,
         pending_current_month: pendingStartMonth,
         end_of_current_month_balance: currentBalance - pendingStartMonth,
         projections
+      }
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// GET /api/analytics/distribution?type=gasto&period=3m&from=YYYY-MM&to=YYYY-MM&month=YYYY-MM
+router.get('/distribution', (req, res) => {
+  try {
+    const type = req.query.type === 'ingreso' ? 'ingreso' : 'gasto';
+    const period = req.query.period || '3m';
+    const baseMonth = req.query.month || new Date().toISOString().slice(0, 7);
+
+    let startMonth = null;
+    let endMonth = null;
+    let periodLabel = 'Todo el Histórico';
+
+    if (period === 'current') {
+      startMonth = baseMonth;
+      endMonth = baseMonth;
+      periodLabel = 'Mes Actual';
+    } else if (period === '3m') {
+      endMonth = baseMonth;
+      startMonth = addMonths(baseMonth, -2);
+      periodLabel = 'Últimos 3 meses';
+    } else if (period === '6m') {
+      endMonth = baseMonth;
+      startMonth = addMonths(baseMonth, -5);
+      periodLabel = 'Últimos 6 meses';
+    } else if (period === '12m') {
+      endMonth = baseMonth;
+      startMonth = addMonths(baseMonth, -11);
+      periodLabel = 'Últimos 12 meses';
+    } else if (period === 'custom' && req.query.from && req.query.to) {
+      startMonth = req.query.from;
+      endMonth = req.query.to;
+      periodLabel = `De ${startMonth} a ${endMonth}`;
+    } else if (period === 'all') {
+      periodLabel = 'Histórico Completo';
+    }
+
+    // 1. Fetch transactions within range
+    let sql = `
+      SELECT t.*, 
+             c.id as cat_id, c.name as category_name, c.color as category_color, c.icon as category_icon,
+             s.id as sub_id, s.name as subdivision_name
+      FROM transactions t
+      LEFT JOIN categories c ON t.category_id = c.id
+      LEFT JOIN subdivisions s ON t.subdivision_id = s.id
+      WHERE t.type = ?
+    `;
+    const params = [type];
+
+    if (startMonth && endMonth) {
+      sql += ` AND strftime('%Y-%m', t.date) >= ? AND strftime('%Y-%m', t.date) <= ?`;
+      params.push(startMonth, endMonth);
+    }
+    sql += ` ORDER BY t.date DESC`;
+
+    const transactions = db.prepare(sql).all(...params);
+
+    let totalPeriod = 0;
+    const categoryMap = new Map();
+    const subdivisionMap = new Map();
+    const monthlyCategoryTrend = {};
+    const monthlyTotalTrend = {};
+
+    for (const tx of transactions) {
+      const amount = Number(tx.amount) || 0;
+      totalPeriod += amount;
+
+      const txMonth = tx.date.slice(0, 7);
+      if (!monthlyCategoryTrend[txMonth]) monthlyCategoryTrend[txMonth] = {};
+      if (!monthlyTotalTrend[txMonth]) monthlyTotalTrend[txMonth] = 0;
+      monthlyTotalTrend[txMonth] += amount;
+
+      // Category key & details
+      const catId = tx.cat_id || 0;
+      const catName = tx.category_name || (type === 'ingreso' ? 'Otros Ingresos' : 'Otros Gastos');
+      const catColor = tx.category_color || '#94a3b8';
+      const catIcon = tx.category_icon || 'Tag';
+
+      monthlyCategoryTrend[txMonth][catName] = (monthlyCategoryTrend[txMonth][catName] || 0) + amount;
+
+      if (!categoryMap.has(catName)) {
+        categoryMap.set(catName, {
+          id: catId,
+          name: catName,
+          color: catColor,
+          icon: catIcon,
+          total: 0,
+          subdivisions: new Map()
+        });
+      }
+      const catEntry = categoryMap.get(catName);
+      catEntry.total += amount;
+
+      // Subdivision key & details
+      const subId = tx.sub_id || 0;
+      const subName = tx.subdivision_name || (tx.is_microexpense ? (tx.description || 'Gasto Hormiga') : 'Sin subdivisión');
+
+      if (!catEntry.subdivisions.has(subName)) {
+        catEntry.subdivisions.set(subName, {
+          id: subId,
+          name: subName,
+          category_name: catName,
+          category_color: catColor,
+          total: 0
+        });
+      }
+      const subEntry = catEntry.subdivisions.get(subName);
+      subEntry.total += amount;
+
+      // Global subdivision map for Top 10 Ranking
+      const globalSubKey = `${catName}:::${subName}`;
+      if (!subdivisionMap.has(globalSubKey)) {
+        subdivisionMap.set(globalSubKey, {
+          id: subId,
+          name: subName,
+          category_name: catName,
+          category_color: catColor,
+          total: 0
+        });
+      }
+      subdivisionMap.get(globalSubKey).total += amount;
+    }
+
+    // Convert categoryMap and calculate percentages
+    const categories = [];
+
+    for (const [catName, catData] of categoryMap.entries()) {
+      const percentageOfTotal = totalPeriod > 0 ? Number(((catData.total / totalPeriod) * 100).toFixed(2)) : 0;
+      const subs = [];
+
+      const sortedSubs = Array.from(catData.subdivisions.values()).sort((a, b) => b.total - a.total);
+
+      for (const s of sortedSubs) {
+        const percentageOfParent = catData.total > 0 ? Number(((s.total / catData.total) * 100).toFixed(2)) : 0;
+        const percentageOfGlobal = totalPeriod > 0 ? Number(((s.total / totalPeriod) * 100).toFixed(2)) : 0;
+        
+        subs.push({
+          id: s.id,
+          name: s.name,
+          category_name: catName,
+          category_color: catData.color,
+          total: s.total,
+          percentage_of_parent: percentageOfParent,
+          percentage_of_global: percentageOfGlobal
+        });
+      }
+
+      categories.push({
+        id: catData.id,
+        name: catData.name,
+        color: catData.color,
+        icon: catData.icon,
+        total: catData.total,
+        percentage_of_total: percentageOfTotal,
+        subdivisions: subs
+      });
+    }
+
+    // Sort categories descending by total
+    categories.sort((a, b) => b.total - a.total);
+
+    // NOW build sunburstOuterSlices strictly in the same sequence as sorted categories for 100% radial alignment
+    const sunburstOuterSlices = [];
+    for (const cat of categories) {
+      let subSum = 0;
+      if (cat.subdivisions && cat.subdivisions.length > 0) {
+        cat.subdivisions.forEach((s, subIndex) => {
+          subSum += s.total;
+          sunburstOuterSlices.push({
+            name: s.name,
+            parent_name: cat.name,
+            total: s.total,
+            color: cat.color,
+            sub_index: subIndex,
+            percentage_of_parent: s.percentage_of_parent,
+            percentage_of_global: s.percentage_of_global
+          });
+        });
+      }
+
+      // If there is any remainder not assigned to a subdivision, complete the arc
+      const diff = cat.total - subSum;
+      if (diff > 0.01) {
+        sunburstOuterSlices.push({
+          name: `${cat.name} (General)`,
+          parent_name: cat.name,
+          total: diff,
+          color: cat.color,
+          sub_index: 99,
+          percentage_of_parent: Number(((diff / cat.total) * 100).toFixed(2)),
+          percentage_of_global: totalPeriod > 0 ? Number(((diff / totalPeriod) * 100).toFixed(2)) : 0
+        });
+      }
+    }
+
+    // Global Top Subdivisions (Ranking)
+    const topSubdivisions = Array.from(subdivisionMap.values())
+      .map(s => ({
+        id: s.id,
+        name: s.name,
+        category_name: s.category_name,
+        category_color: s.category_color,
+        total: s.total,
+        percentage_of_global: totalPeriod > 0 ? Number(((s.total / totalPeriod) * 100).toFixed(2)) : 0
+      }))
+      .sort((a, b) => b.total - a.total)
+      .slice(0, 10);
+
+    // Monthly Trend formatted for charts
+    const allMonths = Object.keys(monthlyTotalTrend).sort();
+    const trend = allMonths.map(m => {
+      const [y, mn] = m.split('-').map(Number);
+      const label = new Date(y, mn - 1, 1).toLocaleDateString('es-ES', { month: 'short', year: '2-digit' });
+      const row = { month: m, label, total: monthlyTotalTrend[m] || 0 };
+      for (const cat of categories) {
+        row[cat.name] = (monthlyCategoryTrend[m] && monthlyCategoryTrend[m][cat.name]) || 0;
+      }
+      return row;
+    });
+
+    res.json({
+      success: true,
+      data: {
+        type,
+        period,
+        period_label: periodLabel,
+        start_month: startMonth,
+        end_month: endMonth,
+        total_amount: totalPeriod,
+        categories_count: categories.length,
+        transactions_count: transactions.length,
+        categories,
+        sunburst_outer_slices: sunburstOuterSlices,
+        top_subdivisions: topSubdivisions,
+        monthly_trend: trend
       }
     });
   } catch (err) {

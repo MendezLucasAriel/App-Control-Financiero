@@ -1,70 +1,99 @@
 # Control Financiero Inteligente 💰📊
 
-Una aplicación web completa, moderna y adaptable a dispositivos móviles para el seguimiento de gastos, ingresos, gastos fijos con versionado histórico por mes, control de gastos hormiga y extracción automática de comprobantes mediante Google Gemini Vision.
+Una aplicación web completa, moderna y adaptable a dispositivos móviles para el seguimiento exhaustivo de gastos, ingresos, gastos fijos con versionado histórico mensual, control de compras en cuotas, radar de gastos hormiga, análisis jerárquico de distribución y extracción automática de comprobantes mediante Google Gemini Vision.
 
 ---
 
-## Características Principales
+## 🚀 Características Principales
 
-### 1. 📌 Gastos Fijos con Versionado Histórico
-- **Actualizaciones con vigencia mensual**: Si un servicio o alquiler aumenta (ej: de $200.000 a $250.000 a partir de Octubre), el nuevo valor **solo afecta a partir del mes seleccionado**.
-- **Preservación histórica**: Los meses anteriores (Enero a Septiembre) conservan intacto su monto original, garantizando balances y estadísticas históricas 100% exactas.
-- **Control de Pago Mensual**: Botón rápido para marcar como abonado o pendiente en el mes en curso.
+### 1. 📌 Gastos Fijos con Versionado Histórico y Estado de Vencimiento
+- **Actualizaciones con vigencia mensual**: Si un servicio, alquiler o abono aumenta (ej: de $200.000 a $250.000 a partir de Octubre), el nuevo valor **solo rige a partir del mes seleccionado**.
+- **Aislamiento de creación temporal**: Un gasto fijo **nunca aparece en meses anteriores a su fecha de creación o vigencia**, evitando generar obligaciones fantasma o deudas inexistentes en el pasado.
+- **Preservación histórica**: Los meses anteriores conservan intacto su importe real, garantizando balances históricos 100% fidedignos.
+- **Control de Pago Mensual y Estado "Vencida" Automático**: 
+  - **Pagado**: Abonado con registro del movimiento asociado.
+  - **Pendiente**: Para obligaciones del mes corriente que aún no alcanzaron su día de vencimiento, o meses futuros.
+  - **Vencida**: Se asigna automáticamente cuando la fecha de vencimiento (`due_day`) del mes ha transcurrido y no fue marcado como pagado (o en meses anteriores que quedaron impagos). Muestra insignias en rojo, contador de días vencidos (`hace Xd`) y botón directo de acción rápida para abonar.
 
-### 2. 🏷️ Subdivisiones Flexibles de Ingresos y Gastos
-- **Ingresos**: Subdivisiones por defecto como *Sueldo Neto*, *Ganancia Irregular (Freelance, Comisiones)*, *Inversiones (Rendimientos billeteras)* y *Otros*.
-- **Gastos**: Categorías completas (*Vivienda*, *Alimentación*, *Transporte*, *Salud*, *Ocio*, *Gastos Hormiga*, etc.).
-- **Creación en tiempo real**: Crea nuevas subdivisiones personalizadas (ej. *Clases particulares*, *Venta de usados*, *Monotributo*) desde la pantalla de categorías o directamente dentro del selector al cargar un movimiento.
+### 2. 💳 Control y Seguimiento de Cuotas (Tarjetas de Crédito)
+- **Registro de planes de cuotas**: Carga compras financiadas (ej. electrodomésticos, indumentaria, viajes) especificando cantidad total de cuotas, monto por cuota o total y tarjeta/entidad.
+- **Detección de Cuotas Vencidas**: Similar a los gastos fijos, si la cuota del mes supera su día de vencimiento sin ser cancelada, pasa automáticamente al estado de alerta **Vencida**.
+- **Progreso automático**: Cálculo de cuotas abonadas, cuotas restantes, fecha exacta de finalización y compromiso financiero mes a mes.
+- **Impacto integrado**: Visualización de cómo impactan las cuotas en el presupuesto mensual y en la proyección de capital.
 
-### 3. 🐜 Radar y Carga Rápida de "Gastos Hormiga"
-- **Registro Exprés**: Botones de un solo toque con montos típicos ($1.000, $2.000, $5.000) y etiquetas frecuentes (☕ Café, 🍫 Kiosco, 🪙 Propina, 🥐 Panadería).
+### 3. 🎯 Distribución & Porcentajes (Análisis Jerárquico Avanzado)
+- **Pestaña analítica dedicada**: Explora a fondo en qué se va tu dinero sin saturar el dashboard principal.
+- **Doble modo de visualización**:
+  - **Sunburst Concéntrico**: Anillo interior con las categorías principales y anillo exterior con las subcategorías asociadas, manteniendo una paleta armónica de color.
+  - **Gráfico Circular (Pie Chart)**: Con selector de categoría individual para hacer *zoom* en los consumos internos de una categoría específica.
+- **Cálculo de Porcentajes Cruzados**:
+  - **% Global**: Proporción del gasto o ingreso sobre el total general del período.
+  - **% de la Categoría Padre**: Proporción exacta que representa una subcategoría dentro del total de su categoría contenedora.
+- **Filtro de Período Temporal**: Mes actual, últimos 3 meses, últimos 6 meses, últimos 12 meses o Todo el Historial.
+- **Ranking Top 10 Subcategorías**: Lista jerárquica con las 10 subcategorías de mayor impacto financiero.
+- **Evolución Histórica de Categorías**: Gráfico apilado para ver tendencias a lo largo del tiempo.
+
+### 4. 🏷️ Categorías y Subdivisiones Flexibles
+- **Estructura jerárquica de dos niveles**: Cada movimiento pertenece a una categoría principal y a una subdivisión específica.
+- **Categorías por defecto completas**:
+  - *Ingresos*: Sueldo Fijo, Ganancia Irregular, Inversiones / Rendimientos, Otros.
+  - *Gastos*: Vivienda y Servicios, Alimentación, Transporte, Salud, Ocio, Gastos Hormiga, Educación, Finanzas e Impuestos.
+- **Creación en tiempo real**: Crea nuevas categorías y subdivisiones desde el administrador o directamente al momento de registrar un comprobante.
+
+### 5. 🐜 Radar y Carga Rápida de "Gastos Hormiga"
+- **Registro Exprés**: Botones de un solo toque con importes típicos y accesos rápidos (☕ Café, 🍫 Kiosco, 🪙 Propina, 🥐 Panadería).
 - **Métricas de impacto**:
-  - Gasto acumulado en micro-compras este mes.
-  - Promedio diario en gastos al paso.
-  - Proyección estimada a fin de mes.
-  - Porcentaje del total de tus gastos que representa esta fuga silenciosa.
+  - Gasto acumulado en micro-compras en el mes.
+  - Promedio diario en gastos menores.
+  - Proyección de fuga estimada a fin de mes.
+  - Porcentaje de los gastos totales que representan las micro-compras.
 
-### 4. 📸 Extracción Inteligente con IA (Gemini Vision)
-- **Sube o pega (<kbd>Ctrl</kbd> + <kbd>V</kbd>)**: Capturas de pantalla de billeteras virtuales (*Mercado Pago*, *Ualá*, *Lemon*, *Modo*, bancos) o facturas/tickets comerciales (*AFIP*, *Coto*, *Carrefour*, etc.).
+### 6. 📸 Extracción Inteligente con IA (Gemini Vision)
+- **Sube o pega (<kbd>Ctrl</kbd> + <kbd>V</kbd>)**: Capturas de pantalla de billeteras virtuales (*Mercado Pago*, *Ualá*, *Lemon*, *Modo*, bancos) o facturas comerciales (*AFIP*, *Coto*, *Carrefour*, etc.).
 - **Detección Automática**:
-  - Monto exacto.
+  - Importe exacto.
   - Fecha y hora.
   - Comercio, destinatario o concepto.
   - Billetera o medio de pago.
   - Categoría y subdivisión sugerida.
-  - Clasificación automática si califica como gasto hormiga.
-- **Validación Lado a Lado**: Visualiza la imagen original al lado de los campos detectados para verificar y confirmar con 1 solo clic.
+  - Clasificación automática como candidato a gasto hormiga.
+- **Validación Lado a Lado**: Visualiza la imagen original al lado de los campos detectados para verificar y confirmar en un clic.
 
-### 5. 📊 Dashboard y Estadísticas
-- Tarjetas de resumen: Ingresos totales, Gastos totales, Saldo neto, Tasa de ahorro (%) y Gastos fijos pendientes.
-- Gráfico circular de distribución de gastos por categoría.
-- Gráfico de barras de ingresos desglosados por subdivisión.
-- Gráfico de área con la evolución histórica de los últimos 6 meses.
-- Historial completo de transacciones con buscador en vivo, filtros y exportación a CSV.
+### 7. 📈 Proyección de Capital y Ritmo de Ahorro
+- **3 Modos de Simulación Dinámica**:
+  - **Dinero Real Restante (Runway)**: Calcula cuánto tiempo dura tu dinero actual descontando los compromisos futuros de gastos fijos y cuotas (sin considerar nuevos ingresos).
+  - **+ Sumar Sueldo Mensual**: Simulación optimista sumando tus ingresos y restando únicamente fijos y cuotas.
+  - **Ahorro Real (Con Gastos Teóricos)**: Simulación realista que suma tu sueldo, descuenta fijos y cuotas, y **descuenta la tendencia de tus gastos variables de vida** (calculada automáticamente como el promedio de los últimos 3 meses de gastos no fijos: supermercado, salidas, transporte, etc.).
+- **Calculadora de Meta de Ahorro ("¿Cuánto tardaría en juntar X plata?")**:
+  - Permite ingresar un monto objetivo (ej. \$3.000.000) y calcula al instante en cuántos meses alcanzarás la meta con tu ritmo de ahorro neto real y en qué mes exacto se logrará.
+
+### 8. 💾 Copia de Seguridad y Restauración Integral (Backup JSON)
+- **Exportación 100% completa**: Descarga en un archivo JSON seguro toda tu base de datos (categorías, subdivisiones, transacciones, gastos fijos, versiones, cuotas, pagos y configuraciones).
+- **Restauración directa**: Sube tu backup JSON desde **Configuración > Copia de Seguridad y Restauración** para restablecer o migrar todos tus datos con validación de seguridad transaccional en SQLite.
 
 ---
 
-## Cómo Ejecutar la Aplicación
+## 💻 Cómo Ejecutar la Aplicación
 
-### Opción A (La más rápida en Windows):
+### Opción A (Recomendada en Windows):
 Haz doble clic en el archivo:
 ```bash
 iniciar_app.bat
 ```
-Esto abrirá automáticamente tu navegador en `http://localhost:3001` con el servidor listo.
+Esto iniciará el servidor y abrirá automáticamente tu navegador en [http://localhost:3001](http://localhost:3001).
 
 ### Opción B (Desde la terminal):
 ```powershell
 npm start
 ```
-Luego abre en tu navegador: [http://localhost:3001](http://localhost:3001)
+Luego abre en tu navegador: [http://localhost:3001](http://localhost:3001).
 
-### Opción C (Modo Desarrollo con Recarga en Vivo):
-1. Terminal 1 (Servidor API):
+### Opción C (Modo Desarrollo con Recarga en Vivo - HMR):
+1. **Terminal 1 (Servidor API Express):**
    ```powershell
    npm run server
    ```
-2. Terminal 2 (Cliente Vite):
+2. **Terminal 2 (Cliente Vite + React):**
    ```powershell
    npm run client
    ```
@@ -72,14 +101,14 @@ Luego abre en tu navegador: [http://localhost:3001](http://localhost:3001)
 
 ---
 
-## Configuración de Gemini Vision (IA)
-1. Ve a la pestaña **Configuración** en la app (o en el modal de escaneo).
+## ⚙️ Configuración de Gemini Vision (IA)
+1. Ve a la pestaña **Configuración** (ícono de tuerca en el encabezado).
 2. Obtén una clave de API gratuita en [Google AI Studio](https://aistudio.google.com/app/apikey).
-3. Pega la clave y haz clic en **Guardar Cambios**.
-*(Si aún no configuras tu clave, puedes utilizar la app con carga manual y vista previa de comprobantes sin restricciones).*
+3. Pega tu API Key y haz clic en **Guardar Cambios**.
+*(Si no dispones de una clave de inmediato, puedes usar la aplicación con carga manual y visualización completa de comprobantes sin límites).*
 
 ---
 
-## Base de Datos y Privacidad
-- La base de datos es **SQLite local** (`data/finanzas.db`). Tus datos nunca salen de tu computadora.
-- Puedes descargar una copia de seguridad completa en formato JSON en cualquier momento desde **Configuración > Exportar Base de Datos**.
+## 🔒 Privacidad y Base de Datos Local
+- La base de datos es **SQLite local** (`data/finanzas.db`). Tus registros financieros **nunca** salen de tu computadora ni se alojan en servidores de terceros.
+- Puedes generar y restaurar copias de seguridad en formato JSON en cualquier momento desde el panel de Configuración.

@@ -1,0 +1,172 @@
+# Índice Jerárquico y Mapa de Arquitectura del Proyecto 🗺️📌
+
+> **⚠️ PROTOCOLO OBLIGATORIO DE MANTENIMIENTO PARA LA IA (Antigravity):**
+> Este documento es la fuente de verdad arquitectónica del proyecto. Cada vez que desarrollemos o modifiquemos una funcionalidad, agreguemos endpoints, creemos componentes o alteremos el esquema de base de datos, **la IA DEBE actualizar este archivo** para mantener sincronizado el mapa de navegación rápido y evitar inspecciones de carpetas innecesarias o pérdida de contexto entre sesiones.
+>
+> *Última actualización: 2026-09-21*
+
+---
+
+## 1. 📂 Estructura General de Directorios
+
+```text
+Control-Financiero-AntiGravity/
+├── .gitignore                      # Reglas de exclusión de Git (protege data/*.db, uploads/*, .env, node_modules)
+├── README.md                       # Documentación general para el usuario final
+├── PROJECT_INDEX.md                # [ESTE ARCHIVO] Mapa jerárquico técnico y contexto de arquitectura para IA
+├── iniciar_app.bat                 # Script batch de Windows para arranque rápido con un clic
+├── package.json                    # Dependencias globales (concurrently para dev)
+├── data/                           # Almacenamiento local de base de datos SQLite
+│   ├── finanzas.db                 # Archivo de base de datos SQLite activa (ignorado en Git)
+│   └── .gitkeep                    # Mantiene la carpeta en Git
+├── uploads/                        # Almacenamiento local de comprobantes e imágenes subidas
+│   └── .gitkeep                    # Mantiene la carpeta en Git
+├── server/                         # Backend en Node.js (ES Modules, Express, SQLite nativo)
+│   ├── index.js                    # Punto de entrada Express, middlewares, estáticos y health check
+│   ├── db.js                       # Configuración de SQLite (node:sqlite DatabaseSync), esquemas y semillas
+│   ├── scripts/
+│   │   └── seed_dummy_data.js      # Generador de datos simulados realistas (400+ transacciones, 9 meses de historial)
+│   ├── routes/                     # Controladores y endpoints REST
+│   │   ├── transactions.js         # CRUD de movimientos y exportación CSV
+│   │   ├── categories.js           # CRUD de categorías y subdivisiones
+│   │   ├── fixedExpenses.js        # Gastos fijos con versionado temporal y estado de pago mensual
+│   │   ├── installments.js         # Compras en cuotas (tarjetas), progreso y vencimientos
+│   │   ├── analytics.js            # Resumen mensual, proyecciones y distribución jerárquica
+│   │   ├── ai.js                   # Extracción de comprobantes mediante Google Gemini Vision
+│   │   └── settings.js             # Parámetros del sistema, exportación y restauración de backup JSON
+│   ├── services/
+│   │   └── geminiParser.js         # Integración y prompts con el SDK de Google Gemini
+│   └── utils/
+│       └── dates.js                # Funciones auxiliares de cálculo y formateo de fechas
+└── client/                         # Frontend SPA en React 19 + Vite + Tailwind CSS
+    ├── package.json                # Dependencias frontend (Lucide, Recharts, etc.)
+    ├── vite.config.js              # Configuración de compilación Vite y proxy hacia el backend
+    ├── tailwind.config.js          # Configuración de estilos y paleta de colores
+    └── src/
+        ├── main.jsx                # Punto de entrada ReactDOM
+        ├── App.jsx                 # Estado global, barra de pestañas y orquestador de modales
+        ├── index.css / App.css     # Estilos globales y temas oscuros
+        ├── components/             # Componentes de vistas, tarjetas y modales
+        │   ├── Header.jsx          # Barra de navegación superior, selector de mes y accesos rápidos
+        │   ├── DashboardView.jsx   # Vista principal con KPIs, gráficos y accesos directos
+        │   ├── TransactionsView.jsx# Vista de movimientos con filtros avanzados, búsqueda y comprobantes
+        │   ├── FixedExpensesView.jsx # Vista de gastos fijos con versionado mensual y registro de pagos
+        │   ├── InstallmentsView.jsx # Vista de compras en cuotas con barras de progreso y cálculo de meses
+        │   ├── CategoryAnalyticsView.jsx # Vista dedicada de Distribución & Porcentajes (Sunburst / Pie)
+        │   ├── CategoriesManager.jsx # Gestión de categorías y creación de subdivisiones
+        │   ├── AntExpenseRadar.jsx # Tarjeta de análisis y proyección de gastos hormiga
+        │   ├── CapitalProjectionCard.jsx # Control de Capital (3 modos: Dinero Restante, Sueldo Fijos, Ahorro Real con Gastos Teóricos 3M) + Calculadora de Meta de Ahorro
+        │   ├── SmartUploadModal.jsx # Modal para subir/pegar imágenes y escanear comprobantes con IA
+        │   ├── QuickExpenseModal.jsx # Modal de carga manual rápida para gastos normales u hormiga
+        │   └── SettingsModal.jsx   # Modal de ajustes (API key, moneda, backup JSON y restore)
+        ├── services/
+        │   └── api.js              # Cliente HTTP centralizado con llamadas a todos los endpoints
+        └── utils/
+            └── format.js           # Formateadores de moneda (ARS/$), porcentajes y fechas
+```
+
+---
+
+## 2. 🗄️ Esquema de Base de Datos (`server/db.js`)
+
+Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con `PRAGMA foreign_keys = ON`.
+
+| Tabla | Columnas Principales | Descripción / Relación |
+| :--- | :--- | :--- |
+| `categories` | `id`, `name`, `type` ('ingreso'\|'gasto'), `icon`, `color`, `is_default` | Categorías de primer nivel. |
+| `subdivisions` | `id`, `category_id`, `name`, `is_default` | Subcategorías jerárquicas asociadas a una categoría padre (`FK: category_id -> categories.id ON DELETE CASCADE`). |
+| `fixed_expenses` | `id`, `name`, `category_id`, `subdivision_id`, `due_day`, `notes`, `is_active`, `created_at` | Registro maestro del gasto fijo recurrente mensual. |
+| `fixed_expense_versions` | `id`, `fixed_expense_id`, `amount`, `effective_from` (YYYY-MM), `effective_to` (YYYY-MM\|NULL) | **Histórico de importes**: Permite que un aumento a partir de un mes NO modifique los meses pasados. |
+| `fixed_expense_payments` | `id`, `fixed_expense_id`, `month` (YYYY-MM), `status` ('pending'\|'paid'), `paid_at`, `transaction_id` | Control de estado de pago mes a mes por cada gasto fijo (`UNIQUE(fixed_expense_id, month)`). |
+| `installments` | `id`, `description`, `total_amount`, `installment_amount`, `total_installments`, `start_month`, `end_month`, `due_day`, `card_or_entity`, `category_id`, `subdivision_id`, `is_active` | Planes de compras en cuotas (tarjetas o préstamos). |
+| `installment_payments` | `id`, `installment_id`, `month`, `installment_number`, `status` ('pending'\|'paid'), `paid_at`, `transaction_id` | Seguimiento mensual de cada cuota individual (`UNIQUE(installment_id, month)`). |
+| `transactions` | `id`, `type` ('ingreso'\|'gasto'), `amount`, `date` (YYYY-MM-DD), `time`, `category_id`, `subdivision_id`, `description`, `payment_method`, `is_microexpense`, `fixed_expense_id`, `receipt_url`, `extracted_data_json` | Movimientos individuales registrados manual o automáticamente. |
+| `settings` | `key` (PRIMARY KEY), `value` | Pares clave-valor: `gemini_api_key`, `currency_symbol`, `currency_code`, `ant_expense_threshold`, etc. |
+
+---
+
+## 3. 🌐 Endpoints REST del Backend (`server/routes/`)
+
+### A. Transacciones (`server/routes/transactions.js`)
+- `GET /api/transactions`: Lista movimientos con filtros (`type`, `category_id`, `month`, `start_date`, `end_date`, `is_microexpense`, `search`).
+- `POST /api/transactions`: Crea un nuevo movimiento.
+- `GET /api/transactions/:id`: Detalle de una transacción.
+- `PUT /api/transactions/:id`: Modifica una transacción existente.
+- `DELETE /api/transactions/:id`: Elimina una transacción.
+- `GET /api/transactions/export/csv`: Descarga transacciones en formato CSV delimitado.
+
+### B. Categorías y Subdivisiones (`server/routes/categories.js`)
+- `GET /api/categories`: Devuelve categorías (opcionalmente filtradas por `type=ingreso` o `type=gasto`) con sus respectivas subdivisiones anidadas.
+- `POST /api/categories`: Crea una categoría de primer nivel.
+- `DELETE /api/categories/:id`: Elimina una categoría y sus subdivisiones asociadas.
+- `POST /api/categories/subdivisions`: Crea una subdivisión dentro de una categoría.
+- `DELETE /api/categories/subdivisions/:id`: Elimina una subdivisión.
+
+### C. Gastos Fijos (`server/routes/fixedExpenses.js`)
+- `GET /api/fixed-expenses?month=YYYY-MM`: Obtiene los gastos fijos activos y calcula el monto exacto vigente para el mes indicado, junto con su estado de pago (`paid`, `pending` o `overdue` si superó su `due_day` sin abonar). **Filtro histórico estricto**: excluye automáticamente obligaciones si su vigencia de creación (`effective_from`) es posterior al mes consultado (evitando obligaciones fantasma en meses pasados).
+- `POST /api/fixed-expenses`: Registra un nuevo gasto fijo y crea su primera versión histórica.
+- `PUT /api/fixed-expenses/:id/update-amount`: Registra un cambio de valor con vigencia temporal (`new_amount`, `effective_from`), cerrando la versión anterior.
+- `POST /api/fixed-expenses/:id/payment`: Marca o desmarca un gasto fijo como pagado en un mes específico.
+- `GET /api/fixed-expenses/:id/history`: Historial completo de aumentos y versiones del gasto fijo.
+- `DELETE /api/fixed-expenses/:id`: Desactiva o borra el gasto fijo.
+
+### D. Cuotas / Installments (`server/routes/installments.js`)
+- `GET /api/installments?month=YYYY-MM`: Lista planes de cuotas activos en el mes, cuota actual y estado mensual (`paid`, `pending` o `overdue` con `days_overdue`). Excluye planes fuera del rango `[start_month, end_month]`.
+- `GET /api/installments/summary?month=YYYY-MM`: Métricas acumuladas de cuotas (compromiso total del mes, abonado, pendientes y alertas de cuotas vencidas).
+- `POST /api/installments`: Crea un nuevo plan de cuotas calculando `start_month` y `end_month`.
+- `POST /api/installments/:id/payment`: Marca como abonada o pendiente una cuota del mes.
+- `DELETE /api/installments/:id`: Elimina un plan de cuotas.
+
+### E. Analítica e Inteligencia Financiera (`server/routes/analytics.js`)
+- `GET /api/analytics/monthly?month=YYYY-MM`: Resumen integral del mes: ingresos totales, gastos variables, gastos fijos devengados, pagos de cuotas, tasa de ahorro, gastos hormiga y balance neto.
+- `GET /api/analytics/projection`: **Proyección de capital y ahorro**:
+  - Parámetros: `month` (YYYY-MM), `months_ahead` (1 a 24), `mode` ('runway' | 'with_salary' | 'realistic'), `base_income`, `variable_expense`.
+  - Modos de simulación:
+    1. `'runway'`: Dinero real restante restando compromisos futuros (fijos + cuotas).
+    2. `'with_salary'`: Suma sueldo mensual y resta compromisos de fijos y cuotas.
+    3. `'realistic'`: **Ahorro Real**: Suma sueldo mensual y resta compromisos + **Gastos Teóricos Variables** (calculados automáticamente como el promedio de los últimos 3 meses de gastos no fijos).
+  - Devuelve: `current_balance`, `base_income`, `theoretical_variable_expense`, `avg_variable_3m`, `avg_variable_6m`, `recent_variable_history` y array mensual `projections`.
+- `GET /api/analytics/distribution`: **Distribución y porcentajes jerárquicos**:
+  - Parámetros: `type` ('gasto'\|'ingreso'), `period` ('month'\|'3m'\|'6m'\|'12m'\|'all'), `month`.
+  - Devuelve: Árbol de categorías con totales, `% global`, desglose de subcategorías con `% global` y `% padre` (cuánto representa dentro de su categoría), Ranking Top 10 de subcategorías y evolución histórica mensual.
+
+### F. Escaneo con IA (`server/routes/ai.js`)
+- `POST /api/ai/parse`: Procesa un archivo de imagen subido (`multipart/form-data`) con Gemini Vision.
+- `POST /api/ai/parse-base64`: Procesa una imagen en base64 (capturas pegadas con <kbd>Ctrl</kbd> + <kbd>V</kbd>).
+
+### G. Configuración y Copias de Seguridad (`server/routes/settings.js`)
+- `GET /api/settings`: Obtiene configuración (con API key enmascarada por seguridad).
+- `POST /api/settings`: Actualiza moneda, umbral de gasto hormiga o clave de Gemini.
+- `GET /api/settings/backup`: **Exportación total JSON** (v1.1) de todas las tablas (`categories`, `subdivisions`, `fixed_expenses`, `fixed_expense_versions`, `fixed_expense_payments`, `installments`, `installment_payments`, `transactions`, `settings`).
+- `POST /api/settings/restore`: **Restauración total JSON** atómica con transacción SQLite y validación de estructura. Incluye soporte retrocompatible (si se importa un backup viejo v1.0 que no tenía cuotas, preserva las cuotas actuales en lugar de borrarlas).
+
+---
+
+## 4. 🖥️ Mapeo del Frontend (`client/src/`)
+
+### A. Estructura de Pestañas (`activeTab` en `App.jsx`)
+1. `'dashboard'`: Renderiza `DashboardView.jsx` (resumen general, tarjetas métricas, gráficos globales y radar hormiga).
+2. `'transactions'`: Renderiza `TransactionsView.jsx` (tabla de movimientos, filtros, paginación, comprobantes y exportar CSV).
+3. `'fixed_expenses'`: Renderiza `FixedExpensesView.jsx` (administración y versionador de gastos fijos, estados de pago).
+4. `'installments'`: Renderiza `InstallmentsView.jsx` (gestión de compras financiadas en cuotas).
+5. `'distribution'`: Renderiza `CategoryAnalyticsView.jsx` (vista analítica con Sunburst concéntrico, Pie Drill-down y Top 10).
+6. `'categories'`: Renderiza `CategoriesManager.jsx` (gestor de categorías y subdivisiones).
+
+### B. Modales Globales
+- `SmartUploadModal.jsx`: Drag & drop, pegar comprobante (<kbd>Ctrl</kbd> + <kbd>V</kbd>), escaneo automático y verificación lado a lado.
+- `QuickExpenseModal.jsx`: Registro exprés de gastos variables y gastos hormiga con botones predefinidos.
+- `SettingsModal.jsx`: Configuración del sistema, descarga de backup JSON y botón para restaurar backup.
+
+---
+
+## 5. 🛠️ Comandos de Entorno y Reglas de Ejecución
+
+- **Entorno Windows / PowerShell**:
+  Siempre asegurar Node en el PATH antes de comandos npm:
+  ```powershell
+  $env:Path = "C:\Program Files\nodejs;" + $env:Path;
+  ```
+- **Comandos de Construcción**:
+  - Compilar frontend Vite: `npm.cmd --prefix client run build`
+  - Iniciar backend en desarrollo/daemon: `node server/index.js` (corre en puerto 3001).
+  - La carpeta estática compilada se sirve automáticamente desde `client/dist` en el backend.
