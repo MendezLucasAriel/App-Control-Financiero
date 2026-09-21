@@ -1,0 +1,38 @@
+# Dependencias
+node_modules/
+package-lock.json
+
+# Base de datos y datos personales sensibles
+# (Cada colaborador genera su propia BDD local al iniciar la app)
+data/*.db
+data/*.db-journal
+data/*.sqlite
+data/*.sqlite-journal
+data/*.sqlite3
+!data/.gitkeep
+
+# Comprobantes y fotos de facturas subidas
+uploads/*
+!uploads/.gitkeep
+
+# Variables de entorno y claves secretas
+.env
+.env.local
+.env.*.local
+
+# Compilados de producción de frontend
+client/dist/
+dist/
+
+# Logs y depuración
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+*.log
+
+# Archivos del sistema operativo y editores
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp

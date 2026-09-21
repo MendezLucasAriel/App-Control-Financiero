@@ -1,0 +1,196 @@
+import React, { useState, useEffect } from 'react';
+import Header from './components/Header';
+import DashboardView from './components/DashboardView';
+import TransactionsView from './components/TransactionsView';
+import FixedExpensesView from './components/FixedExpensesView';
+import InstallmentsView from './components/InstallmentsView';
+import CategoriesManager from './components/CategoriesManager';
+import SmartUploadModal from './components/SmartUploadModal';
+import QuickExpenseModal from './components/QuickExpenseModal';
+import SettingsModal from './components/SettingsModal';
+import { fetchAnalytics, fetchCategories } from './services/api';
+
+export default function App() {
+  const [currentMonth, setCurrentMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [activeTab, setActiveTab] = useState('dashboard');
+  
+  const [analytics, setAnalytics] = useState(null);
+  const [categories, setCategories] = useState([]);
+  const [loading, setLoading] = useState(true);
+
+  // Modals
+  const [isSmartUploadOpen, setIsSmartUploadOpen] = useState(false);
+  const [isQuickExpenseOpen, setIsQuickExpenseOpen] = useState(false);
+  const [quickExpenseMode, setQuickExpenseMode] = useState('gasto');
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [refreshKey, setRefreshKey] = useState(0);
+
+  const loadData = async (targetMonth = currentMonth) => {
+    setLoading(true);
+    try {
+      const [analyticsRes, categoriesRes] = await Promise.all([
+        fetchAnalytics(targetMonth),
+        fetchCategories()
+      ]);
+
+      if (analyticsRes.success) {
+        setAnalytics(analyticsRes.data);
+      }
+      if (categoriesRes.success) {
+        setCategories(categoriesRes.data || []);
+      }
+    } catch (err) {
+      console.error('Error fetching data:', err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadData(currentMonth);
+  }, [currentMonth]);
+
+  const handleRefreshNeeded = (createdTx) => {
+    setRefreshKey(prev => prev + 1);
+    if (createdTx && createdTx.date) {
+      const txMonth = String(createdTx.date).slice(0, 7);
+      if (txMonth !== currentMonth) {
+        setCurrentMonth(txMonth);
+        return;
+      }
+    }
+    loadData(currentMonth);
+  };
+
+  const pendingFixedCount = analytics?.summary?.pending_fixed_expenses > 0
+    ? (analytics?.fixed_expenses_status?.filter(f => !f.is_paid)?.length || 0)
+    : 0;
+
+  return (
+    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col selection:bg-indigo-500 selection:text-white">
+      {/* Top Header */}
+      <Header
+        currentMonth={currentMonth}
+        onMonthChange={setCurrentMonth}
+        activeTab={activeTab}
+        onTabChange={setActiveTab}
+        onOpenSmartUpload={() => setIsSmartUploadOpen(true)}
+        onOpenQuickExpense={() => {
+          setQuickExpenseMode('gasto');
+          setIsQuickExpenseOpen(true);
+        }}
+        onOpenAntExpense={() => {
+          setQuickExpenseMode('hormiga');
+          setIsQuickExpenseOpen(true);
+        }}
+        fixedPendingCount={pendingFixedCount}
+      />
+
+      {/* Main Container */}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+        {activeTab === 'dashboard' && (
+          <DashboardView
+            analytics={analytics}
+            currentMonth={currentMonth}
+            refreshKey={refreshKey}
+            onOpenSmartUpload={() => setIsSmartUploadOpen(true)}
+            onOpenQuickExpense={() => {
+              setQuickExpenseMode('gasto');
+              setIsQuickExpenseOpen(true);
+            }}
+            onOpenAntExpense={() => {
+              setQuickExpenseMode('hormiga');
+              setIsQuickExpenseOpen(true);
+            }}
+            onNavigateToTab={setActiveTab}
+          />
+        )}
+
+        {activeTab === 'transactions' && (
+          <TransactionsView
+            currentMonth={currentMonth}
+            categories={categories}
+            refreshKey={refreshKey}
+            onRefreshNeeded={handleRefreshNeeded}
+            onOpenQuickExpense={() => {
+              setQuickExpenseMode('gasto');
+              setIsQuickExpenseOpen(true);
+            }}
+            onOpenSmartUpload={() => setIsSmartUploadOpen(true)}
+          />
+        )}
+
+        {activeTab === 'fixed-expenses' && (
+          <FixedExpensesView
+            currentMonth={currentMonth}
+            categories={categories}
+            refreshKey={refreshKey}
+            onRefreshNeeded={handleRefreshNeeded}
+          />
+        )}
+
+        {activeTab === 'installments' && (
+          <InstallmentsView
+            currentMonth={currentMonth}
+            categories={categories}
+            refreshKey={refreshKey}
+            onRefreshNeeded={handleRefreshNeeded}
+          />
+        )}
+
+        {activeTab === 'categories' && (
+          <CategoriesManager
+            categories={categories}
+            onRefreshCategories={() => {
+              loadData();
+              setRefreshKey(prev => prev + 1);
+            }}
+          />
+        )}
+
+        {activeTab === 'settings' && (
+          <div className="max-w-2xl mx-auto py-4">
+            <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 shadow-xl">
+              <h2 className="text-xl font-bold text-white mb-4">Configuración de Cuenta y Datos</h2>
+              <SettingsModal
+                isOpen={true}
+                onClose={() => setActiveTab('dashboard')}
+                onSettingsUpdated={handleRefreshNeeded}
+              />
+            </div>
+          </div>
+        )}
+      </main>
+
+      {/* Footer */}
+      <footer className="py-4 border-t border-slate-900 text-center text-xs text-slate-500">
+        Control Financiero Inteligente • Versionado Histórico & Gemini Vision OCR
+      </footer>
+
+      {/* Modals */}
+      <SmartUploadModal
+        isOpen={isSmartUploadOpen}
+        onClose={() => setIsSmartUploadOpen(false)}
+        categories={categories}
+        onTransactionSaved={handleRefreshNeeded}
+      />
+
+      <QuickExpenseModal
+        isOpen={isQuickExpenseOpen}
+        onClose={() => setIsQuickExpenseOpen(false)}
+        categories={categories}
+        initialMode={quickExpenseMode}
+        onTransactionSaved={handleRefreshNeeded}
+        onRefreshCategories={loadData}
+      />
+
+      {isSettingsOpen && (
+        <SettingsModal
+          isOpen={isSettingsOpen}
+          onClose={() => setIsSettingsOpen(false)}
+          onSettingsUpdated={handleRefreshNeeded}
+        />
+      )}
+    </div>
+  );
+}

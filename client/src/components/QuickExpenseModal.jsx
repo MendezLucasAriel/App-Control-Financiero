@@ -1,0 +1,513 @@
+import React, { useState, useEffect } from 'react';
+import { 
+  X, 
+  Check, 
+  Plus, 
+  Coffee, 
+  DollarSign, 
+  Calendar, 
+  Tag, 
+  TrendingDown, 
+  TrendingUp, 
+  AlertCircle,
+  Sparkles
+} from 'lucide-react';
+import { createTransaction, createSubdivision } from '../services/api';
+
+export default function QuickExpenseModal({ 
+  isOpen, 
+  onClose, 
+  categories, 
+  initialMode = 'gasto', // 'gasto' | 'ingreso' | 'hormiga'
+  onTransactionSaved,
+  onRefreshCategories 
+}) {
+  const [mode, setMode] = useState(initialMode); // 'gasto', 'ingreso', 'hormiga'
+  const [amount, setAmount] = useState('');
+  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [time, setTime] = useState(new Date().toTimeString().slice(0, 5));
+  const [description, setDescription] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState('Mercado Pago');
+  const [categoryId, setCategoryId] = useState('');
+  const [subdivisionId, setSubdivisionId] = useState('');
+  const [isMicroexpense, setIsMicroexpense] = useState(false);
+  
+  // Quick Subdivision creation state
+  const [isAddingSub, setIsAddingSub] = useState(false);
+  const [newSubName, setNewSubName] = useState('');
+  const [creatingSub, setCreatingSub] = useState(false);
+
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      setMode(initialMode);
+      setAmount('');
+      setDescription('');
+      setError(null);
+      setIsAddingSub(false);
+      setNewSubName('');
+
+      if (initialMode === 'hormiga') {
+        setIsMicroexpense(true);
+        // Find Hormiga category
+        const hormigaCat = categories.find(c => c.name === 'Gastos Hormiga' && c.type === 'gasto');
+        if (hormigaCat) {
+          setCategoryId(String(hormigaCat.id));
+          if (hormigaCat.subdivisions?.length > 0) {
+            setSubdivisionId(String(hormigaCat.subdivisions[0].id));
+          }
+        }
+      } else {
+        setIsMicroexpense(false);
+        const filtered = categories.filter(c => c.type === (initialMode === 'ingreso' ? 'ingreso' : 'gasto'));
+        if (filtered.length > 0) {
+          setCategoryId(String(filtered[0].id));
+          if (filtered[0].subdivisions?.length > 0) {
+            setSubdivisionId(String(filtered[0].subdivisions[0].id));
+          } else {
+            setSubdivisionId('');
+          }
+        }
+      }
+    }
+  }, [isOpen, initialMode, categories]);
+
+  if (!isOpen) return null;
+
+  const handleModeChange = (newMode) => {
+    setMode(newMode);
+    setError(null);
+    if (newMode === 'hormiga') {
+      setIsMicroexpense(true);
+      const hormigaCat = categories.find(c => c.name === 'Gastos Hormiga' && c.type === 'gasto');
+      if (hormigaCat) {
+        setCategoryId(String(hormigaCat.id));
+        if (hormigaCat.subdivisions?.length > 0) {
+          setSubdivisionId(String(hormigaCat.subdivisions[0].id));
+        }
+      }
+    } else {
+      setIsMicroexpense(false);
+      const targetType = newMode === 'ingreso' ? 'ingreso' : 'gasto';
+      const available = categories.filter(c => c.type === targetType);
+      if (available.length > 0) {
+        setCategoryId(String(available[0].id));
+        if (available[0].subdivisions?.length > 0) {
+          setSubdivisionId(String(available[0].subdivisions[0].id));
+        } else {
+          setSubdivisionId('');
+        }
+      }
+    }
+  };
+
+  const currentCategory = categories.find(c => String(c.id) === String(categoryId));
+  const availableSubdivisions = currentCategory?.subdivisions || [];
+
+  const handleCreateNewSubdivision = async () => {
+    if (!newSubName.trim() || !categoryId) return;
+    setCreatingSub(true);
+    try {
+      const res = await createSubdivision({
+        category_id: Number(categoryId),
+        name: newSubName.trim()
+      });
+      if (res.success && res.data) {
+        await onRefreshCategories();
+        setSubdivisionId(String(res.data.id));
+        setNewSubName('');
+        setIsAddingSub(false);
+      }
+    } catch (err) {
+      setError('Error al crear subdivisión: ' + err.message);
+    } finally {
+      setCreatingSub(false);
+    }
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (!amount || isNaN(amount) || Number(amount) <= 0) {
+      setError('Por favor ingresa un monto válido.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    setError(null);
+
+    const type = mode === 'ingreso' ? 'ingreso' : 'gasto';
+    const isMicro = mode === 'hormiga' ? true : isMicroexpense;
+
+    try {
+      const res = await createTransaction({
+        type,
+        amount: Number(amount),
+        date,
+        time,
+        category_id: categoryId ? Number(categoryId) : null,
+        subdivision_id: subdivisionId ? Number(subdivisionId) : null,
+        description: description || (mode === 'hormiga' ? 'Gasto Hormiga rápido' : (type === 'ingreso' ? 'Ingreso registrado' : 'Gasto registrado')),
+        payment_method: paymentMethod,
+        is_microexpense: isMicro
+      });
+
+      if (!res.success) {
+        throw new Error(res.message || 'Error al guardar la transacción');
+      }
+
+      onTransactionSaved(res.data);
+      onClose();
+    } catch (err) {
+      setError(err.message || 'Error al guardar');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  // Ant expense presets
+  const antPresets = [
+    { label: '$1.000', value: 1000 },
+    { label: '$2.000', value: 2000 },
+    { label: '$3.500', value: 3500 },
+    { label: '$5.000', value: 5000 },
+    { label: '$8.000', value: 8000 }
+  ];
+
+  const antConcepts = [
+    { name: '☕ Café al paso', desc: 'Café al paso', sub: 'Café al paso' },
+    { name: '🍫 Alfajor / Kiosco', desc: 'Kiosco / Golosinas', sub: 'Kiosco / Golosinas / Alfajor' },
+    { name: '🥐 Desayuno / Medialunas', desc: 'Panadería al paso', sub: 'Panadería / Kiosco' },
+    { name: '🥤 Gaseosa / Bebida', desc: 'Bebida fría al paso', sub: 'Antojos y Snacks' },
+    { name: '🚕 Taxi corto / Uber', desc: 'Taxi / Viaje corto', sub: 'Taxi / Uber / Cabify' },
+    { name: '🪙 Propina', desc: 'Propina', sub: 'Propinas' }
+  ];
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/75 backdrop-blur-sm overflow-y-auto">
+      <div className="relative w-full max-w-lg bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl overflow-hidden flex flex-col">
+        {/* Header */}
+        <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-slate-900/60">
+          <div className="flex items-center gap-2">
+            <div className={`p-2 rounded-xl text-white shadow-md ${
+              mode === 'ingreso' ? 'bg-emerald-600' : mode === 'hormiga' ? 'bg-amber-600' : 'bg-red-600'
+            }`}>
+              {mode === 'ingreso' ? (
+                <TrendingUp className="w-5 h-5" />
+              ) : mode === 'hormiga' ? (
+                <Coffee className="w-5 h-5" />
+              ) : (
+                <TrendingDown className="w-5 h-5" />
+              )}
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-white tracking-tight">
+                {mode === 'ingreso' ? 'Registrar Ingreso' : mode === 'hormiga' ? 'Gasto Hormiga Rápido' : 'Registrar Gasto'}
+              </h2>
+              <p className="text-xs text-slate-400">
+                {mode === 'hormiga' ? 'Carga micro-gastos en segundos con presets' : 'Carga manual con categorización'}
+              </p>
+            </div>
+          </div>
+          <button
+            onClick={onClose}
+            className="p-2 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Mode Selector Tabs */}
+        <div className="grid grid-cols-3 p-2 bg-slate-950/60 border-b border-slate-800 gap-1 text-xs font-semibold">
+          <button
+            type="button"
+            onClick={() => handleModeChange('gasto')}
+            className={`py-2 rounded-lg transition ${
+              mode === 'gasto'
+                ? 'bg-red-500/20 text-red-300 border border-red-500/40'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            Gasto
+          </button>
+          <button
+            type="button"
+            onClick={() => handleModeChange('ingreso')}
+            className={`py-2 rounded-lg transition ${
+              mode === 'ingreso'
+                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            Ingreso
+          </button>
+          <button
+            type="button"
+            onClick={() => handleModeChange('hormiga')}
+            className={`py-2 rounded-lg transition flex items-center justify-center gap-1.5 ${
+              mode === 'hormiga'
+                ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            <Coffee className="w-3.5 h-3.5" />
+            Hormiga Exprés
+          </button>
+        </div>
+
+        {/* Form Body */}
+        <form onSubmit={handleSubmit} className="p-6 space-y-4">
+          {error && (
+            <div className="p-3 rounded-xl bg-red-950/40 border border-red-800 text-xs text-red-200 flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 text-red-400" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          {/* Preset Buttons for Ant Expenses */}
+          {mode === 'hormiga' && (
+            <div className="space-y-2">
+              <label className="block text-xs font-semibold text-slate-400">
+                Montos frecuentes (toca para elegir):
+              </label>
+              <div className="grid grid-cols-5 gap-1.5">
+                {antPresets.map(preset => (
+                  <button
+                    key={preset.value}
+                    type="button"
+                    onClick={() => setAmount(String(preset.value))}
+                    className={`py-1.5 rounded-lg text-xs font-bold transition border ${
+                      Number(amount) === preset.value
+                        ? 'bg-amber-500 text-slate-950 border-amber-400 shadow-md shadow-amber-500/30'
+                        : 'bg-slate-800 text-slate-300 border-slate-700 hover:bg-slate-700'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="pt-2">
+                <label className="block text-xs font-semibold text-slate-400 mb-1">
+                  Conceptos típicos:
+                </label>
+                <div className="flex flex-wrap gap-1.5">
+                  {antConcepts.map(c => (
+                    <button
+                      key={c.name}
+                      type="button"
+                      onClick={() => {
+                        setDescription(c.desc);
+                        const match = availableSubdivisions.find(s => s.name.includes(c.sub) || c.sub.includes(s.name));
+                        if (match) setSubdivisionId(String(match.id));
+                      }}
+                      className="px-2.5 py-1 rounded-lg text-[11px] bg-slate-800/80 text-slate-300 border border-slate-700 hover:bg-slate-700 transition"
+                    >
+                      {c.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Amount input */}
+          <div>
+            <label className="block text-xs font-semibold text-slate-300 mb-1">
+              Monto ($) *
+            </label>
+            <div className="relative">
+              <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400 text-base font-bold">
+                $
+              </span>
+              <input
+                type="number"
+                step="0.01"
+                required
+                autoFocus
+                value={amount}
+                onChange={(e) => setAmount(e.target.value)}
+                placeholder="0.00"
+                className="w-full pl-8 pr-3 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-white font-bold text-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+          </div>
+
+          {/* Description */}
+          <div>
+            <label className="block text-xs font-semibold text-slate-300 mb-1">
+              Descripción / Concepto
+            </label>
+            <input
+              type="text"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder={mode === 'ingreso' ? 'Ej: Sueldo, Cobro trabajo freelance, etc.' : 'Ej: Café con medialuna, Supermercado Coto, etc.'}
+              className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            />
+          </div>
+
+          {/* Category & Subdivision */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1">
+                Categoría *
+              </label>
+              <select
+                value={categoryId}
+                onChange={(e) => {
+                  setCategoryId(e.target.value);
+                  const cat = categories.find(c => String(c.id) === e.target.value);
+                  if (cat?.subdivisions?.length > 0) {
+                    setSubdivisionId(String(cat.subdivisions[0].id));
+                  } else {
+                    setSubdivisionId('');
+                  }
+                }}
+                className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              >
+                {categories
+                  .filter(c => c.type === (mode === 'ingreso' ? 'ingreso' : 'gasto'))
+                  .map(c => (
+                    <option key={c.id} value={c.id}>{c.name}</option>
+                  ))}
+              </select>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs font-semibold text-slate-300">
+                  Subdivisión
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setIsAddingSub(!isAddingSub)}
+                  className="text-[11px] text-indigo-400 hover:text-indigo-300 font-medium inline-flex items-center gap-0.5"
+                >
+                  <Plus className="w-3 h-3" /> Nueva
+                </button>
+              </div>
+
+              {!isAddingSub ? (
+                <select
+                  value={subdivisionId}
+                  onChange={(e) => setSubdivisionId(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                >
+                  <option value="">Sin subdivisión</option>
+                  {availableSubdivisions.map(sub => (
+                    <option key={sub.id} value={sub.id}>{sub.name}</option>
+                  ))}
+                </select>
+              ) : (
+                <div className="flex gap-1">
+                  <input
+                    type="text"
+                    placeholder="Nombre nueva subdivisión..."
+                    value={newSubName}
+                    onChange={(e) => setNewSubName(e.target.value)}
+                    className="flex-1 px-2.5 py-1.5 bg-slate-850 border border-indigo-500/50 rounded-lg text-white text-xs focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleCreateNewSubdivision}
+                    disabled={creatingSub || !newSubName.trim()}
+                    className="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-semibold disabled:opacity-50"
+                  >
+                    Crear
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsAddingSub(false)}
+                    className="p-1.5 text-slate-400 hover:text-white"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Date, Time & Payment Method */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1">
+                Fecha
+              </label>
+              <input
+                type="date"
+                required
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+                className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1">
+                Hora
+              </label>
+              <input
+                type="time"
+                value={time}
+                onChange={(e) => setTime(e.target.value)}
+                className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1">
+                Billetera / Medio
+              </label>
+              <input
+                type="text"
+                value={paymentMethod}
+                onChange={(e) => setPaymentMethod(e.target.value)}
+                placeholder="Mercado Pago, Efectivo..."
+                className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
+          </div>
+
+          {/* Hormiga toggle if mode === 'gasto' */}
+          {mode === 'gasto' && (
+            <div className="flex items-center justify-between p-3 rounded-xl bg-slate-800/40 border border-slate-700/60">
+              <div className="flex items-center gap-2">
+                <Coffee className="w-4 h-4 text-amber-400" />
+                <span className="text-xs text-slate-300 font-medium">Clasificar como Gasto Hormiga</span>
+              </div>
+              <label className="relative inline-flex items-center cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={isMicroexpense}
+                  onChange={(e) => setIsMicroexpense(e.target.checked)}
+                  className="sr-only peer"
+                />
+                <div className="w-10 h-5 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-amber-500"></div>
+              </label>
+            </div>
+          )}
+
+          {/* Submit */}
+          <div className="pt-3">
+            <button
+              type="submit"
+              disabled={isSubmitting}
+              className={`w-full py-3 rounded-xl text-white font-bold text-sm shadow-lg transition active:scale-[0.99] flex items-center justify-center gap-2 disabled:opacity-50 ${
+                mode === 'ingreso'
+                  ? 'bg-emerald-600 hover:bg-emerald-500 shadow-emerald-600/25'
+                  : mode === 'hormiga'
+                  ? 'bg-amber-600 hover:bg-amber-500 shadow-amber-600/25'
+                  : 'bg-indigo-600 hover:bg-indigo-500 shadow-indigo-600/25'
+              }`}
+            >
+              <Check className="w-4 h-4" />
+              <span>Guardar {mode === 'ingreso' ? 'Ingreso' : mode === 'hormiga' ? 'Gasto Hormiga' : 'Gasto'}</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
