@@ -16,6 +16,7 @@ Control-Financiero-AntiGravity/
 ├── PROJECT_INDEX.md                # [ESTE ARCHIVO] Mapa jerárquico técnico y contexto de arquitectura para IA
 ├── SECURITY_AUDIT.md               # Informe de auditoría de seguridad, vulnerabilidades y plan de mitigación
 ├── DEPENDENCIES.md                 # Catálogo detallado de librerías, versiones validadas y guía de instalación
+├── instalar_todo.bat               # Script batch instalador automático 1-clic (Node.js 22, dependencias y build)
 ├── iniciar_app.bat                 # Script batch de Windows para arranque rápido con un clic
 ├── package.json                    # Dependencias globales (concurrently para dev)
 ├── data/                           # Almacenamiento local de base de datos SQLite

@@ -73,6 +73,19 @@ Una aplicación web completa, moderna y adaptable a dispositivos móviles para e
 
 ---
 
+## ⚡ Instalación Inicial en 1 Clic (Nueva Máquina)
+
+Si acabas de clonar o descargar este proyecto en una computadora nueva:
+
+1. Haz **clic derecho** sobre `instalar_todo.bat` y selecciona **«Ejecutar como administrador»** (o doble clic).
+2. El instalador se encargará de todo de forma 100% automática:
+   - ✅ Verifica si tienes **Node.js 22+**. Si no lo tienes, lo descarga e instala solo (mediante `winget` o descarga oficial).
+   - ✅ Descarga e instala todas las dependencias del backend y frontend.
+   - ✅ Compila la aplicación web para producción (`client/dist`).
+   - ✅ Crea la base de datos local SQLite con categorías predeterminadas.
+
+---
+
 ## 💻 Cómo Ejecutar la Aplicación
 
 ### Opción A (Recomendada en Windows):

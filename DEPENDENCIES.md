@@ -7,7 +7,12 @@
 
 ## ⚡ Instalación en un Solo Paso
 
-Gracias a la configuración de **npm Workspaces**, para dejar listo todo el entorno del proyecto (tanto el servidor backend como la aplicación frontend) basta con ejecutar un único comando en la raíz del proyecto:
+Gracias a la configuración de **npm Workspaces** y el hook automático `postinstall`:
+1. Descarga e instala todas las dependencias del backend.
+2. Descarga e instala todas las dependencias del frontend (`client/`).
+3. **Compila automáticamente el frontend en producción (`client/dist`)**.
+
+Basta con ejecutar un único comando en la raíz del proyecto:
 
 ```bash
 npm install
@@ -18,6 +23,8 @@ npm install
 > ```powershell
 > npm.cmd install
 > ```
+
+Al finalizar ese único comando, el proyecto ya está 100% listo para ejecutarse con `iniciar_app.bat` o `npm start`.
 
 ---
 
