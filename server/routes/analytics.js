@@ -245,12 +245,6 @@ router.get('/monthly', (req, res) => {
       });
     }
 
-      const allTimeIncRow = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso'").get();
-      const allTimeExpRow = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto'").get();
-      const initialBalanceRow = db.prepare("SELECT value FROM settings WHERE key = 'initial_balance'").get();
-      const initialBalance = initialBalanceRow ? parseFloat(initialBalanceRow.value) || 0 : 0;
-      const currentBalance = initialBalance + Number(allTimeIncRow.total) - Number(allTimeExpRow.total);
-
       // Helper function to get commitments for any month
       const getMonthCommitments = (targetMonth) => {
         const activeFEs = db.prepare('SELECT id FROM fixed_expenses WHERE is_active = 1').all();
@@ -294,24 +288,37 @@ router.get('/monthly', (req, res) => {
         }
       }
 
+      // Real balance as of today (only transactions up to todayDate, ignoring future scheduled transactions)
+      const incUpToToday = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso' AND date <= ?").get(todayDate);
+      const expUpToToday = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto' AND date <= ?").get(todayDate);
+      const initialBalanceRow = db.prepare("SELECT value FROM settings WHERE key = 'initial_balance'").get();
+      const initialBalance = initialBalanceRow ? parseFloat(initialBalanceRow.value) || 0 : 0;
+      const currentBalance = initialBalance + Number(incUpToToday.total) - Number(expUpToToday.total);
+
+      // Booked transactions remaining in the current month (after todayDate, but within todayMonth)
+      const bookedRemainingIncTodayMonth = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso' AND date > ? AND strftime('%Y-%m', date) = ?").get(todayDate, todayMonth);
+      const bookedRemainingExpTodayMonth = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto' AND fixed_expense_id IS NULL AND date > ? AND strftime('%Y-%m', date) = ?").get(todayDate, todayMonth);
+      const todayMonthEndBalance = currentBalance - pendingTodayMonth + Number(bookedRemainingIncTodayMonth.total) - Number(bookedRemainingExpTodayMonth.total);
+
       // Money user should have for this month:
-      // - If todayMonth: money at the end of the month / for next month (currentBalance - pendingTodayMonth, e.g. 900k - 100k = 800k)
-      // - If future month: 800k - commitments of each intermediate month up to this month
+      // - If todayMonth: money at the end of the month (todayMonthEndBalance)
+      // - If future month: start from todayMonthEndBalance and progress month by month (deducting commitments, adding booked incomes, deducting booked variable expenses)
       // - If past month: real historical balance up to the end of that month
       let projectedMonthBalance = currentBalance;
       if (month === todayMonth) {
-        projectedMonthBalance = currentBalance - pendingTodayMonth;
+        projectedMonthBalance = todayMonthEndBalance;
       } else if (month < todayMonth) {
         const incPast = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso' AND strftime('%Y-%m', date) <= ?").get(month);
         const expPast = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto' AND strftime('%Y-%m', date) <= ?").get(month);
         projectedMonthBalance = initialBalance + Number(incPast.total) - Number(expPast.total);
       } else {
-        let running = currentBalance - pendingTodayMonth;
+        let running = todayMonthEndBalance;
         let curr = addMonths(todayMonth, 1);
         while (curr <= month) {
           const comm = getMonthCommitments(curr);
-          const booked = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso' AND strftime('%Y-%m', date) = ?").get(curr);
-          running = running - comm + Number(booked.total);
+          const bookedInc = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso' AND strftime('%Y-%m', date) = ?").get(curr);
+          const bookedExp = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto' AND fixed_expense_id IS NULL AND strftime('%Y-%m', date) = ?").get(curr);
+          running = running - comm + Number(bookedInc.total) - Number(bookedExp.total);
           curr = addMonths(curr, 1);
         }
         projectedMonthBalance = running;
@@ -320,7 +327,9 @@ router.get('/monthly', (req, res) => {
       // Next month balance for reference
       const nextMonthStr = addMonths(todayMonth, 1);
       const nextMonthCommitments = getMonthCommitments(nextMonthStr);
-      const projectedNextMonthBalance = (currentBalance - pendingTodayMonth) - nextMonthCommitments;
+      const nextMonthBookedInc = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso' AND strftime('%Y-%m', date) = ?").get(nextMonthStr);
+      const nextMonthBookedExp = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto' AND fixed_expense_id IS NULL AND strftime('%Y-%m', date) = ?").get(nextMonthStr);
+      const projectedNextMonthBalance = todayMonthEndBalance - nextMonthCommitments + Number(nextMonthBookedInc.total) - Number(nextMonthBookedExp.total);
 
       res.json({
         success: true,
@@ -335,8 +344,8 @@ router.get('/monthly', (req, res) => {
             is_current_month: month === todayMonth,
             is_future_month: month > todayMonth,
             is_past_month: month < todayMonth,
-            all_time_income: Number(allTimeIncRow.total),
-            all_time_expenses: Number(allTimeExpRow.total),
+            all_time_income: Number(incUpToToday.total),
+            all_time_expenses: Number(expUpToToday.total),
             total_income: totalIncome,
             total_expenses: totalExpenses,
             net_balance: netBalance,
@@ -393,9 +402,12 @@ router.get('/projection', (req, res) => {
     }
     const includeSalary = mode === 'with_salary' || mode === 'realistic';
 
-    // 1. Calculate real current balance (all-time income - all-time expenses + initial_balance)
-    const incomeRow = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso'").get();
-    const expenseRow = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto'").get();
+    const todayDate = new Date().toISOString().slice(0, 10);
+    const todayMonth = todayDate.slice(0, 7);
+
+    // 1. Calculate real current balance (income up to today - expenses up to today + initial_balance)
+    const incomeRow = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso' AND date <= ?").get(todayDate);
+    const expenseRow = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto' AND date <= ?").get(todayDate);
     const initialBalanceRow = db.prepare("SELECT value FROM settings WHERE key = 'initial_balance'").get();
     const savedBaseIncomeRow = db.prepare("SELECT value FROM settings WHERE key = 'projected_base_income'").get();
     const savedVariableExpenseRow = db.prepare("SELECT value FROM settings WHERE key = 'projected_variable_expense'").get();
@@ -511,8 +523,19 @@ router.get('/projection', (req, res) => {
       }
     }
 
+    let endOfStartMonthBalance = currentBalance - pendingStartMonth;
+    if (startMonth === todayMonth) {
+      const bookedRemainingInc = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso' AND date > ? AND strftime('%Y-%m', date) = ?").get(todayDate, startMonth);
+      const bookedRemainingExp = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto' AND fixed_expense_id IS NULL AND date > ? AND strftime('%Y-%m', date) = ?").get(todayDate, startMonth);
+      endOfStartMonthBalance = currentBalance - pendingStartMonth + Number(bookedRemainingInc.total) - Number(bookedRemainingExp.total);
+    } else if (startMonth < todayMonth) {
+      const incPast = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso' AND strftime('%Y-%m', date) <= ?").get(startMonth);
+      const expPast = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto' AND strftime('%Y-%m', date) <= ?").get(startMonth);
+      endOfStartMonthBalance = initialBalance + Number(incPast.total) - Number(expPast.total);
+    }
+
     const projections = [];
-    let runningAccumulated = currentBalance - pendingStartMonth;
+    let runningAccumulated = endOfStartMonthBalance;
 
     for (let i = 0; i <= monthsAhead; i++) {
       const targetMonth = addMonths(startMonth, i);
@@ -582,10 +605,11 @@ router.get('/projection', (req, res) => {
         } else if (includeSalary) {
           runningAccumulated += monthlyDelta;
         } else {
-          // Pure runway (no salary, counting any booked income)
+          // Pure runway (no salary, counting any booked income and deducting booked variable expenses)
           const booked = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso' AND strftime('%Y-%m', date) = ?").get(targetMonth);
-          runningAccumulated = runningAccumulated - totalCommitments + Number(booked.total);
-          monthlyDelta = -totalCommitments + Number(booked.total);
+          const bookedExp = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto' AND fixed_expense_id IS NULL AND strftime('%Y-%m', date) = ?").get(targetMonth);
+          monthlyDelta = -totalCommitments + Number(booked.total) - Number(bookedExp.total);
+          runningAccumulated += monthlyDelta;
         }
       }
 
@@ -625,7 +649,7 @@ router.get('/projection', (req, res) => {
         recent_variable_history: recentVariableHistory,
         start_month: startMonth,
         pending_current_month: pendingStartMonth,
-        end_of_current_month_balance: currentBalance - pendingStartMonth,
+        end_of_current_month_balance: endOfStartMonthBalance,
         projections
       }
     });
