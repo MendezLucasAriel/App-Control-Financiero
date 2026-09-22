@@ -14,6 +14,8 @@ Control-Financiero-AntiGravity/
 ├── .gitignore                      # Reglas de exclusión de Git (protege data/*.db, uploads/*, .env, node_modules)
 ├── README.md                       # Documentación general para el usuario final
 ├── PROJECT_INDEX.md                # [ESTE ARCHIVO] Mapa jerárquico técnico y contexto de arquitectura para IA
+├── SECURITY_AUDIT.md               # Informe de auditoría de seguridad, vulnerabilidades y plan de mitigación
+├── DEPENDENCIES.md                 # Catálogo detallado de librerías, versiones validadas y guía de instalación
 ├── iniciar_app.bat                 # Script batch de Windows para arranque rápido con un clic
 ├── package.json                    # Dependencias globales (concurrently para dev)
 ├── data/                           # Almacenamiento local de base de datos SQLite

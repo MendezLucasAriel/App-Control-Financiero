@@ -1,14 +1,24 @@
 {
-  "name": "control-finanzas",
+  "name": "control-financiero-antigravity",
   "version": "1.0.0",
-  "description": "App de control financiero personal con gastos fijos versionados, gastos hormiga y OCR con Gemini",
-  "main": "server/index.js",
+  "description": "App de control financiero personal con gastos fijos versionados, gastos hormiga, proyecciones y OCR con Gemini",
+  "private": true,
   "type": "module",
+  "main": "server/index.js",
+  "workspaces": [
+    "client"
+  ],
+  "engines": {
+    "node": ">=22.5.0",
+    "npm": ">=10.0.0"
+  },
   "scripts": {
     "server": "node server/index.js",
     "client": "npm --prefix client run dev",
     "build": "npm --prefix client run build",
-    "start": "node server/index.js"
+    "start": "node server/index.js",
+    "dev": "concurrently -n \"SERVER,CLIENT\" -c \"cyan,magenta\" \"npm run server\" \"npm run client\"",
+    "postinstall": "npm --prefix client install"
   },
   "dependencies": {
     "@google/genai": "^2.3.0",
@@ -16,5 +26,8 @@
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
     "multer": "^1.4.5-lts.1"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
   }
 }
