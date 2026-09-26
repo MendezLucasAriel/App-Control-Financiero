@@ -36,13 +36,18 @@ Control-Financiero-AntiGravity/
 │   │   ├── installments.js         # Compras en cuotas (tarjetas), progreso y vencimientos
 │   │   ├── analytics.js            # Resumen mensual, proyecciones y distribución jerárquica
 │   │   ├── ai.js                   # Extracción de comprobantes mediante Google Gemini Vision
-│   │   └── settings.js             # Parámetros del sistema, exportación y restauración de backup JSON
+│   │   ├── settings.js             # Parámetros del sistema, exportación y restauración de backup JSON
+│   │   └── accounts.js             # CRUD de cuentas, movimientos (ledger), transferencias, FX y patrimonio
 │   ├── services/
-│   │   └── geminiParser.js         # Integración y prompts con el SDK de Google Gemini
+│   │   ├── geminiParser.js         # Integración y prompts con el SDK de Google Gemini
+│   │   ├── portfolio.js            # Lógica financiera pura: conversiones multimoneda, dólar promedio y consolidación
+│   │   ├── portfolio.test.js       # Tests unitarios de cálculos FX y conversiones
+│   │   └── portfolioQueries.js     # Consultas comunes y settings de patrimonio y cotizaciones
 │   └── utils/
 │       ├── dates.js                # Funciones auxiliares de cálculo y formateo de fechas
 │       ├── decimal.js              # Aritmética decimal exacta con big.js (hasta 12 decimales)
 │       ├── decimal.test.js         # Tests unitarios de utilidades decimales
+│       ├── ledger.js               # Motor de ledger contable: inserción de movimientos, saldos y alertas de liquidez
 │       └── validation.js           # Validadores comunes (monedas, fechas, montos)
 └── client/                         # Frontend SPA en React 19 + Vite + Tailwind CSS
     ├── package.json                # Dependencias frontend (Lucide, Recharts, etc.)
@@ -87,7 +92,12 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 | `installments` | `id`, `description`, `total_amount`, `installment_amount`, `total_installments`, `start_month`, `end_month`, `due_day`, `card_or_entity`, `category_id`, `subdivision_id`, `is_active` | Planes de compras en cuotas (tarjetas o préstamos). |
 | `installment_payments` | `id`, `installment_id`, `month`, `installment_number`, `status` ('pending'\|'paid'), `paid_at`, `transaction_id` | Seguimiento mensual de cada cuota individual (`UNIQUE(installment_id, month)`). |
 | `transactions` | `id`, `type` ('ingreso'\|'gasto'), `amount`, `date` (YYYY-MM-DD), `time`, `category_id`, `subdivision_id`, `description`, `payment_method`, `is_microexpense`, `fixed_expense_id`, `receipt_url`, `extracted_data_json` | Movimientos individuales registrados manual o automáticamente. |
-| `settings` | `key` (PRIMARY KEY), `value` | Pares clave-valor: `gemini_api_key`, `currency_symbol`, `currency_code`, `ant_expense_threshold`, etc. |
+| `settings` | `key` (PRIMARY KEY), `value` | Pares clave-valor: `gemini_api_key`, `currency_symbol`, `currency_code`, `ant_expense_threshold`, `consolidation_rate_type`, `usdt_usd_rate`, etc. |
+| `accounts` | `id`, `name`, `type` ('bank'\|'wallet'\|'broker'\|'exchange'\|'cash'), `include_in_portfolio`, `color`, `is_active`, `notes`, `created_at` | Registro maestro de cuentas y entidades financieras. |
+| `account_movements` | `id`, `account_id`, `currency` ('ARS'\|'USD'\|'USDT'), `amount`, `kind`, `ref_type`, `ref_id`, `date`, `notes` | **Ledger de movimientos contables**. Los saldos NO se guardan: se calculan como `SUM(account_movements.amount)` con `date <= hoy`. |
+| `account_transfers` | `id`, `source_account_id`, `target_account_id`, `currency`, `amount_debited`, `amount_credited`, `date`, `notes` | Transferencias entre cuentas con soporte de comisiones. |
+| `currency_conversions` | `id`, `account_id`, `from_currency`, `from_amount`, `to_currency`, `to_amount`, `fee`, `fee_currency`, `rate_ars_per_usd`, `date`, `notes` | Registro de compra/venta/swap de divisas y cálculo de dólar promedio. |
+| `fx_rates` | `id`, `date`, `rate_type` ('ccl'\|'cripto'\|'mep'\|'oficial'\|'custom'), `ars_per_usd`, `source` | Cotizaciones históricas y de referencia del dólar. |
 
 ---
 
@@ -143,8 +153,29 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 ### G. Configuración y Copias de Seguridad (`server/routes/settings.js`)
 - `GET /api/settings`: Obtiene configuración (con API key enmascarada por seguridad).
 - `POST /api/settings`: Actualiza moneda, umbral de gasto hormiga o clave de Gemini.
-- `GET /api/settings/backup`: **Exportación total JSON** (v1.1) de todas las tablas (`categories`, `subdivisions`, `fixed_expenses`, `fixed_expense_versions`, `fixed_expense_payments`, `installments`, `installment_payments`, `transactions`, `settings`).
-- `POST /api/settings/restore`: **Restauración total JSON** atómica con transacción SQLite y validación de estructura. Incluye soporte retrocompatible (si se importa un backup viejo v1.0 que no tenía cuotas, preserva las cuotas actuales en lugar de borrarlas).
+- `GET /api/settings/backup`: **Exportación total JSON** (v1.2) de todas las tablas base (`categories`, `subdivisions`, `fixed_expenses`, `fixed_expense_versions`, `fixed_expense_payments`, `installments`, `installment_payments`, `transactions`, `settings`) y tablas del módulo patrimonio (`accounts`, `fx_rates`, `account_transfers`, `currency_conversions`, `account_movements`).
+- `POST /api/settings/restore`: **Restauración total JSON** atómica con transacción SQLite y validación de estructura. Soporta backups v1.2 y retrocompatibilidad v1.0/v1.1 (preservando cuotas y cuentas existentes).
+
+### H. Cuentas y Patrimonio (`server/routes/accounts.js`)
+- `GET /api/accounts/movements`: Lista movimientos del ledger con filtros (`account_id`, `currency`, `kind`, `from`, `to`, `limit`, `offset`).
+- `DELETE /api/accounts/movements/:id`: Elimina un movimiento manual (rechaza con 400 si pertenece a una operación).
+- `GET /api/accounts`: Lista cuentas activas (o todas con `include_inactive=1`) junto a sus saldos calculados por moneda.
+- `POST /api/accounts`: Crea una cuenta con saldos iniciales opcionales generados en el ledger.
+- `PUT /api/accounts/:id`: Modifica propiedades de una cuenta.
+- `DELETE /api/accounts/:id`: Elimina una cuenta si no posee movimientos en el ledger.
+- `POST /api/accounts/:id/adjustments`: Registra un ajuste de saldo o apertura manual en el ledger.
+- `GET /api/accounts/transfers`: Lista transferencias entre cuentas con comisiones calculadas.
+- `POST /api/accounts/transfers`: Registra una transferencia generando movimientos de débito, crédito y comisión.
+- `DELETE /api/accounts/transfers/:id`: Elimina una transferencia y revierte sus movimientos en el ledger.
+- `GET /api/accounts/conversions`: Lista conversiones de divisa con dirección calculada (`buy_usd`, `sell_usd`, `swap`).
+- `POST /api/accounts/conversions`: Registra un canje/compra/venta de moneda extranjera con tasa implícita.
+- `DELETE /api/accounts/conversions/:id`: Elimina una conversión y revierte sus movimientos en el ledger.
+- `GET /api/accounts/fx-rates/latest`: Devuelve las cotizaciones más recientes por cada tipo (`ccl`, `cripto`, `mep`, etc.).
+- `GET /api/accounts/fx-rates`: Histórico de cotizaciones con filtro opcional por `rate_type`.
+- `POST /api/accounts/fx-rates`: Carga o actualiza (upsert) una cotización para una fecha y tipo.
+- `DELETE /api/accounts/fx-rates/:id`: Elimina una cotización.
+- `GET /api/accounts/usd-stats`: Estadísticas del dólar: promedio ponderado de compra, costo total, resultado realizado y latente.
+- `GET /api/accounts/net-worth`: Consolidación del patrimonio (liquidez multimoneda y desglose por cuenta en ARS o USD).
 
 ---
 
