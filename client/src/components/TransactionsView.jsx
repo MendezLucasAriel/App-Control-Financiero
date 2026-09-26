@@ -1,16 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { 
   Receipt, 
-  Search, 
-  Filter, 
-  Trash2, 
+  Search,
+  Trash2,
   TrendingUp, 
   TrendingDown, 
   Coffee, 
   Download, 
   Image as ImageIcon,
   X,
-  ExternalLink,
   Plus
 } from 'lucide-react';
 import { fetchTransactions, deleteTransaction } from '../services/api';
