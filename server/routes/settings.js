@@ -3,6 +3,25 @@ import { db } from '../db.js';
 
 const router = Router();
 
+// Tables of the "patrimonio" module in parent -> child order (insert order).
+// Later phases append their tables to this list.
+const PATRIMONIO_TABLES = ['accounts', 'fx_rates', 'account_transfers', 'currency_conversions', 'account_movements'];
+
+// Generic insert keeping the ids. Only uses columns present both in the table and in the row.
+function insertRows(table, rows) {
+  if (!Array.isArray(rows) || rows.length === 0) return 0;
+  const tableColumns = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
+  let inserted = 0;
+  for (const row of rows) {
+    const keys = tableColumns.filter((c) => row[c] !== undefined);
+    if (keys.length === 0) continue;
+    db.prepare(`INSERT INTO ${table} (${keys.join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`)
+      .run(...keys.map((k) => row[k]));
+    inserted++;
+  }
+  return inserted;
+}
+
 // GET /api/settings
 router.get('/', (req, res) => {
   try {
@@ -64,8 +83,13 @@ router.get('/backup', (req, res) => {
     const transactions = db.prepare('SELECT * FROM transactions').all();
     const settings = db.prepare('SELECT * FROM settings').all();
 
+    const patrimonio = {};
+    for (const table of PATRIMONIO_TABLES) {
+      patrimonio[table] = db.prepare(`SELECT * FROM ${table}`).all();
+    }
+
     const backupData = {
-      version: '1.1',
+      version: '1.2',
       exported_at: new Date().toISOString(),
       categories,
       subdivisions,
@@ -75,7 +99,8 @@ router.get('/backup', (req, res) => {
       installments,
       installment_payments,
       transactions,
-      settings
+      settings,
+      ...patrimonio
     };
 
     res.setHeader('Content-Type', 'application/json');
@@ -112,6 +137,8 @@ router.post('/restore', (req, res) => {
     }
 
     // Execute restore inside transaction with foreign keys disabled temporarily during bulk insert
+    let hasPatrimonioInBackup = false;
+    let hasInstallmentsInBackup = false;
     db.exec('PRAGMA foreign_keys = OFF;');
     db.exec('BEGIN TRANSACTION;');
 
@@ -127,7 +154,7 @@ router.post('/restore', (req, res) => {
       `);
 
       // If backup has installments explicitly defined, replace them
-      const hasInstallmentsInBackup = Array.isArray(backupData.installments);
+      hasInstallmentsInBackup = Array.isArray(backupData.installments);
       if (hasInstallmentsInBackup) {
         db.exec(`
           DELETE FROM installment_payments;
@@ -253,6 +280,18 @@ router.post('/restore', (req, res) => {
         }
       }
 
+      // 10. Patrimonio module (accounts, ledger, FX, investments...).
+      // Replaced only if the backup includes it (v1.2+); older backups preserve current data.
+      hasPatrimonioInBackup = Array.isArray(backupData.accounts);
+      if (hasPatrimonioInBackup) {
+        for (const table of [...PATRIMONIO_TABLES].reverse()) {
+          db.exec(`DELETE FROM ${table};`);
+        }
+        for (const table of PATRIMONIO_TABLES) {
+          insertRows(table, backupData[table]);
+        }
+      }
+
       // 9. Settings
       if (Array.isArray(settings) && settings.length > 0) {
         const stmtSet = db.prepare(`
@@ -283,7 +322,9 @@ router.post('/restore', (req, res) => {
         fixed_expenses: fixed_expenses.length,
         installments: hasInstallmentsInBackup ? installments.length : 0,
         installments_preserved: !hasInstallmentsInBackup,
-        transactions: transactions.length
+        transactions: transactions.length,
+        accounts: hasPatrimonioInBackup ? backupData.accounts.length : 0,
+        patrimonio_preserved: !hasPatrimonioInBackup
       }
     });
   } catch (err) {
