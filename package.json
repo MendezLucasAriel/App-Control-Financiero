@@ -18,10 +18,12 @@
     "build": "npm --prefix client run build",
     "start": "node server/index.js",
     "dev": "concurrently -n \"SERVER,CLIENT\" -c \"cyan,magenta\" \"npm run server\" \"npm run client\"",
+    "test": "node --test \"server/**/*.test.js\"",
     "postinstall": "npm --prefix client install && npm run build"
   },
   "dependencies": {
     "@google/genai": "^2.3.0",
+    "big.js": "^7.0.1",
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
