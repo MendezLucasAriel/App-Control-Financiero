@@ -3,7 +3,7 @@
 > **⚠️ PROTOCOLO OBLIGATORIO DE MANTENIMIENTO PARA LA IA (Antigravity):**
 > Este documento es la fuente de verdad arquitectónica del proyecto. Cada vez que desarrollemos o modifiquemos una funcionalidad, agreguemos endpoints, creemos componentes o alteremos el esquema de base de datos, **la IA DEBE actualizar este archivo** para mantener sincronizado el mapa de navegación rápido y evitar inspecciones de carpetas innecesarias o pérdida de contexto entre sesiones.
 >
-> *Última actualización: 2026-09-21*
+> *Última actualización: 2026-09-26*
 
 ---
 
@@ -40,7 +40,10 @@ Control-Financiero-AntiGravity/
 │   ├── services/
 │   │   └── geminiParser.js         # Integración y prompts con el SDK de Google Gemini
 │   └── utils/
-│       └── dates.js                # Funciones auxiliares de cálculo y formateo de fechas
+│       ├── dates.js                # Funciones auxiliares de cálculo y formateo de fechas
+│       ├── decimal.js              # Aritmética decimal exacta con big.js (hasta 12 decimales)
+│       ├── decimal.test.js         # Tests unitarios de utilidades decimales
+│       └── validation.js           # Validadores comunes (monedas, fechas, montos)
 └── client/                         # Frontend SPA en React 19 + Vite + Tailwind CSS
     ├── package.json                # Dependencias frontend (Lucide, Recharts, etc.)
     ├── vite.config.js              # Configuración de compilación Vite y proxy hacia el backend
@@ -169,7 +172,8 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
   ```powershell
   $env:Path = "C:\Program Files\nodejs;" + $env:Path;
   ```
-- **Comandos de Construcción**:
+- **Comandos de Construcción y Test**:
   - Compilar frontend Vite: `npm.cmd --prefix client run build`
   - Iniciar backend en desarrollo/daemon: `node server/index.js` (corre en puerto 3001).
+  - Tests backend: `npm test` (`node:test` nativo).
   - La carpeta estática compilada se sirve automáticamente desde `client/dist` en el backend.

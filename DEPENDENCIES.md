@@ -48,6 +48,7 @@ Ubicadas en el `package.json` raíz:
 | **`dotenv`** | `^16.4.7` | Producción | Carga automática de variables de entorno desde el archivo `.env`. |
 | **`multer`** | `^1.4.5-lts.1` | Producción | Procesamiento y almacenamiento en disco de archivos de comprobantes subidos (`multipart/form-data`). |
 | **`@google/genai`** | `^2.3.0` | Producción | SDK oficial de Google para comunicarse con la API de Gemini (modelos de visión para escaneo OCR de tickets y facturas). |
+| **`big.js`** | `^7.0.1` | Producción | Aritmética decimal exacta para cantidades de activos, hasta 12 decimales. |
 | **`node:sqlite`** | *Nativo* | Runtime | Base de datos SQLite embebida de alto rendimiento (`DatabaseSync`). |
 | **`concurrently`** | `^9.1.2` | Desarrollo | Permite ejecutar simultáneamente el servidor backend y el servidor de desarrollo Vite con un solo comando. |
 
