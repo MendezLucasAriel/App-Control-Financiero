@@ -4,12 +4,9 @@ import {
   Plus, 
   Trash2, 
   TrendingUp, 
-  TrendingDown, 
-  Check, 
-  X, 
-  Layers,
-  FolderPlus,
-  AlertCircle
+  TrendingDown,
+  X,
+  FolderPlus
 } from 'lucide-react';
 import { createCategory, createSubdivision, deleteSubdivision, deleteCategory } from '../services/api';
 

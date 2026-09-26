@@ -5,15 +5,12 @@ import {
   Sparkles, 
   Check, 
   AlertCircle, 
-  Loader2, 
-  Calendar, 
-  DollarSign, 
-  Tag, 
-  Coffee, 
+  Loader2,
+  Coffee,
   ExternalLink,
   Key
 } from 'lucide-react';
-import { uploadReceiptFile, uploadReceiptBase64, createTransaction, saveSettings } from '../services/api';
+import { uploadReceiptFile, createTransaction, saveSettings } from '../services/api';
 
 export default function SmartUploadModal({ isOpen, onClose, categories, onTransactionSaved }) {
   const [file, setFile] = useState(null);
@@ -41,40 +38,44 @@ export default function SmartUploadModal({ isOpen, onClose, categories, onTransa
 
   const fileInputRef = useRef(null);
 
-  // Clipboard paste listener
-  useEffect(() => {
-    if (!isOpen) return;
+  const populateFormFromExtracted = (extracted, savedReceiptUrl) => {
+    if (!extracted) return;
+    setReceiptUrl(savedReceiptUrl || null);
+    setFormType(extracted.type || 'gasto');
+    setFormAmount(extracted.amount ? String(extracted.amount) : '');
+    setFormDate(extracted.date || new Date().toISOString().slice(0, 10));
+    setFormTime(extracted.time || new Date().toTimeString().slice(0, 5));
+    setFormDescription(extracted.description || '');
+    setFormPaymentMethod(extracted.payment_method || 'Mercado Pago');
+    setFormIsMicroexpense(Boolean(extracted.is_microexpense));
 
-    const handlePaste = (e) => {
-      const items = e.clipboardData?.items;
-      if (!items) return;
+    // Match suggested category & subdivision with available categories
+    const matchingCat = categories.find(c => 
+      c.type === extracted.type && 
+      (c.id === extracted.category_id || c.name.toLowerCase().includes((extracted.suggested_category || '').toLowerCase()))
+    );
 
-      for (let i = 0; i < items.length; i++) {
-        if (items[i].type.indexOf('image') !== -1) {
-          const blob = items[i].getAsFile();
-          handleProcessFile(blob);
-          break;
+    if (matchingCat) {
+      setFormCategoryId(String(matchingCat.id));
+      const matchingSub = matchingCat.subdivisions?.find(s => 
+        s.id === extracted.subdivision_id || s.name.toLowerCase().includes((extracted.suggested_subdivision || '').toLowerCase())
+      );
+      if (matchingSub) {
+        setFormSubdivisionId(String(matchingSub.id));
+      } else if (matchingCat.subdivisions?.length > 0) {
+        setFormSubdivisionId(String(matchingCat.subdivisions[0].id));
+      }
+    } else {
+      // Pick default
+      const defaultCat = categories.find(c => c.type === (extracted.type || 'gasto'));
+      if (defaultCat) {
+        setFormCategoryId(String(defaultCat.id));
+        if (defaultCat.subdivisions?.length > 0) {
+          setFormSubdivisionId(String(defaultCat.subdivisions[0].id));
         }
       }
-    };
-
-    window.addEventListener('paste', handlePaste);
-    return () => window.removeEventListener('paste', handlePaste);
-  }, [isOpen]);
-
-  // Reset state when closing/opening
-  useEffect(() => {
-    if (isOpen) {
-      setFile(null);
-      setImagePreview(null);
-      setExtractedData(null);
-      setError(null);
-      setNeedsApiKey(false);
-      setIsAnalyzing(false);
     }
-  }, [isOpen]);
-
-  if (!isOpen) return null;
+  };
 
   const handleProcessFile = async (selectedFile) => {
     if (!selectedFile) return;
@@ -117,44 +118,42 @@ export default function SmartUploadModal({ isOpen, onClose, categories, onTransa
     }
   };
 
-  const populateFormFromExtracted = (extracted, savedReceiptUrl) => {
-    if (!extracted) return;
-    setReceiptUrl(savedReceiptUrl || null);
-    setFormType(extracted.type || 'gasto');
-    setFormAmount(extracted.amount ? String(extracted.amount) : '');
-    setFormDate(extracted.date || new Date().toISOString().slice(0, 10));
-    setFormTime(extracted.time || new Date().toTimeString().slice(0, 5));
-    setFormDescription(extracted.description || '');
-    setFormPaymentMethod(extracted.payment_method || 'Mercado Pago');
-    setFormIsMicroexpense(Boolean(extracted.is_microexpense));
+  // Clipboard paste listener
+  useEffect(() => {
+    if (!isOpen) return;
 
-    // Match suggested category & subdivision with available categories
-    const matchingCat = categories.find(c => 
-      c.type === extracted.type && 
-      (c.id === extracted.category_id || c.name.toLowerCase().includes((extracted.suggested_category || '').toLowerCase()))
-    );
+    const handlePaste = (e) => {
+      const items = e.clipboardData?.items;
+      if (!items) return;
 
-    if (matchingCat) {
-      setFormCategoryId(String(matchingCat.id));
-      const matchingSub = matchingCat.subdivisions?.find(s => 
-        s.id === extracted.subdivision_id || s.name.toLowerCase().includes((extracted.suggested_subdivision || '').toLowerCase())
-      );
-      if (matchingSub) {
-        setFormSubdivisionId(String(matchingSub.id));
-      } else if (matchingCat.subdivisions?.length > 0) {
-        setFormSubdivisionId(String(matchingCat.subdivisions[0].id));
-      }
-    } else {
-      // Pick default
-      const defaultCat = categories.find(c => c.type === (extracted.type || 'gasto'));
-      if (defaultCat) {
-        setFormCategoryId(String(defaultCat.id));
-        if (defaultCat.subdivisions?.length > 0) {
-          setFormSubdivisionId(String(defaultCat.subdivisions[0].id));
+      for (let i = 0; i < items.length; i++) {
+        if (items[i].type.indexOf('image') !== -1) {
+          const blob = items[i].getAsFile();
+          handleProcessFile(blob);
+          break;
         }
       }
+    };
+
+    window.addEventListener('paste', handlePaste);
+    return () => window.removeEventListener('paste', handlePaste);
+    // eslint-disable-next-line react/exhaustive-deps -- listener is registered only when the modal opens; adding the dependency would re-register it on every render
+  }, [isOpen]);
+
+  // Reset state when closing/opening
+  useEffect(() => {
+    if (isOpen) {
+      // eslint-disable-next-line react/set-state-in-effect -- reset upload state each time the modal opens
+      setFile(null);
+      setImagePreview(null);
+      setExtractedData(null);
+      setError(null);
+      setNeedsApiKey(false);
+      setIsAnalyzing(false);
     }
-  };
+  }, [isOpen]);
+
+  if (!isOpen) return null;
 
   const handleSaveApiKey = async () => {
     if (!apiKeyInput.trim()) return;

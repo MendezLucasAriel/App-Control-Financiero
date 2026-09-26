@@ -3,14 +3,10 @@ import {
   X, 
   Check, 
   Plus, 
-  Coffee, 
-  DollarSign, 
-  Calendar, 
-  Tag, 
-  TrendingDown, 
-  TrendingUp, 
-  AlertCircle,
-  Sparkles
+  Coffee,
+  TrendingDown,
+  TrendingUp,
+  AlertCircle
 } from 'lucide-react';
 import { createTransaction, createSubdivision } from '../services/api';
 
@@ -42,6 +38,7 @@ export default function QuickExpenseModal({
 
   useEffect(() => {
     if (isOpen) {
+      // eslint-disable-next-line react/set-state-in-effect -- reset form state each time the modal opens
       setMode(initialMode);
       setAmount('');
       setDescription('');

@@ -1,16 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { 
   Receipt, 
-  Search, 
-  Filter, 
-  Trash2, 
+  Search,
+  Trash2,
   TrendingUp, 
   TrendingDown, 
   Coffee, 
   Download, 
   Image as ImageIcon,
   X,
-  ExternalLink,
   Plus
 } from 'lucide-react';
 import { fetchTransactions, deleteTransaction } from '../services/api';
@@ -53,7 +51,9 @@ export default function TransactionsView({
   };
 
   useEffect(() => {
+    // eslint-disable-next-line react/set-state-in-effect -- data fetch on month, filter or refresh change
     loadData();
+    // eslint-disable-next-line react/exhaustive-deps -- loadData also reads searchTerm, which is debounced in the effect below
   }, [currentMonth, typeFilter, categoryFilter, refreshKey]);
 
   // Debounced search
@@ -62,6 +62,7 @@ export default function TransactionsView({
       loadData();
     }, 300);
     return () => clearTimeout(timer);
+    // eslint-disable-next-line react/exhaustive-deps -- runs only when searchTerm changes (debounced search)
   }, [searchTerm]);
 
   const handleDelete = async (id, desc) => {

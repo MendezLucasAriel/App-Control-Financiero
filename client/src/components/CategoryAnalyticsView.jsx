@@ -5,15 +5,11 @@ import {
   ArrowLeft,
   TrendingDown,
   TrendingUp,
-  Calendar,
   ChevronDown,
   ChevronRight,
   Award,
   BarChart3,
-  Percent,
-  Sparkles,
   Info,
-  CheckCircle2,
   Filter,
   X
 } from 'lucide-react';
@@ -23,7 +19,6 @@ import {
   Pie,
   Cell,
   Tooltip,
-  Legend,
   BarChart,
   Bar,
   XAxis,
@@ -86,9 +81,10 @@ export default function CategoryAnalyticsView({ currentMonth, refreshKey }) {
 
     loadDistribution();
     return () => { isMounted = false; };
+    // eslint-disable-next-line react/exhaustive-deps -- adding selectedCategory would refetch on every drill-down click
   }, [type, period, currentMonth, refreshKey]);
 
-  const categories = data?.categories || [];
+  const categories = useMemo(() => data?.categories || [], [data]);
   const topSubdivisions = data?.top_subdivisions || [];
   const monthlyTrend = data?.monthly_trend || [];
   const totalAmount = data?.total_amount || 0;
@@ -791,7 +787,7 @@ export default function CategoryAnalyticsView({ currentMonth, refreshKey }) {
 }
 
 // Custom Tooltip component for Recharts Pie
-function CustomTooltip({ active, payload, selectedCategory, chartMode }) {
+function CustomTooltip({ active, payload, selectedCategory }) {
   if (!active || !payload || !payload.length) return null;
   const item = payload[0].payload;
 

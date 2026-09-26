@@ -7,9 +7,8 @@ import {
   Upload,
   Check, 
   ExternalLink, 
-  AlertCircle, 
-  AlertTriangle,
-  ShieldCheck, 
+  AlertCircle,
+  ShieldCheck,
   Save,
   Loader2
 } from 'lucide-react';
@@ -21,7 +20,7 @@ export default function SettingsModal({ isOpen, onClose, onSettingsUpdated }) {
   const [currencySymbol, setCurrencySymbol] = useState('$');
   const [currencyCode, setCurrencyCode] = useState('ARS');
   const [antThreshold, setAntThreshold] = useState('5000');
-  const [loading, setLoading] = useState(true);
+  const [, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [successMsg, setSuccessMsg] = useState(null);
   const [error, setError] = useState(null);
@@ -31,14 +30,6 @@ export default function SettingsModal({ isOpen, onClose, onSettingsUpdated }) {
   const [restoring, setRestoring] = useState(false);
   const [restoreMsg, setRestoreMsg] = useState(null);
   const [restoreErr, setRestoreErr] = useState(null);
-
-  useEffect(() => {
-    if (isOpen) {
-      setSuccessMsg(null);
-      setError(null);
-      loadSettings();
-    }
-  }, [isOpen]);
 
   const loadSettings = async () => {
     setLoading(true);
@@ -57,6 +48,15 @@ export default function SettingsModal({ isOpen, onClose, onSettingsUpdated }) {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (isOpen) {
+      // eslint-disable-next-line react/set-state-in-effect -- reset form messages each time the modal opens
+      setSuccessMsg(null);
+      setError(null);
+      loadSettings();
+    }
+  }, [isOpen]);
 
   if (!isOpen) return null;
 

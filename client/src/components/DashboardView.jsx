@@ -3,14 +3,8 @@ import {
   TrendingUp, 
   TrendingDown, 
   Wallet, 
-  Pin, 
-  Coffee, 
-  ArrowUpRight, 
-  ArrowDownLeft, 
-  Calendar, 
-  Sparkles, 
-  Plus, 
-  Receipt,
+  Pin,
+  Calendar,
   PieChart as PieChartIcon,
   BarChart3,
   Landmark,
@@ -45,9 +39,7 @@ export default function DashboardView({
   analytics, 
   currentMonth, 
   refreshKey,
-  onOpenSmartUpload, 
-  onOpenQuickExpense, 
-  onOpenAntExpense, 
+  onOpenAntExpense,
   onNavigateToTab 
 }) {
   if (!analytics) return null;
@@ -57,7 +49,6 @@ export default function DashboardView({
   const netBalance = summary.net_balance || 0;
   const isPositiveBalance = netBalance >= 0;
   const currentBalance = summary.current_balance !== undefined ? summary.current_balance : 0;
-  const isPositiveCurrentBalance = currentBalance >= 0;
 
   // Pie chart data for expenses by category
   const expensePieData = breakdowns.expenses_by_category || [];

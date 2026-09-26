@@ -17,7 +17,7 @@ export default function App() {
   
   const [analytics, setAnalytics] = useState(null);
   const [categories, setCategories] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [, setLoading] = useState(true);
 
   // Modals
   const [isSmartUploadOpen, setIsSmartUploadOpen] = useState(false);
@@ -47,7 +47,9 @@ export default function App() {
     }
   };
 
+  // Data fetch on month change: setState inside loadData is intended (see docs/lint-cleanup-report.md)
   useEffect(() => {
+    // eslint-disable-next-line react/set-state-in-effect
     loadData(currentMonth);
   }, [currentMonth]);
 
