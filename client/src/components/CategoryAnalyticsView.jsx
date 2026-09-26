@@ -83,7 +83,7 @@ export default function CategoryAnalyticsView({ currentMonth, refreshKey }) {
     return () => { isMounted = false; };
   }, [type, period, currentMonth, refreshKey]);
 
-  const categories = data?.categories || [];
+  const categories = useMemo(() => data?.categories || [], [data]);
   const topSubdivisions = data?.top_subdivisions || [];
   const monthlyTrend = data?.monthly_trend || [];
   const totalAmount = data?.total_amount || 0;
