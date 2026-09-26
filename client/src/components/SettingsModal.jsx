@@ -31,14 +31,6 @@ export default function SettingsModal({ isOpen, onClose, onSettingsUpdated }) {
   const [restoreMsg, setRestoreMsg] = useState(null);
   const [restoreErr, setRestoreErr] = useState(null);
 
-  useEffect(() => {
-    if (isOpen) {
-      setSuccessMsg(null);
-      setError(null);
-      loadSettings();
-    }
-  }, [isOpen]);
-
   const loadSettings = async () => {
     setLoading(true);
     try {
@@ -56,6 +48,14 @@ export default function SettingsModal({ isOpen, onClose, onSettingsUpdated }) {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (isOpen) {
+      setSuccessMsg(null);
+      setError(null);
+      loadSettings();
+    }
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
