@@ -80,6 +80,282 @@ router.delete('/movements/:id', (req, res) => {
   }
 });
 
+// ---------------- 6.1 to 6.3 Transfers ----------------
+
+// GET /api/accounts/transfers
+router.get('/transfers', (req, res) => {
+  try {
+    const { account_id, from, to } = req.query;
+    let query = `
+      SELECT t.*, s.name AS source_account_name, d.name AS target_account_name,
+             (t.amount_debited - t.amount_credited) AS fee
+      FROM account_transfers t
+      JOIN accounts s ON s.id = t.source_account_id
+      JOIN accounts d ON d.id = t.target_account_id
+      WHERE 1=1
+    `;
+    const params = [];
+    if (account_id) {
+      query += ' AND (t.source_account_id = ? OR t.target_account_id = ?)';
+      params.push(Number(account_id), Number(account_id));
+    }
+    if (from) {
+      query += ' AND t.date >= ?';
+      params.push(from);
+    }
+    if (to) {
+      query += ' AND t.date <= ?';
+      params.push(to);
+    }
+    query += ' ORDER BY t.date DESC, t.id DESC';
+    const rows = db.prepare(query).all(...params);
+    res.json({ success: true, data: rows });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// POST /api/accounts/transfers
+router.post('/transfers', (req, res) => {
+  try {
+    const { source_account_id, target_account_id, currency, amount, fee, date, notes } = req.body;
+
+    const source = getActiveAccount(source_account_id);
+    const target = getActiveAccount(target_account_id);
+    if (!source || !target) {
+      return res.status(400).json({ success: false, error: 'La cuenta de origen o destino no existe o está inactiva.' });
+    }
+    if (source.id === target.id) {
+      return res.status(400).json({ success: false, error: 'La cuenta de origen y destino deben ser distintas.' });
+    }
+    if (!isValidCurrency(currency)) {
+      return res.status(400).json({ success: false, error: 'Moneda inválida.' });
+    }
+    const credited = parseMoney(amount);
+    if (credited === null) {
+      return res.status(400).json({ success: false, error: 'El monto debe ser mayor a 0.' });
+    }
+    const feeValue = fee === undefined || fee === null || fee === '' ? 0 : parseMoney(fee, { allowZero: true });
+    if (feeValue === null) {
+      return res.status(400).json({ success: false, error: 'La comisión debe ser 0 o mayor.' });
+    }
+    if (!isValidDate(date)) {
+      return res.status(400).json({ success: false, error: 'Fecha inválida (YYYY-MM-DD).' });
+    }
+
+    const amountCredited = roundMoney(credited, currency);
+    const feeRounded = roundMoney(feeValue, currency);
+    const amountDebited = roundMoney(amountCredited + feeRounded, currency);
+    const cleanNotes = cleanText(notes);
+
+    const transferId = withTransaction(() => {
+      const info = db.prepare(`
+        INSERT INTO account_transfers (source_account_id, target_account_id, currency, amount_debited, amount_credited, date, notes)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(source.id, target.id, currency, amountDebited, amountCredited, date, cleanNotes);
+      const id = Number(info.lastInsertRowid);
+
+      insertMovement({ account_id: source.id, currency, amount: -amountCredited, kind: 'transfer_out', ref_type: 'transfer', ref_id: id, date, notes: `Transferencia a ${target.name}` });
+      if (feeRounded > 0) {
+        insertMovement({ account_id: source.id, currency, amount: -feeRounded, kind: 'transfer_fee', ref_type: 'transfer', ref_id: id, date, notes: `Comisión transferencia a ${target.name}` });
+      }
+      insertMovement({ account_id: target.id, currency, amount: amountCredited, kind: 'transfer_in', ref_type: 'transfer', ref_id: id, date, notes: `Transferencia desde ${source.name}` });
+      return id;
+    });
+
+    const created = db.prepare(`
+      SELECT t.*, s.name AS source_account_name, d.name AS target_account_name,
+             (t.amount_debited - t.amount_credited) AS fee
+      FROM account_transfers t
+      JOIN accounts s ON s.id = t.source_account_id
+      JOIN accounts d ON d.id = t.target_account_id
+      WHERE t.id = ?
+    `).get(transferId);
+
+    res.json({ success: true, data: created, warnings: negativeBalanceWarnings(source, [currency]) });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// DELETE /api/accounts/transfers/:id
+router.delete('/transfers/:id', (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const row = db.prepare('SELECT id FROM account_transfers WHERE id = ?').get(id);
+    if (!row) {
+      return res.status(404).json({ success: false, error: 'Transferencia no encontrada.' });
+    }
+    withTransaction(() => {
+      deleteMovementsFor('transfer', id);
+      db.prepare('DELETE FROM account_transfers WHERE id = ?').run(id);
+    });
+    res.json({ success: true, message: 'Transferencia eliminada.' });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// ---------------- 6.4 to 6.6 Conversions ----------------
+
+// GET /api/accounts/conversions
+router.get('/conversions', (req, res) => {
+  try {
+    const { account_id, from, to } = req.query;
+    let query = `
+      SELECT c.*, a.name AS account_name
+      FROM currency_conversions c
+      JOIN accounts a ON a.id = c.account_id
+      WHERE 1=1
+    `;
+    const params = [];
+    if (account_id) {
+      query += ' AND c.account_id = ?';
+      params.push(Number(account_id));
+    }
+    if (from) {
+      query += ' AND c.date >= ?';
+      params.push(from);
+    }
+    if (to) {
+      query += ' AND c.date <= ?';
+      params.push(to);
+    }
+    query += ' ORDER BY c.date DESC, c.id DESC';
+    const rows = db.prepare(query).all(...params);
+    const data = rows.map((c) => ({
+      ...c,
+      direction: c.from_currency === 'ARS' ? 'buy_usd' : (c.to_currency === 'ARS' ? 'sell_usd' : 'swap')
+    }));
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// POST /api/accounts/conversions
+router.post('/conversions', (req, res) => {
+  try {
+    const { account_id, from_currency, from_amount, to_currency, to_amount, fee, fee_currency, date, notes } = req.body;
+
+    const account = getActiveAccount(account_id);
+    if (!account) {
+      return res.status(400).json({ success: false, error: 'La cuenta no existe o está inactiva.' });
+    }
+
+    if (!isValidCurrency(from_currency) || !isValidCurrency(to_currency) || from_currency === to_currency) {
+      return res.status(400).json({ success: false, error: 'Las monedas deben ser válidas y distintas.' });
+    }
+
+    const fromAmt = parseMoney(from_amount);
+    const toAmt = parseMoney(to_amount);
+    if (fromAmt === null || toAmt === null) {
+      return res.status(400).json({ success: false, error: 'Los montos deben ser mayores a 0.' });
+    }
+
+    const feeVal = fee === undefined || fee === null || fee === '' ? 0 : parseMoney(fee, { allowZero: true });
+    if (feeVal === null) {
+      return res.status(400).json({ success: false, error: 'La comisión debe ser 0 o mayor.' });
+    }
+
+    const feeCurr = fee_currency || from_currency;
+    if (feeCurr !== from_currency && feeCurr !== to_currency) {
+      return res.status(400).json({ success: false, error: 'La moneda de la comisión debe ser la de origen o la de destino.' });
+    }
+
+    if (!isValidDate(date)) {
+      return res.status(400).json({ success: false, error: 'Fecha inválida (YYYY-MM-DD).' });
+    }
+
+    const rawRate = conversionRate({ from_currency, from_amount: fromAmt, to_currency, to_amount: toAmt }, getUsdtUsdRate());
+    const rateArsPerUsd = rawRate !== null ? Math.round(rawRate * 10000) / 10000 : null;
+
+    const fromAmtRounded = roundMoney(fromAmt, from_currency);
+    const toAmtRounded = roundMoney(toAmt, to_currency);
+    const feeRounded = roundMoney(feeVal, feeCurr);
+    const cleanNotes = cleanText(notes);
+
+    const conversionId = withTransaction(() => {
+      const info = db.prepare(`
+        INSERT INTO currency_conversions (account_id, from_currency, from_amount, to_currency, to_amount, fee, fee_currency, rate_ars_per_usd, date, notes)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(account.id, from_currency, fromAmtRounded, to_currency, toAmtRounded, feeRounded, feeCurr, rateArsPerUsd, date, cleanNotes);
+      const id = Number(info.lastInsertRowid);
+
+      insertMovement({
+        account_id: account.id,
+        currency: from_currency,
+        amount: -fromAmtRounded,
+        kind: 'fx_out',
+        ref_type: 'conversion',
+        ref_id: id,
+        date,
+        notes: `Conversión ${from_currency} → ${to_currency}`
+      });
+
+      insertMovement({
+        account_id: account.id,
+        currency: to_currency,
+        amount: toAmtRounded,
+        kind: 'fx_in',
+        ref_type: 'conversion',
+        ref_id: id,
+        date,
+        notes: `Conversión ${from_currency} → ${to_currency}`
+      });
+
+      if (feeRounded > 0) {
+        insertMovement({
+          account_id: account.id,
+          currency: feeCurr,
+          amount: -feeRounded,
+          kind: 'fx_fee',
+          ref_type: 'conversion',
+          ref_id: id,
+          date,
+          notes: `Comisión conversión ${from_currency} → ${to_currency}`
+        });
+      }
+
+      return id;
+    });
+
+    const created = db.prepare(`
+      SELECT c.*, a.name AS account_name
+      FROM currency_conversions c
+      JOIN accounts a ON a.id = c.account_id
+      WHERE c.id = ?
+    `).get(conversionId);
+
+    const data = {
+      ...created,
+      direction: created.from_currency === 'ARS' ? 'buy_usd' : (created.to_currency === 'ARS' ? 'sell_usd' : 'swap')
+    };
+
+    res.json({ success: true, data, warnings: negativeBalanceWarnings(account, [from_currency, feeCurr]) });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// DELETE /api/accounts/conversions/:id
+router.delete('/conversions/:id', (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const row = db.prepare('SELECT id FROM currency_conversions WHERE id = ?').get(id);
+    if (!row) {
+      return res.status(404).json({ success: false, error: 'Conversión no encontrada.' });
+    }
+    withTransaction(() => {
+      deleteMovementsFor('conversion', id);
+      db.prepare('DELETE FROM currency_conversions WHERE id = ?').run(id);
+    });
+    res.json({ success: true, message: 'Conversión eliminada.' });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 // ---------------- 5.3 to 5.7 Accounts & Adjustments (literales antes de :id) ----------------
 
 // GET /api/accounts
