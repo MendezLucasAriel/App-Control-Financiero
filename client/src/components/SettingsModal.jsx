@@ -7,9 +7,8 @@ import {
   Upload,
   Check, 
   ExternalLink, 
-  AlertCircle, 
-  AlertTriangle,
-  ShieldCheck, 
+  AlertCircle,
+  ShieldCheck,
   Save,
   Loader2
 } from 'lucide-react';
@@ -21,7 +20,7 @@ export default function SettingsModal({ isOpen, onClose, onSettingsUpdated }) {
   const [currencySymbol, setCurrencySymbol] = useState('$');
   const [currencyCode, setCurrencyCode] = useState('ARS');
   const [antThreshold, setAntThreshold] = useState('5000');
-  const [loading, setLoading] = useState(true);
+  const [, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [successMsg, setSuccessMsg] = useState(null);
   const [error, setError] = useState(null);
