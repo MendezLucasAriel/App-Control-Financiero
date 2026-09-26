@@ -1,20 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { 
   Pin, 
-  Plus, 
-  Calendar, 
-  DollarSign, 
-  CheckCircle2, 
+  Plus,
+  CheckCircle2,
   Clock, 
   History, 
   Edit3, 
-  Trash2, 
-  AlertCircle, 
-  ArrowRight, 
-  Sparkles, 
-  Info, 
-  X, 
-  Check,
+  Trash2,
+  Info,
+  X,
   CreditCard,
   AlertTriangle
 } from 'lucide-react';
@@ -32,7 +26,7 @@ import { formatCurrency, formatMonthName } from '../utils/format';
 export default function FixedExpensesView({ currentMonth, categories, refreshKey, onRefreshNeeded }) {
   const [fixedExpenses, setFixedExpenses] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const [, setError] = useState(null);
 
   // Update Amount Modal state
   const [selectedExpenseForUpdate, setSelectedExpenseForUpdate] = useState(null);
@@ -592,7 +586,7 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
                 <div className="py-8 text-center text-slate-400 text-xs">No hay versiones registradas.</div>
               ) : (
                 <div className="space-y-3">
-                  {historyVersions.map((ver, idx) => {
+                  {historyVersions.map((ver) => {
                     const isCurrent = ver.effective_from <= currentMonth && (!ver.effective_to || ver.effective_to >= currentMonth);
                     return (
                       <div
