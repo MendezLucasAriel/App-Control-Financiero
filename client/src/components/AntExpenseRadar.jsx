@@ -1,5 +1,5 @@
 import React from 'react';
-import { Coffee, TrendingDown, AlertTriangle, Sparkles, Plus } from 'lucide-react';
+import { Coffee, Plus } from 'lucide-react';
 import { formatCurrency } from '../utils/format';
 
 export default function AntExpenseRadar({ antMetrics, onOpenAntModal }) {
