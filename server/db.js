@@ -339,3 +339,24 @@ function seedInitialData() {
   console.log('Database seeded with default categories, subdivisions, sample records, and installments.');
 }
 
+// Runs fn inside a SQLite transaction. Rolls back and rethrows on error.
+export function withTransaction(fn) {
+  db.exec('BEGIN');
+  try {
+    const result = fn();
+    db.exec('COMMIT');
+    return result;
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
+// Idempotent ALTER TABLE ... ADD COLUMN (CREATE TABLE IF NOT EXISTS does not add columns).
+export function addColumnIfMissing(table, column, definition) {
+  const columns = db.prepare(`PRAGMA table_info(${table})`).all();
+  if (!columns.some((c) => c.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+}
+
