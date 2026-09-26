@@ -51,6 +51,7 @@ export default function SettingsModal({ isOpen, onClose, onSettingsUpdated }) {
 
   useEffect(() => {
     if (isOpen) {
+      // eslint-disable-next-line react/set-state-in-effect -- reset form messages each time the modal opens
       setSuccessMsg(null);
       setError(null);
       loadSettings();

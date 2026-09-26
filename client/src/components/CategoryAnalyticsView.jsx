@@ -81,6 +81,7 @@ export default function CategoryAnalyticsView({ currentMonth, refreshKey }) {
 
     loadDistribution();
     return () => { isMounted = false; };
+    // eslint-disable-next-line react/exhaustive-deps -- adding selectedCategory would refetch on every drill-down click
   }, [type, period, currentMonth, refreshKey]);
 
   const categories = useMemo(() => data?.categories || [], [data]);

@@ -68,6 +68,7 @@ export default function InstallmentsView({ currentMonth, refreshKey, onRefreshNe
   }, [currentMonth]);
 
   useEffect(() => {
+    // eslint-disable-next-line react/set-state-in-effect -- data fetch on month or refresh change
     loadData();
   }, [loadData, refreshKey]);
 

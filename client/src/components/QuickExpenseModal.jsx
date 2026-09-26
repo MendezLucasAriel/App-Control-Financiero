@@ -38,6 +38,7 @@ export default function QuickExpenseModal({
 
   useEffect(() => {
     if (isOpen) {
+      // eslint-disable-next-line react/set-state-in-effect -- reset form state each time the modal opens
       setMode(initialMode);
       setAmount('');
       setDescription('');

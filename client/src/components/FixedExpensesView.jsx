@@ -67,6 +67,7 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
   }, [currentMonth]);
 
   useEffect(() => {
+    // eslint-disable-next-line react/set-state-in-effect -- data fetch on month or refresh change
     loadFixedExpenses();
   }, [loadFixedExpenses, refreshKey]);
 

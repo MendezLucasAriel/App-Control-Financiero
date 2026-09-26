@@ -84,7 +84,9 @@ export default function CapitalProjectionCard({ currentMonth, onNavigateToTab, r
   };
 
   useEffect(() => {
+    // eslint-disable-next-line react/set-state-in-effect -- data fetch on month, horizon or refresh change
     loadProjection(null, null, projectionMode);
+    // eslint-disable-next-line react/exhaustive-deps -- reload only on month, horizon or refresh; input fields and mode are read at call time
   }, [currentMonth, horizon, refreshKey]);
 
   const handleModeChange = (newMode) => {

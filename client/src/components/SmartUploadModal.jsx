@@ -137,11 +137,13 @@ export default function SmartUploadModal({ isOpen, onClose, categories, onTransa
 
     window.addEventListener('paste', handlePaste);
     return () => window.removeEventListener('paste', handlePaste);
+    // eslint-disable-next-line react/exhaustive-deps -- listener is registered only when the modal opens; adding the dependency would re-register it on every render
   }, [isOpen]);
 
   // Reset state when closing/opening
   useEffect(() => {
     if (isOpen) {
+      // eslint-disable-next-line react/set-state-in-effect -- reset upload state each time the modal opens
       setFile(null);
       setImagePreview(null);
       setExtractedData(null);
