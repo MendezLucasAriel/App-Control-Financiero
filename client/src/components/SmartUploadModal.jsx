@@ -5,15 +5,12 @@ import {
   Sparkles, 
   Check, 
   AlertCircle, 
-  Loader2, 
-  Calendar, 
-  DollarSign, 
-  Tag, 
-  Coffee, 
+  Loader2,
+  Coffee,
   ExternalLink,
   Key
 } from 'lucide-react';
-import { uploadReceiptFile, uploadReceiptBase64, createTransaction, saveSettings } from '../services/api';
+import { uploadReceiptFile, createTransaction, saveSettings } from '../services/api';
 
 export default function SmartUploadModal({ isOpen, onClose, categories, onTransactionSaved }) {
   const [file, setFile] = useState(null);
