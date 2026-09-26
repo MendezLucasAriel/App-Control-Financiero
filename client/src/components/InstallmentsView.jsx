@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { 
   CreditCard, 
   Plus, 
@@ -49,7 +49,7 @@ export default function InstallmentsView({ currentMonth, refreshKey, onRefreshNe
   const [notes, setNotes] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
@@ -65,11 +65,11 @@ export default function InstallmentsView({ currentMonth, refreshKey, onRefreshNe
     } finally {
       setLoading(false);
     }
-  };
+  }, [currentMonth]);
 
   useEffect(() => {
     loadData();
-  }, [currentMonth, refreshKey]);
+  }, [loadData, refreshKey]);
 
   // Handle marking installment as paid/pending for this month
   const handleTogglePayment = async (item) => {
