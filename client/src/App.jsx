@@ -17,7 +17,7 @@ export default function App() {
   
   const [analytics, setAnalytics] = useState(null);
   const [categories, setCategories] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [, setLoading] = useState(true);
 
   // Modals
   const [isSmartUploadOpen, setIsSmartUploadOpen] = useState(false);
