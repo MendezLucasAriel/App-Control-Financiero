@@ -3,14 +3,10 @@ import {
   X, 
   Check, 
   Plus, 
-  Coffee, 
-  DollarSign, 
-  Calendar, 
-  Tag, 
-  TrendingDown, 
-  TrendingUp, 
-  AlertCircle,
-  Sparkles
+  Coffee,
+  TrendingDown,
+  TrendingUp,
+  AlertCircle
 } from 'lucide-react';
 import { createTransaction, createSubdivision } from '../services/api';
 
