@@ -1,24 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { 
   Landmark, 
-  TrendingUp, 
-  Calendar, 
-  ChevronRight, 
-  ChevronDown, 
-  Sparkles, 
-  CreditCard, 
-  Pin, 
-  ArrowRight, 
-  CheckCircle2, 
-  Edit3, 
-  Save, 
+  TrendingUp,
+  ChevronRight,
+  ChevronDown,
+  Sparkles,
+  CheckCircle2,
+  Edit3,
   Info,
-  Layers,
-  ArrowUpRight,
-  ShieldCheck,
-  TrendingDown,
   Target,
-  Calculator,
   AlertTriangle,
   RotateCcw,
   History
@@ -33,7 +23,7 @@ import {
   CartesianGrid 
 } from 'recharts';
 import { fetchCapitalProjection, saveSettings } from '../services/api';
-import { formatCurrency, formatMonthName } from '../utils/format';
+import { formatCurrency } from '../utils/format';
 
 export default function CapitalProjectionCard({ currentMonth, onNavigateToTab, refreshKey }) {
   const [data, setData] = useState(null);
@@ -175,9 +165,6 @@ export default function CapitalProjectionCard({ currentMonth, onNavigateToTab, r
 
   // Next month calculation (first month ahead, index 1)
   const nextMonthProj = projections.length > 1 ? projections[1] : projections[0];
-  const curMonthProj = projections[0] || {};
-  const currentMonthFixed = curMonthProj.fixed_expenses_total || 0;
-  const currentMonthInst = curMonthProj.installments_total || 0;
 
   // Next month net savings and commitments
   const nextMonthCommitments = nextMonthProj?.total_commitments || 0;
