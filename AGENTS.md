@@ -1,0 +1,116 @@
+# AGENTS.md: reglas obligatorias para agentes de IA
+
+> Este archivo se carga automáticamente en cada sesión. Sus reglas valen **siempre**, aunque el usuario no las mencione.
+> Proyecto: App de control financiero personal. Backend Node 22 + Express + `node:sqlite`; frontend React 19 + Vite + Tailwind 4. Proyecto compartido entre dos personas.
+
+---
+
+## 1. Antes de escribir código (SIEMPRE)
+
+1. Leé `PROJECT_INDEX.md`: es el mapa de arquitectura. Después de cualquier cambio de estructura, endpoints, tablas o componentes, **actualizalo**.
+2. Si la tarea es del módulo **Patrimonio / Inversiones / Estrategias** (cuentas, transferencias, FX, activos, trades, rentas, estrategias o vinculación de medios de pago):
+   - Leé **completo** `docs/plan-inversiones/00_FLUJO_DE_TRABAJO.md` (decisiones cerradas, branches, contrato técnico).
+   - Identificá la fase (`F0`, `F1A`, …) y leé **completo** su archivo en `docs/plan-inversiones/`.
+   - Leé los archivos de la sección "Contexto a leer" de esa fase.
+   - Confirmá que la fase anterior ya está en `main`, revisando que existan sus archivos o tablas. Si no está, **detenete y avisá**.
+   - Si `docs/plan-inversiones/` y `docs/00_Implementation_Plan_Opus.md` (diseño y justificación) se contradicen, **manda `docs/plan-inversiones/`**. Cualquier plan anterior de Antigravity está **superado**: no lo implementes.
+3. Revisá `git status` y la branch actual. Nunca trabajes directo sobre `main`.
+
+## 2. Cuándo DETENERSE y preguntar (no improvisar)
+
+- El plan es ambiguo o contradice el código real.
+- Necesitás tocar un archivo que no está en "Archivos permitidos" de la fase.
+- Un test o un check falla y no sabés exactamente por qué.
+- Harías falta una dependencia nueva, una tabla o columna no especificada, o un endpoint o pantalla que no está en el plan.
+- La tarea implicaría borrar datos, correr `seed_dummy_data.js`, restaurar un backup o tocar `data/`.
+- Pensás que el plan tiene un error. Reportalo con el motivo, **no lo "corrijas"** por tu cuenta.
+
+## 3. Alcance: hacé SOLO lo pedido
+
+- Nada de refactors, renombres, reformateos, "mejoras" o limpieza de código existente.
+- No cambies el comportamiento de endpoints ni pantallas existentes, salvo que la fase lo indique explícitamente.
+- **No tocar `server/routes/analytics.js`** (Dashboard, proyecciones) en ninguna fase del módulo.
+- No agregues placeholders de fases futuras (sub-pestañas vacías, endpoints stub, TODOs).
+- Usá los nombres **exactos** de tablas, columnas, rutas, funciones, props, archivos y textos de UI que da el plan.
+- Si el plan trae un bloque de código marcado "exacto" o "implementación de referencia", **copialo tal cual**.
+
+## 4. Entorno (Windows)
+
+- La shell por defecto es **PowerShell 5.1**: no existe `&&`, así que encadená con `;` o con `if ($?) { … }`. Para HTTP usá `Invoke-RestMethod` o `curl.exe` (no `curl`, que es un alias).
+- Si `node` o `npm` no se encuentran: `$env:Path = "C:\Program Files\nodejs;" + $env:Path`.
+- Comandos: `npm run dev` (server en 3001 + Vite en 5173), `npm run server`, `npm test`, `npm run build`, `npm --prefix client run lint`.
+- Desde F0 el server escucha solo en `127.0.0.1` y CORS solo acepta `localhost`/`127.0.0.1` en 5173 y 3001. No lo abras a `0.0.0.0`.
+
+## 5. Base de datos: letra chica
+
+- `data/finanzas.db` es la base **real y personal** de cada integrante. Está en `.gitignore`: **nunca** la commitees, borres ni reemplaces.
+- Antes de pruebas manuales que escriben datos, hacé un backup: `Copy-Item data\finanzas.db data\finanzas.pre-<fase>.db`. Al terminar, ofrecé restaurarlo.
+- `CREATE TABLE IF NOT EXISTS` **no modifica** tablas ya existentes. Por eso:
+  - **Nunca** edites el `CREATE TABLE` de una tabla que ya está en `main`. Los cambios de esquema se hacen con `addColumnIfMissing()` (en `server/db.js`) o con un plan nuevo.
+  - Los `CHECK` no se pueden cambiar después: respetá exactamente los del plan.
+- **No agregues seeds** en `db.js` (ni cuentas ni activos demo). El patrón "si la tabla está vacía, insertar" haría reaparecer datos que el usuario borró.
+- `node:sqlite` (`DatabaseSync`) es **síncrono** y **no tiene** `db.transaction()`. Para escribir en más de una tabla, usá `withTransaction(() => { … })` de `db.js`. Adentro **no** uses `await` ni callbacks asíncronos.
+- `info.lastInsertRowid` puede venir como BigInt: convertilo con `Number(...)`.
+- `POST /api/settings/restore` apaga las FKs y maneja su propia transacción: no uses `withTransaction` ahí.
+- Las tablas del módulo se exportan y restauran con la lista `PATRIMONIO_TABLES` de `settings.js`. Cada tabla nueva se agrega **en orden padre → hijo** y se sube la `version` del backup según la fase.
+
+## 6. Dinero, cantidades y cálculos
+
+- **Monedas**: solo `'ARS' | 'USD' | 'USDT'`.
+- **Montos de dinero**: `REAL` / `number`, redondeados al guardar con `roundMoney(value, currency)` (ARS y USD a 2 decimales, USDT a 6).
+- **Cantidades de activos**: `TEXT` / **string** (`"0.000045123987"`, hasta 12 decimales). **Prohibido** `Number()` / `parseFloat()` / `+x` sobre cantidades en el backend. Usá `dec`, `normalizeQty`, `isValidQuantity` y `isZero` de `server/utils/decimal.js` (big.js). El frontend envía la cantidad **como string**.
+- **Saldos**: **nunca** se guardan. Son `SUM(account_movements.amount)` con `date <= hoy` (y desde F4A, más las transacciones vinculadas en ARS).
+- Cada operación (transferencia, conversión, trade, renta) escribe sus filas en `account_movements` con `ref_type` + `ref_id`. Para **borrar** una operación: `deleteMovementsFor(ref_type, id)` + borrar la fila, dentro de `withTransaction`.
+- **Posiciones, PPP, costo y PnL**: **nunca** se guardan. Se calculan con `replayPositions()` (orden: `date`, `id`). Después de insertar, editar o borrar un trade, validá la posición con el replay. Si tira `INSUFFICIENT_QUANTITY`, respondé 400 y dejá que el rollback revierta.
+- **Liquidez insuficiente**: **no bloquea**. Se guarda y se devuelve `warnings: [...]`. Vender más de lo que se tiene **sí** bloquea.
+- **Cotización de referencia**: solo `ccl` (default) o `cripto` para consolidar. USDT → USD con el setting `usdt_usd_rate` (default 1).
+- **Dólar promedio**: solo lo calculan las conversiones FX (compras suben la tenencia, ventas la bajan al promedio). Sueldos o gastos en USD no participan.
+- Los ingresos espejo de rentas (`asset_yields.transaction_id`) **se excluyen** de los saldos, para no contarlos dos veces.
+- Las transacciones (`transactions`) son **siempre ARS**. No agregues moneda por transacción.
+
+## 7. Backend: convenciones
+
+- ES Modules. Un `Router()` por archivo en `server/routes/`, registrado en `server/index.js`.
+- Cada handler va en `try/catch` y en el catch responde `res.status(500).json({ success: false, error: err.message })`.
+- Respuestas: `{ success: true, data }`. Si el endpoint puede advertir: `{ success: true, data, warnings }` (con `warnings` **siempre** array). Errores: 400 (validación), 404, 409 (conflicto / no se puede borrar).
+- Rutas nuevas: clave **`error`** en los errores. **Excepción**: en `transactions.js`, `fixedExpenses.js` e `installments.js` usá **`message`**, porque el frontend existente lee `res.message`.
+- **Rutas literales antes que rutas con parámetro** (`/transfers` antes de `/:id`).
+- Validá con los helpers de `server/utils/validation.js` (`isValidDate`, `parseMoney`, `cleanText`, …). No reinventes validadores.
+- Lógica financiera **pura** en `server/services/portfolio.js` (sin `db`). Consultas en `server/services/portfolioQueries.js`. Ledger en `server/utils/ledger.js`.
+- Comentarios de código en **inglés**. Mensajes al usuario en **castellano rioplatense**.
+- Única llamada saliente permitida: `dolarapi.com` (fase F4C, desde el backend y sin enviar datos). No agregues otras APIs externas.
+
+## 8. Frontend: convenciones
+
+- Componentes funcionales + hooks. **Sin librerías nuevas**, sin `localStorage` y sin librerías de estado global.
+- HTTP **solo** mediante funciones de `client/src/services/api.js` (estilo `fetch` + `res.json()`).
+- Formateo **solo** con `formatMoney`, `formatQuantity`, `formatPct` y `formatDate` de `client/src/utils/format.js`. **No modifiques** `formatCurrency`.
+- El módulo vive en `client/src/components/investments/`. Reutilizá `ui.jsx` (`ModalShell`, `Field`, `WarningBox`, `ErrorBox`, `SegmentedControl`, clases de botones e inputs) y `labels.js`.
+- Tema oscuro del repo: tarjetas `bg-slate-900 border border-slate-800 rounded-2xl`; positivo `text-emerald-400`; negativo `text-rose-400`; avisos en ámbar.
+- **Íconos lucide permitidos** (ya existen en el repo): `AlertTriangle, ArrowDownLeft, ArrowRight, ArrowUpRight, BarChart3, Calculator, Check, ChevronDown, ChevronRight, DollarSign, Edit3, History, Info, Landmark, Layers, Loader2, Percent, PieChart, Plus, RotateCcw, Save, Tags, Target, Trash2, TrendingDown, TrendingUp, Wallet, X`. Otro ícono → preguntá.
+- Gráficos: `recharts`. Confirmaciones de borrado: `window.confirm(...)`.
+- Modales: si hay error, mostralo; si hay `warnings`, mostrá "Operación guardada con advertencias" + "Entendido"; si no, cerrar. Montos con `inputMode="decimal"`.
+- La pestaña del módulo es una **foto al día de hoy**: no depende del selector de mes del Header.
+
+## 9. Git y entrega
+
+- Una branch por fase, con el nombre exacto de la tabla de `00_FLUJO_DE_TRABAJO.md`, creada desde `main` actualizado.
+- **Un commit por tarea** con el mensaje exacto del plan (`feat(inv-fX): Tn …`). El último siempre es `docs(inv-fX): actualizar PROJECT_INDEX`.
+- `git add` con **rutas explícitas** (nunca `git add -A` ni `git add .`). Antes de cada commit, verificá con `git status` que solo tocaste archivos permitidos.
+- **No hagas push, merge, rebase ni force.** No uses `--no-verify`. El push y el PR los hacen los humanos.
+- Nunca commitees `data/*.db`, `uploads/*`, `.env`, `node_modules/` ni backups.
+
+## 10. Verificación obligatoria antes de reportar
+
+1. `npm test`: todo en verde. **Nunca** modifiques ni borres un test para que pase. Si creés que el test está mal, detenete y reportalo.
+2. `npm run build` sin errores.
+3. `npm --prefix client run lint` sin errores nuevos.
+4. Checklist "Verificación manual" y smoke test de la fase, con backup previo de la base.
+5. La app existente (Dashboard, Transacciones, Gastos Fijos, Cuotas) sigue funcionando igual.
+6. Entregá el **"Reporte final"** con la plantilla de la sección 6 de `00_FLUJO_DE_TRABAJO.md`, incluyendo desvíos (idealmente "Ninguno") y dudas. No afirmes que algo funciona si no lo corriste.
+
+## 11. Seguridad y privacidad
+
+- Son datos financieros reales: no los imprimas en logs, no los mandes a servicios externos y no los pegues en issues ni PRs.
+- No toques `.env` ni la API key de Gemini. No debilites CORS ni el bind a localhost.
+- No ejecutes comandos destructivos (`Remove-Item` sobre `data/`, `DELETE` masivos, restore, `seed_dummy_data.js`) sin confirmación explícita del usuario.
