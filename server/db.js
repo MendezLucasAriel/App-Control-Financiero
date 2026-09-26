@@ -136,6 +136,84 @@ export function initDatabase() {
     );
   `);
 
+  // --- Patrimonio module: accounts, ledger and FX ---
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS accounts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      type TEXT NOT NULL CHECK(type IN ('bank', 'wallet', 'broker', 'exchange', 'cash')),
+      include_in_portfolio INTEGER NOT NULL DEFAULT 0,
+      color TEXT DEFAULT '#6366f1',
+      is_active INTEGER NOT NULL DEFAULT 1,
+      notes TEXT,
+      created_at TEXT DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS account_movements (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      account_id INTEGER NOT NULL,
+      currency TEXT NOT NULL CHECK(currency IN ('ARS', 'USD', 'USDT')),
+      amount REAL NOT NULL,
+      kind TEXT NOT NULL CHECK(kind IN (
+        'opening', 'adjustment',
+        'transfer_in', 'transfer_out', 'transfer_fee',
+        'fx_in', 'fx_out', 'fx_fee',
+        'trade_buy', 'trade_sell', 'yield'
+      )),
+      ref_type TEXT CHECK(ref_type IS NULL OR ref_type IN ('transfer', 'conversion', 'trade', 'yield')),
+      ref_id INTEGER,
+      date TEXT NOT NULL,              -- Format YYYY-MM-DD
+      notes TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE RESTRICT
+    );
+    CREATE INDEX IF NOT EXISTS idx_movements_account ON account_movements(account_id, currency, date);
+    CREATE INDEX IF NOT EXISTS idx_movements_ref ON account_movements(ref_type, ref_id);
+
+    CREATE TABLE IF NOT EXISTS account_transfers (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      source_account_id INTEGER NOT NULL,
+      target_account_id INTEGER NOT NULL,
+      currency TEXT NOT NULL CHECK(currency IN ('ARS', 'USD', 'USDT')),
+      amount_debited REAL NOT NULL,
+      amount_credited REAL NOT NULL,
+      date TEXT NOT NULL,
+      notes TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      CHECK(source_account_id <> target_account_id),
+      CHECK(amount_credited > 0 AND amount_debited >= amount_credited),
+      FOREIGN KEY (source_account_id) REFERENCES accounts(id) ON DELETE RESTRICT,
+      FOREIGN KEY (target_account_id) REFERENCES accounts(id) ON DELETE RESTRICT
+    );
+
+    CREATE TABLE IF NOT EXISTS currency_conversions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      account_id INTEGER NOT NULL,
+      from_currency TEXT NOT NULL CHECK(from_currency IN ('ARS', 'USD', 'USDT')),
+      from_amount REAL NOT NULL CHECK(from_amount > 0),
+      to_currency TEXT NOT NULL CHECK(to_currency IN ('ARS', 'USD', 'USDT')),
+      to_amount REAL NOT NULL CHECK(to_amount > 0),
+      fee REAL NOT NULL DEFAULT 0 CHECK(fee >= 0),
+      fee_currency TEXT CHECK(fee_currency IS NULL OR fee_currency IN ('ARS', 'USD', 'USDT')),
+      rate_ars_per_usd REAL,           -- normalized ARS per 1 USD, NULL for USD<->USDT swaps
+      date TEXT NOT NULL,
+      notes TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      CHECK(from_currency <> to_currency),
+      FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE RESTRICT
+    );
+
+    CREATE TABLE IF NOT EXISTS fx_rates (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      date TEXT NOT NULL,
+      rate_type TEXT NOT NULL CHECK(rate_type IN ('ccl', 'cripto', 'mep', 'oficial', 'custom')),
+      ars_per_usd REAL NOT NULL CHECK(ars_per_usd > 0),
+      source TEXT NOT NULL DEFAULT 'manual',
+      created_at TEXT DEFAULT (datetime('now')),
+      UNIQUE(date, rate_type)
+    );
+  `);
+
   seedInitialData();
 }
 
@@ -256,6 +334,8 @@ function seedInitialData() {
   insertSetting.run('currency_code', 'ARS');
   insertSetting.run('monthly_budget_target', '0');
   insertSetting.run('ant_expense_threshold', '5000'); // transactions under $5000 can be considered micro-expenses
+  insertSetting.run('consolidation_rate_type', 'ccl'); // 'ccl' | 'cripto'
+  insertSetting.run('usdt_usd_rate', '1');             // USDT -> USD multiplier
 
   // Seed initial sample fixed expenses if none exist
   const feCount = db.prepare('SELECT COUNT(*) as count FROM fixed_expenses').get();
