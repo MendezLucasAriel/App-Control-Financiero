@@ -6,15 +6,10 @@ import {
   CheckCircle2, 
   Clock, 
   TrendingDown, 
-  Trash2, 
-  AlertCircle, 
-  Sparkles, 
-  X, 
-  DollarSign, 
-  Check, 
-  ArrowRight,
-  ShieldAlert,
-  Percent,
+  Trash2,
+  Sparkles,
+  X,
+  Check,
   AlertTriangle
 } from 'lucide-react';
 import { 
@@ -24,9 +19,7 @@ import {
   XAxis, 
   YAxis, 
   CartesianGrid, 
-  Tooltip, 
-  AreaChart, 
-  Area 
+  Tooltip
 } from 'recharts';
 import { 
   fetchInstallments, 
@@ -37,11 +30,11 @@ import {
 } from '../services/api';
 import { formatCurrency, formatMonthName } from '../utils/format';
 
-export default function InstallmentsView({ currentMonth, categories, refreshKey, onRefreshNeeded }) {
+export default function InstallmentsView({ currentMonth, refreshKey, onRefreshNeeded }) {
   const [installments, setInstallments] = useState([]);
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const [, setError] = useState(null);
 
   // New Installment Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -51,8 +44,8 @@ export default function InstallmentsView({ currentMonth, categories, refreshKey,
   const [startMonth, setStartMonth] = useState(currentMonth);
   const [dueDay, setDueDay] = useState(10);
   const [cardOrEntity, setCardOrEntity] = useState('Visa Santander');
-  const [categoryId, setCategoryId] = useState('');
-  const [subdivisionId, setSubdivisionId] = useState('');
+  const [categoryId] = useState('');
+  const [subdivisionId] = useState('');
   const [notes, setNotes] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
