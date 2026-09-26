@@ -356,6 +356,248 @@ router.delete('/conversions/:id', (req, res) => {
   }
 });
 
+// ---------------- 7.1 to 7.4 FX Rates ----------------
+
+// GET /api/accounts/fx-rates/latest
+router.get('/fx-rates/latest', (req, res) => {
+  try {
+    res.json({ success: true, data: getLatestRates() });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// GET /api/accounts/fx-rates
+router.get('/fx-rates', (req, res) => {
+  try {
+    const { rate_type, limit = 60 } = req.query;
+    if (rate_type && !RATE_TYPES.includes(rate_type)) {
+      return res.status(400).json({ success: false, error: 'Tipo de cotización inválido.' });
+    }
+
+    let query = 'SELECT * FROM fx_rates WHERE 1=1';
+    const params = [];
+    if (rate_type) {
+      query += ' AND rate_type = ?';
+      params.push(rate_type);
+    }
+    const lim = Math.max(1, Number(limit) || 60);
+    query += ' ORDER BY date DESC, id DESC LIMIT ?';
+    params.push(lim);
+
+    const rows = db.prepare(query).all(...params);
+    res.json({ success: true, data: rows });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// POST /api/accounts/fx-rates
+router.post('/fx-rates', (req, res) => {
+  try {
+    const { date, rate_type, ars_per_usd } = req.body;
+
+    if (!isValidDate(date)) {
+      return res.status(400).json({ success: false, error: 'Fecha inválida (YYYY-MM-DD).' });
+    }
+
+    if (!rate_type || !RATE_TYPES.includes(rate_type)) {
+      return res.status(400).json({ success: false, error: 'Tipo de cotización inválido.' });
+    }
+
+    const rateVal = parseMoney(ars_per_usd);
+    if (rateVal === null) {
+      return res.status(400).json({ success: false, error: 'La cotización debe ser un número mayor a 0.' });
+    }
+
+    db.prepare(`
+      INSERT INTO fx_rates (date, rate_type, ars_per_usd, source) VALUES (?, ?, ?, 'manual')
+      ON CONFLICT(date, rate_type) DO UPDATE SET ars_per_usd = excluded.ars_per_usd, source = excluded.source
+    `).run(date, rate_type, rateVal);
+
+    const row = db.prepare('SELECT * FROM fx_rates WHERE date = ? AND rate_type = ?').get(date, rate_type);
+    res.json({ success: true, data: row });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// DELETE /api/accounts/fx-rates/:id
+router.delete('/fx-rates/:id', (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const row = db.prepare('SELECT id FROM fx_rates WHERE id = ?').get(id);
+    if (!row) {
+      return res.status(404).json({ success: false, error: 'Cotización no encontrada.' });
+    }
+    db.prepare('DELETE FROM fx_rates WHERE id = ?').run(id);
+    res.json({ success: true, message: 'Cotización eliminada.' });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// ---------------- 7.5 USD Stats ----------------
+
+// GET /api/accounts/usd-stats?rate_type=ccl
+router.get('/usd-stats', (req, res) => {
+  try {
+    const rateType = resolveRateType(req.query.rate_type);
+    const ref = getLatestRate(rateType);
+    const usdtRate = getUsdtUsdRate();
+
+    const conversions = db.prepare(`
+      SELECT c.*, a.name AS account_name
+      FROM currency_conversions c
+      JOIN accounts a ON a.id = c.account_id
+      ORDER BY c.date ASC, c.id ASC
+    `).all();
+
+    const stats = computeUsdAverage(conversions, usdtRate);
+
+    const unrealizedArs = (ref && stats.usd_held > 0)
+      ? (stats.usd_held * ref.ars_per_usd) - stats.ars_cost
+      : null;
+
+    const data = {
+      rate_type: rateType,
+      reference_rate: ref ? { id: ref.id, date: ref.date, ars_per_usd: ref.ars_per_usd, rate_type: ref.rate_type } : null,
+      usd_held: roundMoney(stats.usd_held, 'USD'),
+      ars_cost: roundMoney(stats.ars_cost, 'ARS'),
+      avg_rate: stats.avg_rate !== null ? Math.round(stats.avg_rate * 100) / 100 : null,
+      realized_ars: roundMoney(stats.realized_ars, 'ARS'),
+      unrealized_ars: unrealizedArs !== null ? roundMoney(unrealizedArs, 'ARS') : null,
+      unmatched_usd_sold: roundMoney(stats.unmatched_usd_sold, 'USD'),
+      purchases: stats.purchases.map((p) => {
+        const conv = conversions.find((c) => c.id === p.id);
+        return {
+          id: p.id,
+          date: p.date,
+          account_name: conv ? conv.account_name : '',
+          usd: roundMoney(p.usd, 'USD'),
+          ars: roundMoney(p.ars, 'ARS'),
+          rate: Math.round(p.rate * 100) / 100
+        };
+      })
+    };
+
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// ---------------- 7.6 Net Worth ----------------
+
+// GET /api/accounts/net-worth?base=USD&rate_type=ccl
+router.get('/net-worth', (req, res) => {
+  try {
+    const base = req.query.base === 'ARS' ? 'ARS' : 'USD';
+    const rateType = resolveRateType(req.query.rate_type);
+    const rate = getLatestRate(rateType);
+    const usdtRate = getUsdtUsdRate();
+
+    const allAccounts = db.prepare('SELECT * FROM accounts ORDER BY type ASC, name ASC').all();
+    const balancesMap = getAllBalances();
+
+    const includedAccounts = allAccounts.filter((a) => {
+      const b = balancesMap[a.id] || { ARS: 0, USD: 0, USDT: 0 };
+      return a.is_active === 1 || b.ARS !== 0 || b.USD !== 0 || b.USDT !== 0;
+    });
+
+    const liquidity = { ARS: 0, USD: 0, USDT: 0 };
+    for (const acc of includedAccounts) {
+      const b = balancesMap[acc.id] || { ARS: 0, USD: 0, USDT: 0 };
+      liquidity.ARS += b.ARS;
+      liquidity.USD += b.USD;
+      liquidity.USDT += b.USDT;
+    }
+    liquidity.ARS = roundMoney(liquidity.ARS, 'ARS');
+    liquidity.USD = roundMoney(liquidity.USD, 'USD');
+    liquidity.USDT = roundMoney(liquidity.USDT, 'USDT');
+
+    const assets = { ARS: 0, USD: 0, USDT: 0 };
+
+    const subtotalArs = roundMoney(liquidity.ARS + assets.ARS, 'ARS');
+    const subtotalUsd = roundMoney(liquidity.USD + assets.USD + (liquidity.USDT + assets.USDT) * usdtRate, 'USD');
+
+    let consolidated = null;
+    if (base === 'USD') {
+      if (rate) {
+        consolidated = subtotalUsd + subtotalArs / rate.ars_per_usd;
+      } else if (subtotalArs === 0) {
+        consolidated = subtotalUsd;
+      }
+    } else if (base === 'ARS') {
+      if (rate) {
+        consolidated = subtotalArs + subtotalUsd * rate.ars_per_usd;
+      } else if (subtotalUsd === 0) {
+        consolidated = subtotalArs;
+      }
+    }
+
+    if (consolidated !== null) {
+      consolidated = roundMoney(consolidated, base);
+    }
+
+    const byAccount = includedAccounts.map((acc) => {
+      const b = balancesMap[acc.id] || { ARS: 0, USD: 0, USDT: 0 };
+      const accAssets = { ARS: 0, USD: 0, USDT: 0 };
+
+      let totalBaseSum = 0;
+      let hasMissingRate = false;
+
+      for (const cur of CURRENCIES) {
+        const amt = (b[cur] || 0) + (accAssets[cur] || 0);
+        if (amt !== 0) {
+          const converted = toBase(amt, cur, base, rate?.ars_per_usd, usdtRate);
+          if (converted === null) {
+            hasMissingRate = true;
+          } else {
+            totalBaseSum += converted;
+          }
+        }
+      }
+
+      return {
+        id: acc.id,
+        name: acc.name,
+        type: acc.type,
+        include_in_portfolio: acc.include_in_portfolio,
+        color: acc.color,
+        is_active: acc.is_active,
+        liquidity: { ARS: b.ARS, USD: b.USD, USDT: b.USDT },
+        assets: accAssets,
+        total_base: hasMissingRate ? null : roundMoney(totalBaseSum, base)
+      };
+    });
+
+    const warnings = [];
+    if (!rate) {
+      warnings.push(`No hay cotización ${rateType.toUpperCase()} cargada. Cargala para ver el consolidado.`);
+    }
+
+    res.json({
+      success: true,
+      data: {
+        base,
+        rate_type: rateType,
+        rate: rate ? { date: rate.date, ars_per_usd: rate.ars_per_usd, rate_type: rate.rate_type } : null,
+        usdt_usd_rate: usdtRate,
+        liquidity,
+        assets,
+        subtotal_ars: subtotalArs,
+        subtotal_usd: subtotalUsd,
+        consolidated,
+        by_account: byAccount
+      },
+      warnings
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 // ---------------- 5.3 to 5.7 Accounts & Adjustments (literales antes de :id) ----------------
 
 // GET /api/accounts
