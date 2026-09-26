@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { 
   Pin, 
   Plus,
@@ -49,7 +49,7 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
   const [newNotes, setNewNotes] = useState('');
   const [isCreating, setIsCreating] = useState(false);
 
-  const loadFixedExpenses = async () => {
+  const loadFixedExpenses = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
@@ -64,11 +64,11 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
     } finally {
       setLoading(false);
     }
-  };
+  }, [currentMonth]);
 
   useEffect(() => {
     loadFixedExpenses();
-  }, [currentMonth, refreshKey]);
+  }, [loadFixedExpenses, refreshKey]);
 
   // Handle Payment Status Toggle
   const handleTogglePayment = async (item) => {
