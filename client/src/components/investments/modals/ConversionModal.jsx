@@ -133,10 +133,6 @@ export default function ConversionModal({ accounts = [], onClose, onSaved }) {
     );
   }
 
-  const feeCurrencyOptions = [fromCurrency, toCurrency].filter(
-    (c, i, arr) => arr.indexOf(c) === i
-  );
-
   return (
     <ModalShell title="Convertir moneda" onClose={onClose}>
       <form onSubmit={handleSubmit} className="space-y-4">
