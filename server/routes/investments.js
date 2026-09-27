@@ -12,13 +12,6 @@ import {
 const router = Router();
 const ASSET_TYPES = ['stock', 'cedear', 'etf', 'crypto', 'bond', 'fci', 'plazo_fijo', 'other'];
 const YIELD_TYPES = ['dividend', 'coupon', 'interest', 'amortization', 'other'];
-const YIELD_LABELS = {
-  dividend: 'Dividendo',
-  coupon: 'Cupón',
-  interest: 'Interés',
-  amortization: 'Amortización',
-  other: 'Otro'
-};
 const ISIN_REGEX = /^[A-Z]{2}[A-Z0-9]{9}\d$/;
 const round8 = (n) => (n === null || n === undefined ? null : Math.round(n * 1e8) / 1e8);
 const round2 = (n) => (n === null || n === undefined ? null : Math.round(n * 100) / 100);
@@ -680,6 +673,13 @@ router.get('/trades', (req, res) => {
 router.post('/yields', (req, res) => {
   try {
     const body = req.body || {};
+    const YIELD_LABELS = {
+      dividend: 'Dividendo',
+      coupon: 'Cupón',
+      interest: 'Interés',
+      amortization: 'Amortización',
+      other: 'Otro'
+    };
 
     const asset = getAsset(body.asset_id);
     if (!asset) {
