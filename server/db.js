@@ -270,6 +270,32 @@ export function initDatabase() {
     );
   `);
 
+  // --- Strategies module ---
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS investment_strategies (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      description TEXT,
+      notes TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS strategy_allocations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      strategy_id INTEGER NOT NULL,
+      asset_id INTEGER,
+      asset_type TEXT CHECK(asset_type IS NULL OR asset_type IN ('stock', 'cedear', 'etf', 'crypto', 'bond', 'fci', 'plazo_fijo', 'other', 'cash')),
+      target_weight_pct REAL NOT NULL CHECK(target_weight_pct > 0 AND target_weight_pct <= 100),
+      notes TEXT,
+      CHECK((asset_id IS NULL) <> (asset_type IS NULL)),
+      UNIQUE(strategy_id, asset_id),
+      UNIQUE(strategy_id, asset_type),
+      FOREIGN KEY (strategy_id) REFERENCES investment_strategies(id) ON DELETE CASCADE,
+      FOREIGN KEY (asset_id) REFERENCES investment_assets(id) ON DELETE RESTRICT
+    );
+  `);
+
   seedInitialData();
 }
 
