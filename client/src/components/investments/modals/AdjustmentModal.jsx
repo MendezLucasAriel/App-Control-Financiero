@@ -6,9 +6,10 @@ import { createAccountAdjustment } from '../../../services/api';
 
 export default function AdjustmentModal({ accounts = [], defaultAccountId, onClose, onSaved }) {
   const activeAccounts = accounts.filter((a) => a.is_active);
+  const defaultIsActive = defaultAccountId && activeAccounts.some((a) => String(a.id) === String(defaultAccountId));
 
   const [accountId, setAccountId] = useState(
-    defaultAccountId ? String(defaultAccountId) : (activeAccounts[0]?.id ? String(activeAccounts[0].id) : '')
+    defaultIsActive ? String(defaultAccountId) : (activeAccounts[0]?.id ? String(activeAccounts[0].id) : '')
   );
   const [kind, setKind] = useState('adjustment');
   const [currency, setCurrency] = useState('ARS');
