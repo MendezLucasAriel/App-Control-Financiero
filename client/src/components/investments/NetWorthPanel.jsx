@@ -28,6 +28,7 @@ export default function NetWorthPanel({ base, rateType, reloadToken, onChanged }
 
   useEffect(() => {
     let isMounted = true;
+    // eslint-disable-next-line react/set-state-in-effect
     setLoading(true);
 
     Promise.all([

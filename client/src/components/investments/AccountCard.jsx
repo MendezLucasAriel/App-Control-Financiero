@@ -5,7 +5,6 @@ import { formatMoney } from '../../utils/format';
 import { amountColor } from './ui';
 
 export default function AccountCard({ account, base, onEdit, onAdjust }) {
-  const Icon = accountTypeIcon(account.type);
   const color = account.color || '#6366f1';
   const liquidity = account.liquidity || {};
   const assets = account.assets || {};
@@ -23,7 +22,7 @@ export default function AccountCard({ account, base, onEdit, onAdjust }) {
               className="w-9 h-9 rounded-full flex items-center justify-center shrink-0"
               style={{ backgroundColor: `${color}33`, color }}
             >
-              <Icon className="w-5 h-5" />
+              {React.createElement(accountTypeIcon(account.type), { className: 'w-5 h-5' })}
             </div>
             <div className="min-w-0">
               <h4 className="font-semibold text-white truncate" title={account.name}>
