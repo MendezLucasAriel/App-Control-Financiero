@@ -206,7 +206,7 @@ export default function StrategyPlanner({
                   strategy={selectedStrategy}
                   base={base}
                   rateType={rateType}
-                  _reloadToken={reloadToken}
+                  reloadToken={reloadToken}
                 />
               </>
             )}

@@ -1,10 +1,10 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Calculator, Loader2 } from 'lucide-react';
 import { rebalanceStrategy } from '../../services/api';
 import { formatMoney, normalizeDecimalInput } from '../../utils/format';
 import { primaryButtonClass, inputClass, ErrorBox } from './ui';
 
-export default function RebalancePanel({ strategy, base = 'USD', rateType = 'ccl', _reloadToken = 0 }) {
+export default function RebalancePanel({ strategy, base = 'USD', rateType = 'ccl', reloadToken = 0 }) {
   const [contribution, setContribution] = useState('');
   const [allowSells, setAllowSells] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -42,6 +42,16 @@ export default function RebalancePanel({ strategy, base = 'USD', rateType = 'ccl
       setLoading(false);
     }
   };
+
+  const prevDepsRef = React.useRef({ reloadToken, base, rateType });
+  useEffect(() => {
+    const prev = prevDepsRef.current;
+    if (prev.reloadToken !== reloadToken || prev.base !== base || prev.rateType !== rateType) {
+      prevDepsRef.current = { reloadToken, base, rateType };
+      setResult(null);
+      setError(null);
+    }
+  }, [reloadToken, base, rateType]);
 
   return (
     <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
