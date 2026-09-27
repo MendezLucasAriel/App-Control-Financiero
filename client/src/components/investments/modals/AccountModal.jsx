@@ -180,36 +180,28 @@ export default function AccountModal({ account, onClose, onSaved }) {
           label="Incluir en cartera de inversión"
           hint="Marcá las cuentas donde invertís (brokers, exchanges). Se usan para aportes, rendimiento y estrategias."
         >
-          <div className="flex items-center gap-2 pt-1">
+          <div className="pt-1">
             <input
               type="checkbox"
-              id="include_in_portfolio"
               checked={includeInPortfolio}
               onChange={(e) => {
                 setIncludeTouched(true);
                 setIncludeInPortfolio(e.target.checked);
               }}
-              className="w-4 h-4 rounded border-slate-700 bg-slate-800 text-emerald-600 focus:ring-emerald-500/50"
+              className="w-4 h-4 rounded border-slate-700 bg-slate-800 text-emerald-600 focus:ring-emerald-500/50 cursor-pointer"
             />
-            <label htmlFor="include_in_portfolio" className="text-xs text-slate-300 cursor-pointer">
-              Cuenta de inversión
-            </label>
           </div>
         </Field>
 
         {isEditing && (
-          <Field label="Estado">
-            <div className="flex items-center gap-2 pt-1">
+          <Field label="Cuenta activa">
+            <div className="pt-1">
               <input
                 type="checkbox"
-                id="is_active"
                 checked={isActive}
                 onChange={(e) => setIsActive(e.target.checked)}
-                className="w-4 h-4 rounded border-slate-700 bg-slate-800 text-emerald-600 focus:ring-emerald-500/50"
+                className="w-4 h-4 rounded border-slate-700 bg-slate-800 text-emerald-600 focus:ring-emerald-500/50 cursor-pointer"
               />
-              <label htmlFor="is_active" className="text-xs text-slate-300 cursor-pointer">
-                Cuenta activa
-              </label>
             </div>
           </Field>
         )}
