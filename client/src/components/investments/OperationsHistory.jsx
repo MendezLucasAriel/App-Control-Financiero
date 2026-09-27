@@ -11,7 +11,7 @@ import {
 } from '../../services/api';
 import { formatMoney, formatDate } from '../../utils/format';
 import { MOVEMENT_KIND_LABELS } from './labels';
-import { SegmentedControl, amountColor, inputClass } from './ui';
+import { SegmentedControl, amountColor, inputClass, ErrorBox } from './ui';
 import UsdAveragePanel from './UsdAveragePanel';
 
 const HISTORY_TABS = [
@@ -26,6 +26,7 @@ export default function OperationsHistory({ rateType, reloadToken, onChanged }) 
   const [accounts, setAccounts] = useState([]);
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [deleteError, setDeleteError] = useState(null);
 
   // Load accounts for filter dropdown
   useEffect(() => {
@@ -36,76 +37,99 @@ export default function OperationsHistory({ rateType, reloadToken, onChanged }) 
       .catch((err) => console.error('Error fetching accounts for filter:', err));
   }, [reloadToken]);
 
-  const loadOperations = useCallback(async () => {
+  const handleTabChange = (newTab) => {
+    setActiveTab(newTab);
+    setItems([]);
     setLoading(true);
-    try {
-      const filters = selectedAccountId ? { account_id: selectedAccountId } : {};
-      let res;
-      if (activeTab === 'transfers') {
-        res = await fetchTransfers(filters);
-      } else if (activeTab === 'fx') {
-        res = await fetchConversions(filters);
-      } else if (activeTab === 'movements') {
-        res = await fetchAccountMovements({ ...filters, limit: 300 });
-      }
+    setDeleteError(null);
+  };
 
-      if (res?.success) {
-        setItems(res.data || []);
-      }
-    } catch (err) {
-      console.error('Error fetching operations:', err);
-    } finally {
-      setLoading(false);
-    }
-  }, [activeTab, selectedAccountId]);
+  const handleAccountChange = (newAccountId) => {
+    setSelectedAccountId(newAccountId);
+    setItems([]);
+    setLoading(true);
+    setDeleteError(null);
+  };
 
   useEffect(() => {
-    // eslint-disable-next-line react/set-state-in-effect -- load on filter or tab change
-    loadOperations();
-  }, [loadOperations, reloadToken]);
+    let ignore = false;
+    // eslint-disable-next-line react/set-state-in-effect
+    setLoading(true);
+
+    const filters = selectedAccountId ? { account_id: selectedAccountId } : {};
+    let fetchPromise;
+    if (activeTab === 'transfers') {
+      fetchPromise = fetchTransfers(filters);
+    } else if (activeTab === 'fx') {
+      fetchPromise = fetchConversions(filters);
+    } else if (activeTab === 'movements') {
+      fetchPromise = fetchAccountMovements({ ...filters, limit: 300 });
+    }
+
+    fetchPromise
+      .then((res) => {
+        if (!ignore && res?.success) {
+          setItems(res.data || []);
+        }
+      })
+      .catch((err) => {
+        if (!ignore) {
+          console.error('Error fetching operations:', err);
+        }
+      })
+      .finally(() => {
+        if (!ignore) {
+          setLoading(false);
+        }
+      });
+
+    return () => {
+      ignore = true;
+    };
+  }, [activeTab, selectedAccountId, reloadToken]);
 
   const handleDeleteTransfer = async (id) => {
     if (!window.confirm('¿Eliminar esta transferencia? Se revierten sus movimientos.')) return;
+    setDeleteError(null);
     try {
       const res = await deleteTransfer(id);
       if (res.success) {
-        await loadOperations();
         onChanged();
       } else {
-        alert(res.error || 'No se pudo eliminar la transferencia.');
+        setDeleteError(res.error || 'No se pudo eliminar la transferencia.');
       }
     } catch (err) {
-      alert(err.message || 'Error de conexión.');
+      setDeleteError(err.message || 'Error de conexión.');
     }
   };
 
   const handleDeleteConversion = async (id) => {
     if (!window.confirm('¿Eliminar esta conversión? Se revierten sus movimientos.')) return;
+    setDeleteError(null);
     try {
       const res = await deleteConversion(id);
       if (res.success) {
-        await loadOperations();
         onChanged();
       } else {
-        alert(res.error || 'No se pudo eliminar la conversión.');
+        setDeleteError(res.error || 'No se pudo eliminar la conversión.');
       }
     } catch (err) {
-      alert(err.message || 'Error de conexión.');
+      setDeleteError(err.message || 'Error de conexión.');
     }
   };
 
   const handleDeleteMovement = async (id) => {
     if (!window.confirm('¿Eliminar este ajuste?')) return;
+    setDeleteError(null);
     try {
       const res = await deleteAccountMovement(id);
       if (res.success) {
-        await loadOperations();
         onChanged();
       } else {
-        alert(res.error || 'No se pudo eliminar el movimiento.');
+        setDeleteError(res.error || 'No se pudo eliminar el movimiento.');
       }
     } catch (err) {
-      alert(err.message || 'Error de conexión.');
+      setDeleteError(err.message || 'Error de conexión.');
     }
   };
 
@@ -298,7 +322,7 @@ export default function OperationsHistory({ rateType, reloadToken, onChanged }) 
         <SegmentedControl
           options={HISTORY_TABS}
           value={activeTab}
-          onChange={setActiveTab}
+          onChange={handleTabChange}
         />
 
         <div className="flex items-center gap-2">
@@ -308,7 +332,7 @@ export default function OperationsHistory({ rateType, reloadToken, onChanged }) 
           <select
             id="history-account-filter"
             value={selectedAccountId}
-            onChange={(e) => setSelectedAccountId(e.target.value)}
+            onChange={(e) => handleAccountChange(e.target.value)}
             className={`${inputClass} !w-auto !py-1 text-xs`}
           >
             <option value="">Todas</option>
@@ -320,6 +344,8 @@ export default function OperationsHistory({ rateType, reloadToken, onChanged }) 
           </select>
         </div>
       </div>
+
+      <ErrorBox message={deleteError} />
 
       {/* Contenido de la tabla */}
       {activeTab === 'fx' ? (
