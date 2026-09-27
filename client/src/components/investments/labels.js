@@ -37,3 +37,31 @@ export const MOVEMENT_KIND_LABELS = {
 };
 
 export const todayISO = () => new Date().toISOString().slice(0, 10);
+
+export const ASSET_TYPES = [
+  { value: 'stock', label: 'Acciones' },
+  { value: 'cedear', label: 'CEDEARs' },
+  { value: 'etf', label: 'ETFs' },
+  { value: 'crypto', label: 'Cripto' },
+  { value: 'bond', label: 'Bonos' },
+  { value: 'fci', label: 'FCI' },
+  { value: 'plazo_fijo', label: 'Plazos Fijos' },
+  { value: 'other', label: 'Otros' }
+];
+export const assetTypeLabel = (t) => ASSET_TYPES.find((x) => x.value === t)?.label || t;
+
+export const YIELD_TYPES = [
+  { value: 'dividend', label: 'Dividendo' },
+  { value: 'coupon', label: 'Cupón' },
+  { value: 'interest', label: 'Interés' },
+  { value: 'amortization', label: 'Amortización' },
+  { value: 'other', label: 'Otro' }
+];
+export const yieldTypeLabel = (t) => YIELD_TYPES.find((x) => x.value === t)?.label || t;
+
+// Prices under 1 (small crypto, FCI) are shown with up to 8 decimals.
+export const priceDecimals = (price) => (price !== null && price !== undefined && Math.abs(price) < 1 ? 8 : 2);
+
+// Client-side quantity check (same rule as the backend).
+export const QTY_REGEX = /^\d+(\.\d{1,12})?$/;
+
