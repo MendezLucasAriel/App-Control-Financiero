@@ -40,3 +40,45 @@ export function getAvailableMonths() {
   }
   return months;
 }
+
+const MONEY_PREFIX = { ARS: '$', USD: 'US$', USDT: '₮' };
+
+// Money with currency prefix. options: { maxDecimals = 2, minDecimals }
+export function formatMoney(amount, currency = 'ARS', { maxDecimals = 2, minDecimals } = {}) {
+  const prefix = MONEY_PREFIX[currency] || '$';
+  if (amount === null || amount === undefined || Number.isNaN(Number(amount))) return `${prefix} —`;
+  const formatted = new Intl.NumberFormat('es-AR', {
+    minimumFractionDigits: minDecimals ?? Math.min(2, maxDecimals),
+    maximumFractionDigits: maxDecimals
+  }).format(Number(amount));
+  return `${prefix} ${formatted}`;
+}
+
+// Quantity given as decimal string ("1234.5"), shown without losing digits: "1.234,5"
+export function formatQuantity(qty) {
+  if (qty === null || qty === undefined || qty === '') return '—';
+  const [intPart, decPart = ''] = String(qty).split('.');
+  const groupedInt = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  const trimmedDec = decPart.replace(/0+$/, '');
+  return trimmedDec ? `${groupedInt},${trimmedDec}` : groupedInt;
+}
+
+// Percentage with sign: +12,50% / −3,10%
+export function formatPct(value, { signed = true, decimals = 2 } = {}) {
+  if (value === null || value === undefined || Number.isNaN(Number(value))) return '—';
+  const n = Number(value);
+  const formatted = new Intl.NumberFormat('es-AR', {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals
+  }).format(Math.abs(n));
+  const sign = n > 0 && signed ? '+' : n < 0 ? '−' : '';
+  return `${sign}${formatted}%`;
+}
+
+// "1.234,56" or "1234.56" -> "1234.56" (string). Returns '' if invalid.
+export function normalizeDecimalInput(value) {
+  if (value === null || value === undefined) return '';
+  let s = String(value).trim().replace(/\s/g, '');
+  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+  return /^-?\d+(\.\d+)?$/.test(s) ? s : '';
+}
