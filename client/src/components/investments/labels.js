@@ -65,3 +65,10 @@ export const priceDecimals = (price) => (price !== null && price !== undefined &
 // Client-side quantity check (same rule as the backend).
 export const QTY_REGEX = /^\d+(\.\d{1,12})?$/;
 
+export const ALLOCATION_TYPES = [...ASSET_TYPES, { value: 'cash', label: 'Liquidez' }];
+export const allocationTypeLabel = (t) => ALLOCATION_TYPES.find((x) => x.value === t)?.label || t;
+
+export const TYPE_COLORS = {
+  stock: '#6366f1', cedear: '#8b5cf6', etf: '#10b981', crypto: '#f59e0b', bond: '#06b6d4',
+  fci: '#14b8a6', plazo_fijo: '#ec4899', other: '#64748b', cash: '#94a3b8'
+};

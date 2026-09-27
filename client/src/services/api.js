@@ -330,4 +330,16 @@ export async function fetchInvestmentsSummary({ base, rate_type } = {}) {
   return res.json();
 }
 
-
+// ---------- Strategies ----------
+export async function fetchStrategies() {
+  const res = await fetch(`${API_BASE}/strategies`);
+  return res.json();
+}
+export const createStrategy = (data) => sendJson('POST', `${API_BASE}/strategies`, data);
+export const updateStrategy = (id, data) => sendJson('PUT', `${API_BASE}/strategies/${id}`, data);
+export const deleteStrategy = (id) => sendJson('DELETE', `${API_BASE}/strategies/${id}`);
+export async function compareStrategy(id, { against = 'portfolio', base, rate_type } = {}) {
+  const res = await fetch(`${API_BASE}/strategies/${id}/compare${buildQuery({ against, base, rate_type })}`);
+  return res.json();
+}
+export const rebalanceStrategy = (id, data) => sendJson('POST', `${API_BASE}/strategies/${id}/rebalance`, data);
