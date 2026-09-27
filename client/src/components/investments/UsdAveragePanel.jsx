@@ -15,18 +15,29 @@ import { amountColor, WarningBox } from './ui';
 
 export default function UsdAveragePanel({ rateType, reloadToken }) {
   const [stats, setStats] = useState(null);
-  const [, setLoading] = useState(true);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
 
   useEffect(() => {
     let isMounted = true;
     // eslint-disable-next-line react/set-state-in-effect
     setLoading(true);
+    setError(null);
     fetchUsdStats(rateType)
       .then((res) => {
         if (!isMounted) return;
-        if (res.success) setStats(res.data);
+        if (res.success) {
+          setStats(res.data);
+        } else {
+          setError(res.error || 'No se pudieron cargar las estadísticas.');
+        }
       })
-      .catch((err) => console.error('Error fetching usd stats:', err))
+      .catch((err) => {
+        if (isMounted) {
+          console.error('Error fetching usd stats:', err);
+          setError(err.message || 'Error de conexión.');
+        }
+      })
       .finally(() => {
         if (isMounted) setLoading(false);
       });
@@ -41,7 +52,11 @@ export default function UsdAveragePanel({ rateType, reloadToken }) {
       <div className="space-y-4">
         <h4 className="font-semibold text-white">Dólar promedio de tu tenencia</h4>
 
-        {stats?.avg_rate === null || stats?.avg_rate === undefined ? (
+        {loading ? (
+          <p className="text-xs text-slate-400">Cargando...</p>
+        ) : error ? (
+          <p className="text-xs text-rose-400 font-medium">{error}</p>
+        ) : stats?.avg_rate === null || stats?.avg_rate === undefined ? (
           <p className="text-xs text-slate-400">
             Todavía no registraste compras de dólares con conversiones.
           </p>
