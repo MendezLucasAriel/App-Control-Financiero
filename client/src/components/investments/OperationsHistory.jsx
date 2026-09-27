@@ -26,6 +26,7 @@ export default function OperationsHistory({ rateType, reloadToken, onChanged }) 
   const [accounts, setAccounts] = useState([]);
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
   const [deleteError, setDeleteError] = useState(null);
 
   // Load accounts for filter dropdown
@@ -38,16 +39,20 @@ export default function OperationsHistory({ rateType, reloadToken, onChanged }) 
   }, [reloadToken]);
 
   const handleTabChange = (newTab) => {
+    if (newTab === activeTab) return;
     setActiveTab(newTab);
     setItems([]);
     setLoading(true);
+    setLoadError(null);
     setDeleteError(null);
   };
 
   const handleAccountChange = (newAccountId) => {
+    if (newAccountId === selectedAccountId) return;
     setSelectedAccountId(newAccountId);
     setItems([]);
     setLoading(true);
+    setLoadError(null);
     setDeleteError(null);
   };
 
@@ -55,6 +60,7 @@ export default function OperationsHistory({ rateType, reloadToken, onChanged }) 
     let ignore = false;
     // eslint-disable-next-line react/set-state-in-effect
     setLoading(true);
+    setLoadError(null);
 
     const filters = selectedAccountId ? { account_id: selectedAccountId } : {};
     let fetchPromise;
@@ -68,13 +74,18 @@ export default function OperationsHistory({ rateType, reloadToken, onChanged }) 
 
     fetchPromise
       .then((res) => {
-        if (!ignore && res?.success) {
-          setItems(res.data || []);
+        if (!ignore) {
+          if (res?.success) {
+            setItems(res.data || []);
+          } else {
+            setLoadError(res?.error || 'Error al cargar las operaciones.');
+          }
         }
       })
       .catch((err) => {
         if (!ignore) {
           console.error('Error fetching operations:', err);
+          setLoadError(err.message || 'Error de conexión.');
         }
       })
       .finally(() => {
@@ -140,6 +151,10 @@ export default function OperationsHistory({ rateType, reloadToken, onChanged }) 
           <Loader2 className="w-8 h-8 animate-spin text-emerald-500" />
         </div>
       );
+    }
+
+    if (loadError) {
+      return null;
     }
 
     if (items.length === 0) {
@@ -345,6 +360,7 @@ export default function OperationsHistory({ rateType, reloadToken, onChanged }) 
         </div>
       </div>
 
+      <ErrorBox message={loadError} />
       <ErrorBox message={deleteError} />
 
       {/* Contenido de la tabla */}
