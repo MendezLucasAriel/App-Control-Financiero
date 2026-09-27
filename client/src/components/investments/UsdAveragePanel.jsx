@@ -52,7 +52,7 @@ export default function UsdAveragePanel({ rateType, reloadToken }) {
       <div className="space-y-4">
         <h4 className="font-semibold text-white">Dólar promedio de tu tenencia</h4>
 
-        {loading ? (
+        {loading && !stats ? (
           <p className="text-xs text-slate-400">Cargando...</p>
         ) : error ? (
           <p className="text-xs text-rose-400 font-medium">{error}</p>
