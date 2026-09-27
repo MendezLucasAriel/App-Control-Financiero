@@ -214,6 +214,62 @@ export function initDatabase() {
     );
   `);
 
+  // --- Investments module: instruments, trades and yields ---
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS investment_assets (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      ticker TEXT NOT NULL COLLATE NOCASE,
+      name TEXT,
+      asset_type TEXT NOT NULL CHECK(asset_type IN ('stock', 'cedear', 'etf', 'crypto', 'bond', 'fci', 'plazo_fijo', 'other')),
+      currency TEXT NOT NULL CHECK(currency IN ('ARS', 'USD', 'USDT')),
+      isin TEXT,
+      exchange TEXT NOT NULL DEFAULT '' COLLATE NOCASE,
+      price_source TEXT NOT NULL DEFAULT 'manual' CHECK(price_source IN ('manual', 'coingecko', 'yahoo_finance', 'binance')),
+      price_divisor REAL NOT NULL DEFAULT 1 CHECK(price_divisor > 0),
+      current_price REAL CHECK(current_price IS NULL OR current_price >= 0),
+      last_price_date TEXT,
+      maturity_date TEXT,           -- plazo_fijo / bonds
+      rate_tna REAL,                -- plazo_fijo annual nominal rate, in % (e.g. 36.5)
+      is_active INTEGER NOT NULL DEFAULT 1,
+      notes TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      UNIQUE(ticker, exchange)
+    );
+
+    CREATE TABLE IF NOT EXISTS asset_trades (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      asset_id INTEGER NOT NULL,
+      account_id INTEGER NOT NULL,
+      trade_type TEXT NOT NULL CHECK(trade_type IN ('buy', 'sell')),
+      quantity TEXT NOT NULL,       -- exact decimal string, up to 12 decimals
+      price REAL NOT NULL CHECK(price >= 0),
+      fee REAL NOT NULL DEFAULT 0 CHECK(fee >= 0),
+      date TEXT NOT NULL,
+      notes TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (asset_id) REFERENCES investment_assets(id) ON DELETE RESTRICT,
+      FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE RESTRICT
+    );
+    CREATE INDEX IF NOT EXISTS idx_trades_position ON asset_trades(asset_id, account_id, date, id);
+
+    CREATE TABLE IF NOT EXISTS asset_yields (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      asset_id INTEGER NOT NULL,
+      account_id INTEGER NOT NULL,
+      yield_type TEXT NOT NULL CHECK(yield_type IN ('dividend', 'coupon', 'interest', 'amortization', 'other')),
+      gross_amount REAL NOT NULL CHECK(gross_amount > 0),
+      withholding_tax REAL NOT NULL DEFAULT 0 CHECK(withholding_tax >= 0),
+      currency TEXT NOT NULL CHECK(currency IN ('ARS', 'USD', 'USDT')),
+      transaction_id INTEGER,
+      date TEXT NOT NULL,
+      notes TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (asset_id) REFERENCES investment_assets(id) ON DELETE RESTRICT,
+      FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE RESTRICT,
+      FOREIGN KEY (transaction_id) REFERENCES transactions(id) ON DELETE SET NULL
+    );
+  `);
+
   seedInitialData();
 }
 
