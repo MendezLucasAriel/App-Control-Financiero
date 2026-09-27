@@ -150,7 +150,7 @@ export default function App() {
         )}
 
         {activeTab === 'investments' && (
-          <InvestmentsView refreshKey={refreshKey} />
+          <InvestmentsView refreshKey={refreshKey} onRefreshNeeded={() => handleRefreshNeeded()} />
         )}
 
         {activeTab === 'categories' && (
