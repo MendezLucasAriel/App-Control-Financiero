@@ -227,3 +227,71 @@ export async function restoreBackup(backupData) {
   return res.json();
 }
 
+// ---------- Accounts / Patrimonio ----------
+function buildQuery(params = {}) {
+  const sp = new URLSearchParams();
+  for (const [key, val] of Object.entries(params)) {
+    if (val !== undefined && val !== null && val !== '') sp.append(key, val);
+  }
+  const s = sp.toString();
+  return s ? `?${s}` : '';
+}
+
+async function sendJson(method, url, data) {
+  const res = await fetch(url, {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: data === undefined ? undefined : JSON.stringify(data)
+  });
+  return res.json();
+}
+
+export async function fetchAccounts(includeInactive = false) {
+  const res = await fetch(`${API_BASE}/accounts${buildQuery({ include_inactive: includeInactive ? '1' : '' })}`);
+  return res.json();
+}
+export const createAccount = (data) => sendJson('POST', `${API_BASE}/accounts`, data);
+export const updateAccount = (id, data) => sendJson('PUT', `${API_BASE}/accounts/${id}`, data);
+export const deleteAccount = (id) => sendJson('DELETE', `${API_BASE}/accounts/${id}`);
+export const createAccountAdjustment = (id, data) => sendJson('POST', `${API_BASE}/accounts/${id}/adjustments`, data);
+
+export async function fetchAccountMovements(filters = {}) {
+  const res = await fetch(`${API_BASE}/accounts/movements${buildQuery(filters)}`);
+  return res.json();
+}
+export const deleteAccountMovement = (id) => sendJson('DELETE', `${API_BASE}/accounts/movements/${id}`);
+
+export async function fetchTransfers(filters = {}) {
+  const res = await fetch(`${API_BASE}/accounts/transfers${buildQuery(filters)}`);
+  return res.json();
+}
+export const createTransfer = (data) => sendJson('POST', `${API_BASE}/accounts/transfers`, data);
+export const deleteTransfer = (id) => sendJson('DELETE', `${API_BASE}/accounts/transfers/${id}`);
+
+export async function fetchConversions(filters = {}) {
+  const res = await fetch(`${API_BASE}/accounts/conversions${buildQuery(filters)}`);
+  return res.json();
+}
+export const createConversion = (data) => sendJson('POST', `${API_BASE}/accounts/conversions`, data);
+export const deleteConversion = (id) => sendJson('DELETE', `${API_BASE}/accounts/conversions/${id}`);
+
+export async function fetchFxRates(filters = {}) {
+  const res = await fetch(`${API_BASE}/accounts/fx-rates${buildQuery(filters)}`);
+  return res.json();
+}
+export async function fetchLatestFxRates() {
+  const res = await fetch(`${API_BASE}/accounts/fx-rates/latest`);
+  return res.json();
+}
+export const saveFxRate = (data) => sendJson('POST', `${API_BASE}/accounts/fx-rates`, data);
+export const deleteFxRate = (id) => sendJson('DELETE', `${API_BASE}/accounts/fx-rates/${id}`);
+
+export async function fetchUsdStats(rateType) {
+  const res = await fetch(`${API_BASE}/accounts/usd-stats${buildQuery({ rate_type: rateType })}`);
+  return res.json();
+}
+export async function fetchNetWorth({ base, rate_type } = {}) {
+  const res = await fetch(`${API_BASE}/accounts/net-worth${buildQuery({ base, rate_type })}`);
+  return res.json();
+}
+
