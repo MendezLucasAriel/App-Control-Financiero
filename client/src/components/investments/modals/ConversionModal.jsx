@@ -4,6 +4,11 @@ import { CURRENCIES, todayISO } from '../labels';
 import { formatMoney, normalizeDecimalInput } from '../../../utils/format';
 import { createConversion } from '../../../services/api';
 
+function roundMoneyLocal(val, currency) {
+  const factor = currency === 'USDT' ? 1000000 : 100;
+  return Math.round(Number(val) * factor) / factor;
+}
+
 export default function ConversionModal({ accounts = [], onClose, onSaved }) {
   const activeAccounts = accounts.filter((a) => a.is_active);
 
@@ -25,7 +30,12 @@ export default function ConversionModal({ accounts = [], onClose, onSaved }) {
 
   const selectedAccount = activeAccounts.find((a) => String(a.id) === String(accountId));
 
-  const effectiveFeeCurrency = feeCurrency || fromCurrency;
+  const allowedFeeCurrencies = [fromCurrency, toCurrency].filter(
+    (c, i, arr) => arr.indexOf(c) === i
+  );
+  const effectiveFeeCurrency = allowedFeeCurrencies.includes(feeCurrency)
+    ? feeCurrency
+    : fromCurrency;
   const isSameCurrency = fromCurrency === toCurrency;
 
   const normFromAmount = normalizeDecimalInput(fromAmount);
@@ -48,10 +58,12 @@ export default function ConversionModal({ accounts = [], onClose, onSaved }) {
     }
   }
 
-  // Pre-chequeo de liquidez
+  // Pre-chequeo de liquidez (redondeo para evitar imprecisión de floats)
   const accountFromBal = selectedAccount?.balances?.[fromCurrency] || 0;
   const totalDebitedFromCurr = fromAmt + (effectiveFeeCurrency === fromCurrency ? feeAmt : 0);
-  const isInsufficient = accountFromBal < totalDebitedFromCurr && totalDebitedFromCurr > 0;
+  const roundedBal = roundMoneyLocal(accountFromBal, fromCurrency);
+  const roundedDebited = roundMoneyLocal(totalDebitedFromCurr, fromCurrency);
+  const isInsufficient = roundedBal < roundedDebited && roundedDebited > 0;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -145,64 +157,70 @@ export default function ConversionModal({ accounts = [], onClose, onSaved }) {
         </Field>
 
         {/* Fila Entregás */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <Field label="Moneda entregada">
-            <select
-              value={fromCurrency}
-              onChange={(e) => {
-                setFromCurrency(e.target.value);
-                if (feeCurrency === fromCurrency) setFeeCurrency(e.target.value);
-              }}
-              className={inputClass}
-            >
-              {CURRENCIES.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
-          </Field>
+        <div className="space-y-1.5">
+          <span className="block text-xs font-semibold text-slate-300">Entregás</span>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <Field label="Moneda entregada">
+              <select
+                value={fromCurrency}
+                onChange={(e) => {
+                  setFromCurrency(e.target.value);
+                  if (feeCurrency === fromCurrency) setFeeCurrency(e.target.value);
+                }}
+                className={inputClass}
+              >
+                {CURRENCIES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </Field>
 
-          <Field label="Monto que entregás">
-            <input
-              type="text"
-              inputMode="decimal"
-              required
-              value={fromAmount}
-              onChange={(e) => setFromAmount(e.target.value)}
-              className={inputClass}
-              placeholder="0,00"
-            />
-          </Field>
+            <Field label="Monto que entregás">
+              <input
+                type="text"
+                inputMode="decimal"
+                required
+                value={fromAmount}
+                onChange={(e) => setFromAmount(e.target.value)}
+                className={inputClass}
+                placeholder="0,00"
+              />
+            </Field>
+          </div>
         </div>
 
         {/* Fila Recibís */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <Field label="Moneda recibida">
-            <select
-              value={toCurrency}
-              onChange={(e) => setToCurrency(e.target.value)}
-              className={inputClass}
-            >
-              {CURRENCIES.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
-          </Field>
+        <div className="space-y-1.5">
+          <span className="block text-xs font-semibold text-slate-300">Recibís</span>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <Field label="Moneda recibida">
+              <select
+                value={toCurrency}
+                onChange={(e) => setToCurrency(e.target.value)}
+                className={inputClass}
+              >
+                {CURRENCIES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </Field>
 
-          <Field label="Monto que recibís">
-            <input
-              type="text"
-              inputMode="decimal"
-              required
-              value={toAmount}
-              onChange={(e) => setToAmount(e.target.value)}
-              className={inputClass}
-              placeholder="0,00"
-            />
-          </Field>
+            <Field label="Monto que recibís">
+              <input
+                type="text"
+                inputMode="decimal"
+                required
+                value={toAmount}
+                onChange={(e) => setToAmount(e.target.value)}
+                className={inputClass}
+                placeholder="0,00"
+              />
+            </Field>
+          </div>
         </div>
 
         {isSameCurrency && (
@@ -230,7 +248,7 @@ export default function ConversionModal({ accounts = [], onClose, onSaved }) {
               onChange={(e) => setFeeCurrency(e.target.value)}
               className={inputClass}
             >
-              {feeCurrencyOptions.map((c) => (
+              {allowedFeeCurrencies.map((c) => (
                 <option key={c} value={c}>
                   {c}
                 </option>
