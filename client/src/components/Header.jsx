@@ -13,7 +13,8 @@ import {
   Settings, 
   Coffee,
   CreditCard,
-  PieChart
+  PieChart,
+  Landmark
 } from 'lucide-react';
 import { formatMonthName } from '../utils/format';
 
@@ -200,6 +201,18 @@ export default function Header({
           >
             <CreditCard className="w-3.5 h-3.5 text-purple-300" />
             <span>Compras en Cuotas</span>
+          </button>
+
+          <button
+            onClick={() => onTabChange('investments')}
+            className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition whitespace-nowrap ${
+              activeTab === 'investments'
+                ? 'bg-emerald-600 text-white shadow-sm'
+                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+            }`}
+          >
+            <Landmark className="w-3.5 h-3.5 text-emerald-300" />
+            <span>Patrimonio & Inversiones</span>
           </button>
 
           <button

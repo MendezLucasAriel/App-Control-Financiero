@@ -4,6 +4,7 @@ import DashboardView from './components/DashboardView';
 import TransactionsView from './components/TransactionsView';
 import FixedExpensesView from './components/FixedExpensesView';
 import InstallmentsView from './components/InstallmentsView';
+import InvestmentsView from './components/investments/InvestmentsView';
 import CategoryAnalyticsView from './components/CategoryAnalyticsView';
 import CategoriesManager from './components/CategoriesManager';
 import SmartUploadModal from './components/SmartUploadModal';
@@ -146,6 +147,10 @@ export default function App() {
             refreshKey={refreshKey}
             onRefreshNeeded={handleRefreshNeeded}
           />
+        )}
+
+        {activeTab === 'investments' && (
+          <InvestmentsView refreshKey={refreshKey} />
         )}
 
         {activeTab === 'categories' && (
