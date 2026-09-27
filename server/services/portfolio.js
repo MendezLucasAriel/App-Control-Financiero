@@ -194,3 +194,136 @@ export function valuate(position, asset, today) {
   };
 }
 
+// ===================== F3A: strategies =====================
+
+export const WEIGHT_TOLERANCE = 0.01;
+
+// Returns null if valid, or an error message (Spanish) if not.
+export function validateAllocations(allocations) {
+  if (!Array.isArray(allocations) || allocations.length === 0) {
+    return 'La estrategia debe tener al menos una asignación.';
+  }
+  const seen = new Set();
+  let sum = 0;
+  for (const a of allocations) {
+    const hasAsset = a.asset_id !== undefined && a.asset_id !== null;
+    const hasType = a.asset_type !== undefined && a.asset_type !== null && a.asset_type !== '';
+    if (hasAsset === hasType) return 'Cada asignación debe tener un activo o una clase de activo (no ambos).';
+    const key = hasAsset ? `asset:${Number(a.asset_id)}` : `type:${a.asset_type}`;
+    if (seen.has(key)) return 'Hay asignaciones repetidas.';
+    seen.add(key);
+    const w = Number(a.target_weight_pct);
+    if (!Number.isFinite(w) || w <= 0 || w > 100) return 'Cada peso debe ser mayor a 0 y menor o igual a 100.';
+    sum += w;
+  }
+  if (Math.abs(sum - 100) > WEIGHT_TOLERANCE) {
+    return `Los pesos deben sumar 100% (suman ${Math.round(sum * 100) / 100}%).`;
+  }
+  return null;
+}
+
+export function allocationKey(a) {
+  return a.asset_id !== null && a.asset_id !== undefined ? `asset:${a.asset_id}` : `type:${a.asset_type}`;
+}
+
+// positions: [{ asset_id, asset_type, value_base }]  (open positions of portfolio accounts, already in base)
+// cashBase: liquidity of portfolio accounts, in base
+// allocations: [{ asset_id, asset_type, label }]
+// Returns { buckets: { [key]: value }, total }
+export function bucketize(positions, cashBase, allocations) {
+  const keys = new Set(allocations.map(allocationKey));
+  const buckets = {};
+  for (const k of keys) buckets[k] = 0;
+  buckets.unassigned = 0;
+
+  for (const p of positions) {
+    const assetKey = `asset:${p.asset_id}`;
+    const typeKey = `type:${p.asset_type}`;
+    const key = keys.has(assetKey) ? assetKey : (keys.has(typeKey) ? typeKey : 'unassigned');
+    buckets[key] += p.value_base;
+  }
+  const cashKey = 'type:cash';
+  buckets[keys.has(cashKey) ? cashKey : 'unassigned'] += cashBase;
+
+  const total = Object.values(buckets).reduce((s, v) => s + v, 0);
+  return { buckets, total };
+}
+
+// Real vs target rows. allocations: [{ asset_id, asset_type, target_weight_pct, label }]
+export function compareAllocations(buckets, total, allocations) {
+  const rows = allocations.map((a) => {
+    const key = allocationKey(a);
+    const actual = buckets[key] || 0;
+    const actualPct = total > 0 ? (actual / total) * 100 : 0;
+    const targetValue = (a.target_weight_pct / 100) * total;
+    return {
+      key,
+      label: a.label,
+      target_pct: a.target_weight_pct,
+      actual_pct: actualPct,
+      actual_value: actual,
+      target_value: targetValue,
+      diff_pct: actualPct - a.target_weight_pct,
+      diff_value: targetValue - actual
+    };
+  });
+  const unassigned = buckets.unassigned || 0;
+  if (unassigned > 0) {
+    rows.push({
+      key: 'unassigned',
+      label: 'Sin asignar',
+      target_pct: 0,
+      actual_pct: total > 0 ? (unassigned / total) * 100 : 0,
+      actual_value: unassigned,
+      target_value: 0,
+      diff_pct: total > 0 ? (unassigned / total) * 100 : 0,
+      diff_value: -unassigned
+    });
+  }
+  return rows;
+}
+
+// rows: output of compareAllocations. Returns { actions, unallocated }
+export function suggestRebalance(rows, total, contribution, allowSells) {
+  const newTotal = total + contribution;
+  const actions = [];
+  let unallocated = 0;
+
+  if (allowSells) {
+    for (const r of rows) {
+      const adjust = (r.target_pct / 100) * newTotal - r.actual_value;
+      if (Math.abs(adjust) >= 0.01) {
+        actions.push({ key: r.key, label: r.label, action: adjust > 0 ? 'buy' : 'sell', amount: Math.abs(adjust) });
+      }
+    }
+    return { actions, unallocated: 0 };
+  }
+
+  const deficits = rows
+    .filter((r) => r.key !== 'unassigned')
+    .map((r) => ({ r, d: Math.max(0, (r.target_pct / 100) * newTotal - r.actual_value) }));
+  const D = deficits.reduce((s, x) => s + x.d, 0);
+  if (D <= 0 || contribution <= 0) {
+    return { actions: [], unallocated: contribution };
+  }
+  const scale = D <= contribution ? 1 : contribution / D;
+  for (const { r, d } of deficits) {
+    const amount = d * scale;
+    if (amount >= 0.01) actions.push({ key: r.key, label: r.label, action: 'buy', amount });
+  }
+  unallocated = D < contribution ? contribution - D : 0;
+  return { actions, unallocated };
+}
+
+// Overlap between two strategies (0..100): sum of min weights of identical keys.
+export function strategyOverlap(allocsA, allocsB) {
+  const mapB = new Map(allocsB.map((a) => [allocationKey(a), a.target_weight_pct]));
+  let overlap = 0;
+  for (const a of allocsA) {
+    const wb = mapB.get(allocationKey(a));
+    if (wb !== undefined) overlap += Math.min(a.target_weight_pct, wb);
+  }
+  return overlap;
+}
+
+

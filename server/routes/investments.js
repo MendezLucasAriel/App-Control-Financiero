@@ -445,8 +445,9 @@ router.delete('/assets/:id', (req, res) => {
 
     const hasTrades = db.prepare('SELECT 1 FROM asset_trades WHERE asset_id = ? LIMIT 1').get(id);
     const hasYields = db.prepare('SELECT 1 FROM asset_yields WHERE asset_id = ? LIMIT 1').get(id);
-    if (hasTrades || hasYields) {
-      return res.status(409).json({ success: false, error: 'El activo tiene operaciones. Desactivalo en lugar de borrarlo.' });
+    const hasStrategies = db.prepare('SELECT 1 FROM strategy_allocations WHERE asset_id = ? LIMIT 1').get(id);
+    if (hasTrades || hasYields || hasStrategies) {
+      return res.status(409).json({ success: false, error: 'El activo está usado en estrategias o tiene operaciones. Desactivalo en lugar de borrarlo.' });
     }
 
     db.prepare('DELETE FROM investment_assets WHERE id = ?').run(id);

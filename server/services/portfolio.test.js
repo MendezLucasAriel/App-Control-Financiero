@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   toUsd, toBase, conversionRate, computeUsdAverage,
-  tradeCashAmount, replayPositions, valuate, daysBetween
+  tradeCashAmount, replayPositions, valuate, daysBetween,
+  validateAllocations, bucketize, compareAllocations, suggestRebalance, strategyOverlap
 } from './portfolio.js';
 
 // ---------------- F1A ----------------
@@ -161,3 +162,70 @@ test('valuate: no price -> valued at cost; plazo fijo accrues TNA', () => {
   close(pf.value, 1030000); // capped at maturity: 30 days * 36.5% / 365 = 3%
   assert.equal(daysBetween('2026-01-01', '2026-01-31'), 30);
 });
+
+// ---------------- F3A ----------------
+const allWeather = [
+  { asset_id: 1, asset_type: null, target_weight_pct: 40, label: 'VOO' },
+  { asset_id: null, asset_type: 'bond', target_weight_pct: 30, label: 'Bonos' },
+  { asset_id: null, asset_type: 'crypto', target_weight_pct: 15, label: 'Cripto' },
+  { asset_id: null, asset_type: 'cash', target_weight_pct: 15, label: 'Liquidez' }
+];
+
+test('validateAllocations: sum tolerance and exclusivity', () => {
+  assert.equal(validateAllocations(allWeather), null);
+  assert.equal(validateAllocations([{ asset_type: 'stock', target_weight_pct: 99.995 }]), null);
+  assert.match(validateAllocations([
+    { asset_type: 'stock', target_weight_pct: 50 }, { asset_type: 'bond', target_weight_pct: 50.02 }
+  ]), /100%/);
+  assert.match(validateAllocations([{ asset_id: 1, asset_type: 'stock', target_weight_pct: 100 }]), /no ambos/);
+  assert.match(validateAllocations([
+    { asset_type: 'stock', target_weight_pct: 50 }, { asset_type: 'stock', target_weight_pct: 50 }
+  ]), /repetidas/);
+});
+
+test('bucketize + compareAllocations', () => {
+  const positions = [
+    { asset_id: 1, asset_type: 'etf', value_base: 4800 },
+    { asset_id: 2, asset_type: 'bond', value_base: 2100 },
+    { asset_id: 3, asset_type: 'crypto', value_base: 1400 },
+    { asset_id: 4, asset_type: 'stock', value_base: 0 }
+  ];
+  const { buckets, total } = bucketize(positions, 1700, allWeather);
+  assert.equal(total, 10000);
+  const rows = compareAllocations(buckets, total, allWeather);
+  const voo = rows.find((r) => r.key === 'asset:1');
+  assert.equal(voo.actual_pct, 48);
+  assert.equal(voo.diff_pct, 8);
+  close(rows.reduce((s, r) => s + r.actual_pct, 0), 100);
+});
+
+test('suggestRebalance only with contribution (no sells)', () => {
+  const { buckets, total } = bucketize([
+    { asset_id: 1, asset_type: 'etf', value_base: 4800 },
+    { asset_id: 2, asset_type: 'bond', value_base: 2100 },
+    { asset_id: 3, asset_type: 'crypto', value_base: 1400 }
+  ], 1700, allWeather);
+  const rows = compareAllocations(buckets, total, allWeather);
+  const r = suggestRebalance(rows, total, 500, false);
+  close(r.actions.reduce((s, a) => s + a.amount, 0), 500);
+  assert.ok(r.actions.every((a) => a.action === 'buy'));
+  assert.ok(!r.actions.find((a) => a.key === 'asset:1'));
+});
+
+test('suggestRebalance with sells balances to targets', () => {
+  const rows = compareAllocations({ 'type:stock': 80, 'type:bond': 20, unassigned: 0 }, 100, [
+    { asset_type: 'stock', asset_id: null, target_weight_pct: 50, label: 'Acciones' },
+    { asset_type: 'bond', asset_id: null, target_weight_pct: 50, label: 'Bonos' }
+  ]);
+  const r = suggestRebalance(rows, 100, 0, true);
+  assert.deepEqual(r.actions.map((a) => [a.key, a.action, a.amount]), [['type:stock', 'sell', 30], ['type:bond', 'buy', 30]]);
+});
+
+test('strategyOverlap', () => {
+  assert.equal(strategyOverlap(allWeather, allWeather), 100);
+  assert.equal(strategyOverlap(
+    [{ asset_type: 'stock', asset_id: null, target_weight_pct: 70 }, { asset_type: 'bond', asset_id: null, target_weight_pct: 30 }],
+    [{ asset_type: 'stock', asset_id: null, target_weight_pct: 40 }, { asset_type: 'crypto', asset_id: null, target_weight_pct: 60 }]
+  ), 40);
+});
+
