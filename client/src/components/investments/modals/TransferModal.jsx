@@ -4,6 +4,11 @@ import { CURRENCIES, todayISO } from '../labels';
 import { formatMoney, normalizeDecimalInput } from '../../../utils/format';
 import { createTransfer } from '../../../services/api';
 
+function roundMoneyLocal(val, currency) {
+  const factor = currency === 'USDT' ? 1000000 : 100;
+  return Math.round(Number(val) * factor) / factor;
+}
+
 export default function TransferModal({ accounts = [], onClose, onSaved }) {
   const activeAccounts = accounts.filter((a) => a.is_active);
 
@@ -45,7 +50,9 @@ export default function TransferModal({ accounts = [], onClose, onSaved }) {
 
   const sourceBal = sourceAcc?.balances?.[currency] || 0;
   const resultingSourceBal = sourceBal - totalDebited;
-  const isInsufficient = sourceBal < totalDebited && totalDebited > 0;
+  const roundedSourceBal = roundMoneyLocal(sourceBal, currency);
+  const roundedTotalDebited = roundMoneyLocal(totalDebited, currency);
+  const isInsufficient = roundedSourceBal < roundedTotalDebited && roundedTotalDebited > 0;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -163,7 +170,7 @@ export default function TransferModal({ accounts = [], onClose, onSaved }) {
             </select>
           </Field>
 
-          <Field label="Monto que llega">
+          <Field label="Monto que llega al destino">
             <input
               type="text"
               inputMode="decimal"
@@ -175,7 +182,7 @@ export default function TransferModal({ accounts = [], onClose, onSaved }) {
             />
           </Field>
 
-          <Field label="Comisión" hint="Se cobra en origen">
+          <Field label="Comisión" hint="Se cobra además en la cuenta de origen">
             <input
               type="text"
               inputMode="decimal"
