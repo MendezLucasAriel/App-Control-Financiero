@@ -14,6 +14,7 @@ import aiRouter from './routes/ai.js';
 import settingsRouter from './routes/settings.js';
 import installmentsRouter from './routes/installments.js';
 import accountsRouter from './routes/accounts.js';
+import investmentsRouter from './routes/investments.js';
 
 dotenv.config();
 
@@ -62,6 +63,7 @@ app.use('/api/analytics', analyticsRouter);
 app.use('/api/ai', aiRouter);
 app.use('/api/settings', settingsRouter);
 app.use('/api/accounts', accountsRouter);
+app.use('/api/investments', investmentsRouter);
 
 // Health check
 app.get('/api/health', (req, res) => {
