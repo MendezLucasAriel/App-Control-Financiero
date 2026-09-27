@@ -3,7 +3,7 @@
 > **⚠️ PROTOCOLO OBLIGATORIO DE MANTENIMIENTO PARA LA IA (Antigravity):**
 > Este documento es la fuente de verdad arquitectónica del proyecto. Cada vez que desarrollemos o modifiquemos una funcionalidad, agreguemos endpoints, creemos componentes o alteremos el esquema de base de datos, **la IA DEBE actualizar este archivo** para mantener sincronizado el mapa de navegación rápido y evitar inspecciones de carpetas innecesarias o pérdida de contexto entre sesiones.
 >
-> *Última actualización: 2026-09-26*
+> *Última actualización: 2026-09-27*
 
 ---
 
@@ -37,12 +37,13 @@ Control-Financiero-AntiGravity/
 │   │   ├── analytics.js            # Resumen mensual, proyecciones y distribución jerárquica
 │   │   ├── ai.js                   # Extracción de comprobantes mediante Google Gemini Vision
 │   │   ├── settings.js             # Parámetros del sistema, exportación y restauración de backup JSON
-│   │   └── accounts.js             # CRUD de cuentas, movimientos (ledger), transferencias, FX y patrimonio
+│   │   ├── accounts.js             # CRUD de cuentas, movimientos (ledger), transferencias, FX y patrimonio
+│   │   └── investments.js          # Catálogo de activos, operaciones (trades), rentas (yields) y resumen de cartera
 │   ├── services/
 │   │   ├── geminiParser.js         # Integración y prompts con el SDK de Google Gemini
 │   │   ├── portfolio.js            # Lógica financiera pura: conversiones multimoneda, dólar promedio y consolidación
 │   │   ├── portfolio.test.js       # Tests unitarios de cálculos FX y conversiones
-│   │   └── portfolioQueries.js     # Consultas comunes y settings de patrimonio y cotizaciones
+│   │   └── portfolioQueries.js     # Consultas comunes, settings de patrimonio, cotizaciones y posiciones valuadas (loadPositions)
 │   └── utils/
 │       ├── dates.js                # Funciones auxiliares de cálculo y formateo de fechas
 │       ├── decimal.js              # Aritmética decimal exacta con big.js (hasta 12 decimales)
@@ -112,6 +113,9 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 | `account_transfers` | `id`, `source_account_id`, `target_account_id`, `currency`, `amount_debited`, `amount_credited`, `date`, `notes` | Transferencias entre cuentas con soporte de comisiones. |
 | `currency_conversions` | `id`, `account_id`, `from_currency`, `from_amount`, `to_currency`, `to_amount`, `fee`, `fee_currency`, `rate_ars_per_usd`, `date`, `notes` | Registro de compra/venta/swap de divisas y cálculo de dólar promedio. |
 | `fx_rates` | `id`, `date`, `rate_type` ('ccl'\|'cripto'\|'mep'\|'oficial'\|'custom'), `ars_per_usd`, `source` | Cotizaciones históricas y de referencia del dólar. |
+| `investment_assets` | `id`, `ticker`, `name`, `asset_type` ('stock'\|'cedear'\|'etf'\|'crypto'\|'bond'\|'fci'\|'plazo_fijo'\|'other'), `currency` ('ARS'\|'USD'\|'USDT'), `isin`, `exchange`, `price_source`, `price_divisor`, `current_price`, `last_price_date`, `maturity_date`, `rate_tna`, `is_active`, `notes`, `created_at` | Catálogo maestro de activos e instrumentos financieros (`UNIQUE(ticker, exchange)`). |
+| `asset_trades` | `id`, `asset_id`, `account_id`, `trade_type` ('buy'\|'sell'), `quantity` (TEXT), `price`, `fee`, `date`, `notes`, `created_at` | Registro de compras y ventas de activos. **Posiciones, PPP y PnL NO se guardan: se calculan con `replayPositions()`**. |
+| `asset_yields` | `id`, `asset_id`, `account_id`, `yield_type` ('dividend'\|'coupon'\|'interest'\|'amortization'\|'other'), `gross_amount`, `withholding_tax`, `currency`, `transaction_id`, `date`, `notes`, `created_at` | Cobro de dividendos, cupones y rentas con soporte opcional de ingreso espejo en `transactions`. |
 
 ---
 
@@ -167,8 +171,8 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 ### G. Configuración y Copias de Seguridad (`server/routes/settings.js`)
 - `GET /api/settings`: Obtiene configuración (con API key enmascarada por seguridad).
 - `POST /api/settings`: Actualiza moneda, umbral de gasto hormiga o clave de Gemini.
-- `GET /api/settings/backup`: **Exportación total JSON** (v1.2) de todas las tablas base (`categories`, `subdivisions`, `fixed_expenses`, `fixed_expense_versions`, `fixed_expense_payments`, `installments`, `installment_payments`, `transactions`, `settings`) y tablas del módulo patrimonio (`accounts`, `fx_rates`, `account_transfers`, `currency_conversions`, `account_movements`).
-- `POST /api/settings/restore`: **Restauración total JSON** atómica con transacción SQLite y validación de estructura. Soporta backups v1.2 y retrocompatibilidad v1.0/v1.1 (preservando cuotas y cuentas existentes).
+- `GET /api/settings/backup`: **Exportación total JSON** (v1.3) de todas las tablas base (`categories`, `subdivisions`, `fixed_expenses`, `fixed_expense_versions`, `fixed_expense_payments`, `installments`, `installment_payments`, `transactions`, `settings`) y tablas del módulo patrimonio e inversiones (`accounts`, `fx_rates`, `account_transfers`, `currency_conversions`, `account_movements`, `investment_assets`, `asset_trades`, `asset_yields`).
+- `POST /api/settings/restore`: **Restauración total JSON** atómica con transacción SQLite y validación de estructura. Soporta backups v1.3 y retrocompatibilidad v1.0/v1.1/v1.2 (preservando cuotas y datos existentes si no están en el backup).
 
 ### H. Cuentas y Patrimonio (`server/routes/accounts.js`)
 - `GET /api/accounts/movements`: Lista movimientos del ledger con filtros (`account_id`, `currency`, `kind`, `from`, `to`, `limit`, `offset`).
@@ -189,7 +193,23 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 - `POST /api/accounts/fx-rates`: Carga o actualiza (upsert) una cotización para una fecha y tipo.
 - `DELETE /api/accounts/fx-rates/:id`: Elimina una cotización.
 - `GET /api/accounts/usd-stats`: Estadísticas del dólar: promedio ponderado de compra, costo total, resultado realizado y latente.
-- `GET /api/accounts/net-worth`: Consolidación del patrimonio (liquidez multimoneda y desglose por cuenta en ARS o USD).
+- `GET /api/accounts/net-worth`: Consolidación del patrimonio (liquidez multimoneda y activos valuados por cuenta en ARS o USD).
+
+### I. Inversiones (`server/routes/investments.js`)
+- `GET /api/investments/assets`: Lista activos con filtros (`asset_type`, `q`, `include_inactive`) e indicador `has_trades`.
+- `POST /api/investments/assets`: Registra un nuevo instrumento financiero con divisor de precio y cotización opcional.
+- `PUT /api/investments/assets/:id`: Modifica propiedades de un activo (bloquea cambios de moneda o divisor si posee operaciones).
+- `PUT /api/investments/assets/:id/price`: Actualiza cotización manual y fecha de precio de un activo.
+- `DELETE /api/investments/assets/:id`: Elimina un activo si no posee trades ni rentas registradas.
+- `GET /api/investments/positions`: Devuelve posiciones abiertas (o todas con `include_closed=1`) valuadas a mercado o costo.
+- `POST /api/investments/trades`: Registra una compra o venta con validación de tenencia vía replay y movimientos en ledger.
+- `PUT /api/investments/trades/:id`: Modifica una operación recalculando tenencia y movimientos en ledger.
+- `DELETE /api/investments/trades/:id`: Elimina una operación y revierte movimientos (bloquea si dejaría ventas posteriores sin saldo).
+- `GET /api/investments/trades`: Lista historial de operaciones con cálculo dinámico de `cash_amount` y `realized_pnl`.
+- `POST /api/investments/yields`: Registra dividendos/cupones con retención impositiva, acreditación en ledger e ingreso espejo opcional.
+- `GET /api/investments/yields`: Lista rentas cobradas por activo y cuenta con importe neto calculado.
+- `DELETE /api/investments/yields/:id`: Elimina una renta, su movimiento en el ledger y su transacción espejo si existía.
+- `GET /api/investments/summary`: Resumen global de cartera: métricas por moneda, cuentas de portfolio, aportes netos y consolidación bimonetaria.
 
 ---
 

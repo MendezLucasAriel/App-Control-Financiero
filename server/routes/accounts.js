@@ -4,7 +4,7 @@ import { roundMoney } from '../utils/decimal.js';
 import { CURRENCIES, todayISO, isValidCurrency, isValidDate, parseMoney, parseBoolInt, cleanText } from '../utils/validation.js';
 import { insertMovement, deleteMovementsFor, getBalances, getAllBalances, negativeBalanceWarnings } from '../utils/ledger.js';
 import { toBase, conversionRate, computeUsdAverage } from '../services/portfolio.js';
-import { RATE_TYPES, getUsdtUsdRate, resolveRateType, getLatestRate, getLatestRates, getAccount, getActiveAccount } from '../services/portfolioQueries.js';
+import { RATE_TYPES, getUsdtUsdRate, resolveRateType, getLatestRate, getLatestRates, getAccount, getActiveAccount, loadPositions } from '../services/portfolioQueries.js';
 
 const router = Router();
 const ACCOUNT_TYPES = ['bank', 'wallet', 'broker', 'exchange', 'cash'];
@@ -500,9 +500,16 @@ router.get('/net-worth', (req, res) => {
     const allAccounts = db.prepare('SELECT * FROM accounts ORDER BY type ASC, name ASC').all();
     const balancesMap = getAllBalances();
 
+    const assetsByAccount = {};
+    for (const p of loadPositions({ includeClosed: false })) {
+      if (!assetsByAccount[p.account_id]) assetsByAccount[p.account_id] = { ARS: 0, USD: 0, USDT: 0 };
+      assetsByAccount[p.account_id][p.currency] += p.value;
+    }
+
     const includedAccounts = allAccounts.filter((a) => {
       const b = balancesMap[a.id] || { ARS: 0, USD: 0, USDT: 0 };
-      return a.is_active === 1 || b.ARS !== 0 || b.USD !== 0 || b.USDT !== 0;
+      const ast = assetsByAccount[a.id] || { ARS: 0, USD: 0, USDT: 0 };
+      return a.is_active === 1 || b.ARS !== 0 || b.USD !== 0 || b.USDT !== 0 || ast.ARS !== 0 || ast.USD !== 0 || ast.USDT !== 0;
     });
 
     const liquidity = { ARS: 0, USD: 0, USDT: 0 };
@@ -517,6 +524,15 @@ router.get('/net-worth', (req, res) => {
     liquidity.USDT = roundMoney(liquidity.USDT, 'USDT');
 
     const assets = { ARS: 0, USD: 0, USDT: 0 };
+    for (const acc of includedAccounts) {
+      const ast = assetsByAccount[acc.id] || { ARS: 0, USD: 0, USDT: 0 };
+      assets.ARS += ast.ARS;
+      assets.USD += ast.USD;
+      assets.USDT += ast.USDT;
+    }
+    assets.ARS = roundMoney(assets.ARS, 'ARS');
+    assets.USD = roundMoney(assets.USD, 'USD');
+    assets.USDT = roundMoney(assets.USDT, 'USDT');
 
     const subtotalArs = roundMoney(liquidity.ARS + assets.ARS, 'ARS');
     const subtotalUsd = roundMoney(liquidity.USD + assets.USD + (liquidity.USDT + assets.USDT) * usdtRate, 'USD');
@@ -542,7 +558,12 @@ router.get('/net-worth', (req, res) => {
 
     const byAccount = includedAccounts.map((acc) => {
       const b = balancesMap[acc.id] || { ARS: 0, USD: 0, USDT: 0 };
-      const accAssets = { ARS: 0, USD: 0, USDT: 0 };
+      const rawAst = assetsByAccount[acc.id] || { ARS: 0, USD: 0, USDT: 0 };
+      const accAssets = {
+        ARS: roundMoney(rawAst.ARS, 'ARS'),
+        USD: roundMoney(rawAst.USD, 'USD'),
+        USDT: roundMoney(rawAst.USDT, 'USDT')
+      };
 
       let totalBaseSum = 0;
       let hasMissingRate = false;

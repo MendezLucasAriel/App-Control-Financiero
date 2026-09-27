@@ -5,7 +5,7 @@ const router = Router();
 
 // Tables of the "patrimonio" module in parent -> child order (insert order).
 // Later phases append their tables to this list.
-const PATRIMONIO_TABLES = ['accounts', 'fx_rates', 'account_transfers', 'currency_conversions', 'account_movements'];
+const PATRIMONIO_TABLES = ['accounts', 'fx_rates', 'account_transfers', 'currency_conversions', 'account_movements', 'investment_assets', 'asset_trades', 'asset_yields'];
 
 // Generic insert keeping the ids. Only uses columns present both in the table and in the row.
 function insertRows(table, rows) {
@@ -89,7 +89,7 @@ router.get('/backup', (req, res) => {
     }
 
     const backupData = {
-      version: '1.2',
+      version: '1.3',
       exported_at: new Date().toISOString(),
       categories,
       subdivisions,
