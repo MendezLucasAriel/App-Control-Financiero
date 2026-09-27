@@ -28,7 +28,8 @@ Control-Financiero-AntiGravity/
 │   ├── index.js                    # Punto de entrada Express, middlewares, estáticos y health check
 │   ├── db.js                       # Configuración de SQLite (node:sqlite DatabaseSync), esquemas y semillas
 │   ├── scripts/
-│   │   └── seed_dummy_data.js      # Generador de datos simulados realistas (400+ transacciones, 9 meses de historial)
+│   │   ├── seed_dummy_data.js      # Generador de datos simulados realistas (400+ transacciones, 9 meses de historial)
+│   │   └── seed_dev_db.js          # Reseteo y siembra de datos de desarrollo realistas para Patrimonio, Inversiones y Estrategias
 │   ├── routes/                     # Controladores y endpoints REST
 │   │   ├── transactions.js         # CRUD de movimientos y exportación CSV
 │   │   ├── categories.js           # CRUD de categorías y subdivisiones

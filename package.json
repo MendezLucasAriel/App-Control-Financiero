@@ -19,6 +19,7 @@
     "start": "node server/index.js",
     "dev": "concurrently -n \"SERVER,CLIENT\" -c \"cyan,magenta\" \"npm run server\" \"npm run client\"",
     "test": "node --test \"server/**/*.test.js\"",
+    "db:seed-dev": "node server/scripts/seed_dev_db.js",
     "postinstall": "npm --prefix client install && npm run build"
   },
   "dependencies": {
