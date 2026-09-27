@@ -1,18 +1,20 @@
 import React, { useState, useEffect } from 'react';
-import { Landmark, History, Info } from 'lucide-react';
+import { Landmark, History, Info, TrendingUp } from 'lucide-react';
 import { fetchSettings, saveSettings } from '../../services/api';
 import { SegmentedControl } from './ui';
 import { CONSOLIDATION_RATE_TYPES } from './labels';
 import NetWorthPanel from './NetWorthPanel';
 import OperationsHistory from './OperationsHistory';
+import PortfolioView from './PortfolioView';
 
 // Later phases insert new sub-tabs into this array.
 const SUBTABS = [
   { id: 'patrimonio', label: 'Patrimonio y Cuentas', icon: Landmark },
+  { id: 'portafolio', label: 'Portafolio', icon: TrendingUp },
   { id: 'historial', label: 'Historial', icon: History }
 ];
 
-export default function InvestmentsView({ refreshKey }) {
+export default function InvestmentsView({ refreshKey, onRefreshNeeded }) {
   const [activeSubTab, setActiveSubTab] = useState('patrimonio');
   const [base, setBase] = useState('USD');
   const [rateType, setRateType] = useState('ccl');
@@ -76,7 +78,8 @@ export default function InvestmentsView({ refreshKey }) {
       </nav>
 
       {activeSubTab === 'patrimonio' && <NetWorthPanel {...shared} />}
-      {activeSubTab === 'historial' && <OperationsHistory {...shared} />}
+      {activeSubTab === 'portafolio' && <PortfolioView {...shared} onRefreshNeeded={onRefreshNeeded} />}
+      {activeSubTab === 'historial' && <OperationsHistory {...shared} onRefreshNeeded={onRefreshNeeded} />}
     </div>
   );
 }

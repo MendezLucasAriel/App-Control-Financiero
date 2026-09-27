@@ -71,22 +71,28 @@ Control-Financiero-AntiGravity/
         │   ├── SmartUploadModal.jsx # Modal para subir/pegar imágenes y escanear comprobantes con IA
         │   ├── QuickExpenseModal.jsx # Modal de carga manual rápida para gastos normales u hormiga
         │   ├── SettingsModal.jsx   # Modal de ajustes (API key, moneda, backup JSON y restore)
-        │   └── investments/        # Módulo de Patrimonio & Inversiones (cuentas, operaciones, FX)
-        │       ├── labels.js       # Constantes, tipos de cuenta, cotizaciones y etiquetas de UI
+        │   └── investments/        # Módulo de Patrimonio & Inversiones (cuentas, operaciones, FX, portafolio)
+        │       ├── labels.js       # Constantes, tipos de cuenta, cotizaciones, tipos de activos, rentas y etiquetas de UI
         │       ├── ui.jsx          # Primitivas de UI: ModalShell, Field, WarningBox, ErrorBox, SegmentedControl
-        │       ├── InvestmentsView.jsx # Vista contenedora con sub-pestañas (Patrimonio / Historial)
+        │       ├── InvestmentsView.jsx # Vista contenedora con sub-pestañas (Patrimonio / Portafolio / Historial)
         │       ├── NetWorthPanel.jsx # Panel de patrimonio consolidado, subtotales y grilla de cuentas
         │       ├── AccountCard.jsx # Tarjeta individual de cuenta con saldos multimoneda
-        │       ├── OperationsHistory.jsx # Historial de transferencias, conversiones FX y movimientos
+        │       ├── PortfolioView.jsx # Vista de portafolio con KPIs consolidados, filtros y tabla de posiciones
+        │       ├── PositionRow.jsx # Fila individual de posición valuada con acciones y sub-tabla expandible de trades
+        │       ├── OperationsHistory.jsx # Historial de trades, rentas, transferencias, conversiones FX y movimientos
         │       ├── UsdAveragePanel.jsx # Panel y gráfico de costo y promedio ponderado del dólar
         │       └── modals/         # Modales de operaciones financieras
         │           ├── AccountModal.jsx # Crear/editar cuenta y saldos de apertura
         │           ├── AdjustmentModal.jsx # Ajustes de saldo manuales
         │           ├── TransferModal.jsx # Transferencias entre cuentas con comisiones
         │           ├── ConversionModal.jsx # Conversión/compra/venta de divisas
-        │           └── FxRateModal.jsx # Carga y consulta de cotizaciones de referencia
+        │           ├── FxRateModal.jsx # Carga y consulta de cotizaciones de referencia
+        │           ├── AssetModal.jsx  # Alta y edición de instrumentos financieros
+        │           ├── TradeModal.jsx  # Compra y venta de activos con preview de PPP y validación de liquidez
+        │           ├── PriceUpdateModal.jsx # Actualización manual de cotizaciones de activos
+        │           └── YieldModal.jsx  # Registro de rentas/dividendos con retención e ingreso espejo
         ├── services/
-        │   └── api.js              # Cliente HTTP centralizado con llamadas a todos los endpoints
+        │   └── api.js              # Cliente HTTP centralizado con llamadas a todos los endpoints (incluye activos, trades, rentas y resumen de cartera)
         └── utils/
             └── format.js           # Formateadores de moneda (formatCurrency, formatMoney), cantidades (formatQuantity), porcentajes (formatPct) y normalización decimal (normalizeDecimalInput)
 ```
@@ -222,7 +228,7 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 4. `'installments'`: Renderiza `InstallmentsView.jsx` (gestión de compras financiadas en cuotas).
 5. `'distribution'`: Renderiza `CategoryAnalyticsView.jsx` (vista analítica con Sunburst concéntrico, Pie Drill-down y Top 10).
 6. `'categories'`: Renderiza `CategoriesManager.jsx` (gestor de categorías y subdivisiones).
-7. `'investments'`: Renderiza `investments/InvestmentsView.jsx` (sub-pestañas Patrimonio y Cuentas / Historial).
+7. `'investments'`: Renderiza `investments/InvestmentsView.jsx` (sub-pestañas Patrimonio y Cuentas / Portafolio / Historial).
 
 ### B. Modales Globales
 - `SmartUploadModal.jsx`: Drag & drop, pegar comprobante (<kbd>Ctrl</kbd> + <kbd>V</kbd>), escaneo automático y verificación lado a lado.

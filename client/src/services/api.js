@@ -295,3 +295,39 @@ export async function fetchNetWorth({ base, rate_type } = {}) {
   return res.json();
 }
 
+// ---------- Investments ----------
+export async function fetchAssets(filters = {}) {
+  const res = await fetch(`${API_BASE}/investments/assets${buildQuery(filters)}`);
+  return res.json();
+}
+export const createAsset = (data) => sendJson('POST', `${API_BASE}/investments/assets`, data);
+export const updateAsset = (id, data) => sendJson('PUT', `${API_BASE}/investments/assets/${id}`, data);
+export const updateAssetPrice = (id, data) => sendJson('PUT', `${API_BASE}/investments/assets/${id}/price`, data);
+export const deleteAsset = (id) => sendJson('DELETE', `${API_BASE}/investments/assets/${id}`);
+
+export async function fetchPositions(filters = {}) {
+  const res = await fetch(`${API_BASE}/investments/positions${buildQuery(filters)}`);
+  return res.json();
+}
+
+export async function fetchTrades(filters = {}) {
+  const res = await fetch(`${API_BASE}/investments/trades${buildQuery(filters)}`);
+  return res.json();
+}
+export const createTrade = (data) => sendJson('POST', `${API_BASE}/investments/trades`, data);
+export const updateTrade = (id, data) => sendJson('PUT', `${API_BASE}/investments/trades/${id}`, data);
+export const deleteTrade = (id) => sendJson('DELETE', `${API_BASE}/investments/trades/${id}`);
+
+export async function fetchYields(filters = {}) {
+  const res = await fetch(`${API_BASE}/investments/yields${buildQuery(filters)}`);
+  return res.json();
+}
+export const createYield = (data) => sendJson('POST', `${API_BASE}/investments/yields`, data);
+export const deleteYield = (id) => sendJson('DELETE', `${API_BASE}/investments/yields/${id}`);
+
+export async function fetchInvestmentsSummary({ base, rate_type } = {}) {
+  const res = await fetch(`${API_BASE}/investments/summary${buildQuery({ base, rate_type })}`);
+  return res.json();
+}
+
+
