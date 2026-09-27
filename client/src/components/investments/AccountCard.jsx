@@ -91,13 +91,15 @@ export default function AccountCard({ account, base, onEdit, onAdjust }) {
           >
             <Edit3 className="w-3.5 h-3.5" />
           </button>
-          <button
-            type="button"
-            onClick={() => onAdjust(account)}
-            className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-[11px] font-medium transition"
-          >
-            Ajustar
-          </button>
+          {Boolean(account.is_active) && (
+            <button
+              type="button"
+              onClick={() => onAdjust(account)}
+              className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-[11px] font-medium transition"
+            >
+              Ajustar
+            </button>
+          )}
         </div>
       </div>
     </div>
