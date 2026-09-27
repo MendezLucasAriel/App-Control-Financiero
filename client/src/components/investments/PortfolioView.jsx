@@ -372,10 +372,7 @@ export default function PortfolioView({
         <AssetModal
           asset={assetModalState.asset}
           onClose={() => setAssetModalState(null)}
-          onSaved={() => {
-            setAssetModalState(null);
-            handleAssetsChanged();
-          }}
+          onSaved={handleAssetsChanged}
         />
       )}
 
@@ -385,10 +382,7 @@ export default function PortfolioView({
           assets={assets}
           defaults={tradeModalState.defaults}
           onClose={() => setTradeModalState(null)}
-          onSaved={() => {
-            setTradeModalState(null);
-            handleSaved();
-          }}
+          onSaved={handleSaved}
           onAssetsChanged={handleAssetsChanged}
         />
       )}
@@ -397,10 +391,7 @@ export default function PortfolioView({
         <PriceUpdateModal
           asset={priceModalState.asset}
           onClose={() => setPriceModalState(null)}
-          onSaved={() => {
-            setPriceModalState(null);
-            handleSaved();
-          }}
+          onSaved={handleSaved}
         />
       )}
 
@@ -411,10 +402,7 @@ export default function PortfolioView({
           defaults={yieldModalState.defaults}
           rateType={rateType}
           onClose={() => setYieldModalState(null)}
-          onSaved={() => {
-            setYieldModalState(null);
-            handleSaved();
-          }}
+          onSaved={handleSaved}
           onRefreshNeeded={onRefreshNeeded}
         />
       )}
