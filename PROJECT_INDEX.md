@@ -69,11 +69,25 @@ Control-Financiero-AntiGravity/
         │   ├── CapitalProjectionCard.jsx # Control de Capital (3 modos: Dinero Restante, Sueldo Fijos, Ahorro Real con Gastos Teóricos 3M) + Calculadora de Meta de Ahorro
         │   ├── SmartUploadModal.jsx # Modal para subir/pegar imágenes y escanear comprobantes con IA
         │   ├── QuickExpenseModal.jsx # Modal de carga manual rápida para gastos normales u hormiga
-        │   └── SettingsModal.jsx   # Modal de ajustes (API key, moneda, backup JSON y restore)
+        │   ├── SettingsModal.jsx   # Modal de ajustes (API key, moneda, backup JSON y restore)
+        │   └── investments/        # Módulo de Patrimonio & Inversiones (cuentas, operaciones, FX)
+        │       ├── labels.js       # Constantes, tipos de cuenta, cotizaciones y etiquetas de UI
+        │       ├── ui.jsx          # Primitivas de UI: ModalShell, Field, WarningBox, ErrorBox, SegmentedControl
+        │       ├── InvestmentsView.jsx # Vista contenedora con sub-pestañas (Patrimonio / Historial)
+        │       ├── NetWorthPanel.jsx # Panel de patrimonio consolidado, subtotales y grilla de cuentas
+        │       ├── AccountCard.jsx # Tarjeta individual de cuenta con saldos multimoneda
+        │       ├── OperationsHistory.jsx # Historial de transferencias, conversiones FX y movimientos
+        │       ├── UsdAveragePanel.jsx # Panel y gráfico de costo y promedio ponderado del dólar
+        │       └── modals/         # Modales de operaciones financieras
+        │           ├── AccountModal.jsx # Crear/editar cuenta y saldos de apertura
+        │           ├── AdjustmentModal.jsx # Ajustes de saldo manuales
+        │           ├── TransferModal.jsx # Transferencias entre cuentas con comisiones
+        │           ├── ConversionModal.jsx # Conversión/compra/venta de divisas
+        │           └── FxRateModal.jsx # Carga y consulta de cotizaciones de referencia
         ├── services/
         │   └── api.js              # Cliente HTTP centralizado con llamadas a todos los endpoints
         └── utils/
-            └── format.js           # Formateadores de moneda (ARS/$), porcentajes y fechas
+            └── format.js           # Formateadores de moneda (formatCurrency, formatMoney), cantidades (formatQuantity), porcentajes (formatPct) y normalización decimal (normalizeDecimalInput)
 ```
 
 ---
@@ -188,6 +202,7 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 4. `'installments'`: Renderiza `InstallmentsView.jsx` (gestión de compras financiadas en cuotas).
 5. `'distribution'`: Renderiza `CategoryAnalyticsView.jsx` (vista analítica con Sunburst concéntrico, Pie Drill-down y Top 10).
 6. `'categories'`: Renderiza `CategoriesManager.jsx` (gestor de categorías y subdivisiones).
+7. `'investments'`: Renderiza `investments/InvestmentsView.jsx` (sub-pestañas Patrimonio y Cuentas / Historial).
 
 ### B. Modales Globales
 - `SmartUploadModal.jsx`: Drag & drop, pegar comprobante (<kbd>Ctrl</kbd> + <kbd>V</kbd>), escaneo automático y verificación lado a lado.
