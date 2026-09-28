@@ -273,4 +273,5 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
   - Compilar frontend Vite: `npm.cmd --prefix client run build`
   - Iniciar backend en desarrollo/daemon: `node server/index.js` (corre en puerto 3001).
   - Tests backend: `npm test` (`node:test` nativo).
+  - Reseteo y siembra de base para dev/testing: `npm run db:seed-dev` (resetea y puebla datos limpios y realistas para Patrimonio, Inversiones y Estrategias en `data/finanzas.db`).
   - La carpeta estática compilada se sirve automáticamente desde `client/dist` en el backend.
