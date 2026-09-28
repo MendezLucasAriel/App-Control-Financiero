@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getCardBillingPeriod } from './creditCards.js';
+import { getCardBillingPeriod, getCardStatus } from './creditCards.js';
 import { db, initDatabase } from '../db.js';
 
 initDatabase();
@@ -107,4 +107,66 @@ test('Credit cards table exists and supports retroactive matching of installment
   db.prepare('DELETE FROM credit_cards WHERE id = ?').run(cardId);
   db.prepare('DELETE FROM installments WHERE description = ?').run('Compra Retro Test');
   db.prepare('DELETE FROM transactions WHERE description = ?').run('Gasto Retro Test');
+});
+
+test('getCardStatus lifecycle and edge cases', async (t) => {
+  await t.test('returns "open" when billing period is not closed yet', () => {
+    const status = getCardStatus({
+      isClosed: false,
+      isPastDue: false,
+      installmentsCount: 2,
+      installmentsPendingTotal: 30000
+    });
+    assert.equal(status, 'open');
+  });
+
+  await t.test('returns "closed" when statement closed but due date has not passed yet', () => {
+    const status = getCardStatus({
+      isClosed: true,
+      isPastDue: false,
+      installmentsCount: 2,
+      installmentsPendingTotal: 30000
+    });
+    assert.equal(status, 'closed');
+  });
+
+  await t.test('returns "paid" when all installments are paid before due date', () => {
+    const status = getCardStatus({
+      isClosed: true,
+      isPastDue: false,
+      installmentsCount: 2,
+      installmentsPendingTotal: 0
+    });
+    assert.equal(status, 'paid');
+  });
+
+  await t.test('returns "overdue" when due date has passed with pending installments', () => {
+    const status = getCardStatus({
+      isClosed: true,
+      isPastDue: true,
+      installmentsCount: 2,
+      installmentsPendingTotal: 15000
+    });
+    assert.equal(status, 'overdue');
+  });
+
+  await t.test('returns "paid" when due date has passed and all installments were paid', () => {
+    const status = getCardStatus({
+      isClosed: true,
+      isPastDue: true,
+      installmentsCount: 2,
+      installmentsPendingTotal: 0
+    });
+    assert.equal(status, 'paid');
+  });
+
+  await t.test('returns "paid" when due date has passed with 0 installments (auto-assumed paid, avoiding negative days)', () => {
+    const status = getCardStatus({
+      isClosed: true,
+      isPastDue: true,
+      installmentsCount: 0,
+      installmentsPendingTotal: 0
+    });
+    assert.equal(status, 'paid');
+  });
 });

@@ -378,11 +378,11 @@ export default function CreditCardsView({ currentMonth, refreshKey, onRefreshNee
                       </span>
                     ) : summary.is_closed ? (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/10 text-amber-300 border border-amber-500/30 font-medium">
-                        <Clock className="w-3 h-3" /> Cerrada (vence en {summary.days_until_due}d)
+                        <Clock className="w-3 h-3" /> Cerrada {summary.days_until_due > 0 ? `(vence en ${summary.days_until_due}d)` : '(vence hoy)'}
                       </span>
                     ) : (
                       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-500/10 text-indigo-300 border border-indigo-500/30 font-medium">
-                        Cierra en {summary.days_until_closing}d
+                        {summary.days_until_closing > 0 ? `Cierra en ${summary.days_until_closing}d` : 'Cierra hoy'}
                       </span>
                     )}
                   </div>
@@ -422,6 +422,15 @@ export default function CreditCardsView({ currentMonth, refreshKey, onRefreshNee
                     <h3 className="text-base font-bold text-slate-100">
                       Resumen Detallado: {statement?.card?.name}
                     </h3>
+                    {statement?.totals?.is_fully_paid ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 text-[11px] font-medium">
+                        <Check className="w-3 h-3 stroke-[2.5]" /> Pagado
+                      </span>
+                    ) : statement?.totals?.installments_pending_total > 0 && statement?.billing_period?.is_past_due ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-500/10 text-rose-300 border border-rose-500/30 text-[11px] font-medium">
+                        <AlertTriangle className="w-3 h-3" /> Vencido
+                      </span>
+                    ) : null}
                   </div>
 
                   {statement?.billing_period && (

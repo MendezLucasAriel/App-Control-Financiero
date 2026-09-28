@@ -79,6 +79,29 @@ function getDaysDiff(targetDateStr, fromDateStr) {
   return Math.round((target - from) / (1000 * 60 * 60 * 24));
 }
 
+/**
+ * Helper to determine card status based on cycle dates and installments.
+ * - 'overdue': Due date has passed and there are unpaid installments.
+ * - 'paid': All installments are paid, or due date has passed with 0 unpaid installments (assumed settled).
+ * - 'closed': Statement closing date has passed and due date has not arrived yet.
+ * - 'open': Inside active spending period before closing date.
+ */
+export function getCardStatus({ isClosed, isPastDue, installmentsCount, installmentsPendingTotal }) {
+  if (isPastDue && installmentsPendingTotal > 0) {
+    return 'overdue';
+  }
+  if (installmentsCount > 0 && installmentsPendingTotal === 0) {
+    return 'paid';
+  }
+  if (isPastDue && installmentsPendingTotal === 0) {
+    return 'paid';
+  }
+  if (isClosed) {
+    return 'closed';
+  }
+  return 'open';
+}
+
 // GET /api/credit-cards?month=YYYY-MM
 router.get('/', (req, res) => {
   try {
@@ -139,16 +162,15 @@ router.get('/', (req, res) => {
       const daysUntilClosing = getDaysDiff(cycle.closingDate, todayDate);
       const daysUntilDue = getDaysDiff(cycle.dueDate, todayDate);
       const isClosed = todayDate > cycle.closingDate;
-      const isOverdue = todayDate > cycle.dueDate && (installmentsPendingTotal > 0 || (installments.length === 0 && !isClosed));
+      const isPastDue = todayDate > cycle.dueDate;
+      const isOverdue = isPastDue && installmentsPendingTotal > 0;
 
-      let status = 'open';
-      if (installments.length > 0 && installmentsPendingTotal === 0) {
-        status = 'paid';
-      } else if (todayDate > cycle.dueDate && installmentsPendingTotal > 0) {
-        status = 'overdue';
-      } else if (isClosed) {
-        status = 'closed';
-      }
+      const status = getCardStatus({
+        isClosed,
+        isPastDue,
+        installmentsCount: installments.length,
+        installmentsPendingTotal
+      });
 
       return {
         ...card,
@@ -166,9 +188,10 @@ router.get('/', (req, res) => {
           one_time_count: oneTimeCount,
           one_time_total: oneTimeTotal,
           statement_total: statementTotal,
-          days_until_closing: daysUntilClosing,
-          days_until_due: daysUntilDue,
+          days_until_closing: Math.max(0, daysUntilClosing),
+          days_until_due: Math.max(0, daysUntilDue),
           is_closed: isClosed,
+          is_past_due: isPastDue,
           is_overdue: isOverdue,
           status
         }
@@ -293,6 +316,17 @@ router.get('/:id/statement', (req, res) => {
     const daysUntilClosing = getDaysDiff(cycle.closingDate, todayDate);
     const daysUntilDue = getDaysDiff(cycle.dueDate, todayDate);
     const isClosed = todayDate > cycle.closingDate;
+    const isPastDue = todayDate > cycle.dueDate;
+    const isFullyPaid = installments.length > 0
+      ? installmentsPendingTotal === 0
+      : (isPastDue || statementTotal === 0);
+
+    const status = getCardStatus({
+      isClosed,
+      isPastDue,
+      installmentsCount: installments.length,
+      installmentsPendingTotal
+    });
 
     res.json({
       success: true,
@@ -304,9 +338,11 @@ router.get('/:id/statement', (req, res) => {
           to: cycle.periodTo,
           closing_date: cycle.closingDate,
           due_date: cycle.dueDate,
-          days_until_closing: daysUntilClosing,
-          days_until_due: daysUntilDue,
-          is_closed: isClosed
+          days_until_closing: Math.max(0, daysUntilClosing),
+          days_until_due: Math.max(0, daysUntilDue),
+          is_closed: isClosed,
+          is_past_due: isPastDue,
+          status
         },
         installments,
         one_time_charges: oneTimeCharges,
@@ -316,7 +352,7 @@ router.get('/:id/statement', (req, res) => {
           installments_pending_total: installmentsPendingTotal,
           one_time_total: oneTimeTotal,
           statement_total: statementTotal,
-          is_fully_paid: installments.length > 0 ? installmentsPendingTotal === 0 : false
+          is_fully_paid: isFullyPaid
         },
         next_statement_preview: {
           month: nextMonthStr,
