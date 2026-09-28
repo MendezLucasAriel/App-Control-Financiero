@@ -112,6 +112,12 @@ Luego abre en tu navegador: [http://localhost:3001](http://localhost:3001).
    ```
    Abre [http://localhost:5173](http://localhost:5173).
 
+### Reinicio y datos de prueba para desarrollo:
+Para reiniciar las tablas de Patrimonio, Inversiones y Estrategias con un escenario de prueba limpio y realista (cuentas, activos, cotizaciones FX y estrategias modelo):
+```powershell
+npm run db:seed-dev
+```
+
 ---
 
 ## ⚙️ Configuración de Gemini Vision (IA)

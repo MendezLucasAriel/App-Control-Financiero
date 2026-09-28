@@ -28,7 +28,8 @@ Control-Financiero-AntiGravity/
 │   ├── index.js                    # Punto de entrada Express, middlewares, estáticos y health check
 │   ├── db.js                       # Configuración de SQLite (node:sqlite DatabaseSync), esquemas y semillas
 │   ├── scripts/
-│   │   └── seed_dummy_data.js      # Generador de datos simulados realistas (400+ transacciones, 9 meses de historial)
+│   │   ├── seed_dummy_data.js      # Generador de datos simulados realistas (400+ transacciones, 9 meses de historial)
+│   │   └── seed_dev_db.js          # Reseteo y siembra de datos de desarrollo realistas para Patrimonio, Inversiones y Estrategias
 │   ├── routes/                     # Controladores y endpoints REST
 │   │   ├── transactions.js         # CRUD de movimientos y exportación CSV
 │   │   ├── categories.js           # CRUD de categorías y subdivisiones
@@ -72,14 +73,17 @@ Control-Financiero-AntiGravity/
         │   ├── SmartUploadModal.jsx # Modal para subir/pegar imágenes y escanear comprobantes con IA
         │   ├── QuickExpenseModal.jsx # Modal de carga manual rápida para gastos normales u hormiga
         │   ├── SettingsModal.jsx   # Modal de ajustes (API key, moneda, backup JSON y restore)
-        │   └── investments/        # Módulo de Patrimonio & Inversiones (cuentas, operaciones, FX, portafolio)
-        │       ├── labels.js       # Constantes, tipos de cuenta, cotizaciones, tipos de activos, rentas y etiquetas de UI
+        │   └── investments/        # Módulo de Patrimonio & Inversiones (cuentas, operaciones, FX, portafolio, estrategias)
+        │       ├── labels.js       # Constantes, tipos de cuenta, cotizaciones, tipos de activos, rentas, clases de asignación y etiquetas de UI
         │       ├── ui.jsx          # Primitivas de UI: ModalShell, Field, WarningBox, ErrorBox, SegmentedControl
-        │       ├── InvestmentsView.jsx # Vista contenedora con sub-pestañas (Patrimonio / Portafolio / Historial)
+        │       ├── InvestmentsView.jsx # Vista contenedora con sub-pestañas (Patrimonio / Portafolio / Estrategias / Historial)
         │       ├── NetWorthPanel.jsx # Panel de patrimonio consolidado, subtotales y grilla de cuentas
         │       ├── AccountCard.jsx # Tarjeta individual de cuenta con saldos multimoneda
         │       ├── PortfolioView.jsx # Vista de portafolio con KPIs consolidados, filtros y tabla de posiciones
         │       ├── PositionRow.jsx # Fila individual de posición valuada con acciones y sub-tabla expandible de trades
+        │       ├── StrategyPlanner.jsx # Gestor de estrategias: lista, detalle y contenedor de comparación y rebalanceo
+        │       ├── StrategyComparison.jsx # Comparador de estrategia contra cartera real (BarChart y tabla de desvíos) o contra otra estrategia (overlap y donuts)
+        │       ├── RebalancePanel.jsx # Calculadora de rebalanceo hacia pesos objetivo con aportes nuevos y venta opcional
         │       ├── OperationsHistory.jsx # Historial de trades, rentas, transferencias, conversiones FX y movimientos
         │       ├── UsdAveragePanel.jsx # Panel y gráfico de costo y promedio ponderado del dólar
         │       └── modals/         # Modales de operaciones financieras
@@ -91,9 +95,10 @@ Control-Financiero-AntiGravity/
         │           ├── AssetModal.jsx  # Alta y edición de instrumentos financieros
         │           ├── TradeModal.jsx  # Compra y venta de activos con preview de PPP y validación de liquidez
         │           ├── PriceUpdateModal.jsx # Actualización manual de cotizaciones de activos
-        │           └── YieldModal.jsx  # Registro de rentas/dividendos con retención e ingreso espejo
+        │           ├── YieldModal.jsx  # Registro de rentas/dividendos con retención e ingreso espejo
+        │           └── StrategyModal.jsx # Creación y edición de estrategias con editor interactivo de asignaciones y barra de suma
         ├── services/
-        │   └── api.js              # Cliente HTTP centralizado con llamadas a todos los endpoints (incluye activos, trades, rentas y resumen de cartera)
+        │   └── api.js              # Cliente HTTP centralizado con llamadas a todos los endpoints (incluye activos, trades, rentas, resumen de cartera y estrategias)
         └── utils/
             └── format.js           # Formateadores de moneda (formatCurrency, formatMoney), cantidades (formatQuantity), porcentajes (formatPct) y normalización decimal (normalizeDecimalInput)
 ```
@@ -248,7 +253,7 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 4. `'installments'`: Renderiza `InstallmentsView.jsx` (gestión de compras financiadas en cuotas).
 5. `'distribution'`: Renderiza `CategoryAnalyticsView.jsx` (vista analítica con Sunburst concéntrico, Pie Drill-down y Top 10).
 6. `'categories'`: Renderiza `CategoriesManager.jsx` (gestor de categorías y subdivisiones).
-7. `'investments'`: Renderiza `investments/InvestmentsView.jsx` (sub-pestañas Patrimonio y Cuentas / Portafolio / Historial).
+7. `'investments'`: Renderiza `investments/InvestmentsView.jsx` (sub-pestañas Patrimonio y Cuentas / Portafolio / Estrategias / Historial).
 
 ### B. Modales Globales
 - `SmartUploadModal.jsx`: Drag & drop, pegar comprobante (<kbd>Ctrl</kbd> + <kbd>V</kbd>), escaneo automático y verificación lado a lado.
@@ -268,4 +273,5 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
   - Compilar frontend Vite: `npm.cmd --prefix client run build`
   - Iniciar backend en desarrollo/daemon: `node server/index.js` (corre en puerto 3001).
   - Tests backend: `npm test` (`node:test` nativo).
+  - Reseteo y siembra de base para dev/testing: `npm run db:seed-dev` (resetea y puebla datos limpios y realistas para Patrimonio, Inversiones y Estrategias en `data/finanzas.db`).
   - La carpeta estática compilada se sirve automáticamente desde `client/dist` en el backend.
