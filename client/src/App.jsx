@@ -4,6 +4,7 @@ import DashboardView from './components/DashboardView';
 import TransactionsView from './components/TransactionsView';
 import FixedExpensesView from './components/FixedExpensesView';
 import InstallmentsView from './components/InstallmentsView';
+import CreditCardsView from './components/CreditCardsView';
 import InvestmentsView from './components/investments/InvestmentsView';
 import CategoryAnalyticsView from './components/CategoryAnalyticsView';
 import CategoriesManager from './components/CategoriesManager';
@@ -144,6 +145,14 @@ export default function App() {
           <InstallmentsView
             currentMonth={currentMonth}
             categories={categories}
+            refreshKey={refreshKey}
+            onRefreshNeeded={handleRefreshNeeded}
+          />
+        )}
+
+        {activeTab === 'credit-cards' && (
+          <CreditCardsView
+            currentMonth={currentMonth}
             refreshKey={refreshKey}
             onRefreshNeeded={handleRefreshNeeded}
           />

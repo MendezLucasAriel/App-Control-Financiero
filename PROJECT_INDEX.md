@@ -3,7 +3,7 @@
 > **⚠️ PROTOCOLO OBLIGATORIO DE MANTENIMIENTO PARA LA IA (Antigravity):**
 > Este documento es la fuente de verdad arquitectónica del proyecto. Cada vez que desarrollemos o modifiquemos una funcionalidad, agreguemos endpoints, creemos componentes o alteremos el esquema de base de datos, **la IA DEBE actualizar este archivo** para mantener sincronizado el mapa de navegación rápido y evitar inspecciones de carpetas innecesarias o pérdida de contexto entre sesiones.
 >
-> *Última actualización: 2026-09-27*
+> *Última actualización: 2026-09-28*
 
 ---
 
@@ -40,13 +40,19 @@ Control-Financiero-AntiGravity/
 │   │   ├── settings.js             # Parámetros del sistema, exportación y restauración de backup JSON
 │   │   ├── accounts.js             # CRUD de cuentas, movimientos (ledger), transferencias, FX y patrimonio
 │   │   ├── investments.js          # Catálogo de activos, operaciones (trades), rentas (yields) y resumen de cartera
-│   │   └── strategies.js           # CRUD de estrategias, asignaciones, comparación cartera real vs modelo, overlap y rebalanceo
+│   │   ├── strategies.js           # CRUD de estrategias, asignaciones, comparación cartera real vs modelo, overlap y rebalanceo
+│   │   ├── creditCards.js          # CRUD de tarjetas de crédito, ciclos de facturación, consolidación de resúmenes y pagos
+│   │   ├── creditCards.test.js     # Tests unitarios de cálculo de ciclos y vinculación retroactiva
+│   │   ├── import.js               # Procesamiento de CSVs, detección de duplicados, clasificación IA y confirmación batch
+│   │   └── import.test.js          # Tests unitarios de endpoints de importación masiva
 │   ├── services/
 │   │   ├── geminiParser.js         # Integración y prompts con el SDK de Google Gemini
 │   │   ├── portfolio.js            # Lógica financiera pura: conversiones multimoneda, dólar promedio y consolidación
 │   │   ├── portfolio.test.js       # Tests unitarios de cálculos FX y conversiones
 │   │   └── portfolioQueries.js     # Consultas comunes, settings de patrimonio, cotizaciones y posiciones valuadas (loadPositions)
 │   └── utils/
+│       ├── csvParser.js            # Parser nativo RFC-4180 optimizado para extractos bancarios argentinos
+│       ├── csvParser.test.js       # Tests unitarios del parser CSV nativo
 │       ├── dates.js                # Funciones auxiliares de cálculo y formateo de fechas
 │       ├── decimal.js              # Aritmética decimal exacta con big.js (hasta 12 decimales)
 │       ├── decimal.test.js         # Tests unitarios de utilidades decimales
@@ -66,12 +72,15 @@ Control-Financiero-AntiGravity/
         │   ├── TransactionsView.jsx# Vista de movimientos con filtros avanzados, búsqueda y comprobantes
         │   ├── FixedExpensesView.jsx # Vista de gastos fijos con versionado mensual y registro de pagos
         │   ├── InstallmentsView.jsx # Vista de compras en cuotas con barras de progreso y cálculo de meses
+        │   ├── CreditCardsView.jsx # Vista de tarjetas de crédito con tarjetero visual, ciclos y resúmenes
         │   ├── CategoryAnalyticsView.jsx # Vista dedicada de Distribución & Porcentajes (Sunburst / Pie)
         │   ├── CategoriesManager.jsx # Gestión de categorías y creación de subdivisiones
         │   ├── AntExpenseRadar.jsx # Tarjeta de análisis y proyección de gastos hormiga
         │   ├── CapitalProjectionCard.jsx # Control de Capital (3 modos: Dinero Restante, Sueldo Fijos, Ahorro Real con Gastos Teóricos 3M) + Calculadora de Meta de Ahorro
         │   ├── SmartUploadModal.jsx # Modal para subir/pegar imágenes y escanear comprobantes con IA
         │   ├── QuickExpenseModal.jsx # Modal de carga manual rápida para gastos normales u hormiga
+        │   ├── CreditCardModal.jsx # Modal de creación y edición de tarjetas de crédito
+        │   ├── ImportModal.jsx     # Modal guiado paso a paso para importación de extractos bancarios CSV
         │   ├── SettingsModal.jsx   # Modal de ajustes (API key, moneda, backup JSON y restore)
         │   └── investments/        # Módulo de Patrimonio & Inversiones (cuentas, operaciones, FX, portafolio, estrategias)
         │       ├── labels.js       # Constantes, tipos de cuenta, cotizaciones, tipos de activos, rentas, clases de asignación y etiquetas de UI
@@ -242,22 +251,38 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 - `PUT /api/strategies/:id`: Modificación y reemplazo completo de una estrategia y sus asignaciones.
 - `DELETE /api/strategies/:id`: Elimina una estrategia y sus asignaciones en cascada.
 
+### K. Tarjetas de Crédito (`server/routes/creditCards.js`)
+- `GET /api/credit-cards`: Lista tarjetas activas con resumen consolidado del mes.
+- `POST /api/credit-cards`: Crea una nueva tarjeta de crédito con días de cierre y vencimiento.
+- `PUT /api/credit-cards/:id`: Modifica propiedades de la tarjeta.
+- `DELETE /api/credit-cards/:id`: Baja lógica (`is_active = 0`).
+- `GET /api/credit-cards/:id/statement?month=YYYY-MM`: Detalle completo del resumen (cuotas del ciclo, consumos puntuales del período, consumos del próximo ciclo y totales).
+- `POST /api/credit-cards/:id/pay-statement`: Marca las cuotas pendientes del resumen como pagadas.
+
+### L. Importador Masivo CSV (`server/routes/import.js`)
+- `POST /api/import/preview`: Parsea archivo CSV o texto crudo, detecta delimitadores (`;`, `,`, `\t`), infiere columnas de fecha, concepto y montos, previene duplicados contra la base de datos y auto-asigna categorías mediante memoria histórica local (0 tokens).
+- `POST /api/import/classify-ai`: Auto-clasifica conceptos desconocidos con Gemini en un único lote estructurado (máx 50 ítems) respetando la privacidad del usuario (sin montos ni saldos).
+- `POST /api/import/confirm`: Inserción atómica en lote dentro de `withTransaction` en la tabla `transactions`.
+
 ---
 
 ## 4. 🖥️ Mapeo del Frontend (`client/src/`)
 
 ### A. Estructura de Pestañas (`activeTab` en `App.jsx`)
 1. `'dashboard'`: Renderiza `DashboardView.jsx` (resumen general, tarjetas métricas, gráficos globales y radar hormiga).
-2. `'transactions'`: Renderiza `TransactionsView.jsx` (tabla de movimientos, filtros, paginación, comprobantes y exportar CSV).
+2. `'transactions'`: Renderiza `TransactionsView.jsx` (tabla de movimientos, filtros, paginación, comprobantes, exportar e importar CSV).
 3. `'fixed_expenses'`: Renderiza `FixedExpensesView.jsx` (administración y versionador de gastos fijos, estados de pago).
 4. `'installments'`: Renderiza `InstallmentsView.jsx` (gestión de compras financiadas en cuotas).
-5. `'distribution'`: Renderiza `CategoryAnalyticsView.jsx` (vista analítica con Sunburst concéntrico, Pie Drill-down y Top 10).
-6. `'categories'`: Renderiza `CategoriesManager.jsx` (gestor de categorías y subdivisiones).
-7. `'investments'`: Renderiza `investments/InvestmentsView.jsx` (sub-pestañas Patrimonio y Cuentas / Portafolio / Estrategias / Historial).
+5. `'credit-cards'`: Renderiza `CreditCardsView.jsx` (tarjetero visual, ciclos de facturación y proyección de resúmenes).
+6. `'distribution'`: Renderiza `CategoryAnalyticsView.jsx` (vista analítica con Sunburst concéntrico, Pie Drill-down y Top 10).
+7. `'categories'`: Renderiza `CategoriesManager.jsx` (gestor de categorías y subdivisiones).
+8. `'investments'`: Renderiza `investments/InvestmentsView.jsx` (sub-pestañas Patrimonio y Cuentas / Portafolio / Estrategias / Historial).
 
-### B. Modales Globales
+### B. Modales Globales y de Vistas
 - `SmartUploadModal.jsx`: Drag & drop, pegar comprobante (<kbd>Ctrl</kbd> + <kbd>V</kbd>), escaneo automático y verificación lado a lado.
-- `QuickExpenseModal.jsx`: Registro exprés de gastos variables y gastos hormiga con botones predefinidos.
+- `QuickExpenseModal.jsx`: Registro exprés de gastos variables y gastos hormiga con sugerencia de medios de pago.
+- `CreditCardModal.jsx`: Alta y edición de plásticos con selector de marcas y días de ciclo.
+- `ImportModal.jsx`: Modal guiado paso a paso para carga, mapeo interactivo, previsualización con detección de duplicados, asignación masiva/IA y confirmación en batch de extractos CSV.
 - `SettingsModal.jsx`: Configuración del sistema, descarga de backup JSON y botón para restaurar backup.
 
 ---
