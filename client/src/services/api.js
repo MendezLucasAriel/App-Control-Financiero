@@ -358,3 +358,17 @@ export async function fetchCardStatement(id, month) {
 }
 export const payCardStatement = (id, data) => sendJson('POST', `${API_BASE}/credit-cards/${id}/pay-statement`, data);
 
+// ---------- CSV Bulk Import ----------
+export async function previewCsvImport(data) {
+  if (data instanceof FormData) {
+    const res = await fetch(`${API_BASE}/import/preview`, {
+      method: 'POST',
+      body: data
+    });
+    return res.json();
+  }
+  return sendJson('POST', `${API_BASE}/import/preview`, data);
+}
+
+export const classifyImportRowsWithAi = (items) => sendJson('POST', `${API_BASE}/import/classify-ai`, { items });
+export const confirmCsvImport = (transactions) => sendJson('POST', `${API_BASE}/import/confirm`, { transactions });

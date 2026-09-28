@@ -7,12 +7,14 @@ import {
   TrendingDown, 
   Coffee, 
   Download, 
+  Upload,
   Image as ImageIcon,
   X,
   Plus
 } from 'lucide-react';
 import { fetchTransactions, deleteTransaction } from '../services/api';
 import { formatCurrency, formatDate, formatMonthName } from '../utils/format';
+import ImportModal from './ImportModal';
 
 export default function TransactionsView({ 
   currentMonth, 
@@ -28,6 +30,7 @@ export default function TransactionsView({
   const [typeFilter, setTypeFilter] = useState(''); // '', 'ingreso', 'gasto', 'hormiga'
   const [categoryFilter, setCategoryFilter] = useState('');
   const [previewImage, setPreviewImage] = useState(null);
+  const [isImportModalOpen, setIsImportModalOpen] = useState(false);
 
   const loadData = async () => {
     setLoading(true);
@@ -132,6 +135,14 @@ export default function TransactionsView({
           >
             <Download className="w-4 h-4" />
             <span>Exportar CSV</span>
+          </button>
+
+          <button
+            onClick={() => setIsImportModalOpen(true)}
+            className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition border border-slate-700 flex items-center gap-1.5"
+          >
+            <Upload className="w-4 h-4" />
+            <span>Importar CSV</span>
           </button>
 
           <button
@@ -351,6 +362,18 @@ export default function TransactionsView({
           </div>
         </div>
       )}
+
+      {/* CSV Bulk Importer Modal */}
+      <ImportModal
+        key={isImportModalOpen ? 'open' : 'closed'}
+        isOpen={isImportModalOpen}
+        onClose={() => setIsImportModalOpen(false)}
+        categories={categories}
+        onImportSuccess={() => {
+          loadData();
+          if (onRefreshNeeded) onRefreshNeeded();
+        }}
+      />
     </div>
   );
 }
