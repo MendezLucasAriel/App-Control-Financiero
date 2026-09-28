@@ -153,5 +153,15 @@ export function getNetContributions(until = todayISO()) {
   for (const r of own) result[r.currency] += r.total;
   for (const r of transfers(0, 1)) result[r.currency] += r.total;
   for (const r of transfers(1, 0)) result[r.currency] -= r.total;
+
+  // Incomes/expenses registered directly on portfolio accounts are contributions/withdrawals (ARS).
+  const tx = db.prepare(`
+    SELECT COALESCE(SUM(CASE WHEN t.type = 'ingreso' THEN t.amount ELSE -t.amount END), 0) AS total
+    FROM transactions t JOIN accounts a ON a.id = t.account_id
+    WHERE a.include_in_portfolio = 1 AND t.date <= ?
+      AND t.id NOT IN (SELECT transaction_id FROM asset_yields WHERE transaction_id IS NOT NULL)
+  `).get(until);
+  result.ARS += tx.total;
+
   return result;
 }
