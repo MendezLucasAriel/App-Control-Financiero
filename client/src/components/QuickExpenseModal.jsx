@@ -9,6 +9,7 @@ import {
   AlertCircle
 } from 'lucide-react';
 import { createTransaction, createSubdivision } from '../services/api';
+import { getTodayLocalDate, getCurrentLocalTime } from '../utils/format';
 
 export default function QuickExpenseModal({ 
   isOpen, 
@@ -20,8 +21,8 @@ export default function QuickExpenseModal({
 }) {
   const [mode, setMode] = useState(initialMode); // 'gasto', 'ingreso', 'hormiga'
   const [amount, setAmount] = useState('');
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
-  const [time, setTime] = useState(new Date().toTimeString().slice(0, 5));
+  const [date, setDate] = useState(getTodayLocalDate);
+  const [time, setTime] = useState(getCurrentLocalTime);
   const [description, setDescription] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('Mercado Pago');
   const [categoryId, setCategoryId] = useState('');
@@ -45,6 +46,8 @@ export default function QuickExpenseModal({
       setError(null);
       setIsAddingSub(false);
       setNewSubName('');
+      setDate(getTodayLocalDate());
+      setTime(getCurrentLocalTime());
 
       if (initialMode === 'hormiga') {
         setIsMicroexpense(true);
@@ -429,9 +432,19 @@ export default function QuickExpenseModal({
           {/* Date, Time & Payment Method */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1">
-                Fecha
-              </label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs font-semibold text-slate-300">
+                  Fecha
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setDate(getTodayLocalDate())}
+                  className="text-[10px] text-indigo-400 hover:text-indigo-300 font-semibold px-1.5 py-0.5 rounded bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/30 transition"
+                  title="Restablecer a fecha de hoy"
+                >
+                  Hoy
+                </button>
+              </div>
               <input
                 type="date"
                 required
@@ -442,9 +455,19 @@ export default function QuickExpenseModal({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1">
-                Hora
-              </label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-xs font-semibold text-slate-300">
+                  Hora
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setTime(getCurrentLocalTime())}
+                  className="text-[10px] text-indigo-400 hover:text-indigo-300 font-semibold px-1.5 py-0.5 rounded bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/30 transition"
+                  title="Restablecer a hora actual"
+                >
+                  Ahora
+                </button>
+              </div>
               <input
                 type="time"
                 value={time}

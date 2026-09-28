@@ -77,12 +77,12 @@ Una aplicación web completa, moderna y adaptable a dispositivos móviles para e
 
 Si acabas de clonar o descargar este proyecto en una computadora nueva:
 
-1. Haz **clic derecho** sobre `instalar_todo.bat` y selecciona **«Ejecutar como administrador»** (o doble clic).
-2. El instalador se encargará de todo de forma 100% automática:
-   - ✅ Verifica si tienes **Node.js 22+**. Si no lo tienes, lo descarga e instala solo (mediante `winget` o descarga oficial).
+1. Haz **doble clic** sobre el archivo `instalar_todo.bat`.
+2. El instalador se encargará de todo en pantalla:
+   - ✅ Detecta automáticamente si tienes **Node.js 22+**. (Si no lo tienes, te ayuda a instalarlo).
    - ✅ Descarga e instala todas las dependencias del backend y frontend.
    - ✅ Compila la aplicación web para producción (`client/dist`).
-   - ✅ Crea la base de datos local SQLite con categorías predeterminadas.
+   - ✅ La base de datos local SQLite se inicializa automáticamente al arrancar.
 
 ---
 

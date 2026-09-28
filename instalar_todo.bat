@@ -1,86 +1,74 @@
 @echo off
-setlocal enabledelayedexpansion
-title Instalador Automatico - Control Financiero AntiGravity
+setlocal
+title Instalador - Control Financiero AntiGravity
 
-:: Asegurar que siempre corra en el directorio donde esta este archivo .bat
 cd /d "%~dp0"
 
 echo ========================================================
-echo   INSTALADOR AUTOMATICO - CONTROL FINANCIERO ANTIGRAVITY
+echo   INSTALADOR - CONTROL FINANCIERO ANTIGRAVITY
 echo ========================================================
 echo.
 
-:: 1. Comprobar permisos de Administrador y auto-elevar si es necesario
-net session >nul 2>&1
-if %errorlevel% neq 0 (
-    echo [1/3] Solicitando permisos de administrador de Windows...
-    powershell -NoProfile -ExecutionPolicy Bypass -Command "Start-Process cmd -ArgumentList '/c,cd /d,\"%~dp0\",&&,\"%~nx0\"' -Verb RunAs"
-    exit /b
-)
+set "PATH=%ProgramFiles%\nodejs;%ProgramFiles(x86)%\nodejs;%LOCALAPPDATA%\Programs\node;%APPDATA%\npm;%PATH%"
 
-echo [1/3] Permisos de administrador verificados correctamente.
-echo.
-
-:: 2. Verificar si Node.js ya esta instalado
 set "NODE_OK=0"
-set "PATH=C:\Program Files\nodejs;%PATH%"
+where node >nul 2>&1
+if errorlevel 1 goto :check_node_done
+
+for /f "tokens=1 delims=." %%a in ('node -v 2^>nul') do (
+    set "NODE_VER=%%a"
+)
+set "NODE_VER=%NODE_VER:v=%"
+if %NODE_VER% GEQ 22 set "NODE_OK=1"
+
+:check_node_done
+if "%NODE_OK%"=="1" goto :node_ready
+
+echo [1/2] Node.js no detectado o su version es menor a 22.
+echo       Se requiere Node.js 22 o superior para el soporte de SQLite nativo.
+echo.
+echo       Intentando instalar Node.js 22 con winget...
+echo.
+winget install --id OpenJS.NodeJS -v ">=22.0.0" --accept-source-agreements --accept-package-agreements
+
+set "PATH=%ProgramFiles%\nodejs;%ProgramFiles(x86)%\nodejs;%LOCALAPPDATA%\Programs\node;%APPDATA%\npm;%PATH%"
 
 where node >nul 2>&1
-if %errorlevel% equ 0 (
-    for /f "tokens=1 delims=." %%a in ('node -v 2^>nul') do (
-        set "NODE_VER_RAW=%%a"
-        set "NODE_MAJOR=!NODE_VER_RAW:v=!"
-        if !NODE_MAJOR! geq 22 (
-            set "NODE_OK=1"
-        )
-    )
-)
+if errorlevel 1 goto :node_fail
+goto :node_ready
 
-if "!NODE_OK!"=="1" (
-    echo [2/3] Node.js ya se encuentra instalado y actualizado:
-    node -v
-) else (
-    echo [2/3] Node.js no detectado o version menor a 22. Instalando Node.js 22...
-    echo       Intentando instalar via Windows Package Manager (winget)...
-    
-    winget install --id OpenJS.NodeJS -v ">=22.0.0" --silent --accept-source-agreements --accept-package-agreements
-    
-    if !errorlevel! neq 0 (
-        echo       Winget no disponible o con errores. Descargando instalador oficial directamente desde nodejs.org...
-        powershell -NoProfile -ExecutionPolicy Bypass -Command "$msi = [System.IO.Path]::Combine($env:TEMP, 'node22_setup.msi'); Write-Host 'Descargando Node.js v22 (LTS/Current)...'; Invoke-WebRequest -Uri 'https://nodejs.org/dist/v22.14.0/node-v22.14.0-x64.msi' -OutFile $msi; Write-Host 'Instalando en segundo plano...'; Start-Process msiexec.exe -ArgumentList \"/i `\"$msi`\" /qn /norestart\" -Wait; Remove-Item $msi -ErrorAction SilentlyContinue"
-    )
-    
-    set "PATH=C:\Program Files\nodejs;%PATH%"
-    echo.
-    echo Node.js instalado con exito:
-    node -v
-)
-
+:node_fail
 echo.
 echo ========================================================
-echo   [3/3] Instalando dependencias y compilando la aplicacion...
+echo   [AVISO] No se pudo instalar Node.js automaticamente.
+echo   Por favor instala Node.js 22 manualmente desde:
+echo   https://nodejs.org
+echo   Una vez instalado, vuelve a ejecutar este instalador.
 echo ========================================================
-echo       (Esto descarga los paquetes y compila el frontend en client/dist)
+echo.
+pause
+exit /b 1
+
+:node_ready
+echo [1/2] Node.js detectado correctamente:
+node -v
+echo.
+
+echo ========================================================
+echo   [2/2] Instalando dependencias y compilando frontend...
+echo ========================================================
+echo       (Esto puede demorar un momento segun tu conexion)
 echo.
 
 call npm.cmd install
-
-if %errorlevel% neq 0 (
-    echo.
-    echo [ERROR] Hubo un problema al ejecutar npm install.
-    echo Por favor revisa tu conexion a internet o el mensaje anterior.
-    pause
-    exit /b %errorlevel%
-)
+if errorlevel 1 goto :npm_fail
 
 echo.
 echo ========================================================
-echo   LISTO! LA INSTALACION SE COMPLETO AL 100%%
+echo   INSTALACION COMPLETADA AL 100%% CON EXITO!
 echo ========================================================
 echo.
-echo   El entorno, las librerias y la aplicacion web quedaron
-echo   completamente listas para usarse.
-echo.
+echo   Todo el entorno quedo listo para usarse.
 echo   En el futuro, para abrir la aplicacion solo haz doble clic en:
 echo   iniciar_app.bat
 echo ========================================================
@@ -88,7 +76,21 @@ echo.
 
 set /p launch="Deseas iniciar la aplicacion ahora mismo? (S/N): "
 if /i "%launch%"=="S" (
+    echo Iniciando aplicacion...
     start "" "%~dp0iniciar_app.bat"
+) else (
+    echo.
+    echo Presiona cualquier tecla para salir...
+    pause >nul
 )
-
 exit /b 0
+
+:npm_fail
+echo.
+echo ========================================================
+echo   [ERROR] Hubo un problema al ejecutar npm install.
+echo ========================================================
+echo Revisa el mensaje de error de arriba para mas detalles.
+echo.
+pause
+exit /b 1

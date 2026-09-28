@@ -11,6 +11,7 @@ import {
   Key
 } from 'lucide-react';
 import { uploadReceiptFile, createTransaction, saveSettings } from '../services/api';
+import { getTodayLocalDate, getCurrentLocalTime } from '../utils/format';
 
 export default function SmartUploadModal({ isOpen, onClose, categories, onTransactionSaved }) {
   const [file, setFile] = useState(null);
@@ -27,8 +28,8 @@ export default function SmartUploadModal({ isOpen, onClose, categories, onTransa
   // Form fields for review & editing
   const [formType, setFormType] = useState('gasto');
   const [formAmount, setFormAmount] = useState('');
-  const [formDate, setFormDate] = useState(new Date().toISOString().slice(0, 10));
-  const [formTime, setFormTime] = useState(new Date().toTimeString().slice(0, 5));
+  const [formDate, setFormDate] = useState(getTodayLocalDate);
+  const [formTime, setFormTime] = useState(getCurrentLocalTime);
   const [formDescription, setFormDescription] = useState('');
   const [formPaymentMethod, setFormPaymentMethod] = useState('Mercado Pago');
   const [formCategoryId, setFormCategoryId] = useState('');
@@ -43,8 +44,8 @@ export default function SmartUploadModal({ isOpen, onClose, categories, onTransa
     setReceiptUrl(savedReceiptUrl || null);
     setFormType(extracted.type || 'gasto');
     setFormAmount(extracted.amount ? String(extracted.amount) : '');
-    setFormDate(extracted.date || new Date().toISOString().slice(0, 10));
-    setFormTime(extracted.time || new Date().toTimeString().slice(0, 5));
+    setFormDate(extracted.date || getTodayLocalDate());
+    setFormTime(extracted.time || getCurrentLocalTime());
     setFormDescription(extracted.description || '');
     setFormPaymentMethod(extracted.payment_method || 'Mercado Pago');
     setFormIsMicroexpense(Boolean(extracted.is_microexpense));
@@ -150,6 +151,8 @@ export default function SmartUploadModal({ isOpen, onClose, categories, onTransa
       setError(null);
       setNeedsApiKey(false);
       setIsAnalyzing(false);
+      setFormDate(getTodayLocalDate());
+      setFormTime(getCurrentLocalTime());
     }
   }, [isOpen]);
 

@@ -82,3 +82,20 @@ export function normalizeDecimalInput(value) {
   if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
   return /^-?\d+(\.\d+)?$/.test(s) ? s : '';
 }
+
+// Get today's date in local time as 'YYYY-MM-DD' (avoids UTC timezone shift)
+export function getTodayLocalDate() {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+// Get current local time as 'HH:MM' (24-hour format)
+export function getCurrentLocalTime() {
+  const now = new Date();
+  const hours = String(now.getHours()).padStart(2, '0');
+  const minutes = String(now.getMinutes()).padStart(2, '0');
+  return `${hours}:${minutes}`;
+}
