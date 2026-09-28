@@ -343,3 +343,18 @@ export async function compareStrategy(id, { against = 'portfolio', base, rate_ty
   return res.json();
 }
 export const rebalanceStrategy = (id, data) => sendJson('POST', `${API_BASE}/strategies/${id}/rebalance`, data);
+
+// ---------- Credit Cards ----------
+export async function fetchCreditCards(month) {
+  const res = await fetch(`${API_BASE}/credit-cards${buildQuery({ month })}`);
+  return res.json();
+}
+export const createCreditCard = (data) => sendJson('POST', `${API_BASE}/credit-cards`, data);
+export const updateCreditCard = (id, data) => sendJson('PUT', `${API_BASE}/credit-cards/${id}`, data);
+export const deleteCreditCard = (id) => sendJson('DELETE', `${API_BASE}/credit-cards/${id}`);
+export async function fetchCardStatement(id, month) {
+  const res = await fetch(`${API_BASE}/credit-cards/${id}/statement${buildQuery({ month })}`);
+  return res.json();
+}
+export const payCardStatement = (id, data) => sendJson('POST', `${API_BASE}/credit-cards/${id}/pay-statement`, data);
+

@@ -1,0 +1,110 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { getCardBillingPeriod } from './creditCards.js';
+import { db, initDatabase } from '../db.js';
+
+initDatabase();
+
+test('getCardBillingPeriod computes correct cycle when due_day < closing_day', () => {
+  // e.g. Due on 5th of September 2026, closes on 24th of August
+  const cycle = getCardBillingPeriod('2026-09', 24, 5);
+
+  assert.equal(cycle.dueDate, '2026-09-05');
+  assert.equal(cycle.closingDate, '2026-08-24');
+  assert.equal(cycle.prevClosingDate, '2026-07-24');
+  assert.equal(cycle.periodFrom, '2026-07-25');
+  assert.equal(cycle.periodTo, '2026-08-24');
+});
+
+test('getCardBillingPeriod computes correct cycle when due_day >= closing_day', () => {
+  // e.g. Due on 25th of September 2026, closes on 10th of September
+  const cycle = getCardBillingPeriod('2026-09', 10, 25);
+
+  assert.equal(cycle.dueDate, '2026-09-25');
+  assert.equal(cycle.closingDate, '2026-09-10');
+  assert.equal(cycle.prevClosingDate, '2026-08-10');
+  assert.equal(cycle.periodFrom, '2026-08-11');
+  assert.equal(cycle.periodTo, '2026-09-10');
+});
+
+test('getCardBillingPeriod handles January and crosses year boundary', () => {
+  // Due in Jan 2026, closes in Dec 2025
+  const cycle = getCardBillingPeriod('2026-01', 24, 5);
+
+  assert.equal(cycle.dueDate, '2026-01-05');
+  assert.equal(cycle.closingDate, '2025-12-24');
+  assert.equal(cycle.prevClosingDate, '2025-11-24');
+  assert.equal(cycle.periodFrom, '2025-11-25');
+  assert.equal(cycle.periodTo, '2025-12-24');
+});
+
+test('getCardBillingPeriod clamps day numbers for shorter months like February', () => {
+  // Closes on 31st, March statement with due 10 -> previous close in Feb (max 28 in 2026)
+  const cycle = getCardBillingPeriod('2026-03', 31, 10);
+
+  assert.equal(cycle.dueDate, '2026-03-10');
+  assert.equal(cycle.closingDate, '2026-02-28');
+  assert.equal(cycle.prevClosingDate, '2026-01-31');
+  assert.equal(cycle.periodFrom, '2026-02-01');
+  assert.equal(cycle.periodTo, '2026-02-28');
+});
+
+test('Credit cards table exists and supports retroactive matching of installments and transactions', () => {
+  // Clean up any test card
+  db.prepare('DELETE FROM credit_cards WHERE name = ?').run('Test Card Retro');
+  db.prepare('DELETE FROM installments WHERE description = ?').run('Compra Retro Test');
+  db.prepare('DELETE FROM transactions WHERE description = ?').run('Gasto Retro Test');
+
+  // 1. Insert installment and transaction BEFORE card exists (retroactive scenario)
+  const instStmt = db.prepare(`
+    INSERT INTO installments (description, total_amount, installment_amount, total_installments, start_month, end_month, due_day, card_or_entity)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  instStmt.run('Compra Retro Test', 60000, 20000, 3, '2026-08', '2026-10', 5, 'Test Card Retro');
+
+  const txStmt = db.prepare(`
+    INSERT INTO transactions (type, amount, date, description, payment_method)
+    VALUES ('gasto', ?, ?, ?, ?)
+  `);
+  // Date inside 2026-09 cycle (period: 2026-07-25 to 2026-08-24)
+  txStmt.run(15000, '2026-08-10', 'Gasto Retro Test', 'Test Card Retro');
+
+  // 2. Now insert the credit card
+  const ccStmt = db.prepare(`
+    INSERT INTO credit_cards (name, brand, closing_day, due_day, color)
+    VALUES (?, ?, ?, ?, ?)
+  `);
+  const ccInfo = ccStmt.run('Test Card Retro', 'visa', 24, 5, '#10b981');
+  const cardId = Number(ccInfo.lastInsertRowid);
+
+  assert.ok(cardId > 0);
+
+  // 3. Query card and verify statement calculation
+  const card = db.prepare('SELECT * FROM credit_cards WHERE id = ?').get(cardId);
+  assert.equal(card.name, 'Test Card Retro');
+  assert.equal(card.brand, 'visa');
+  assert.equal(card.closing_day, 24);
+  assert.equal(card.due_day, 5);
+
+  // Check retroactive matching
+  const matchingInstallments = db.prepare(`
+    SELECT * FROM installments
+    WHERE LOWER(TRIM(card_or_entity)) = LOWER(TRIM(?))
+      AND start_month <= '2026-09' AND end_month >= '2026-09'
+  `).all(card.name);
+  assert.equal(matchingInstallments.length, 1);
+  assert.equal(matchingInstallments[0].installment_amount, 20000);
+
+  const matchingTransactions = db.prepare(`
+    SELECT * FROM transactions
+    WHERE LOWER(TRIM(payment_method)) = LOWER(TRIM(?))
+      AND date >= '2026-07-25' AND date <= '2026-08-24'
+  `).all(card.name);
+  assert.equal(matchingTransactions.length, 1);
+  assert.equal(matchingTransactions[0].amount, 15000);
+
+  // Clean up
+  db.prepare('DELETE FROM credit_cards WHERE id = ?').run(cardId);
+  db.prepare('DELETE FROM installments WHERE description = ?').run('Compra Retro Test');
+  db.prepare('DELETE FROM transactions WHERE description = ?').run('Gasto Retro Test');
+});

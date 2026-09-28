@@ -16,6 +16,7 @@ import installmentsRouter from './routes/installments.js';
 import accountsRouter from './routes/accounts.js';
 import investmentsRouter from './routes/investments.js';
 import strategiesRouter from './routes/strategies.js';
+import creditCardsRouter from './routes/creditCards.js';
 
 dotenv.config();
 
@@ -66,6 +67,7 @@ app.use('/api/settings', settingsRouter);
 app.use('/api/accounts', accountsRouter);
 app.use('/api/investments', investmentsRouter);
 app.use('/api/strategies', strategiesRouter);
+app.use('/api/credit-cards', creditCardsRouter);
 
 // Health check
 app.get('/api/health', (req, res) => {

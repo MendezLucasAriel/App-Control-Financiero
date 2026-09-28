@@ -40,7 +40,8 @@ Control-Financiero-AntiGravity/
 │   │   ├── settings.js             # Parámetros del sistema, exportación y restauración de backup JSON
 │   │   ├── accounts.js             # CRUD de cuentas, movimientos (ledger), transferencias, FX y patrimonio
 │   │   ├── investments.js          # Catálogo de activos, operaciones (trades), rentas (yields) y resumen de cartera
-│   │   └── strategies.js           # CRUD de estrategias, asignaciones, comparación cartera real vs modelo, overlap y rebalanceo
+│   │   ├── strategies.js           # CRUD de estrategias, asignaciones, comparación cartera real vs modelo, overlap y rebalanceo
+│   │   └── creditCards.js          # CRUD de tarjetas de crédito, ciclos de facturación, consolidación de resúmenes y pagos
 │   ├── services/
 │   │   ├── geminiParser.js         # Integración y prompts con el SDK de Google Gemini
 │   │   ├── portfolio.js            # Lógica financiera pura: conversiones multimoneda, dólar promedio y consolidación
@@ -66,12 +67,14 @@ Control-Financiero-AntiGravity/
         │   ├── TransactionsView.jsx# Vista de movimientos con filtros avanzados, búsqueda y comprobantes
         │   ├── FixedExpensesView.jsx # Vista de gastos fijos con versionado mensual y registro de pagos
         │   ├── InstallmentsView.jsx # Vista de compras en cuotas con barras de progreso y cálculo de meses
+        │   ├── CreditCardsView.jsx # Vista de tarjetas de crédito con tarjetero visual, ciclos y resúmenes
         │   ├── CategoryAnalyticsView.jsx # Vista dedicada de Distribución & Porcentajes (Sunburst / Pie)
         │   ├── CategoriesManager.jsx # Gestión de categorías y creación de subdivisiones
         │   ├── AntExpenseRadar.jsx # Tarjeta de análisis y proyección de gastos hormiga
         │   ├── CapitalProjectionCard.jsx # Control de Capital (3 modos: Dinero Restante, Sueldo Fijos, Ahorro Real con Gastos Teóricos 3M) + Calculadora de Meta de Ahorro
         │   ├── SmartUploadModal.jsx # Modal para subir/pegar imágenes y escanear comprobantes con IA
         │   ├── QuickExpenseModal.jsx # Modal de carga manual rápida para gastos normales u hormiga
+        │   ├── CreditCardModal.jsx # Modal de creación y edición de tarjetas de crédito
         │   ├── SettingsModal.jsx   # Modal de ajustes (API key, moneda, backup JSON y restore)
         │   └── investments/        # Módulo de Patrimonio & Inversiones (cuentas, operaciones, FX, portafolio, estrategias)
         │       ├── labels.js       # Constantes, tipos de cuenta, cotizaciones, tipos de activos, rentas, clases de asignación y etiquetas de UI

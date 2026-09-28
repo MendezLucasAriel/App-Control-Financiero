@@ -82,6 +82,7 @@ router.get('/backup', (req, res) => {
     const installment_payments = db.prepare('SELECT * FROM installment_payments').all();
     const transactions = db.prepare('SELECT * FROM transactions').all();
     const settings = db.prepare('SELECT * FROM settings').all();
+    const credit_cards = db.prepare('SELECT * FROM credit_cards').all();
 
     const patrimonio = {};
     for (const table of PATRIMONIO_TABLES) {
@@ -89,7 +90,7 @@ router.get('/backup', (req, res) => {
     }
 
     const backupData = {
-      version: '1.4',
+      version: '1.5',
       exported_at: new Date().toISOString(),
       categories,
       subdivisions,
@@ -99,6 +100,7 @@ router.get('/backup', (req, res) => {
       installments,
       installment_payments,
       transactions,
+      credit_cards,
       settings,
       ...patrimonio
     };
@@ -128,6 +130,7 @@ router.post('/restore', (req, res) => {
       installments = [],
       installment_payments = [],
       transactions = [],
+      credit_cards = [],
       settings = []
     } = backupData;
 
@@ -276,6 +279,28 @@ router.post('/restore', (req, res) => {
             tx.receipt_url ?? null,
             tx.extracted_data_json ?? null,
             tx.created_at ?? new Date().toISOString()
+          );
+        }
+      }
+
+      // 9. Credit cards (v1.5+)
+      if (Array.isArray(credit_cards) && credit_cards.length > 0) {
+        db.exec('DELETE FROM credit_cards;');
+        const stmtCC = db.prepare(`
+          INSERT INTO credit_cards (id, name, brand, closing_day, due_day, color, notes, is_active, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `);
+        for (const cc of credit_cards) {
+          stmtCC.run(
+            cc.id,
+            cc.name,
+            cc.brand ?? 'visa',
+            cc.closing_day,
+            cc.due_day,
+            cc.color ?? '#6366f1',
+            cc.notes ?? null,
+            cc.is_active ?? 1,
+            cc.created_at ?? new Date().toISOString()
           );
         }
       }
