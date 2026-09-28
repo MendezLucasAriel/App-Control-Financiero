@@ -5,6 +5,7 @@ import { CURRENCIES, todayISO, isValidCurrency, isValidDate, parseMoney, parseBo
 import { insertMovement, deleteMovementsFor, getBalances, getAllBalances, negativeBalanceWarnings } from '../utils/ledger.js';
 import { toBase, conversionRate, computeUsdAverage } from '../services/portfolio.js';
 import { RATE_TYPES, getUsdtUsdRate, resolveRateType, getLatestRate, getLatestRates, getAccount, getActiveAccount, loadPositions } from '../services/portfolioQueries.js';
+import { guessAccountType } from '../utils/paymentMethods.js';
 
 const router = Router();
 const ACCOUNT_TYPES = ['bank', 'wallet', 'broker', 'exchange', 'cash'];
@@ -18,7 +19,12 @@ function accountWithBalances(account, balancesMap) {
 // GET /api/accounts/movements
 router.get('/movements', (req, res) => {
   try {
-    const { account_id, currency, kind, from, to, limit = 200, offset = 0 } = req.query;
+    const { account_id, currency, kind, from, to, limit = 200, offset = 0, include_transactions } = req.query;
+
+    const lim = Math.min(Math.max(1, Number(limit) || 200), 1000);
+    const off = Math.max(0, Number(offset) || 0);
+
+    const shouldIncludeTx = include_transactions === '1' && (!currency || currency === 'ARS') && !kind;
 
     let query = `
       SELECT m.*, a.name AS account_name
@@ -49,13 +55,55 @@ router.get('/movements', (req, res) => {
       params.push(to);
     }
 
-    const lim = Math.min(Math.max(1, Number(limit) || 200), 1000);
-    const off = Math.max(0, Number(offset) || 0);
+    if (!shouldIncludeTx) {
+      query += ' ORDER BY m.date DESC, m.id DESC LIMIT ? OFFSET ?';
+      params.push(lim, off);
 
-    query += ' ORDER BY m.date DESC, m.id DESC LIMIT ? OFFSET ?';
-    params.push(lim, off);
+      const rows = db.prepare(query).all(...params);
+      return res.json({ success: true, data: rows });
+    }
 
-    const rows = db.prepare(query).all(...params);
+    const movementRows = db.prepare(query).all(...params);
+
+    let txQuery = `
+      SELECT t.id, t.account_id, a.name AS account_name, t.amount, t.type, t.date, t.description
+      FROM transactions t
+      JOIN accounts a ON a.id = t.account_id
+      WHERE t.account_id IS NOT NULL
+        AND t.id NOT IN (SELECT transaction_id FROM asset_yields WHERE transaction_id IS NOT NULL)
+    `;
+    const txParams = [];
+    if (account_id) {
+      txQuery += ' AND t.account_id = ?';
+      txParams.push(Number(account_id));
+    }
+    if (from) {
+      txQuery += ' AND t.date >= ?';
+      txParams.push(from);
+    }
+    if (to) {
+      txQuery += ' AND t.date <= ?';
+      txParams.push(to);
+    }
+
+    const txRawRows = db.prepare(txQuery).all(...txParams);
+    const txRows = txRawRows.map((t) => ({
+      id: `tx-${t.id}`,
+      account_id: t.account_id,
+      account_name: t.account_name,
+      currency: 'ARS',
+      amount: t.type === 'ingreso' ? t.amount : -t.amount,
+      kind: t.type === 'ingreso' ? 'income' : 'expense',
+      ref_type: 'transaction',
+      ref_id: t.id,
+      date: t.date,
+      notes: t.description
+    }));
+
+    const combined = [...movementRows, ...txRows];
+    combined.sort((a, b) => b.date.localeCompare(a.date));
+    const rows = combined.slice(off, off + lim);
+
     res.json({ success: true, data: rows });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
@@ -619,6 +667,183 @@ router.get('/net-worth', (req, res) => {
   }
 });
 
+// ---------------- Payment Methods Integration (literales antes de :id) ----------------
+
+// GET /api/accounts/payment-methods
+router.get('/payment-methods', (req, res) => {
+  try {
+    const rows = db.prepare(`
+      SELECT TRIM(payment_method) AS payment_method,
+             COUNT(*) AS tx_count,
+             SUM(CASE WHEN account_id IS NOT NULL THEN 1 ELSE 0 END) AS linked_count
+      FROM transactions
+      WHERE payment_method IS NOT NULL AND TRIM(payment_method) <> ''
+      GROUP BY TRIM(payment_method) COLLATE NOCASE
+      ORDER BY tx_count DESC
+    `).all();
+
+    const mappingStmt = db.prepare(`
+      SELECT pma.account_id, a.name AS account_name
+      FROM payment_method_accounts pma
+      LEFT JOIN accounts a ON a.id = pma.account_id
+      WHERE pma.payment_method = ? COLLATE NOCASE
+    `);
+
+    const accStmt = db.prepare(`
+      SELECT id FROM accounts WHERE name = ? COLLATE NOCASE
+    `);
+
+    const data = rows.map((row) => {
+      const pm = row.payment_method;
+      const map = mappingStmt.get(pm);
+
+      let status = 'pending';
+      let account_id = null;
+      let account_name = null;
+
+      if (map) {
+        if (map.account_id !== null) {
+          status = 'mapped';
+          account_id = map.account_id;
+          account_name = map.account_name;
+        } else {
+          status = 'ignored';
+        }
+      }
+
+      const accMatch = accStmt.get(pm);
+      const suggested_account_id = accMatch ? accMatch.id : null;
+      const suggested_type = guessAccountType(pm);
+
+      let suggested_action = 'create';
+      if (suggested_account_id !== null) {
+        suggested_action = 'map';
+      } else if (suggested_type === null) {
+        suggested_action = 'ignore';
+      }
+
+      return {
+        payment_method: pm,
+        tx_count: row.tx_count,
+        linked_count: row.linked_count,
+        status,
+        account_id,
+        account_name,
+        suggested_account_id,
+        suggested_type,
+        suggested_action
+      };
+    });
+
+    res.json({ success: true, data });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// POST /api/accounts/payment-methods/map
+router.post('/payment-methods/map', (req, res) => {
+  try {
+    const { apply_to_existing, mappings } = req.body;
+
+    if (!Array.isArray(mappings) || mappings.length === 0) {
+      return res.status(400).json({ success: false, error: 'mappings debe ser un array no vacío.' });
+    }
+
+    for (const item of mappings) {
+      const pm = cleanText(item.payment_method);
+      if (!pm) {
+        return res.status(400).json({ success: false, error: 'Cada mapeo requiere un payment_method válido.' });
+      }
+      if (!['map', 'create', 'ignore'].includes(item.action)) {
+        return res.status(400).json({ success: false, error: 'Acción inválida. Debe ser map, create o ignore.' });
+      }
+      if (item.action === 'map') {
+        const acc = item.account_id ? db.prepare('SELECT id FROM accounts WHERE id = ?').get(Number(item.account_id)) : null;
+        if (!acc) {
+          return res.status(400).json({ success: false, error: `La cuenta seleccionada para "${pm}" no existe.` });
+        }
+      }
+      if (item.action === 'create') {
+        if (!item.create || !ACCOUNT_TYPES.includes(item.create.type)) {
+          return res.status(400).json({ success: false, error: `Tipo de cuenta inválido para "${pm}".` });
+        }
+        const cName = cleanText(item.create.name || pm, 60);
+        if (!cName) {
+          return res.status(400).json({ success: false, error: `Nombre de cuenta inválido para "${pm}".` });
+        }
+      }
+    }
+
+    const result = withTransaction(() => {
+      const created_accounts = [];
+      const reused_accounts = [];
+      let mappings_saved = 0;
+      let transactions_updated = 0;
+
+      const upsertStmt = db.prepare(`
+        INSERT INTO payment_method_accounts (payment_method, account_id, updated_at)
+        VALUES (?, ?, datetime('now'))
+        ON CONFLICT(payment_method) DO UPDATE SET account_id = excluded.account_id, updated_at = excluded.updated_at
+      `);
+
+      const updateTxStmt = db.prepare(`
+        UPDATE transactions SET account_id = ?
+        WHERE account_id IS NULL AND TRIM(payment_method) = ? COLLATE NOCASE
+      `);
+
+      for (const item of mappings) {
+        const pm = cleanText(item.payment_method);
+        let targetAccountId = null;
+
+        if (item.action === 'create') {
+          const cName = cleanText(item.create?.name || pm, 60);
+          const cType = item.create.type;
+
+          const existing = db.prepare('SELECT id, name FROM accounts WHERE name = ? COLLATE NOCASE').get(cName);
+          if (existing) {
+            targetAccountId = existing.id;
+            if (!reused_accounts.some((a) => a.id === existing.id)) {
+              reused_accounts.push({ id: existing.id, name: existing.name });
+            }
+          } else {
+            const incPort = (cType === 'broker' || cType === 'exchange') ? 1 : 0;
+            const info = db.prepare(`
+              INSERT INTO accounts (name, type, include_in_portfolio)
+              VALUES (?, ?, ?)
+            `).run(cName, cType, incPort);
+            targetAccountId = Number(info.lastInsertRowid);
+            created_accounts.push({ id: targetAccountId, name: cName, type: cType });
+          }
+        } else if (item.action === 'map') {
+          targetAccountId = Number(item.account_id);
+        } else if (item.action === 'ignore') {
+          targetAccountId = null;
+        }
+
+        upsertStmt.run(pm, targetAccountId);
+        mappings_saved++;
+
+        if (apply_to_existing && targetAccountId !== null) {
+          const upd = updateTxStmt.run(targetAccountId, pm);
+          transactions_updated += Number(upd.changes);
+        }
+      }
+
+      return {
+        created_accounts,
+        reused_accounts,
+        mappings_saved,
+        transactions_updated
+      };
+    });
+
+    res.json({ success: true, data: result });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 // ---------------- 5.3 to 5.7 Accounts & Adjustments (literales antes de :id) ----------------
 
 // GET /api/accounts
@@ -840,7 +1065,8 @@ router.delete('/:id', (req, res) => {
     }
 
     const hasMovements = db.prepare('SELECT 1 FROM account_movements WHERE account_id = ? LIMIT 1').get(id);
-    if (hasMovements) {
+    const hasTransactions = db.prepare('SELECT 1 FROM transactions WHERE account_id = ? LIMIT 1').get(id);
+    if (hasMovements || hasTransactions) {
       return res.status(409).json({ success: false, error: 'La cuenta tiene movimientos. Desactivala en lugar de borrarla.' });
     }
 
