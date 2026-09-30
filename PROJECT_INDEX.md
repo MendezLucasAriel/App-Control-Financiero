@@ -3,7 +3,7 @@
 > **⚠️ PROTOCOLO OBLIGATORIO DE MANTENIMIENTO PARA LA IA (Antigravity):**
 > Este documento es la fuente de verdad arquitectónica del proyecto. Cada vez que desarrollemos o modifiquemos una funcionalidad, agreguemos endpoints, creemos componentes o alteremos el esquema de base de datos, **la IA DEBE actualizar este archivo** para mantener sincronizado el mapa de navegación rápido y evitar inspecciones de carpetas innecesarias o pérdida de contexto entre sesiones.
 >
-> *Última actualización: 2026-09-28*
+> *Última actualización: 2026-09-29*
 
 ---
 
@@ -64,23 +64,25 @@ Control-Financiero-AntiGravity/
         ├── index.css / App.css     # Estilos globales y temas oscuros
         ├── components/             # Componentes de vistas, tarjetas y modales
         │   ├── Header.jsx          # Barra de navegación superior, selector de mes y accesos rápidos
-        │   ├── DashboardView.jsx   # Vista principal con KPIs, gráficos y accesos directos
-        │   ├── TransactionsView.jsx# Vista de movimientos con filtros avanzados, búsqueda y comprobantes
+        │   ├── DashboardView.jsx   # Vista principal con KPIs, franja de patrimonio neto, gráficos y accesos directos
+        │   ├── TransactionsView.jsx# Vista de movimientos con filtros avanzados, búsqueda, comprobantes y badge de cuenta
         │   ├── FixedExpensesView.jsx # Vista de gastos fijos con versionado mensual y registro de pagos
         │   ├── InstallmentsView.jsx # Vista de compras en cuotas con barras de progreso y cálculo de meses
         │   ├── CategoryAnalyticsView.jsx # Vista dedicada de Distribución & Porcentajes (Sunburst / Pie)
         │   ├── CategoriesManager.jsx # Gestión de categorías y creación de subdivisiones
         │   ├── AntExpenseRadar.jsx # Tarjeta de análisis y proyección de gastos hormiga
         │   ├── CapitalProjectionCard.jsx # Control de Capital (3 modos: Dinero Restante, Sueldo Fijos, Ahorro Real con Gastos Teóricos 3M) + Calculadora de Meta de Ahorro
-        │   ├── SmartUploadModal.jsx # Modal para subir/pegar imágenes y escanear comprobantes con IA
-        │   ├── QuickExpenseModal.jsx # Modal de carga manual rápida para gastos normales u hormiga
+        │   ├── SmartUploadModal.jsx # Modal para subir/pegar imágenes y escanear comprobantes con IA (con selector opcional de cuenta)
+        │   ├── QuickExpenseModal.jsx # Modal de carga manual rápida para gastos normales u hormiga (con selector opcional de cuenta)
         │   ├── SettingsModal.jsx   # Modal de ajustes (API key, moneda, backup JSON y restore)
         │   └── investments/        # Módulo de Patrimonio & Inversiones (cuentas, operaciones, FX, portafolio, estrategias)
         │       ├── labels.js       # Constantes, tipos de cuenta, cotizaciones, tipos de activos, rentas, clases de asignación y etiquetas de UI
         │       ├── ui.jsx          # Primitivas de UI: ModalShell, Field, WarningBox, ErrorBox, SegmentedControl
         │       ├── InvestmentsView.jsx # Vista contenedora con sub-pestañas (Patrimonio / Portafolio / Estrategias / Historial)
-        │       ├── NetWorthPanel.jsx # Panel de patrimonio consolidado, subtotales y grilla de cuentas
+        │       ├── NetWorthPanel.jsx # Panel de patrimonio consolidado, subtotales, botonera de operaciones y grilla de cuentas
+        │       ├── NetWorthStrip.jsx # Franja resumen de patrimonio neto en el Dashboard
         │       ├── AccountCard.jsx # Tarjeta individual de cuenta con saldos multimoneda
+        │       ├── AccountSelect.jsx # Selector opcional de cuenta para modales de carga de movimientos
         │       ├── PortfolioView.jsx # Vista de portafolio con KPIs consolidados, filtros y tabla de posiciones
         │       ├── PositionRow.jsx # Fila individual de posición valuada con acciones y sub-tabla expandible de trades
         │       ├── StrategyPlanner.jsx # Gestor de estrategias: lista, detalle y contenedor de comparación y rebalanceo
@@ -98,9 +100,10 @@ Control-Financiero-AntiGravity/
         │           ├── TradeModal.jsx  # Compra y venta de activos con preview de PPP y validación de liquidez
         │           ├── PriceUpdateModal.jsx # Actualización manual de cotizaciones de activos
         │           ├── YieldModal.jsx  # Registro de rentas/dividendos con retención e ingreso espejo
-        │           └── StrategyModal.jsx # Creación y edición de estrategias con editor interactivo de asignaciones y barra de suma
+        │           ├── StrategyModal.jsx # Creación y edición de estrategias con editor interactivo de asignaciones y barra de suma
+        │           └── PaymentMethodMappingModal.jsx # Vinculación de medios de pago con cuentas (crear, vincular o ignorar)
         ├── services/
-        │   └── api.js              # Cliente HTTP centralizado con llamadas a todos los endpoints (incluye activos, trades, rentas, resumen de cartera y estrategias)
+        │   └── api.js              # Cliente HTTP centralizado con llamadas a todos los endpoints (incluye activos, trades, rentas, estrategias y vinculación de medios de pago)
         └── utils/
             └── format.js           # Formateadores de moneda (formatCurrency, formatMoney), cantidades (formatQuantity), porcentajes (formatPct) y normalización decimal (normalizeDecimalInput)
 ```
@@ -259,17 +262,17 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 ## 4. 🖥️ Mapeo del Frontend (`client/src/`)
 
 ### A. Estructura de Pestañas (`activeTab` en `App.jsx`)
-1. `'dashboard'`: Renderiza `DashboardView.jsx` (resumen general, tarjetas métricas, gráficos globales y radar hormiga).
-2. `'transactions'`: Renderiza `TransactionsView.jsx` (tabla de movimientos, filtros, paginación, comprobantes y exportar CSV).
+1. `'dashboard'`: Renderiza `DashboardView.jsx` (resumen general, tarjetas métricas, franja de patrimonio neto `NetWorthStrip`, gráficos globales y radar hormiga).
+2. `'transactions'`: Renderiza `TransactionsView.jsx` (tabla de movimientos con badge de cuenta vinculada, filtros, paginación, comprobantes y exportar CSV).
 3. `'fixed_expenses'`: Renderiza `FixedExpensesView.jsx` (administración y versionador de gastos fijos, estados de pago).
 4. `'installments'`: Renderiza `InstallmentsView.jsx` (gestión de compras financiadas en cuotas).
 5. `'distribution'`: Renderiza `CategoryAnalyticsView.jsx` (vista analítica con Sunburst concéntrico, Pie Drill-down y Top 10).
 6. `'categories'`: Renderiza `CategoriesManager.jsx` (gestor de categorías y subdivisiones).
-7. `'investments'`: Renderiza `investments/InvestmentsView.jsx` (sub-pestañas Patrimonio y Cuentas / Portafolio / Estrategias / Historial).
+7. `'investments'`: Renderiza `investments/InvestmentsView.jsx` (sub-pestañas Patrimonio y Cuentas / Portafolio / Estrategias / Historial). Incluye botón para vincular medios de pago con cuentas (`PaymentMethodMappingModal.jsx`).
 
 ### B. Modales Globales
-- `SmartUploadModal.jsx`: Drag & drop, pegar comprobante (<kbd>Ctrl</kbd> + <kbd>V</kbd>), escaneo automático y verificación lado a lado.
-- `QuickExpenseModal.jsx`: Registro exprés de gastos variables y gastos hormiga con botones predefinidos.
+- `SmartUploadModal.jsx`: Drag & drop, pegar comprobante (<kbd>Ctrl</kbd> + <kbd>V</kbd>), escaneo automático, selector opcional de cuenta y verificación lado a lado.
+- `QuickExpenseModal.jsx`: Registro exprés de gastos variables y gastos hormiga con selector opcional de cuenta y botones predefinidos.
 - `SettingsModal.jsx`: Configuración del sistema, descarga de backup JSON y botón para restaurar backup.
 
 ---
