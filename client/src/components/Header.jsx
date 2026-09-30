@@ -137,107 +137,113 @@ export default function Header({
         </div>
 
         {/* Navigation Tabs */}
-        <nav className="flex space-x-1 sm:space-x-4 border-t border-slate-800/80 py-2 overflow-x-auto no-scrollbar">
-          <button
-            onClick={() => onTabChange('dashboard')}
-            className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition whitespace-nowrap ${
-              activeTab === 'dashboard'
-                ? 'bg-indigo-600 text-white shadow-sm'
-                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
-            }`}
-          >
-            <LayoutDashboard className="w-3.5 h-3.5" />
-            Dashboard
-          </button>
+        <nav className="border-t border-slate-800/80 py-2.5">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 max-w-4xl mx-auto">
+            <button
+              onClick={() => onTabChange('dashboard')}
+              className={`flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition whitespace-nowrap ${
+                activeTab === 'dashboard'
+                  ? 'bg-indigo-600 text-white shadow-sm'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+              }`}
+            >
+              <LayoutDashboard className="w-3.5 h-3.5" />
+              Dashboard
+            </button>
 
-          <button
-            onClick={() => onTabChange('transactions')}
-            className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition whitespace-nowrap ${
-              activeTab === 'transactions'
-                ? 'bg-indigo-600 text-white shadow-sm'
-                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
-            }`}
-          >
-            <Receipt className="w-3.5 h-3.5" />
-            Transacciones
-          </button>
+            <button
+              onClick={() => onTabChange('transactions')}
+              className={`flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition whitespace-nowrap ${
+                activeTab === 'transactions'
+                  ? 'bg-indigo-600 text-white shadow-sm'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+              }`}
+            >
+              <Receipt className="w-3.5 h-3.5" />
+              Transacciones
+            </button>
 
-          <button
-            onClick={() => onTabChange('distribution')}
-            className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition whitespace-nowrap ${
-              activeTab === 'distribution'
-                ? 'bg-indigo-600 text-white shadow-sm'
-                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
-            }`}
-          >
-            <PieChart className="w-3.5 h-3.5 text-indigo-300" />
-            <span>Distribución & Porcentajes</span>
-          </button>
+            <button
+              onClick={() => onTabChange('distribution')}
+              title="Distribución & Porcentajes"
+              className={`flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition whitespace-nowrap ${
+                activeTab === 'distribution'
+                  ? 'bg-indigo-600 text-white shadow-sm'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+              }`}
+            >
+              <PieChart className="w-3.5 h-3.5 text-indigo-300" />
+              <span className="hidden xl:inline">Distribución & Porcentajes</span>
+              <span className="xl:hidden">Distribución & %</span>
+            </button>
 
-          <button
-            onClick={() => onTabChange('fixed-expenses')}
-            className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition whitespace-nowrap ${
-              activeTab === 'fixed-expenses'
-                ? 'bg-indigo-600 text-white shadow-sm'
-                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
-            }`}
-          >
-            <Pin className="w-3.5 h-3.5" />
-            <span>Gastos Fijos</span>
-            {fixedPendingCount > 0 && (
-              <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                {fixedPendingCount}
-              </span>
-            )}
-          </button>
+            <button
+              onClick={() => onTabChange('fixed-expenses')}
+              className={`flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition whitespace-nowrap ${
+                activeTab === 'fixed-expenses'
+                  ? 'bg-indigo-600 text-white shadow-sm'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+              }`}
+            >
+              <Pin className="w-3.5 h-3.5" />
+              <span>Gastos Fijos</span>
+              {fixedPendingCount > 0 && (
+                <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                  {fixedPendingCount}
+                </span>
+              )}
+            </button>
 
-          <button
-            onClick={() => onTabChange('installments')}
-            className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition whitespace-nowrap ${
-              activeTab === 'installments'
-                ? 'bg-purple-600 text-white shadow-sm'
-                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
-            }`}
-          >
-            <CreditCard className="w-3.5 h-3.5 text-purple-300" />
-            <span>Compras en Cuotas</span>
-          </button>
+            <button
+              onClick={() => onTabChange('installments')}
+              className={`flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition whitespace-nowrap ${
+                activeTab === 'installments'
+                  ? 'bg-purple-600 text-white shadow-sm'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+              }`}
+            >
+              <CreditCard className="w-3.5 h-3.5 text-purple-300" />
+              <span>Compras en Cuotas</span>
+            </button>
 
-          <button
-            onClick={() => onTabChange('investments')}
-            className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition whitespace-nowrap ${
-              activeTab === 'investments'
-                ? 'bg-emerald-600 text-white shadow-sm'
-                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
-            }`}
-          >
-            <Landmark className="w-3.5 h-3.5 text-emerald-300" />
-            <span>Patrimonio & Inversiones</span>
-          </button>
+            <button
+              onClick={() => onTabChange('investments')}
+              className={`flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition whitespace-nowrap ${
+                activeTab === 'investments'
+                  ? 'bg-emerald-600 text-white shadow-sm'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+              }`}
+            >
+              <Landmark className="w-3.5 h-3.5 text-emerald-300" />
+              <span>Patrimonio & Inversiones</span>
+            </button>
 
-          <button
-            onClick={() => onTabChange('categories')}
-            className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition whitespace-nowrap ${
-              activeTab === 'categories'
-                ? 'bg-indigo-600 text-white shadow-sm'
-                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
-            }`}
-          >
-            <Tags className="w-3.5 h-3.5" />
-            Categorías y Subdivisiones
-          </button>
+            <button
+              onClick={() => onTabChange('categories')}
+              title="Categorías y Subdivisiones"
+              className={`flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition whitespace-nowrap ${
+                activeTab === 'categories'
+                  ? 'bg-indigo-600 text-white shadow-sm'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+              }`}
+            >
+              <Tags className="w-3.5 h-3.5" />
+              <span className="hidden xl:inline">Categorías y Subdiv.</span>
+              <span className="xl:hidden">Categorías</span>
+            </button>
 
-          <button
-            onClick={() => onTabChange('settings')}
-            className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition whitespace-nowrap ${
-              activeTab === 'settings'
-                ? 'bg-indigo-600 text-white shadow-sm'
-                : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
-            }`}
-          >
-            <Settings className="w-3.5 h-3.5" />
-            Configuración
-          </button>
+            <button
+              onClick={() => onTabChange('settings')}
+              className={`flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition whitespace-nowrap ${
+                activeTab === 'settings'
+                  ? 'bg-indigo-600 text-white shadow-sm'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+              }`}
+            >
+              <Settings className="w-3.5 h-3.5" />
+              Configuración
+            </button>
+          </div>
         </nav>
       </div>
     </header>
