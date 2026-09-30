@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Loader2, Plus, ArrowRight, RotateCcw, Edit3 } from 'lucide-react';
+import { Loader2, Plus, ArrowRight, RotateCcw, Edit3, Tags } from 'lucide-react';
 import { fetchNetWorth, fetchAccounts } from '../../services/api';
 import { formatMoney, formatDate } from '../../utils/format';
 import { rateTypeLabel } from './labels';
@@ -10,6 +10,7 @@ import AdjustmentModal from './modals/AdjustmentModal';
 import TransferModal from './modals/TransferModal';
 import ConversionModal from './modals/ConversionModal';
 import FxRateModal from './modals/FxRateModal';
+import PaymentMethodMappingModal from './modals/PaymentMethodMappingModal';
 
 export default function NetWorthPanel({ base, rateType, reloadToken, onChanged }) {
   const [netWorth, setNetWorth] = useState(null);
@@ -25,6 +26,7 @@ export default function NetWorthPanel({ base, rateType, reloadToken, onChanged }
   const [isAdjustmentModalOpen, setIsAdjustmentModalOpen] = useState(false);
   const [defaultAdjustmentAccount, setDefaultAdjustmentAccount] = useState(null);
   const [isFxRateModalOpen, setIsFxRateModalOpen] = useState(false);
+  const [isPaymentMethodModalOpen, setIsPaymentMethodModalOpen] = useState(false);
 
   useEffect(() => {
     let isMounted = true;
@@ -180,6 +182,14 @@ export default function NetWorthPanel({ base, rateType, reloadToken, onChanged }
           <Edit3 className="w-4 h-4" />
           <span>Ajustar saldo</span>
         </button>
+        <button
+          type="button"
+          onClick={() => setIsPaymentMethodModalOpen(true)}
+          className={secondaryButtonClass}
+        >
+          <Tags className="w-4 h-4" />
+          <span>Vincular medios de pago</span>
+        </button>
       </div>
 
       {/* 4 & 5. Grilla de cuentas o Estado vacío */}
@@ -275,6 +285,13 @@ export default function NetWorthPanel({ base, rateType, reloadToken, onChanged }
         <FxRateModal
           defaultRateType={rateType}
           onClose={() => setIsFxRateModalOpen(false)}
+          onSaved={onChanged}
+        />
+      )}
+
+      {isPaymentMethodModalOpen && (
+        <PaymentMethodMappingModal
+          onClose={() => setIsPaymentMethodModalOpen(false)}
           onSaved={onChanged}
         />
       )}

@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { uploadReceiptFile, createTransaction, saveSettings } from '../services/api';
 import { getTodayLocalDate, getCurrentLocalTime } from '../utils/format';
+import AccountSelect from './investments/AccountSelect';
 
 export default function SmartUploadModal({ isOpen, onClose, categories, onTransactionSaved }) {
   const [file, setFile] = useState(null);
@@ -32,6 +33,7 @@ export default function SmartUploadModal({ isOpen, onClose, categories, onTransa
   const [formTime, setFormTime] = useState(getCurrentLocalTime);
   const [formDescription, setFormDescription] = useState('');
   const [formPaymentMethod, setFormPaymentMethod] = useState('Mercado Pago');
+  const [formAccountId, setFormAccountId] = useState('');
   const [formCategoryId, setFormCategoryId] = useState('');
   const [formSubdivisionId, setFormSubdivisionId] = useState('');
   const [formIsMicroexpense, setFormIsMicroexpense] = useState(false);
@@ -48,6 +50,7 @@ export default function SmartUploadModal({ isOpen, onClose, categories, onTransa
     setFormTime(extracted.time || getCurrentLocalTime());
     setFormDescription(extracted.description || '');
     setFormPaymentMethod(extracted.payment_method || 'Mercado Pago');
+    setFormAccountId('');
     setFormIsMicroexpense(Boolean(extracted.is_microexpense));
 
     // Match suggested category & subdivision with available categories
@@ -153,6 +156,7 @@ export default function SmartUploadModal({ isOpen, onClose, categories, onTransa
       setIsAnalyzing(false);
       setFormDate(getTodayLocalDate());
       setFormTime(getCurrentLocalTime());
+      setFormAccountId('');
     }
   }, [isOpen]);
 
@@ -214,6 +218,7 @@ export default function SmartUploadModal({ isOpen, onClose, categories, onTransa
         subdivision_id: formSubdivisionId ? Number(formSubdivisionId) : null,
         description: formDescription || 'Movimiento registrado por comprobante',
         payment_method: formPaymentMethod,
+        account_id: formAccountId ? Number(formAccountId) : undefined,
         is_microexpense: formIsMicroexpense,
         receipt_url: receiptUrl,
         extracted_data_json: extractedData
@@ -452,6 +457,14 @@ export default function SmartUploadModal({ isOpen, onClose, categories, onTransa
                         className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
                       />
                     </div>
+                    <AccountSelect
+                      value={formAccountId}
+                      onChange={(id, acc) => {
+                        setFormAccountId(id);
+                        if (acc) setFormPaymentMethod(acc.name);
+                      }}
+                      className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
                   </div>
 
                   {/* Fecha & Hora */}
