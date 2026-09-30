@@ -137,12 +137,11 @@ export default function Header({
         </div>
 
         {/* Navigation Tabs */}
-        <nav className="border-t border-slate-800/80 py-2 flex flex-col gap-1.5">
-          {/* Fila 1 */}
-          <div className="flex items-center justify-center gap-1.5 sm:gap-2 flex-wrap">
+        <nav className="border-t border-slate-800/80 py-2.5">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 max-w-4xl mx-auto">
             <button
               onClick={() => onTabChange('dashboard')}
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition whitespace-nowrap ${
+              className={`flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition whitespace-nowrap ${
                 activeTab === 'dashboard'
                   ? 'bg-indigo-600 text-white shadow-sm'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
@@ -154,7 +153,7 @@ export default function Header({
 
             <button
               onClick={() => onTabChange('transactions')}
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition whitespace-nowrap ${
+              className={`flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition whitespace-nowrap ${
                 activeTab === 'transactions'
                   ? 'bg-indigo-600 text-white shadow-sm'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
@@ -166,19 +165,21 @@ export default function Header({
 
             <button
               onClick={() => onTabChange('distribution')}
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition whitespace-nowrap ${
+              title="Distribución & Porcentajes"
+              className={`flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition whitespace-nowrap ${
                 activeTab === 'distribution'
                   ? 'bg-indigo-600 text-white shadow-sm'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
               }`}
             >
               <PieChart className="w-3.5 h-3.5 text-indigo-300" />
-              <span>Distribución & Porcentajes</span>
+              <span className="hidden xl:inline">Distribución & Porcentajes</span>
+              <span className="xl:hidden">Distribución & %</span>
             </button>
 
             <button
               onClick={() => onTabChange('fixed-expenses')}
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition whitespace-nowrap ${
+              className={`flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition whitespace-nowrap ${
                 activeTab === 'fixed-expenses'
                   ? 'bg-indigo-600 text-white shadow-sm'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
@@ -192,13 +193,10 @@ export default function Header({
                 </span>
               )}
             </button>
-          </div>
 
-          {/* Fila 2 */}
-          <div className="flex items-center justify-center gap-1.5 sm:gap-2 flex-wrap">
             <button
               onClick={() => onTabChange('installments')}
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition whitespace-nowrap ${
+              className={`flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition whitespace-nowrap ${
                 activeTab === 'installments'
                   ? 'bg-purple-600 text-white shadow-sm'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
@@ -210,7 +208,7 @@ export default function Header({
 
             <button
               onClick={() => onTabChange('investments')}
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition whitespace-nowrap ${
+              className={`flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition whitespace-nowrap ${
                 activeTab === 'investments'
                   ? 'bg-emerald-600 text-white shadow-sm'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
@@ -222,19 +220,21 @@ export default function Header({
 
             <button
               onClick={() => onTabChange('categories')}
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition whitespace-nowrap ${
+              title="Categorías y Subdivisiones"
+              className={`flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition whitespace-nowrap ${
                 activeTab === 'categories'
                   ? 'bg-indigo-600 text-white shadow-sm'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
               }`}
             >
               <Tags className="w-3.5 h-3.5" />
-              Categorías y Subdivisiones
+              <span className="hidden xl:inline">Categorías y Subdiv.</span>
+              <span className="xl:hidden">Categorías</span>
             </button>
 
             <button
               onClick={() => onTabChange('settings')}
-              className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition whitespace-nowrap ${
+              className={`flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition whitespace-nowrap ${
                 activeTab === 'settings'
                   ? 'bg-indigo-600 text-white shadow-sm'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
