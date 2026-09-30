@@ -1,20 +1,23 @@
 import { Router } from 'express';
 import { db } from '../db.js';
+import { resolveTransactionAccount } from '../utils/paymentMethods.js';
 
 const router = Router();
 
 // GET /api/transactions with filtering
 router.get('/', (req, res) => {
   try {
-    const { month, type, category_id, subdivision_id, is_microexpense, search, limit = 200, offset = 0 } = req.query;
+    const { month, type, category_id, subdivision_id, is_microexpense, search, account_id, limit = 200, offset = 0 } = req.query;
 
     let query = `
       SELECT t.*,
              c.name as category_name, c.color as category_color, c.icon as category_icon,
-             s.name as subdivision_name
+             s.name as subdivision_name,
+             a.name as account_name
       FROM transactions t
       LEFT JOIN categories c ON t.category_id = c.id
       LEFT JOIN subdivisions s ON t.subdivision_id = s.id
+      LEFT JOIN accounts a ON t.account_id = a.id
       WHERE 1=1
     `;
     const params = [];
@@ -43,6 +46,10 @@ router.get('/', (req, res) => {
       query += ` AND (t.description LIKE ? OR t.payment_method LIKE ?)`;
       params.push(`%${search}%`, `%${search}%`);
     }
+    if (account_id) {
+      query += ` AND t.account_id = ?`;
+      params.push(Number(account_id));
+    }
 
     query += ` ORDER BY t.date DESC, t.id DESC LIMIT ? OFFSET ?`;
     params.push(Number(limit), Number(offset));
@@ -69,19 +76,34 @@ router.post('/', (req, res) => {
       is_microexpense,
       fixed_expense_id,
       receipt_url,
-      extracted_data_json
+      extracted_data_json,
+      account_id
     } = req.body;
 
     if (!type || amount === undefined || !date) {
       return res.status(400).json({ success: false, message: 'type, amount y date son requeridos.' });
     }
 
+    const resolved = resolveTransactionAccount(account_id, payment_method);
+    if (resolved.error) {
+      return res.status(400).json({ success: false, message: resolved.error });
+    }
+
+    let finalPaymentMethod = payment_method ? String(payment_method).trim() : '';
+    if (resolved.accountId && !finalPaymentMethod) {
+      const acc = db.prepare('SELECT name FROM accounts WHERE id = ?').get(resolved.accountId);
+      if (acc) finalPaymentMethod = acc.name;
+    }
+    if (!finalPaymentMethod) {
+      finalPaymentMethod = 'Mercado Pago';
+    }
+
     const stmt = db.prepare(`
       INSERT INTO transactions (
         type, amount, date, time, category_id, subdivision_id,
         description, payment_method, is_microexpense, fixed_expense_id,
-        receipt_url, extracted_data_json
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        receipt_url, extracted_data_json, account_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     const info = stmt.run(
@@ -92,20 +114,23 @@ router.post('/', (req, res) => {
       category_id || null,
       subdivision_id || null,
       description ? description.trim() : '',
-      payment_method || 'Mercado Pago',
+      finalPaymentMethod,
       is_microexpense ? 1 : 0,
       fixed_expense_id || null,
       receipt_url || null,
-      extracted_data_json ? (typeof extracted_data_json === 'string' ? extracted_data_json : JSON.stringify(extracted_data_json)) : null
+      extracted_data_json ? (typeof extracted_data_json === 'string' ? extracted_data_json : JSON.stringify(extracted_data_json)) : null,
+      resolved.accountId
     );
 
     const created = db.prepare(`
       SELECT t.*,
              c.name as category_name, c.color as category_color, c.icon as category_icon,
-             s.name as subdivision_name
+             s.name as subdivision_name,
+             a.name as account_name
       FROM transactions t
       LEFT JOIN categories c ON t.category_id = c.id
       LEFT JOIN subdivisions s ON t.subdivision_id = s.id
+      LEFT JOIN accounts a ON t.account_id = a.id
       WHERE t.id = ?
     `).get(info.lastInsertRowid);
 
@@ -159,13 +184,28 @@ router.put('/:id', (req, res) => {
       id
     );
 
+    if (Object.prototype.hasOwnProperty.call(req.body, 'account_id')) {
+      const accIdInput = req.body.account_id;
+      if (accIdInput === null || accIdInput === '') {
+        db.prepare('UPDATE transactions SET account_id = NULL WHERE id = ?').run(id);
+      } else {
+        const resolved = resolveTransactionAccount(accIdInput);
+        if (resolved.error) {
+          return res.status(400).json({ success: false, message: resolved.error });
+        }
+        db.prepare('UPDATE transactions SET account_id = ? WHERE id = ?').run(resolved.accountId, id);
+      }
+    }
+
     const updated = db.prepare(`
       SELECT t.*,
              c.name as category_name, c.color as category_color, c.icon as category_icon,
-             s.name as subdivision_name
+             s.name as subdivision_name,
+             a.name as account_name
       FROM transactions t
       LEFT JOIN categories c ON t.category_id = c.id
       LEFT JOIN subdivisions s ON t.subdivision_id = s.id
+      LEFT JOIN accounts a ON t.account_id = a.id
       WHERE t.id = ?
     `).get(id);
 

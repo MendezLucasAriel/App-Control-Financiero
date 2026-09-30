@@ -296,6 +296,18 @@ export function initDatabase() {
     );
   `);
 
+  // --- Integration: transactions <-> accounts ---
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS payment_method_accounts (
+      payment_method TEXT PRIMARY KEY COLLATE NOCASE,
+      account_id INTEGER,            -- NULL = ignore this payment method
+      updated_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE SET NULL
+    );
+  `);
+  addColumnIfMissing('transactions', 'account_id', 'INTEGER REFERENCES accounts(id) ON DELETE SET NULL');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_transactions_account ON transactions(account_id, date);');
+
   seedInitialData();
 }
 
