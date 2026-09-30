@@ -63,7 +63,7 @@ router.get('/movements', (req, res) => {
       return res.json({ success: true, data: rows });
     }
 
-    const movementRows = db.prepare(query).all(...params);
+    const movementRows = db.prepare(`${query} ORDER BY m.date DESC, m.id DESC`).all(...params);
 
     let txQuery = `
       SELECT t.id, t.account_id, a.name AS account_name, t.amount, t.type, t.date, t.description
@@ -101,6 +101,7 @@ router.get('/movements', (req, res) => {
     }));
 
     const combined = [...movementRows, ...txRows];
+    // Stable sort: ledger rows keep their id DESC order, transactions follow within the same date.
     combined.sort((a, b) => b.date.localeCompare(a.date));
     const rows = combined.slice(off, off + lim);
 
@@ -751,6 +752,9 @@ router.post('/payment-methods/map', (req, res) => {
     }
 
     for (const item of mappings) {
+      if (!item || typeof item !== 'object') {
+        return res.status(400).json({ success: false, error: 'Cada mapeo debe ser un objeto.' });
+      }
       const pm = cleanText(item.payment_method);
       if (!pm) {
         return res.status(400).json({ success: false, error: 'Cada mapeo requiere un payment_method válido.' });
