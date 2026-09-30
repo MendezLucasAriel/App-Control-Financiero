@@ -139,7 +139,7 @@ export default function Header({
         {/* Navigation Tabs */}
         <nav className="border-t border-slate-800/80 py-2 flex flex-col gap-1.5">
           {/* Fila 1 */}
-          <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+          <div className="flex items-center justify-center gap-1.5 sm:gap-2 flex-wrap">
             <button
               onClick={() => onTabChange('dashboard')}
               className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition whitespace-nowrap ${
@@ -195,7 +195,7 @@ export default function Header({
           </div>
 
           {/* Fila 2 */}
-          <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+          <div className="flex items-center justify-center gap-1.5 sm:gap-2 flex-wrap">
             <button
               onClick={() => onTabChange('installments')}
               className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition whitespace-nowrap ${
