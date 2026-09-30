@@ -179,7 +179,7 @@ export default function PaymentMethodMappingModal({ onClose, onSaved }) {
                       <select
                         value={row.action}
                         onChange={(e) => updateRow(idx, { action: e.target.value })}
-                        className={`${inputClass} text-xs py-1.5`}
+                        className={`${inputClass} text-xs py-1.5 min-w-[12rem]`}
                       >
                         <option value="keep">Sin cambios</option>
                         <option value="map">Vincular a cuenta existente</option>
@@ -202,13 +202,13 @@ export default function PaymentMethodMappingModal({ onClose, onSaved }) {
                           ))}
                         </select>
                       ) : row.action === 'create' ? (
-                        <div className="flex flex-col sm:flex-row gap-2">
+                        <div className="flex flex-col gap-2">
                           <input
                             type="text"
                             value={row.createName}
                             onChange={(e) => updateRow(idx, { createName: e.target.value })}
                             placeholder="Nombre de cuenta"
-                            className={`${inputClass} text-xs py-1.5 flex-1`}
+                            className={`${inputClass} text-xs py-1.5 min-w-[8rem]`}
                           />
                           <select
                             value={row.createType}
