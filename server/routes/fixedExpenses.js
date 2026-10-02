@@ -84,17 +84,23 @@ router.get('/', (req, res) => {
     }
 
     // 2. Query installments that are active during this specific month
+    // For historical months (currentMonth < todayMonth), we strictly preserve the historical i.due_day.
+    // For current or future months, if the installment is linked to an active credit card,
+    // we use the card's official due day (COALESCE(cc.due_day, i.due_day)) to guarantee synchronization.
+    const isPastMonth = currentMonth < todayMonth;
     const activeInstallments = db.prepare(`
       SELECT i.*,
              c.name as category_name, c.color as category_color, c.icon as category_icon,
-             s.name as subdivision_name
+             s.name as subdivision_name,
+             ${isPastMonth ? 'i.due_day' : 'COALESCE(cc.due_day, i.due_day)'} as effective_due_day
       FROM installments i
       LEFT JOIN categories c ON i.category_id = c.id
       LEFT JOIN subdivisions s ON i.subdivision_id = s.id
+      LEFT JOIN credit_cards cc ON LOWER(TRIM(i.card_or_entity)) = LOWER(TRIM(cc.name)) AND cc.is_active = 1
       WHERE i.is_active = 1
         AND i.start_month <= ?
         AND i.end_month >= ?
-      ORDER BY i.due_day ASC, i.description ASC
+      ORDER BY effective_due_day ASC, i.description ASC
     `).all(currentMonth, currentMonth);
 
     const installmentItems = activeInstallments.map(inst => {
@@ -109,16 +115,17 @@ router.get('/', (req, res) => {
       let paymentStatus = isPaid ? 'paid' : 'pending';
       let isOverdue = false;
       let daysOverdue = 0;
+      const effectiveDueDay = inst.effective_due_day;
 
       if (!isPaid) {
         if (currentMonth < todayMonth) {
           isOverdue = true;
           paymentStatus = 'overdue';
         } else if (currentMonth === todayMonth) {
-          if (todayDay > inst.due_day) {
+          if (todayDay > effectiveDueDay) {
             isOverdue = true;
             paymentStatus = 'overdue';
-            daysOverdue = todayDay - inst.due_day;
+            daysOverdue = todayDay - effectiveDueDay;
           }
         }
       }
@@ -135,7 +142,7 @@ router.get('/', (req, res) => {
         category_name: inst.category_name || 'Finanzas e Impuestos',
         category_color: inst.category_color || '#8b5cf6',
         subdivision_name: inst.subdivision_name || 'Cuotas de Tarjeta de Crédito',
-        due_day: inst.due_day,
+        due_day: effectiveDueDay,
         current_amount: inst.installment_amount,
         total_amount: inst.total_amount,
         payment_status: paymentStatus,

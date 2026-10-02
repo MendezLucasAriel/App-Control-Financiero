@@ -168,7 +168,7 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 - `DELETE /api/categories/subdivisions/:id`: Elimina una subdivisión.
 
 ### C. Gastos Fijos (`server/routes/fixedExpenses.js`)
-- `GET /api/fixed-expenses?month=YYYY-MM`: Obtiene los gastos fijos activos y calcula el monto exacto vigente para el mes indicado, junto con su estado de pago (`paid`, `pending` o `overdue` si superó su `due_day` sin abonar). **Filtro histórico estricto**: excluye automáticamente obligaciones si su vigencia de creación (`effective_from`) es posterior al mes consultado (evitando obligaciones fantasma en meses pasados).
+- `GET /api/fixed-expenses?month=YYYY-MM`: Obtiene los gastos fijos activos y calcula el monto exacto vigente para el mes indicado, junto con su estado de pago (`paid`, `pending` o `overdue` si superó su `due_day` sin abonar). **Filtro histórico estricto**: excluye automáticamente obligaciones si su vigencia de creación (`effective_from`) es posterior al mes consultado (evitando obligaciones fantasma en meses pasados). Para cuotas activas, sincroniza el `due_day` con la tarjeta de crédito vinculada (`credit_cards`), preservando el `due_day` histórico en meses pasados.
 - `POST /api/fixed-expenses`: Registra un nuevo gasto fijo y crea su primera versión histórica.
 - `PUT /api/fixed-expenses/:id/update-amount`: Registra un cambio de valor con vigencia temporal (`new_amount`, `effective_from`), cerrando la versión anterior.
 - `POST /api/fixed-expenses/:id/payment`: Marca o desmarca un gasto fijo como pagado en un mes específico.
@@ -176,9 +176,9 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 - `DELETE /api/fixed-expenses/:id`: Desactiva o borra el gasto fijo.
 
 ### D. Cuotas / Installments (`server/routes/installments.js`)
-- `GET /api/installments?month=YYYY-MM`: Lista planes de cuotas activos en el mes, cuota actual y estado mensual (`paid`, `pending` o `overdue` con `days_overdue`). Excluye planes fuera del rango `[start_month, end_month]`.
+- `GET /api/installments?month=YYYY-MM`: Lista planes de cuotas activos en el mes, cuota actual y estado mensual (`paid`, `pending` o `overdue` con `days_overdue`). Sincroniza el vencimiento con la tarjeta de crédito vinculada para meses vigentes y preserva el `due_day` original en meses pasados. Excluye planes fuera del rango `[start_month, end_month]`.
 - `GET /api/installments/summary?month=YYYY-MM`: Métricas acumuladas de cuotas (compromiso total del mes, abonado, pendientes y alertas de cuotas vencidas).
-- `POST /api/installments`: Crea un nuevo plan de cuotas calculando `start_month` y `end_month`.
+- `POST /api/installments`: Crea un nuevo plan de cuotas calculando `start_month` y `end_month`, autocompletando el vencimiento de la tarjeta si está registrada.
 - `POST /api/installments/:id/payment`: Marca como abonada o pendiente una cuota del mes.
 - `DELETE /api/installments/:id`: Elimina un plan de cuotas.
 
@@ -254,7 +254,7 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 ### K. Tarjetas de Crédito (`server/routes/creditCards.js`)
 - `GET /api/credit-cards`: Lista tarjetas activas con resumen consolidado del mes.
 - `POST /api/credit-cards`: Crea una nueva tarjeta de crédito con días de cierre y vencimiento.
-- `PUT /api/credit-cards/:id`: Modifica propiedades de la tarjeta.
+- `PUT /api/credit-cards/:id`: Modifica propiedades de la tarjeta. Si cambia su `due_day` o nombre, sincroniza en cascada solo las cuotas activas o futuras (`end_month >= mes_actual`), preservando el histórico de cuotas finalizadas.
 - `DELETE /api/credit-cards/:id`: Baja lógica (`is_active = 0`).
 - `GET /api/credit-cards/:id/statement?month=YYYY-MM`: Detalle completo del resumen (cuotas del ciclo, consumos puntuales del período, consumos del próximo ciclo y totales).
 - `POST /api/credit-cards/:id/pay-statement`: Marca las cuotas pendientes del resumen como pagadas.
@@ -272,7 +272,7 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 1. `'dashboard'`: Renderiza `DashboardView.jsx` (resumen general, tarjetas métricas, gráficos globales y radar hormiga).
 2. `'transactions'`: Renderiza `TransactionsView.jsx` (tabla de movimientos, filtros, paginación, comprobantes, exportar e importar CSV).
 3. `'fixed_expenses'`: Renderiza `FixedExpensesView.jsx` (administración y versionador de gastos fijos, estados de pago).
-4. `'installments'`: Renderiza `InstallmentsView.jsx` (gestión de compras financiadas en cuotas).
+4. `'installments'`: Renderiza `InstallmentsView.jsx` (gestión de compras financiadas en cuotas con selector de tarjetas registradas y auto-completado de vencimiento).
 5. `'credit-cards'`: Renderiza `CreditCardsView.jsx` (tarjetero visual, ciclos de facturación y proyección de resúmenes).
 6. `'distribution'`: Renderiza `CategoryAnalyticsView.jsx` (vista analítica con Sunburst concéntrico, Pie Drill-down y Top 10).
 7. `'categories'`: Renderiza `CategoriesManager.jsx` (gestor de categorías y subdivisiones).

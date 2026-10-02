@@ -170,3 +170,58 @@ test('getCardStatus lifecycle and edge cases', async (t) => {
     assert.equal(status, 'paid');
   });
 });
+
+test('updating card due_day synchronizes active installments while preserving historical ones', () => {
+  const testCardName = 'Card Sync Test';
+  // Clean up
+  db.prepare('DELETE FROM credit_cards WHERE name = ?').run(testCardName);
+  db.prepare('DELETE FROM installments WHERE card_or_entity = ?').run(testCardName);
+
+  // 1. Create test card with due_day 5
+  const ccInfo = db.prepare(`
+    INSERT INTO credit_cards (name, brand, closing_day, due_day)
+    VALUES (?, 'visa', 24, 5)
+  `).run(testCardName);
+  const cardId = Number(ccInfo.lastInsertRowid);
+
+  // 2. Create a historical installment (ended in the past)
+  db.prepare(`
+    INSERT INTO installments (description, total_amount, installment_amount, total_installments, start_month, end_month, due_day, card_or_entity)
+    VALUES (?, 10000, 5000, 2, '2025-01', '2025-02', 5, ?)
+  `).run('Historical Plan', testCardName);
+
+  // 3. Create an active installment (ongoing into future)
+  db.prepare(`
+    INSERT INTO installments (description, total_amount, installment_amount, total_installments, start_month, end_month, due_day, card_or_entity)
+    VALUES (?, 50000, 10000, 5, '2026-08', '2026-12', 5, ?)
+  `).run('Active Plan', testCardName);
+
+  // 4. Simulate updating the card due_day to 13 (as in PUT /api/credit-cards/:id)
+  const currentMonthStr = new Date().toISOString().slice(0, 7);
+  const newDueDay = 13;
+
+  db.prepare(`
+    UPDATE credit_cards
+    SET due_day = ?
+    WHERE id = ?
+  `).run(newDueDay, cardId);
+
+  db.prepare(`
+    UPDATE installments
+    SET due_day = ?
+    WHERE LOWER(TRIM(card_or_entity)) = LOWER(TRIM(?))
+      AND end_month >= ?
+  `).run(newDueDay, testCardName, currentMonthStr);
+
+  // 5. Verify: Active plan got updated to 13
+  const activePlan = db.prepare('SELECT * FROM installments WHERE description = ?').get('Active Plan');
+  assert.equal(activePlan.due_day, 13);
+
+  // 6. Verify: Historical plan PRESERVED its original due_day (5)
+  const historicalPlan = db.prepare('SELECT * FROM installments WHERE description = ?').get('Historical Plan');
+  assert.equal(historicalPlan.due_day, 5);
+
+  // Clean up
+  db.prepare('DELETE FROM credit_cards WHERE id = ?').run(cardId);
+  db.prepare('DELETE FROM installments WHERE card_or_entity = ?').run(testCardName);
+});

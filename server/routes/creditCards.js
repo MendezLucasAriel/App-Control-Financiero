@@ -471,6 +471,27 @@ router.put('/:id', (req, res) => {
       cardId
     );
 
+    const currentMonthStr = new Date().toISOString().slice(0, 7);
+
+    // If card name changed, synchronize card_or_entity in installments
+    if (cleanName.toLowerCase() !== existing.name.toLowerCase()) {
+      db.prepare(`
+        UPDATE installments
+        SET card_or_entity = ?
+        WHERE LOWER(TRIM(card_or_entity)) = LOWER(TRIM(?))
+      `).run(cleanName, existing.name);
+    }
+
+    // If due_day changed, update ONLY ongoing/future installments (preserving historical ones where end_month < currentMonth)
+    if (dDay !== existing.due_day) {
+      db.prepare(`
+        UPDATE installments
+        SET due_day = ?
+        WHERE LOWER(TRIM(card_or_entity)) = LOWER(TRIM(?))
+          AND end_month >= ?
+      `).run(dDay, cleanName, currentMonthStr);
+    }
+
     const updated = db.prepare('SELECT * FROM credit_cards WHERE id = ?').get(cardId);
     res.json({ success: true, data: updated });
   } catch (err) {
