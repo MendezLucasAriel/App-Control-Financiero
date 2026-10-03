@@ -715,6 +715,14 @@ export default function InstallmentsView({ currentMonth, refreshKey, onRefreshNe
                     </p>
                   )}
                 </div>
+
+                {/* Categorización automática */}
+                <div className="p-2.5 rounded-xl bg-slate-800/60 border border-purple-900/40 text-xs flex items-center justify-between">
+                  <span className="text-slate-400 text-[11px]">Categoría contable:</span>
+                  <span className="font-semibold text-purple-300 text-[11px]">
+                    Pago de obligaciones › Tarjeta de Crédito
+                  </span>
+                </div>
               </div>
 
               {/* Submit Buttons */}

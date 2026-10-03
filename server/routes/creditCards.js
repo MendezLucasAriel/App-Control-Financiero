@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import { db, withTransaction } from '../db.js';
 import { getMonthDifference } from '../utils/dates.js';
+import { getOrCreateObligationsCategory } from '../utils/obligationsCategory.js';
+import { resolveTransactionAccount } from '../utils/paymentMethods.js';
 
 const router = Router();
 
@@ -545,6 +547,9 @@ router.post('/:id/pay-statement', (req, res) => {
     `).all(targetMonth, card.name, targetMonth, targetMonth);
 
     let updatedCount = 0;
+    const defs = getOrCreateObligationsCategory(db);
+    const resolvedAccount = resolveTransactionAccount(null, effectivePaymentMethod);
+    const targetAccountId = resolvedAccount.error ? null : resolvedAccount.accountId;
 
     withTransaction(() => {
       for (const inst of installments) {
@@ -552,20 +557,23 @@ router.post('/:id/pay-statement', (req, res) => {
 
         const monthDiff = getMonthDifference(inst.start_month, targetMonth);
         const installmentNumber = monthDiff + 1;
+        const catId = inst.category_id || defs.categoryId;
+        const subId = inst.subdivision_id || defs.subdivisionId;
 
         // 1. Create transaction
         const desc = `Cuota ${installmentNumber}/${inst.total_installments}: ${inst.description} (${card.name})`;
         const txStmt = db.prepare(`
-          INSERT INTO transactions (type, amount, date, category_id, subdivision_id, description, payment_method)
-          VALUES ('gasto', ?, ?, ?, ?, ?, ?)
+          INSERT INTO transactions (type, amount, date, category_id, subdivision_id, description, payment_method, account_id)
+          VALUES ('gasto', ?, ?, ?, ?, ?, ?, ?)
         `);
         const txInfo = txStmt.run(
           inst.installment_amount,
           todayDate,
-          inst.category_id || null,
-          inst.subdivision_id || null,
+          catId,
+          subId,
           desc,
-          effectivePaymentMethod
+          effectivePaymentMethod,
+          targetAccountId
         );
         const newTxId = Number(txInfo.lastInsertRowid);
 

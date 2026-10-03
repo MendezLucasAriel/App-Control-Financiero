@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { getOrCreateObligationsCategory } from './utils/obligationsCategory.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -23,6 +24,7 @@ export const db = new DatabaseSync(dbPath);
 
 // Enable foreign keys
 db.exec('PRAGMA foreign_keys = ON;');
+db.exec('PRAGMA busy_timeout = 5000;');
 
 export function initDatabase() {
   db.exec(`
@@ -524,6 +526,18 @@ function seedInitialData() {
     const endM2Date = new Date(currY, currM - 1 + 2, 1);
     const endM2 = `${endM2Date.getFullYear()}-${String(endM2Date.getMonth() + 1).padStart(2, '0')}`;
     insertInst.run('Zapatillas Running Asics', 120000, 40000, 3, currentMonth, endM2, 15, 'Mastercard Mercado Pago');
+  }
+
+  // Ensure "Pago de obligaciones" category and default subdivision exist, and retroactively backfill existing installments
+  try {
+    const { categoryId: obligationsCatId, subdivisionId: obligationsSubId } = getOrCreateObligationsCategory(db);
+    db.prepare(`
+      UPDATE installments 
+      SET category_id = ?, subdivision_id = ? 
+      WHERE category_id IS NULL
+    `).run(obligationsCatId, obligationsSubId);
+  } catch (err) {
+    console.error('Error initializing Pago de obligaciones category:', err);
   }
 
   console.log('Database seeded with default categories, subdivisions, sample records, and installments.');

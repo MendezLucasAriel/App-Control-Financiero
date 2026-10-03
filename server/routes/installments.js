@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { db } from '../db.js';
 import { addMonths, getMonthDifference } from '../utils/dates.js';
 import { resolveTransactionAccount } from '../utils/paymentMethods.js';
+import { getOrCreateObligationsCategory } from '../utils/obligationsCategory.js';
 
 const router = Router();
 
@@ -236,6 +237,14 @@ router.post('/', (req, res) => {
       finalDueDay = cardRecord ? cardRecord.due_day : 10;
     }
 
+    let finalCatId = category_id ? Number(category_id) : null;
+    let finalSubId = subdivision_id ? Number(subdivision_id) : null;
+    if (!finalCatId) {
+      const defs = getOrCreateObligationsCategory(db);
+      finalCatId = defs.categoryId;
+      finalSubId = defs.subdivisionId;
+    }
+
     const stmt = db.prepare(`
       INSERT INTO installments (
         description, total_amount, installment_amount, total_installments,
@@ -253,8 +262,8 @@ router.post('/', (req, res) => {
       endM,
       finalDueDay,
       trimmedCard,
-      category_id ? Number(category_id) : null,
-      subdivision_id ? Number(subdivision_id) : null,
+      finalCatId,
+      finalSubId,
       notes ? notes.trim() : null
     );
 
@@ -301,6 +310,14 @@ router.post('/:id/payment', (req, res) => {
           return res.status(400).json({ success: false, message: resolved.error });
         }
 
+        let txCatId = inst.category_id;
+        let txSubId = inst.subdivision_id;
+        if (!txCatId) {
+          const defs = getOrCreateObligationsCategory(db);
+          txCatId = defs.categoryId;
+          txSubId = defs.subdivisionId;
+        }
+
         const txInfo = db.prepare(`
           INSERT INTO transactions (
             type, amount, date, time, category_id, subdivision_id,
@@ -311,8 +328,8 @@ router.post('/:id/payment', (req, res) => {
           inst.installment_amount,
           todayDate,
           now.slice(11, 16),
-          inst.category_id,
-          inst.subdivision_id,
+          txCatId,
+          txSubId,
           `Cuota ${installmentNumber}/${inst.total_installments}: ${inst.description} (${inst.card_or_entity})`,
           pm,
           resolved.accountId
