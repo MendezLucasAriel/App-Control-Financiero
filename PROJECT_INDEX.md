@@ -35,6 +35,7 @@ Control-Financiero-AntiGravity/
 │   │   ├── categories.js           # CRUD de categorías y subdivisiones
 │   │   ├── fixedExpenses.js        # Gastos fijos con versionado temporal y estado de pago mensual
 │   │   ├── installments.js         # Compras en cuotas (tarjetas), progreso y vencimientos
+│   │   ├── installments.test.js    # Tests unitarios de inicialización y categorización automática de cuotas
 │   │   ├── analytics.js            # Resumen mensual, proyecciones y distribución jerárquica
 │   │   ├── ai.js                   # Extracción de comprobantes mediante Google Gemini Vision
 │   │   ├── settings.js             # Parámetros del sistema, exportación y restauración de backup JSON
@@ -57,6 +58,7 @@ Control-Financiero-AntiGravity/
 │       ├── decimal.js              # Aritmética decimal exacta con big.js (hasta 12 decimales)
 │       ├── decimal.test.js         # Tests unitarios de utilidades decimales
 │       ├── ledger.js               # Motor de ledger contable: inserción de movimientos, saldos y alertas de liquidez
+│       ├── obligationsCategory.js  # Utilitario para garantizar y obtener la categoría "Pago de obligaciones" y subdivisión "Tarjeta de Crédito"
 │       ├── paymentMethods.js       # Clasificación y resolución de medios de pago hacia cuentas
 │       ├── paymentMethods.test.js  # Tests unitarios de clasificación de medios de pago
 │       └── validation.js           # Validadores comunes (monedas, fechas, montos)
@@ -130,7 +132,7 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 | `fixed_expenses` | `id`, `name`, `category_id`, `subdivision_id`, `due_day`, `notes`, `is_active`, `created_at` | Registro maestro del gasto fijo recurrente mensual. |
 | `fixed_expense_versions` | `id`, `fixed_expense_id`, `amount`, `effective_from` (YYYY-MM), `effective_to` (YYYY-MM\|NULL) | **Histórico de importes**: Permite que un aumento a partir de un mes NO modifique los meses pasados. |
 | `fixed_expense_payments` | `id`, `fixed_expense_id`, `month` (YYYY-MM), `status` ('pending'\|'paid'), `paid_at`, `transaction_id` | Control de estado de pago mes a mes por cada gasto fijo (`UNIQUE(fixed_expense_id, month)`). |
-| `installments` | `id`, `description`, `total_amount`, `installment_amount`, `total_installments`, `start_month`, `end_month`, `due_day`, `card_or_entity`, `category_id`, `subdivision_id`, `is_active` | Planes de compras en cuotas (tarjetas o préstamos). |
+| `installments` | `id`, `description`, `total_amount`, `installment_amount`, `total_installments`, `start_month`, `end_month`, `due_day`, `card_or_entity`, `category_id`, `subdivision_id`, `is_active` | Planes de compras en cuotas (tarjetas o préstamos) categorizadas automáticamente en "Pago de obligaciones". |
 | `installment_payments` | `id`, `installment_id`, `month`, `installment_number`, `status` ('pending'\|'paid'), `paid_at`, `transaction_id` | Seguimiento mensual de cada cuota individual (`UNIQUE(installment_id, month)`). |
 | `transactions` | `id`, `type` ('ingreso'\|'gasto'), `amount`, `date` (YYYY-MM-DD), `time`, `category_id`, `subdivision_id`, `description`, `payment_method`, `is_microexpense`, `fixed_expense_id`, `receipt_url`, `extracted_data_json`, `account_id` | Movimientos individuales registrados manual o automáticamente vinculados opcionalmente a una cuenta (`FK: account_id -> accounts.id ON DELETE SET NULL`). |
 | `settings` | `key` (PRIMARY KEY), `value` | Pares clave-valor: `gemini_api_key`, `currency_symbol`, `currency_code`, `ant_expense_threshold`, `consolidation_rate_type`, `usdt_usd_rate`, etc. |
