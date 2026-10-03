@@ -130,6 +130,22 @@ export function initDatabase() {
       FOREIGN KEY (fixed_expense_id) REFERENCES fixed_expenses(id) ON DELETE SET NULL
     );
 
+    CREATE TABLE IF NOT EXISTS credit_cards (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL UNIQUE,
+      brand TEXT DEFAULT 'visa',
+      closing_day INTEGER NOT NULL,
+      due_day INTEGER NOT NULL,
+      color TEXT DEFAULT '#6366f1',
+      notes TEXT,
+      is_active INTEGER DEFAULT 1,
+      created_at TEXT DEFAULT (datetime('now'))
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_credit_cards_active ON credit_cards(is_active);
+    CREATE INDEX IF NOT EXISTS idx_installments_card ON installments(card_or_entity);
+    CREATE INDEX IF NOT EXISTS idx_transactions_payment_method ON transactions(payment_method);
+
     CREATE TABLE IF NOT EXISTS settings (
       key TEXT PRIMARY KEY,
       value TEXT

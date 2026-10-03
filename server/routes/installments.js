@@ -9,21 +9,23 @@ const router = Router();
 router.get('/', (req, res) => {
   try {
     const currentMonth = req.query.month || new Date().toISOString().slice(0, 7);
+    const todayDate = new Date().toISOString().slice(0, 10);
+    const todayMonth = todayDate.slice(0, 7);
+    const todayDay = parseInt(todayDate.slice(8, 10), 10);
+    const isPastMonth = currentMonth < todayMonth;
 
     const items = db.prepare(`
       SELECT i.*, 
              c.name as category_name, c.color as category_color, c.icon as category_icon,
-             s.name as subdivision_name
+             s.name as subdivision_name,
+             ${isPastMonth ? 'i.due_day' : 'COALESCE(cc.due_day, i.due_day)'} as effective_due_day
       FROM installments i
       LEFT JOIN categories c ON i.category_id = c.id
       LEFT JOIN subdivisions s ON i.subdivision_id = s.id
+      LEFT JOIN credit_cards cc ON LOWER(TRIM(i.card_or_entity)) = LOWER(TRIM(cc.name)) AND cc.is_active = 1
       WHERE i.is_active = 1
       ORDER BY i.end_month DESC, i.description ASC
     `).all();
-
-    const todayDate = new Date().toISOString().slice(0, 10);
-    const todayMonth = todayDate.slice(0, 7);
-    const todayDay = parseInt(todayDate.slice(8, 10), 10);
 
     const result = items.map(item => {
       const monthDiff = getMonthDifference(item.start_month, currentMonth);
@@ -40,6 +42,7 @@ router.get('/', (req, res) => {
       let statusForMonth = 'pending';
       let isOverdue = false;
       let daysOverdue = 0;
+      const effectiveDueDay = item.effective_due_day;
 
       if (isDueThisMonth) {
         if (isPaid) {
@@ -49,10 +52,10 @@ router.get('/', (req, res) => {
             isOverdue = true;
             statusForMonth = 'overdue';
           } else if (currentMonth === todayMonth) {
-            if (todayDay > item.due_day) {
+            if (todayDay > effectiveDueDay) {
               isOverdue = true;
               statusForMonth = 'overdue';
-              daysOverdue = todayDay - item.due_day;
+              daysOverdue = todayDay - effectiveDueDay;
             } else {
               statusForMonth = 'pending';
             }
@@ -77,6 +80,7 @@ router.get('/', (req, res) => {
 
       return {
         ...item,
+        due_day: effectiveDueDay,
         is_due_this_month: isDueThisMonth,
         current_installment_number: isDueThisMonth ? installmentNumber : null,
         status_for_month: statusForMonth,
@@ -225,6 +229,13 @@ router.post('/', (req, res) => {
     const startM = start_month || new Date().toISOString().slice(0, 7);
     const endM = addMonths(startM, numInstallments - 1);
 
+    const trimmedCard = card_or_entity ? card_or_entity.trim() : 'Tarjeta de Crédito';
+    let finalDueDay = due_day ? Number(due_day) : null;
+    if (!finalDueDay) {
+      const cardRecord = db.prepare('SELECT due_day FROM credit_cards WHERE LOWER(TRIM(name)) = LOWER(TRIM(?)) AND is_active = 1').get(trimmedCard);
+      finalDueDay = cardRecord ? cardRecord.due_day : 10;
+    }
+
     const stmt = db.prepare(`
       INSERT INTO installments (
         description, total_amount, installment_amount, total_installments,
@@ -240,8 +251,8 @@ router.post('/', (req, res) => {
       numInstallments,
       startM,
       endM,
-      due_day ? Number(due_day) : 10,
-      card_or_entity ? card_or_entity.trim() : 'Tarjeta de Crédito',
+      finalDueDay,
+      trimmedCard,
       category_id ? Number(category_id) : null,
       subdivision_id ? Number(subdivision_id) : null,
       notes ? notes.trim() : null

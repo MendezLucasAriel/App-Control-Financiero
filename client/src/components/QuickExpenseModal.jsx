@@ -8,7 +8,7 @@ import {
   TrendingUp,
   AlertCircle
 } from 'lucide-react';
-import { createTransaction, createSubdivision } from '../services/api';
+import { createTransaction, createSubdivision, fetchCreditCards } from '../services/api';
 import { getTodayLocalDate, getCurrentLocalTime } from '../utils/format';
 import AccountSelect from './investments/AccountSelect';
 
@@ -38,9 +38,13 @@ export default function QuickExpenseModal({
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState(null);
+  const [availableCards, setAvailableCards] = useState([]);
 
   useEffect(() => {
     if (isOpen) {
+      fetchCreditCards().then((res) => {
+        if (res.success) setAvailableCards(res.data || []);
+      }).catch(() => {});
       // eslint-disable-next-line react/set-state-in-effect -- reset form state each time the modal opens
       setMode(initialMode);
       setAmount('');
@@ -486,11 +490,20 @@ export default function QuickExpenseModal({
               </label>
               <input
                 type="text"
+                list="quick-payment-methods"
                 value={paymentMethod}
                 onChange={(e) => setPaymentMethod(e.target.value)}
                 placeholder="Mercado Pago, Efectivo..."
                 className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
               />
+              <datalist id="quick-payment-methods">
+                <option value="Mercado Pago" />
+                <option value="Efectivo" />
+                <option value="Transferencia" />
+                {availableCards.map((c) => (
+                  <option key={c.id} value={c.name} />
+                ))}
+              </datalist>
             </div>
             <AccountSelect
               value={accountId}

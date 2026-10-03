@@ -138,7 +138,7 @@ export default function Header({
 
         {/* Navigation Tabs */}
         <nav className="border-t border-slate-800/80 py-2.5">
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 max-w-4xl mx-auto">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap sm:items-center sm:justify-center gap-2 max-w-5xl mx-auto">
             <button
               onClick={() => onTabChange('dashboard')}
               className={`flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition whitespace-nowrap ${
@@ -204,6 +204,18 @@ export default function Header({
             >
               <CreditCard className="w-3.5 h-3.5 text-purple-300" />
               <span>Compras en Cuotas</span>
+            </button>
+
+            <button
+              onClick={() => onTabChange('credit-cards')}
+              className={`flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition whitespace-nowrap ${
+                activeTab === 'credit-cards'
+                  ? 'bg-indigo-600 text-white shadow-sm'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+              }`}
+            >
+              <CreditCard className="w-3.5 h-3.5 text-indigo-300" />
+              <span>Tarjetas</span>
             </button>
 
             <button

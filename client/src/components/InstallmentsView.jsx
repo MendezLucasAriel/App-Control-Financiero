@@ -26,7 +26,8 @@ import {
   fetchInstallmentsSummary, 
   createInstallment, 
   updateInstallmentPayment, 
-  deleteInstallment 
+  deleteInstallment,
+  fetchCreditCards
 } from '../services/api';
 import { formatCurrency, formatMonthName } from '../utils/format';
 
@@ -38,12 +39,14 @@ export default function InstallmentsView({ currentMonth, refreshKey, onRefreshNe
 
   // New Installment Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
+  const [availableCards, setAvailableCards] = useState([]);
   const [description, setDescription] = useState('');
   const [totalAmount, setTotalAmount] = useState('');
   const [totalInstallments, setTotalInstallments] = useState(6);
   const [startMonth, setStartMonth] = useState(currentMonth);
   const [dueDay, setDueDay] = useState(10);
-  const [cardOrEntity, setCardOrEntity] = useState('Visa Santander');
+  const [selectedCardOption, setSelectedCardOption] = useState('');
+  const [customCardOrEntity, setCustomCardOrEntity] = useState('');
   const [categoryId] = useState('');
   const [subdivisionId] = useState('');
   const [notes, setNotes] = useState('');
@@ -53,13 +56,17 @@ export default function InstallmentsView({ currentMonth, refreshKey, onRefreshNe
     setLoading(true);
     setError(null);
     try {
-      const [listRes, summaryRes] = await Promise.all([
+      const [listRes, summaryRes, cardsRes] = await Promise.all([
         fetchInstallments(currentMonth),
-        fetchInstallmentsSummary(currentMonth)
+        fetchInstallmentsSummary(currentMonth),
+        fetchCreditCards().catch(() => ({ success: false }))
       ]);
 
       if (listRes.success) setInstallments(listRes.data || []);
       if (summaryRes.success) setSummary(summaryRes.data || null);
+      if (cardsRes.success && cardsRes.data) {
+        setAvailableCards(cardsRes.data);
+      }
     } catch (err) {
       setError(err.message);
     } finally {
@@ -115,12 +122,44 @@ export default function InstallmentsView({ currentMonth, refreshKey, onRefreshNe
   };
   const endMonthPreview = getEndMonthPreview(startMonth, parsedCuotas);
 
+  const handleOpenModal = () => {
+    setDescription('');
+    setTotalAmount('');
+    setTotalInstallments(6);
+    setStartMonth(currentMonth);
+    setNotes('');
+    if (availableCards.length > 0) {
+      setSelectedCardOption(availableCards[0].name);
+      setCustomCardOrEntity('');
+      setDueDay(availableCards[0].due_day || 10);
+    } else {
+      setSelectedCardOption('__other__');
+      setCustomCardOrEntity('Tarjeta de Crédito');
+      setDueDay(10);
+    }
+    setIsModalOpen(true);
+  };
+
+  const handleCardOptionChange = (optionValue) => {
+    setSelectedCardOption(optionValue);
+    if (optionValue !== '__other__') {
+      const card = availableCards.find(c => c.name === optionValue);
+      if (card && card.due_day) {
+        setDueDay(card.due_day);
+      }
+    }
+  };
+
   const handleCreateInstallment = async (e) => {
     e.preventDefault();
     if (!description.trim() || parsedTotal <= 0) {
       alert('Por favor ingresa una descripción y el valor total del producto.');
       return;
     }
+
+    const finalCardName = selectedCardOption === '__other__'
+      ? (customCardOrEntity.trim() || 'Tarjeta de Crédito')
+      : (selectedCardOption || 'Tarjeta de Crédito');
 
     setIsSubmitting(true);
     try {
@@ -130,7 +169,7 @@ export default function InstallmentsView({ currentMonth, refreshKey, onRefreshNe
         total_installments: parsedCuotas,
         start_month: startMonth,
         due_day: Number(dueDay),
-        card_or_entity: cardOrEntity.trim(),
+        card_or_entity: finalCardName,
         category_id: categoryId ? Number(categoryId) : null,
         subdivision_id: subdivisionId ? Number(subdivisionId) : null,
         notes: notes.trim() || null
@@ -171,7 +210,7 @@ export default function InstallmentsView({ currentMonth, refreshKey, onRefreshNe
         </div>
 
         <button
-          onClick={() => setIsModalOpen(true)}
+          onClick={handleOpenModal}
           className="px-4 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-semibold transition shadow-md shadow-purple-600/25 flex items-center gap-2 self-start sm:self-auto"
         >
           <Plus className="w-4 h-4" />
@@ -604,46 +643,78 @@ export default function InstallmentsView({ currentMonth, refreshKey, onRefreshNe
               )}
 
               {/* Tarjeta / Billetera y Día de Vencimiento */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Tarjeta / Entidad
-                  </label>
-                  <input
-                    type="text"
-                    value={cardOrEntity}
-                    onChange={(e) => setCardOrEntity(e.target.value)}
-                    placeholder="Visa Santander, Mercado Pago..."
-                    className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-purple-500"
-                  />
+              <div className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">
+                      Tarjeta / Entidad *
+                    </label>
+                    <select
+                      value={selectedCardOption}
+                      onChange={(e) => handleCardOptionChange(e.target.value)}
+                      className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-purple-500"
+                    >
+                      {availableCards.length > 0 && (
+                        <optgroup label="Tarjetas de Crédito">
+                          {availableCards.map(c => (
+                            <option key={c.id} value={c.name}>
+                              {c.name} (Vence día {c.due_day})
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      <option value="__other__">Otra entidad o préstamo...</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">
+                      Mes de la 1° Cuota
+                    </label>
+                    <input
+                      type="month"
+                      required
+                      value={startMonth}
+                      onChange={(e) => setStartMonth(e.target.value)}
+                      className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-purple-500"
+                    />
+                  </div>
                 </div>
+
+                {selectedCardOption === '__other__' && (
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">
+                      Nombre de la Entidad / Préstamo *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={customCardOrEntity}
+                      onChange={(e) => setCustomCardOrEntity(e.target.value)}
+                      placeholder="Ej: Préstamo Banco Galicia, Crédito Personal, etc."
+                      className="w-full px-3 py-2 bg-slate-800 border border-purple-500/50 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-purple-500"
+                    />
+                  </div>
+                )}
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Mes de la 1° Cuota
+                    Día de Vencimiento del Resumen (1 al 31)
                   </label>
                   <input
-                    type="month"
-                    required
-                    value={startMonth}
-                    onChange={(e) => setStartMonth(e.target.value)}
+                    type="number"
+                    min="1"
+                    max="31"
+                    value={dueDay}
+                    onChange={(e) => setDueDay(e.target.value)}
                     className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-purple-500"
                   />
+                  {selectedCardOption !== '__other__' && selectedCardOption && (
+                    <p className="text-[11px] text-purple-300/80 mt-1">
+                      📅 Sincronizado automáticamente con el día de vencimiento de {selectedCardOption}.
+                    </p>
+                  )}
                 </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Día de Vencimiento del Resumen (1 al 31)
-                </label>
-                <input
-                  type="number"
-                  min="1"
-                  max="31"
-                  value={dueDay}
-                  onChange={(e) => setDueDay(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-purple-500"
-                />
               </div>
 
               {/* Submit Buttons */}
