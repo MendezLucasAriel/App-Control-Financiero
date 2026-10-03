@@ -295,6 +295,11 @@ export default function TransactionsView({
                         <span className="px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-700 text-slate-300 text-[11px] font-medium">
                           {item.payment_method || 'Mercado Pago'}
                         </span>
+                        {item.account_name && item.account_name !== item.payment_method && (
+                          <span className="ml-1 px-2 py-0.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-[10px]">
+                            {item.account_name}
+                          </span>
+                        )}
                       </td>
 
                       {/* Comprobante */}

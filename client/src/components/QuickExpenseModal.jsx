@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { createTransaction, createSubdivision, fetchCreditCards } from '../services/api';
 import { getTodayLocalDate, getCurrentLocalTime } from '../utils/format';
+import AccountSelect from './investments/AccountSelect';
 
 export default function QuickExpenseModal({ 
   isOpen, 
@@ -25,6 +26,7 @@ export default function QuickExpenseModal({
   const [time, setTime] = useState(getCurrentLocalTime);
   const [description, setDescription] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('Mercado Pago');
+  const [accountId, setAccountId] = useState('');
   const [categoryId, setCategoryId] = useState('');
   const [subdivisionId, setSubdivisionId] = useState('');
   const [isMicroexpense, setIsMicroexpense] = useState(false);
@@ -47,6 +49,7 @@ export default function QuickExpenseModal({
       setMode(initialMode);
       setAmount('');
       setDescription('');
+      setAccountId('');
       setError(null);
       setIsAddingSub(false);
       setNewSubName('');
@@ -154,6 +157,7 @@ export default function QuickExpenseModal({
         subdivision_id: subdivisionId ? Number(subdivisionId) : null,
         description: description || (mode === 'hormiga' ? 'Gasto Hormiga rápido' : (type === 'ingreso' ? 'Ingreso registrado' : 'Gasto registrado')),
         payment_method: paymentMethod,
+        account_id: accountId ? Number(accountId) : undefined,
         is_microexpense: isMicro
       });
 
@@ -501,6 +505,14 @@ export default function QuickExpenseModal({
                 ))}
               </datalist>
             </div>
+            <AccountSelect
+              value={accountId}
+              onChange={(id, acc) => {
+                setAccountId(id);
+                if (acc) setPaymentMethod(acc.name);
+              }}
+              className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+            />
           </div>
 
           {/* Hormiga toggle if mode === 'gasto' */}

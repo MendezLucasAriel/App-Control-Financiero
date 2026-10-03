@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { db } from '../db.js';
 import { addMonths, getMonthDifference } from '../utils/dates.js';
+import { resolveTransactionAccount } from '../utils/paymentMethods.js';
 
 const router = Router();
 
@@ -268,7 +269,7 @@ router.post('/', (req, res) => {
 router.post('/:id/payment', (req, res) => {
   try {
     const { id } = req.params;
-    const { month, status, create_transaction, payment_method } = req.body;
+    const { month, status, create_transaction, payment_method, account_id } = req.body;
 
     if (!month || !status) {
       return res.status(400).json({ success: false, message: 'month y status son requeridos.' });
@@ -294,11 +295,17 @@ router.post('/:id/payment', (req, res) => {
       const todayDate = now.split('T')[0];
 
       if (create_transaction && (!existing || !existing.transaction_id)) {
+        const pm = payment_method || inst.card_or_entity || 'Tarjeta de Crédito';
+        const resolved = resolveTransactionAccount(account_id, pm);
+        if (resolved.error) {
+          return res.status(400).json({ success: false, message: resolved.error });
+        }
+
         const txInfo = db.prepare(`
           INSERT INTO transactions (
             type, amount, date, time, category_id, subdivision_id,
-            description, payment_method, is_microexpense
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)
+            description, payment_method, is_microexpense, account_id
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
         `).run(
           'gasto',
           inst.installment_amount,
@@ -307,7 +314,8 @@ router.post('/:id/payment', (req, res) => {
           inst.category_id,
           inst.subdivision_id,
           `Cuota ${installmentNumber}/${inst.total_installments}: ${inst.description} (${inst.card_or_entity})`,
-          payment_method || inst.card_or_entity || 'Tarjeta de Crédito'
+          pm,
+          resolved.accountId
         );
         transactionId = txInfo.lastInsertRowid;
       } else if (existing) {

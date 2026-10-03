@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { db } from '../db.js';
 import { getPreviousMonth, getMonthDifference } from '../utils/dates.js';
+import { resolveTransactionAccount } from '../utils/paymentMethods.js';
 
 const router = Router();
 
@@ -294,7 +295,7 @@ router.put('/:id', (req, res) => {
 router.post('/:id/payment', (req, res) => {
   try {
     const { id } = req.params;
-    const { month, status, create_transaction, payment_method } = req.body;
+    const { month, status, create_transaction, payment_method, account_id } = req.body;
 
     if (!month || !status) {
       return res.status(400).json({ success: false, message: 'month y status son requeridos.' });
@@ -329,12 +330,19 @@ router.post('/:id/payment', (req, res) => {
       const todayDate = now.split('T')[0];
 
       if (create_transaction && (!existing || !existing.transaction_id)) {
+        const pm = payment_method || 'Mercado Pago';
+        const resolved = resolveTransactionAccount(account_id, pm);
+        if (resolved.error) {
+          return res.status(400).json({ success: false, message: resolved.error });
+        }
+
         // Automatically create transaction in transactions table
         const txInfo = db.prepare(`
           INSERT INTO transactions (
             type, amount, date, time, category_id, subdivision_id,
-            description, payment_method, is_microexpense, fixed_expense_id
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+            description, payment_method, is_microexpense, fixed_expense_id,
+            account_id
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
         `).run(
           'gasto',
           amount,
@@ -343,8 +351,9 @@ router.post('/:id/payment', (req, res) => {
           fixedExp.category_id,
           fixedExp.subdivision_id,
           `Pago de gasto fijo: ${fixedExp.name} (${month})`,
-          payment_method || 'Mercado Pago',
-          id
+          pm,
+          id,
+          resolved.accountId
         );
         transactionId = txInfo.lastInsertRowid;
       } else if (existing) {

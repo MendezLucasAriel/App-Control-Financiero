@@ -344,6 +344,13 @@ export async function compareStrategy(id, { against = 'portfolio', base, rate_ty
 }
 export const rebalanceStrategy = (id, data) => sendJson('POST', `${API_BASE}/strategies/${id}/rebalance`, data);
 
+// ---------- Payment method <-> account mapping ----------
+export async function fetchPaymentMethodMappings() {
+  const res = await fetch(`${API_BASE}/accounts/payment-methods`);
+  return res.json();
+}
+export const savePaymentMethodMappings = (data) => sendJson('POST', `${API_BASE}/accounts/payment-methods/map`, data);
+
 // ---------- Credit Cards ----------
 export async function fetchCreditCards(month) {
   const res = await fetch(`${API_BASE}/credit-cards${buildQuery({ month })}`);

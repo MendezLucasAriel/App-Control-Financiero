@@ -3,7 +3,7 @@
 > **⚠️ PROTOCOLO OBLIGATORIO DE MANTENIMIENTO PARA LA IA (Antigravity):**
 > Este documento es la fuente de verdad arquitectónica del proyecto. Cada vez que desarrollemos o modifiquemos una funcionalidad, agreguemos endpoints, creemos componentes o alteremos el esquema de base de datos, **la IA DEBE actualizar este archivo** para mantener sincronizado el mapa de navegación rápido y evitar inspecciones de carpetas innecesarias o pérdida de contexto entre sesiones.
 >
-> *Última actualización: 2026-09-28*
+> *Última actualización: 2026-10-03*
 
 ---
 
@@ -57,6 +57,8 @@ Control-Financiero-AntiGravity/
 │       ├── decimal.js              # Aritmética decimal exacta con big.js (hasta 12 decimales)
 │       ├── decimal.test.js         # Tests unitarios de utilidades decimales
 │       ├── ledger.js               # Motor de ledger contable: inserción de movimientos, saldos y alertas de liquidez
+│       ├── paymentMethods.js       # Clasificación y resolución de medios de pago hacia cuentas
+│       ├── paymentMethods.test.js  # Tests unitarios de clasificación de medios de pago
 │       └── validation.js           # Validadores comunes (monedas, fechas, montos)
 └── client/                         # Frontend SPA en React 19 + Vite + Tailwind CSS
     ├── package.json                # Dependencias frontend (Lucide, Recharts, etc.)
@@ -68,8 +70,8 @@ Control-Financiero-AntiGravity/
         ├── index.css / App.css     # Estilos globales y temas oscuros
         ├── components/             # Componentes de vistas, tarjetas y modales
         │   ├── Header.jsx          # Barra de navegación superior, selector de mes y accesos rápidos
-        │   ├── DashboardView.jsx   # Vista principal con KPIs, gráficos y accesos directos
-        │   ├── TransactionsView.jsx# Vista de movimientos con filtros avanzados, búsqueda y comprobantes
+        │   ├── DashboardView.jsx   # Vista principal con KPIs, franja de patrimonio neto, gráficos y accesos directos
+        │   ├── TransactionsView.jsx# Vista de movimientos con filtros avanzados, búsqueda, comprobantes y badge de cuenta
         │   ├── FixedExpensesView.jsx # Vista de gastos fijos con versionado mensual y registro de pagos
         │   ├── InstallmentsView.jsx # Vista de compras en cuotas con barras de progreso y cálculo de meses
         │   ├── CreditCardsView.jsx # Vista de tarjetas de crédito con tarjetero visual, ciclos y resúmenes
@@ -77,8 +79,8 @@ Control-Financiero-AntiGravity/
         │   ├── CategoriesManager.jsx # Gestión de categorías y creación de subdivisiones
         │   ├── AntExpenseRadar.jsx # Tarjeta de análisis y proyección de gastos hormiga
         │   ├── CapitalProjectionCard.jsx # Control de Capital (3 modos: Dinero Restante, Sueldo Fijos, Ahorro Real con Gastos Teóricos 3M) + Calculadora de Meta de Ahorro
-        │   ├── SmartUploadModal.jsx # Modal para subir/pegar imágenes y escanear comprobantes con IA
-        │   ├── QuickExpenseModal.jsx # Modal de carga manual rápida para gastos normales u hormiga
+        │   ├── SmartUploadModal.jsx # Modal para subir/pegar imágenes y escanear comprobantes con IA (con selector opcional de cuenta)
+        │   ├── QuickExpenseModal.jsx # Modal de carga manual rápida para gastos normales u hormiga (con selector opcional de cuenta)
         │   ├── CreditCardModal.jsx # Modal de creación y edición de tarjetas de crédito
         │   ├── ImportModal.jsx     # Modal guiado paso a paso para importación de extractos bancarios CSV
         │   ├── SettingsModal.jsx   # Modal de ajustes (API key, moneda, backup JSON y restore)
@@ -86,8 +88,10 @@ Control-Financiero-AntiGravity/
         │       ├── labels.js       # Constantes, tipos de cuenta, cotizaciones, tipos de activos, rentas, clases de asignación y etiquetas de UI
         │       ├── ui.jsx          # Primitivas de UI: ModalShell, Field, WarningBox, ErrorBox, SegmentedControl
         │       ├── InvestmentsView.jsx # Vista contenedora con sub-pestañas (Patrimonio / Portafolio / Estrategias / Historial)
-        │       ├── NetWorthPanel.jsx # Panel de patrimonio consolidado, subtotales y grilla de cuentas
+        │       ├── NetWorthPanel.jsx # Panel de patrimonio consolidado, subtotales, botonera de operaciones y grilla de cuentas
+        │       ├── NetWorthStrip.jsx # Franja resumen de patrimonio neto en el Dashboard
         │       ├── AccountCard.jsx # Tarjeta individual de cuenta con saldos multimoneda
+        │       ├── AccountSelect.jsx # Selector opcional de cuenta para modales de carga de movimientos
         │       ├── PortfolioView.jsx # Vista de portafolio con KPIs consolidados, filtros y tabla de posiciones
         │       ├── PositionRow.jsx # Fila individual de posición valuada con acciones y sub-tabla expandible de trades
         │       ├── StrategyPlanner.jsx # Gestor de estrategias: lista, detalle y contenedor de comparación y rebalanceo
@@ -105,9 +109,10 @@ Control-Financiero-AntiGravity/
         │           ├── TradeModal.jsx  # Compra y venta de activos con preview de PPP y validación de liquidez
         │           ├── PriceUpdateModal.jsx # Actualización manual de cotizaciones de activos
         │           ├── YieldModal.jsx  # Registro de rentas/dividendos con retención e ingreso espejo
-        │           └── StrategyModal.jsx # Creación y edición de estrategias con editor interactivo de asignaciones y barra de suma
+        │           ├── StrategyModal.jsx # Creación y edición de estrategias con editor interactivo de asignaciones y barra de suma
+        │           └── PaymentMethodMappingModal.jsx # Vinculación de medios de pago con cuentas (crear, vincular o ignorar)
         ├── services/
-        │   └── api.js              # Cliente HTTP centralizado con llamadas a todos los endpoints (incluye activos, trades, rentas, resumen de cartera y estrategias)
+        │   └── api.js              # Cliente HTTP centralizado con llamadas a todos los endpoints (incluye activos, trades, rentas, estrategias y vinculación de medios de pago)
         └── utils/
             └── format.js           # Formateadores de moneda (formatCurrency, formatMoney), cantidades (formatQuantity), porcentajes (formatPct) y normalización decimal (normalizeDecimalInput)
 ```
@@ -127,7 +132,7 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 | `fixed_expense_payments` | `id`, `fixed_expense_id`, `month` (YYYY-MM), `status` ('pending'\|'paid'), `paid_at`, `transaction_id` | Control de estado de pago mes a mes por cada gasto fijo (`UNIQUE(fixed_expense_id, month)`). |
 | `installments` | `id`, `description`, `total_amount`, `installment_amount`, `total_installments`, `start_month`, `end_month`, `due_day`, `card_or_entity`, `category_id`, `subdivision_id`, `is_active` | Planes de compras en cuotas (tarjetas o préstamos). |
 | `installment_payments` | `id`, `installment_id`, `month`, `installment_number`, `status` ('pending'\|'paid'), `paid_at`, `transaction_id` | Seguimiento mensual de cada cuota individual (`UNIQUE(installment_id, month)`). |
-| `transactions` | `id`, `type` ('ingreso'\|'gasto'), `amount`, `date` (YYYY-MM-DD), `time`, `category_id`, `subdivision_id`, `description`, `payment_method`, `is_microexpense`, `fixed_expense_id`, `receipt_url`, `extracted_data_json` | Movimientos individuales registrados manual o automáticamente. |
+| `transactions` | `id`, `type` ('ingreso'\|'gasto'), `amount`, `date` (YYYY-MM-DD), `time`, `category_id`, `subdivision_id`, `description`, `payment_method`, `is_microexpense`, `fixed_expense_id`, `receipt_url`, `extracted_data_json`, `account_id` | Movimientos individuales registrados manual o automáticamente vinculados opcionalmente a una cuenta (`FK: account_id -> accounts.id ON DELETE SET NULL`). |
 | `settings` | `key` (PRIMARY KEY), `value` | Pares clave-valor: `gemini_api_key`, `currency_symbol`, `currency_code`, `ant_expense_threshold`, `consolidation_rate_type`, `usdt_usd_rate`, etc. |
 | `accounts` | `id`, `name`, `type` ('bank'\|'wallet'\|'broker'\|'exchange'\|'cash'), `include_in_portfolio`, `color`, `is_active`, `notes`, `created_at` | Registro maestro de cuentas y entidades financieras. |
 | `account_movements` | `id`, `account_id`, `currency` ('ARS'\|'USD'\|'USDT'), `amount`, `kind`, `ref_type`, `ref_id`, `date`, `notes` | **Ledger de movimientos contables**. Los saldos NO se guardan: se calculan como `SUM(account_movements.amount)` con `date <= hoy`. |
@@ -139,6 +144,7 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 | `asset_yields` | `id`, `asset_id`, `account_id`, `yield_type` ('dividend'\|'coupon'\|'interest'\|'amortization'\|'other'), `gross_amount`, `withholding_tax`, `currency`, `transaction_id`, `date`, `notes`, `created_at` | Cobro de dividendos, cupones y rentas con soporte opcional de ingreso espejo en `transactions`. |
 | `investment_strategies` | `id`, `name` (UNIQUE NOCASE), `description`, `notes`, `created_at`, `updated_at` | Registro maestro de carteras modelo / estrategias de inversión. |
 | `strategy_allocations` | `id`, `strategy_id`, `asset_id`, `asset_type`, `target_weight_pct`, `notes` | Asignaciones de activos o clases de activos con pesos objetivo (`CHECK((asset_id IS NULL) <> (asset_type IS NULL))`). |
+| `payment_method_accounts` | `payment_method` (PRIMARY KEY COLLATE NOCASE), `account_id` (FK -> accounts.id ON DELETE SET NULL), `updated_at` | Mapeo de medio de pago de texto libre a cuenta (`account_id` NULL = ignorar / no vincular con cuenta). |
 
 > **Reglas de negocio del módulo de Estrategias:**
 > - **Alcance de la cartera real**: solo las posiciones abiertas y la liquidez de cuentas con `include_in_portfolio = 1`.
@@ -148,15 +154,22 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 > - Todo se compara en la moneda `base` (ARS o USD) con la cotización `rate_type` (CCL o Cripto).
 > - No hay métricas de riesgo (volatilidad, correlaciones).
 
+> **Reglas de negocio de Integración Transacciones ↔ Cuentas:**
+> - Las transacciones son **siempre en ARS**: impactan en el saldo ARS de la cuenta vinculada (`ingreso` suma, `gasto` resta).
+> - Las transacciones **no se copian al ledger**: `getBalances` y `getAllBalances` las suman directamente (`date <= hoy`).
+> - Se excluyen del saldo los ingresos espejo de rentas (`asset_yields.transaction_id`) para no duplicar cómputos.
+> - Prioridad de resolución: `account_id` explícito gana; si no, se busca el mapeo en `payment_method_accounts`. Si no existe o es 'ignorar' (`account_id` NULL), la transacción queda sin cuenta.
+> - Las transacciones vinculadas a cuentas de inversión (`include_in_portfolio = 1`) impactan en los aportes netos (`getNetContributions`).
+
 ---
 
 ## 3. 🌐 Endpoints REST del Backend (`server/routes/`)
 
 ### A. Transacciones (`server/routes/transactions.js`)
-- `GET /api/transactions`: Lista movimientos con filtros (`type`, `category_id`, `month`, `start_date`, `end_date`, `is_microexpense`, `search`).
-- `POST /api/transactions`: Crea un nuevo movimiento.
+- `GET /api/transactions`: Lista movimientos con filtros (`type`, `category_id`, `month`, `start_date`, `end_date`, `is_microexpense`, `search`, `account_id`). Devuelve `account_name` vía JOIN con `accounts`.
+- `POST /api/transactions`: Crea un nuevo movimiento con resolución automática de cuenta (`account_id` explícito o por mapeo de `payment_method`).
 - `GET /api/transactions/:id`: Detalle de una transacción.
-- `PUT /api/transactions/:id`: Modifica una transacción existente.
+- `PUT /api/transactions/:id`: Modifica una transacción existente (admite actualizar o desvincular `account_id`).
 - `DELETE /api/transactions/:id`: Elimina una transacción.
 - `GET /api/transactions/export/csv`: Descarga transacciones en formato CSV delimitado.
 
@@ -202,16 +215,18 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 ### G. Configuración y Copias de Seguridad (`server/routes/settings.js`)
 - `GET /api/settings`: Obtiene configuración (con API key enmascarada por seguridad).
 - `POST /api/settings`: Actualiza moneda, umbral de gasto hormiga o clave de Gemini.
-- `GET /api/settings/backup`: **Exportación total JSON** (v1.4) de todas las tablas base (`categories`, `subdivisions`, `fixed_expenses`, `fixed_expense_versions`, `fixed_expense_payments`, `installments`, `installment_payments`, `transactions`, `settings`) y tablas del módulo patrimonio, inversiones y estrategias (`accounts`, `fx_rates`, `account_transfers`, `currency_conversions`, `account_movements`, `investment_assets`, `asset_trades`, `asset_yields`, `investment_strategies`, `strategy_allocations`).
-- `POST /api/settings/restore`: **Restauración total JSON** atómica con transacción SQLite y validación de estructura. Soporta backups v1.4 y retrocompatibilidad v1.0/v1.1/v1.2/v1.3 (preservando cuotas y datos existentes si no están en el backup).
+- `GET /api/settings/backup`: **Exportación total JSON** (v1.5) de todas las tablas base (`categories`, `subdivisions`, `fixed_expenses`, `fixed_expense_versions`, `fixed_expense_payments`, `installments`, `installment_payments`, `transactions` con `account_id`, `settings`) y tablas del módulo patrimonio, inversiones, estrategias y mapeos (`accounts`, `fx_rates`, `account_transfers`, `currency_conversions`, `account_movements`, `investment_assets`, `asset_trades`, `asset_yields`, `investment_strategies`, `strategy_allocations`, `payment_method_accounts`).
+- `POST /api/settings/restore`: **Restauración total JSON** atómica con transacción SQLite y validación de estructura. Soporta backups v1.5 y retrocompatibilidad v1.0/v1.1/v1.2/v1.3/v1.4 (preservando cuotas y datos existentes si no están en el backup).
 
 ### H. Cuentas y Patrimonio (`server/routes/accounts.js`)
-- `GET /api/accounts/movements`: Lista movimientos del ledger con filtros (`account_id`, `currency`, `kind`, `from`, `to`, `limit`, `offset`).
+- `GET /api/accounts/payment-methods`: Lista medios de pago únicos de transacciones con contadores (`tx_count`, `linked_count`), estado (`mapped`, `ignored`, `pending`) y sugerencias de vinculación (`suggested_account_id`, `suggested_type`, `suggested_action`).
+- `POST /api/accounts/payment-methods/map`: Guarda mapeos masivos (`map`, `create`, `ignore`), crea o reutiliza cuentas, y opcionalmente asocia transacciones históricas (`apply_to_existing`).
+- `GET /api/accounts/movements`: Lista movimientos del ledger con filtros (`account_id`, `currency`, `kind`, `from`, `to`, `limit`, `offset`) y soporte de `include_transactions=1` para unificar movimientos de ledger y transacciones en ARS ordenadas cronológicamente.
 - `DELETE /api/accounts/movements/:id`: Elimina un movimiento manual (rechaza con 400 si pertenece a una operación).
 - `GET /api/accounts`: Lista cuentas activas (o todas con `include_inactive=1`) junto a sus saldos calculados por moneda.
 - `POST /api/accounts`: Crea una cuenta con saldos iniciales opcionales generados en el ledger.
 - `PUT /api/accounts/:id`: Modifica propiedades de una cuenta.
-- `DELETE /api/accounts/:id`: Elimina una cuenta si no posee movimientos en el ledger.
+- `DELETE /api/accounts/:id`: Elimina una cuenta si no posee movimientos en el ledger ni transacciones asociadas (409 en caso contrario).
 - `POST /api/accounts/:id/adjustments`: Registra un ajuste de saldo o apertura manual en el ledger.
 - `GET /api/accounts/transfers`: Lista transferencias entre cuentas con comisiones calculadas.
 - `POST /api/accounts/transfers`: Registra una transferencia generando movimientos de débito, crédito y comisión.
@@ -269,18 +284,18 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 ## 4. 🖥️ Mapeo del Frontend (`client/src/`)
 
 ### A. Estructura de Pestañas (`activeTab` en `App.jsx`)
-1. `'dashboard'`: Renderiza `DashboardView.jsx` (resumen general, tarjetas métricas, gráficos globales y radar hormiga).
-2. `'transactions'`: Renderiza `TransactionsView.jsx` (tabla de movimientos, filtros, paginación, comprobantes, exportar e importar CSV).
+1. `'dashboard'`: Renderiza `DashboardView.jsx` (resumen general, tarjetas métricas, franja de patrimonio neto `NetWorthStrip`, gráficos globales y radar hormiga).
+2. `'transactions'`: Renderiza `TransactionsView.jsx` (tabla de movimientos con badge de cuenta vinculada, filtros, paginación, comprobantes, exportar e importar CSV).
 3. `'fixed_expenses'`: Renderiza `FixedExpensesView.jsx` (administración y versionador de gastos fijos, estados de pago).
 4. `'installments'`: Renderiza `InstallmentsView.jsx` (gestión de compras financiadas en cuotas con selector de tarjetas registradas y auto-completado de vencimiento).
 5. `'credit-cards'`: Renderiza `CreditCardsView.jsx` (tarjetero visual, ciclos de facturación y proyección de resúmenes).
 6. `'distribution'`: Renderiza `CategoryAnalyticsView.jsx` (vista analítica con Sunburst concéntrico, Pie Drill-down y Top 10).
 7. `'categories'`: Renderiza `CategoriesManager.jsx` (gestor de categorías y subdivisiones).
-8. `'investments'`: Renderiza `investments/InvestmentsView.jsx` (sub-pestañas Patrimonio y Cuentas / Portafolio / Estrategias / Historial).
+8. `'investments'`: Renderiza `investments/InvestmentsView.jsx` (sub-pestañas Patrimonio y Cuentas / Portafolio / Estrategias / Historial). Incluye botón para vincular medios de pago con cuentas (`PaymentMethodMappingModal.jsx`).
 
 ### B. Modales Globales y de Vistas
-- `SmartUploadModal.jsx`: Drag & drop, pegar comprobante (<kbd>Ctrl</kbd> + <kbd>V</kbd>), escaneo automático y verificación lado a lado.
-- `QuickExpenseModal.jsx`: Registro exprés de gastos variables y gastos hormiga con sugerencia de medios de pago.
+- `SmartUploadModal.jsx`: Drag & drop, pegar comprobante (<kbd>Ctrl</kbd> + <kbd>V</kbd>), escaneo automático, selector opcional de cuenta y verificación lado a lado.
+- `QuickExpenseModal.jsx`: Registro exprés de gastos variables y gastos hormiga con sugerencia de medios de pago, selector opcional de cuenta y botones predefinidos.
 - `CreditCardModal.jsx`: Alta y edición de plásticos con selector de marcas y días de ciclo.
 - `ImportModal.jsx`: Modal guiado paso a paso para carga, mapeo interactivo, previsualización con detección de duplicados, asignación masiva/IA y confirmación en batch de extractos CSV.
 - `SettingsModal.jsx`: Configuración del sistema, descarga de backup JSON y botón para restaurar backup.

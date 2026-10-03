@@ -5,7 +5,7 @@ const router = Router();
 
 // Tables of the "patrimonio" module in parent -> child order (insert order).
 // Later phases append their tables to this list.
-const PATRIMONIO_TABLES = ['accounts', 'fx_rates', 'account_transfers', 'currency_conversions', 'account_movements', 'investment_assets', 'asset_trades', 'asset_yields', 'investment_strategies', 'strategy_allocations'];
+const PATRIMONIO_TABLES = ['accounts', 'fx_rates', 'account_transfers', 'currency_conversions', 'account_movements', 'investment_assets', 'asset_trades', 'asset_yields', 'investment_strategies', 'strategy_allocations', 'payment_method_accounts'];
 
 // Generic insert keeping the ids. Only uses columns present both in the table and in the row.
 function insertRows(table, rows) {
@@ -260,8 +260,8 @@ router.post('/restore', (req, res) => {
       // 8. Transactions
       if (transactions.length > 0) {
         const stmtTx = db.prepare(`
-          INSERT INTO transactions (id, type, amount, date, time, category_id, subdivision_id, description, payment_method, is_microexpense, fixed_expense_id, receipt_url, extracted_data_json, created_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          INSERT INTO transactions (id, type, amount, date, time, category_id, subdivision_id, description, payment_method, is_microexpense, fixed_expense_id, receipt_url, extracted_data_json, created_at, account_id)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `);
         for (const tx of transactions) {
           stmtTx.run(
@@ -278,7 +278,8 @@ router.post('/restore', (req, res) => {
             tx.fixed_expense_id ?? null,
             tx.receipt_url ?? null,
             tx.extracted_data_json ?? null,
-            tx.created_at ?? new Date().toISOString()
+            tx.created_at ?? new Date().toISOString(),
+            tx.account_id ?? null
           );
         }
       }
