@@ -58,7 +58,7 @@ Control-Financiero-AntiGravity/
 │       ├── decimal.js              # Aritmética decimal exacta con big.js (hasta 12 decimales)
 │       ├── decimal.test.js         # Tests unitarios de utilidades decimales
 │       ├── ledger.js               # Motor de ledger contable: inserción de movimientos, saldos y alertas de liquidez
-│       ├── obligationsCategory.js  # Utilitario para garantizar y obtener la categoría "Pago de obligaciones" y subdivisión "Tarjeta de Crédito"
+│       ├── obligationsCategory.js  # Utilitario para garantizar y obtener la categoría "Pago de obligaciones" y subdivisiones dinámicas por tarjeta
 │       ├── paymentMethods.js       # Clasificación y resolución de medios de pago hacia cuentas
 │       ├── paymentMethods.test.js  # Tests unitarios de clasificación de medios de pago
 │       └── validation.js           # Validadores comunes (monedas, fechas, montos)
