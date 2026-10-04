@@ -338,107 +338,109 @@ function seedInitialData() {
       VALUES (?, ?, ?, ?, 1)
     `);
 
-  const insertSubdivision = db.prepare(`
+    const insertSubdivision = db.prepare(`
     INSERT INTO subdivisions (category_id, name, is_default)
     VALUES (?, ?, 1)
   `);
 
-  // Default Categories & Subdivisions for Ingresos
-  const defaultIncomes = [
-    {
-      name: 'Sueldo / Salario Fijo',
-      icon: 'Briefcase',
-      color: '#10b981', // green
-      subdivisions: ['Sueldo Neto', 'Aguinaldo (SAC)', 'Bono / Incentivo', 'Horas Extras']
-    },
-    {
-      name: 'Ganancia Irregular',
-      icon: 'TrendingUp',
-      color: '#06b6d4', // cyan
-      subdivisions: ['Freelance / Proyectos', 'Comisiones de Venta', 'Changas / Asesorías', 'Ventas Particulares']
-    },
-    {
-      name: 'Inversiones y Rentas',
-      icon: 'Landmark',
-      color: '#8b5cf6', // purple
-      subdivisions: ['Rendimientos Billeteras (MP/Lemon)', 'Plazo Fijo / Intereses', 'Cripto / Acciones', 'Alquiler Cobrado']
-    },
-    {
-      name: 'Otros Ingresos',
-      icon: 'Gift',
-      color: '#14b8a6', // teal
-      subdivisions: ['Regalos / Premios', 'Reintegros / Cashback', 'Préstamos Recibidos', 'Varios']
-    }
-  ];
+    // Default Categories & Subdivisions for Ingresos
+    const defaultIncomes = [
+      {
+        name: 'Sueldo / Salario Fijo',
+        icon: 'Briefcase',
+        color: '#10b981', // green
+        subdivisions: ['Sueldo Neto', 'Aguinaldo (SAC)', 'Bono / Incentivo', 'Horas Extras']
+      },
+      {
+        name: 'Ganancia Irregular',
+        icon: 'TrendingUp',
+        color: '#06b6d4', // cyan
+        subdivisions: ['Freelance / Proyectos', 'Comisiones de Venta', 'Changas / Asesorías', 'Ventas Particulares']
+      },
+      {
+        name: 'Inversiones y Rentas',
+        icon: 'Landmark',
+        color: '#8b5cf6', // purple
+        subdivisions: ['Rendimientos Billeteras (MP/Lemon)', 'Plazo Fijo / Intereses', 'Cripto / Acciones', 'Alquiler Cobrado']
+      },
+      {
+        name: 'Otros Ingresos',
+        icon: 'Gift',
+        color: '#14b8a6', // teal
+        subdivisions: ['Regalos / Premios', 'Reintegros / Cashback', 'Préstamos Recibidos', 'Varios']
+      }
+    ];
 
-  // Default Categories & Subdivisions for Gastos
-  const defaultExpenses = [
-    {
-      name: 'Vivienda y Servicios',
-      icon: 'Home',
-      color: '#f97316', // orange
-      subdivisions: ['Alquiler', 'Expensas', 'Luz / Electricidad', 'Gas', 'Agua', 'Internet / Cable', 'Mantenimiento Hogar']
-    },
-    {
-      name: 'Alimentación',
-      icon: 'ShoppingBag',
-      color: '#ef4444', // red
-      subdivisions: ['Supermercado', 'Carnicería / Verdulería', 'Panadería / Kiosco', 'Delivery / Comida al paso', 'Almacén']
-    },
-    {
-      name: 'Transporte',
-      icon: 'Car',
-      color: '#3b82f6', // blue
-      subdivisions: ['Combustible', 'Transporte Público (SUBE)', 'Taxi / Uber / Cabify', 'Mantenimiento / Taller', 'Seguro Auto/Moto', 'Peajes / Estacionamiento']
-    },
-    {
-      name: 'Salud y Cuidado Personal',
-      icon: 'HeartPulse',
-      color: '#ec4899', // pink
-      subdivisions: ['Farmacia / Medicamentos', 'Prepaga / Obra Social', 'Consultas Médicas', 'Peluquería / Estética', 'Gimnasio']
-    },
-    {
-      name: 'Ocio y Salidas',
-      icon: 'Film',
-      color: '#a855f7', // purple-pink
-      subdivisions: ['Salidas / Restaurantes / Bares', 'Streaming (Netflix, Spotify, etc.)', 'Cine / Teatro / Eventos', 'Juegos / Hobbies']
-    },
-    {
-      name: 'Gastos Hormiga',
-      icon: 'Coffee',
-      color: '#f59e0b', // amber
-      subdivisions: ['Café al paso', 'Kiosco / Golosinas / Alfajor', 'Propinas', 'Antojos y Snacks', 'Cigarrillos', 'Compras impulsivas menores']
-    },
-    {
-      name: 'Educación',
-      icon: 'GraduationCap',
-      color: '#6366f1', // indigo
-      subdivisions: ['Cursos / Capacitaciones', 'Libros / Cuadernos', 'Cuota Instituto / Universidad']
-    },
-    {
-      name: 'Finanzas e Impuestos',
-      icon: 'FileText',
-      color: '#64748b', // slate
-      subdivisions: ['Monotributo / Impuestos', 'Mantenimiento de Cuenta', 'Cuotas de Tarjeta de Crédito']
-    }
-  ];
+    // Default Categories & Subdivisions for Gastos
+    const defaultExpenses = [
+      {
+        name: 'Vivienda y Servicios',
+        icon: 'Home',
+        color: '#f97316', // orange
+        subdivisions: ['Alquiler', 'Expensas', 'Luz / Electricidad', 'Gas', 'Agua', 'Internet / Cable', 'Mantenimiento Hogar']
+      },
+      {
+        name: 'Alimentación',
+        icon: 'ShoppingBag',
+        color: '#ef4444', // red
+        subdivisions: ['Supermercado', 'Carnicería / Verdulería', 'Panadería / Kiosco', 'Delivery / Comida al paso', 'Almacén']
+      },
+      {
+        name: 'Transporte',
+        icon: 'Car',
+        color: '#3b82f6', // blue
+        subdivisions: ['Combustible', 'Transporte Público (SUBE)', 'Taxi / Uber / Cabify', 'Mantenimiento / Taller', 'Seguro Auto/Moto', 'Peajes / Estacionamiento']
+      },
+      {
+        name: 'Salud y Cuidado Personal',
+        icon: 'HeartPulse',
+        color: '#ec4899', // pink
+        subdivisions: ['Farmacia / Medicamentos', 'Prepaga / Obra Social', 'Consultas Médicas', 'Peluquería / Estética', 'Gimnasio']
+      },
+      {
+        name: 'Ocio y Salidas',
+        icon: 'Film',
+        color: '#a855f7', // purple-pink
+        subdivisions: ['Salidas / Restaurantes / Bares', 'Streaming (Netflix, Spotify, etc.)', 'Cine / Teatro / Eventos', 'Juegos / Hobbies']
+      },
+      {
+        name: 'Gastos Hormiga',
+        icon: 'Coffee',
+        color: '#f59e0b', // amber
+        subdivisions: ['Café al paso', 'Kiosco / Golosinas / Alfajor', 'Propinas', 'Antojos y Snacks', 'Cigarrillos', 'Compras impulsivas menores']
+      },
+      {
+        name: 'Educación',
+        icon: 'GraduationCap',
+        color: '#6366f1', // indigo
+        subdivisions: ['Cursos / Capacitaciones', 'Libros / Cuadernos', 'Cuota Instituto / Universidad']
+      },
+      {
+        name: 'Finanzas e Impuestos',
+        icon: 'FileText',
+        color: '#64748b', // slate
+        subdivisions: ['Monotributo / Impuestos', 'Mantenimiento de Cuenta', 'Cuotas de Tarjeta de Crédito']
+      }
+    ];
 
-  for (const cat of defaultIncomes) {
-    const res = insertCategory.run(cat.name, 'ingreso', cat.icon, cat.color);
-    const catId = res.lastInsertRowid;
-    for (const sub of cat.subdivisions) {
-      insertSubdivision.run(catId, sub);
+    for (const cat of defaultIncomes) {
+      const res = insertCategory.run(cat.name, 'ingreso', cat.icon, cat.color);
+      const catId = res.lastInsertRowid;
+      for (const sub of cat.subdivisions) {
+        insertSubdivision.run(catId, sub);
+      }
+    }
+
+    for (const cat of defaultExpenses) {
+      const res = insertCategory.run(cat.name, 'gasto', cat.icon, cat.color);
+      const catId = res.lastInsertRowid;
+      for (const sub of cat.subdivisions) {
+        insertSubdivision.run(catId, sub);
+      }
     }
   }
 
-  for (const cat of defaultExpenses) {
-    const res = insertCategory.run(cat.name, 'gasto', cat.icon, cat.color);
-    const catId = res.lastInsertRowid;
-    for (const sub of cat.subdivisions) {
-      insertSubdivision.run(catId, sub);
-    }
-  }
-  }
+  /*
 
   // Insert default settings
   const insertSetting = db.prepare('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)');
@@ -565,6 +567,7 @@ function seedInitialData() {
   }
 
   console.log('Database seeded with default categories, subdivisions, sample records, and installments.');
+  */
 }
 
 // Runs fn inside a SQLite transaction. Rolls back and rethrows on error.
