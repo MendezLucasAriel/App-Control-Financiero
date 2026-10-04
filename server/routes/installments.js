@@ -239,10 +239,10 @@ router.post('/', (req, res) => {
 
     let finalCatId = category_id ? Number(category_id) : null;
     let finalSubId = subdivision_id ? Number(subdivision_id) : null;
-    if (!finalCatId) {
-      const defs = getOrCreateObligationsCategory(db);
-      finalCatId = defs.categoryId;
-      finalSubId = defs.subdivisionId;
+    if (!finalCatId || !finalSubId) {
+      const defs = getOrCreateObligationsCategory(db, trimmedCard);
+      finalCatId = finalCatId || defs.categoryId;
+      finalSubId = finalSubId || defs.subdivisionId;
     }
 
     const stmt = db.prepare(`
@@ -312,10 +312,10 @@ router.post('/:id/payment', (req, res) => {
 
         let txCatId = inst.category_id;
         let txSubId = inst.subdivision_id;
-        if (!txCatId) {
-          const defs = getOrCreateObligationsCategory(db);
-          txCatId = defs.categoryId;
-          txSubId = defs.subdivisionId;
+        if (!txCatId || !txSubId) {
+          const defs = getOrCreateObligationsCategory(db, inst.card_or_entity || pm);
+          txCatId = txCatId || defs.categoryId;
+          txSubId = txSubId || defs.subdivisionId;
         }
 
         const txInfo = db.prepare(`

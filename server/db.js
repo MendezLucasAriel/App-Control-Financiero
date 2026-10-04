@@ -528,16 +528,40 @@ function seedInitialData() {
     insertInst.run('Zapatillas Running Asics', 120000, 40000, 3, currentMonth, endM2, 15, 'Mastercard Mercado Pago');
   }
 
-  // Ensure "Pago de obligaciones" category and default subdivision exist, and retroactively backfill existing installments
+  // Ensure "Pago de obligaciones" category and subdivisions for all active cards exist, and backfill installments
   try {
-    const { categoryId: obligationsCatId, subdivisionId: obligationsSubId } = getOrCreateObligationsCategory(db);
-    db.prepare(`
-      UPDATE installments 
-      SET category_id = ?, subdivision_id = ? 
-      WHERE category_id IS NULL
-    `).run(obligationsCatId, obligationsSubId);
+    const { categoryId: obligationsCatId } = getOrCreateObligationsCategory(db, 'Tarjeta de Crédito');
+
+    // Create subdivisions for all active credit cards
+    const activeCards = db.prepare('SELECT name FROM credit_cards WHERE is_active = 1').all();
+    for (const card of activeCards) {
+      getOrCreateObligationsCategory(db, card.name);
+    }
+
+    // Reassign/backfill installments to their specific card subdivision
+    const allInsts = db.prepare('SELECT id, card_or_entity FROM installments').all();
+    for (const inst of allInsts) {
+      const { categoryId, subdivisionId } = getOrCreateObligationsCategory(db, inst.card_or_entity);
+      db.prepare(`
+        UPDATE installments 
+        SET category_id = ?, subdivision_id = ? 
+        WHERE id = ?
+      `).run(categoryId, subdivisionId, inst.id);
+    }
+
+    // Synchronize any existing transactions linked to installment payments
+    const linkedTx = db.prepare(`
+      SELECT p.transaction_id, i.category_id, i.subdivision_id
+      FROM installment_payments p
+      JOIN installments i ON p.installment_id = i.id
+      WHERE p.transaction_id IS NOT NULL
+    `).all();
+    for (const ltx of linkedTx) {
+      db.prepare('UPDATE transactions SET category_id = ?, subdivision_id = ? WHERE id = ?')
+        .run(ltx.category_id, ltx.subdivision_id, ltx.transaction_id);
+    }
   } catch (err) {
-    console.error('Error initializing Pago de obligaciones category:', err);
+    console.error('Error initializing Pago de obligaciones category and subdivisions:', err);
   }
 
   console.log('Database seeded with default categories, subdivisions, sample records, and installments.');

@@ -121,6 +121,9 @@ export default function InstallmentsView({ currentMonth, refreshKey, onRefreshNe
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
   };
   const endMonthPreview = getEndMonthPreview(startMonth, parsedCuotas);
+  const currentCardName = selectedCardOption === '__other__'
+    ? (customCardOrEntity.trim() || 'Tarjeta de Crédito')
+    : (selectedCardOption || 'Tarjeta de Crédito');
 
   const handleOpenModal = () => {
     setDescription('');
@@ -157,9 +160,7 @@ export default function InstallmentsView({ currentMonth, refreshKey, onRefreshNe
       return;
     }
 
-    const finalCardName = selectedCardOption === '__other__'
-      ? (customCardOrEntity.trim() || 'Tarjeta de Crédito')
-      : (selectedCardOption || 'Tarjeta de Crédito');
+    const finalCardName = currentCardName;
 
     setIsSubmitting(true);
     try {
@@ -720,7 +721,7 @@ export default function InstallmentsView({ currentMonth, refreshKey, onRefreshNe
                 <div className="p-2.5 rounded-xl bg-slate-800/60 border border-purple-900/40 text-xs flex items-center justify-between">
                   <span className="text-slate-400 text-[11px]">Categoría contable:</span>
                   <span className="font-semibold text-purple-300 text-[11px]">
-                    Pago de obligaciones › Tarjeta de Crédito
+                    Pago de obligaciones › {currentCardName}
                   </span>
                 </div>
               </div>

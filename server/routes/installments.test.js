@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { 
   getOrCreateObligationsCategory, 
+  syncRenameCardSubdivision,
   OBLIGATIONS_CATEGORY_NAME, 
-  OBLIGATIONS_SUBDIVISION_NAME 
+  OBLIGATIONS_DEFAULT_SUBDIVISION_NAME 
 } from '../utils/obligationsCategory.js';
 
 function createTestDatabase() {
@@ -57,70 +58,95 @@ function createTestDatabase() {
   return db;
 }
 
-test('getOrCreateObligationsCategory creates and returns Pago de obligaciones category and subdivision', () => {
+test('getOrCreateObligationsCategory creates specific card subdivisions under Pago de obligaciones', () => {
   const db = createTestDatabase();
-  const { categoryId, subdivisionId } = getOrCreateObligationsCategory(db);
+  
+  // 1. Create with specific card name
+  const card1 = getOrCreateObligationsCategory(db, 'Visa Santander');
+  assert.ok(card1.categoryId > 0);
+  assert.ok(card1.subdivisionId > 0);
+  assert.equal(card1.subdivisionName, 'Visa Santander');
 
-  assert.ok(categoryId > 0, 'categoryId should be a valid id');
-  assert.ok(subdivisionId > 0, 'subdivisionId should be a valid id');
-
-  const cat = db.prepare('SELECT * FROM categories WHERE id = ?').get(categoryId);
+  const cat = db.prepare('SELECT * FROM categories WHERE id = ?').get(card1.categoryId);
   assert.equal(cat.name, OBLIGATIONS_CATEGORY_NAME);
   assert.equal(cat.type, 'gasto');
 
-  const sub = db.prepare('SELECT * FROM subdivisions WHERE id = ?').get(subdivisionId);
-  assert.equal(sub.name, OBLIGATIONS_SUBDIVISION_NAME);
-  assert.equal(sub.category_id, categoryId);
+  const sub1 = db.prepare('SELECT * FROM subdivisions WHERE id = ?').get(card1.subdivisionId);
+  assert.equal(sub1.name, 'Visa Santander');
+  assert.equal(sub1.category_id, card1.categoryId);
 
-  // Calling it again should be idempotent and return the exact same IDs
-  const again = getOrCreateObligationsCategory(db);
-  assert.equal(again.categoryId, categoryId);
-  assert.equal(again.subdivisionId, subdivisionId);
+  // 2. Create another subdivision under the same category
+  const card2 = getOrCreateObligationsCategory(db, 'Mastercard Supervielle');
+  assert.equal(card2.categoryId, card1.categoryId, 'Both subdivisions must share the same parent category');
+  assert.notEqual(card2.subdivisionId, card1.subdivisionId, 'Different cards should have different subdivision IDs');
+  assert.equal(card2.subdivisionName, 'Mastercard Supervielle');
 
-  // Should not create duplicates
+  // 3. Fallback to default when no card name is passed
+  const def = getOrCreateObligationsCategory(db, '');
+  assert.equal(def.categoryId, card1.categoryId);
+  assert.equal(def.subdivisionName, OBLIGATIONS_DEFAULT_SUBDIVISION_NAME);
+
+  // 4. Idempotency: calling again with same card returns existing ID
+  const card1Again = getOrCreateObligationsCategory(db, 'visa santander');
+  assert.equal(card1Again.subdivisionId, card1.subdivisionId);
+
   const catCount = db.prepare('SELECT COUNT(*) as count FROM categories').get().count;
   assert.equal(catCount, 1);
   const subCount = db.prepare('SELECT COUNT(*) as count FROM subdivisions').get().count;
-  assert.equal(subCount, 1);
+  assert.equal(subCount, 3); // Visa Santander, Mastercard Supervielle, Tarjeta de Crédito
 });
 
-test('existing installments without category are backfilled to Pago de obligaciones', () => {
+test('syncRenameCardSubdivision renames subdivision under Pago de obligaciones', () => {
   const db = createTestDatabase();
-  const { categoryId, subdivisionId } = getOrCreateObligationsCategory(db);
+  const created = getOrCreateObligationsCategory(db, 'Visa Santander');
 
-  // Insert legacy installments without category
+  syncRenameCardSubdivision(db, 'Visa Santander', 'Visa Signature Santander');
+
+  const updatedSub = db.prepare('SELECT * FROM subdivisions WHERE id = ?').get(created.subdivisionId);
+  assert.equal(updatedSub.name, 'Visa Signature Santander');
+});
+
+test('existing installments are backfilled to specific card subdivisions under Pago de obligaciones', () => {
+  const db = createTestDatabase();
+
+  // Insert legacy installments with different cards
   db.prepare(`
     INSERT INTO installments (description, total_amount, installment_amount, total_installments, start_month, end_month, card_or_entity, category_id, subdivision_id)
     VALUES ('PC Gamer', 900000, 150000, 6, '2026-10', '2027-03', 'Mastercard Supervielle', NULL, NULL),
-           ('Regalo Coco', 16000, 2000, 8, '2026-10', '2027-05', 'Mastercard Supervielle', NULL, NULL)
+           ('Zapatillas', 120000, 40000, 3, '2026-10', '2027-01', 'Visa Santander', NULL, NULL)
   `).run();
 
-  // Run backfill
-  db.prepare(`
-    UPDATE installments 
-    SET category_id = ?, subdivision_id = ? 
-    WHERE category_id IS NULL
-  `).run(categoryId, subdivisionId);
-
-  const pending = db.prepare('SELECT COUNT(*) as count FROM installments WHERE category_id IS NULL').get().count;
-  assert.equal(pending, 0, 'No installments should have category_id as NULL');
-
-  const rows = db.prepare('SELECT * FROM installments').all();
-  for (const row of rows) {
-    assert.equal(row.category_id, categoryId);
-    assert.equal(row.subdivision_id, subdivisionId);
+  // Run backfill logic matching initDatabase()
+  const allInsts = db.prepare('SELECT id, card_or_entity FROM installments').all();
+  for (const inst of allInsts) {
+    const { categoryId, subdivisionId } = getOrCreateObligationsCategory(db, inst.card_or_entity);
+    db.prepare('UPDATE installments SET category_id = ?, subdivision_id = ? WHERE id = ?')
+      .run(categoryId, subdivisionId, inst.id);
   }
+
+  const rows = db.prepare(`
+    SELECT i.description, i.card_or_entity, c.name as cat_name, s.name as sub_name
+    FROM installments i
+    JOIN categories c ON i.category_id = c.id
+    JOIN subdivisions s ON i.subdivision_id = s.id
+  `).all();
+
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].cat_name, 'Pago de obligaciones');
+  assert.equal(rows[0].sub_name, 'Mastercard Supervielle');
+  assert.equal(rows[1].cat_name, 'Pago de obligaciones');
+  assert.equal(rows[1].sub_name, 'Visa Santander');
 });
 
-test('paying an installment creates transaction with Pago de obligaciones category and subdivision', () => {
+test('paying an installment creates transaction with card specific subdivision', () => {
   const db = createTestDatabase();
-  const { categoryId, subdivisionId } = getOrCreateObligationsCategory(db);
+  const { categoryId, subdivisionId } = getOrCreateObligationsCategory(db, 'Mastercard Supervielle');
 
   const info = db.prepare(`
     INSERT INTO installments (
       description, total_amount, installment_amount, total_installments,
       start_month, end_month, due_day, card_or_entity, category_id, subdivision_id, is_active
-    ) VALUES ('Test Laptop Cuotas', 300000, 100000, 3, '2026-10', '2026-12', 10, 'Visa Santander', ?, ?, 1)
+    ) VALUES ('PC Gamer', 900000, 150000, 6, '2026-10', '2027-03', 10, 'Mastercard Supervielle', ?, ?, 1)
   `).run(categoryId, subdivisionId);
   const instId = Number(info.lastInsertRowid);
 
@@ -137,9 +163,9 @@ test('paying an installment creates transaction with Pago de obligaciones catego
     inst.installment_amount,
     '2026-10-10',
     '12:00',
-    inst.category_id || categoryId,
-    inst.subdivision_id || subdivisionId,
-    `Cuota 1/3: ${inst.description} (${inst.card_or_entity})`,
+    inst.category_id,
+    inst.subdivision_id,
+    `Cuota 1/6: ${inst.description} (${inst.card_or_entity})`,
     inst.card_or_entity
   );
 
@@ -151,7 +177,7 @@ test('paying an installment creates transaction with Pago de obligaciones catego
     WHERE t.id = ?
   `).get(Number(txInfo.lastInsertRowid));
 
-  assert.equal(createdTx.payment_method, 'Visa Santander');
+  assert.equal(createdTx.payment_method, 'Mastercard Supervielle');
   assert.equal(createdTx.cat_name, 'Pago de obligaciones');
-  assert.equal(createdTx.sub_name, 'Tarjeta de Crédito');
+  assert.equal(createdTx.sub_name, 'Mastercard Supervielle');
 });

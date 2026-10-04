@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { db, withTransaction } from '../db.js';
 import { getMonthDifference } from '../utils/dates.js';
-import { getOrCreateObligationsCategory } from '../utils/obligationsCategory.js';
+import { getOrCreateObligationsCategory, syncRenameCardSubdivision } from '../utils/obligationsCategory.js';
 import { resolveTransactionAccount } from '../utils/paymentMethods.js';
 
 const router = Router();
@@ -419,6 +419,10 @@ router.post('/', (req, res) => {
     }
 
     const created = db.prepare('SELECT * FROM credit_cards WHERE id = ?').get(cardId);
+    
+    // Ensure corresponding subdivision under "Pago de obligaciones" exists
+    getOrCreateObligationsCategory(db, cleanName);
+
     res.status(201).json({ success: true, data: created });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
@@ -475,13 +479,15 @@ router.put('/:id', (req, res) => {
 
     const currentMonthStr = new Date().toISOString().slice(0, 7);
 
-    // If card name changed, synchronize card_or_entity in installments
+    // If card name changed, synchronize card_or_entity in installments and subdivision
     if (cleanName.toLowerCase() !== existing.name.toLowerCase()) {
       db.prepare(`
         UPDATE installments
         SET card_or_entity = ?
         WHERE LOWER(TRIM(card_or_entity)) = LOWER(TRIM(?))
       `).run(cleanName, existing.name);
+
+      syncRenameCardSubdivision(db, existing.name, cleanName);
     }
 
     // If due_day changed, update ONLY ongoing/future installments (preserving historical ones where end_month < currentMonth)
@@ -547,7 +553,7 @@ router.post('/:id/pay-statement', (req, res) => {
     `).all(targetMonth, card.name, targetMonth, targetMonth);
 
     let updatedCount = 0;
-    const defs = getOrCreateObligationsCategory(db);
+    const defs = getOrCreateObligationsCategory(db, card.name);
     const resolvedAccount = resolveTransactionAccount(null, effectivePaymentMethod);
     const targetAccountId = resolvedAccount.error ? null : resolvedAccount.accountId;
 
