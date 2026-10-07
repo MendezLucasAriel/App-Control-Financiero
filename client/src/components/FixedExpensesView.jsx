@@ -358,8 +358,8 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
       </div>
 
       {/* Fixed Expenses List */}
-      <div className="bg-slate-900/80 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
-        <div className="px-6 py-4 border-b border-slate-800 flex items-center justify-between">
+      <div className="bg-slate-900/80 border border-slate-800 rounded-2xl shadow-xl">
+        <div className="px-6 py-4 border-b border-slate-800 flex items-center justify-between rounded-t-2xl">
           <h3 className="text-sm font-bold text-slate-200">
             Obligaciones de {formatMonthName(currentMonth)}
           </h3>
@@ -385,16 +385,19 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
             </button>
           </div>
         ) : (
-          <div className="divide-y divide-slate-800/60">
+          <div className="divide-y divide-slate-800/60 rounded-b-2xl">
             {fixedExpenses.map(item => {
               const isPaid = item.payment_status === 'paid';
               const isOverdue = item.payment_status === 'overdue';
+              const isMenuOpen = openOverrideMenuId === item.id;
+              const effectivePm = item.payment_method || item.default_payment_method || 'Mercado Pago';
+
               return (
                 <div 
                   key={item.id} 
-                  className={`p-4 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition ${
+                  className={`p-4 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition last:rounded-b-2xl ${
                     isOverdue ? 'bg-rose-950/15 hover:bg-rose-950/25 border-l-2 border-l-rose-500' : 'hover:bg-slate-850/50'
-                  }`}
+                  } ${isMenuOpen ? 'relative z-40' : ''}`}
                 >
                   {/* Left: Info */}
                   <div className="flex items-start gap-3">
@@ -405,8 +408,8 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
                           isPaid 
                             ? 'Marcar como pendiente' 
                             : isOverdue 
-                              ? `Vencida: Marcar como pagado (con ${item.payment_method})` 
-                              : `Marcar como pagado (con ${item.payment_method})`
+                              ? `Vencida: Marcar como pagado (con ${effectivePm})` 
+                              : `Marcar como pagado (con ${effectivePm})`
                         }
                         className={`p-2 rounded-xl border transition mt-0.5 ${
                           isPaid 
@@ -439,25 +442,25 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
                           {openOverrideMenuId === item.id && (
                             <>
                               <div 
-                                className="fixed inset-0 z-20" 
+                                className="fixed inset-0 z-30" 
                                 onClick={(e) => { e.stopPropagation(); setOpenOverrideMenuId(null); }} 
                               />
-                              <div className="absolute left-0 top-full mt-1.5 z-30 w-60 p-2 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl space-y-1">
+                              <div className="absolute left-0 top-full mt-1.5 z-50 w-64 p-2 bg-slate-900 border border-slate-700 rounded-2xl shadow-2xl space-y-1">
                                 <div className="px-2 py-1 text-[11px] font-semibold text-slate-400 border-b border-slate-800">
                                   Pagar {formatMonthName(currentMonth)} con:
                                 </div>
                                 <div className="max-h-52 overflow-y-auto space-y-0.5 py-1">
                                   <button
                                     type="button"
-                                    onClick={() => handlePayWithOverride(item, item.default_payment_method || item.payment_method || 'Mercado Pago', item.default_account_id || item.account_id)}
+                                    onClick={() => handlePayWithOverride(item, effectivePm, item.default_account_id || item.account_id)}
                                     className="w-full text-left px-2 py-1.5 rounded-lg text-xs font-semibold text-indigo-300 hover:bg-indigo-950/60 flex items-center justify-between"
                                   >
-                                    <span className="truncate">Predeterminado ({item.default_payment_method || item.payment_method})</span>
+                                    <span className="truncate">Predeterminado ({effectivePm})</span>
                                     <Check className="w-3 h-3 ml-1 shrink-0 text-indigo-400" />
                                   </button>
 
                                   {['Mercado Pago', 'Efectivo', 'Transferencia']
-                                    .filter(m => m !== (item.default_payment_method || item.payment_method))
+                                    .filter(m => m !== effectivePm)
                                     .map(method => (
                                       <button
                                         key={method}
@@ -470,7 +473,7 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
                                     ))}
 
                                   {availableAccounts
-                                    .filter(a => a.name !== (item.default_payment_method || item.payment_method))
+                                    .filter(a => a.name !== effectivePm)
                                     .map(acc => (
                                       <button
                                         key={acc.id}
@@ -536,7 +539,7 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
                                 ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/20' 
                                 : 'bg-indigo-500/10 text-indigo-300 border-indigo-500/20'
                             }`}>
-                              💳 {isPaid ? `Pagado con ${item.payment_method}` : `Se abona con ${item.payment_method}`}
+                              💳 {isPaid ? `Pagado con ${effectivePm}` : `Se abona con ${effectivePm}`}
                             </span>
                             {item.category_name && (
                               <span>{item.category_name} {item.subdivision_name ? `› ${item.subdivision_name}` : ''}</span>
