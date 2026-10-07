@@ -69,10 +69,24 @@ router.get('/', (req, res) => {
         }
       }
 
+      let effectivePaymentMethod = version.payment_method || 'Mercado Pago';
+      let effectiveAccountId = version.account_id || null;
+      if (isPaid && payment.transaction_id) {
+        const tx = db.prepare('SELECT payment_method, account_id FROM transactions WHERE id = ?').get(payment.transaction_id);
+        if (tx) {
+          if (tx.payment_method) effectivePaymentMethod = tx.payment_method;
+          if (tx.account_id !== undefined && tx.account_id !== null) effectiveAccountId = tx.account_id;
+        }
+      }
+
       regularResult.push({
         ...item,
         is_installment: false,
         current_amount: version.amount,
+        payment_method: effectivePaymentMethod,
+        account_id: effectiveAccountId,
+        default_payment_method: version.payment_method || 'Mercado Pago',
+        default_account_id: version.account_id || null,
         version_effective_from: version.effective_from,
         version_effective_to: version.effective_to,
         payment_status: paymentStatus,
@@ -186,7 +200,7 @@ router.get('/:id/history', (req, res) => {
 // POST /api/fixed-expenses (create new)
 router.post('/', (req, res) => {
   try {
-    const { name, category_id, subdivision_id, amount, effective_from, due_day, notes } = req.body;
+    const { name, category_id, subdivision_id, amount, effective_from, due_day, notes, payment_method, account_id } = req.body;
     if (!name || amount === undefined) {
       return res.status(400).json({ success: false, message: 'Nombre y monto son requeridos.' });
     }
@@ -200,14 +214,18 @@ router.post('/', (req, res) => {
     const info = stmt.run(name.trim(), category_id || null, subdivision_id || null, due_day || 10, notes || null);
     const fixedExpenseId = info.lastInsertRowid;
 
+    const pm = payment_method ? String(payment_method).trim() : 'Mercado Pago';
+    const resolved = resolveTransactionAccount(account_id, pm);
+    const targetAccId = resolved.error ? null : resolved.accountId;
+
     // Create initial version
     db.prepare(`
-      INSERT INTO fixed_expense_versions (fixed_expense_id, amount, effective_from, effective_to)
-      VALUES (?, ?, ?, NULL)
-    `).run(fixedExpenseId, Number(amount), startMonth);
+      INSERT INTO fixed_expense_versions (fixed_expense_id, amount, effective_from, effective_to, payment_method, account_id)
+      VALUES (?, ?, ?, NULL, ?, ?)
+    `).run(fixedExpenseId, Number(amount), startMonth, pm, targetAccId);
 
     const created = db.prepare('SELECT * FROM fixed_expenses WHERE id = ?').get(fixedExpenseId);
-    res.json({ success: true, data: created });
+    res.json({ success: true, data: { ...created, initial_amount: Number(amount), payment_method: pm, account_id: targetAccId } });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
@@ -217,19 +235,51 @@ router.post('/', (req, res) => {
 router.put('/:id/update-amount', (req, res) => {
   try {
     const { id } = req.params;
-    const { new_amount, effective_from } = req.body;
+    const { new_amount, effective_from, payment_method, account_id } = req.body;
 
-    if (new_amount === undefined || !effective_from) {
+    if (!effective_from) {
       return res.status(400).json({
         success: false,
-        message: 'new_amount y effective_from (formato YYYY-MM) son requeridos.'
+        message: 'effective_from (formato YYYY-MM) es requerido.'
       });
     }
+
+    if (new_amount === undefined && payment_method === undefined) {
+      return res.status(400).json({
+        success: false,
+        message: 'Debe ingresar al menos un nuevo monto o un nuevo medio de pago.'
+      });
+    }
+
+    // Find latest version prior or equal to effective_from
+    const currentVersion = db.prepare(`
+      SELECT * FROM fixed_expense_versions
+      WHERE fixed_expense_id = ?
+        AND effective_from <= ?
+        AND (effective_to IS NULL OR effective_to >= ?)
+      ORDER BY effective_from DESC
+      LIMIT 1
+    `).get(id, effective_from, effective_from) || db.prepare(`
+      SELECT * FROM fixed_expense_versions
+      WHERE fixed_expense_id = ?
+      ORDER BY effective_from DESC
+      LIMIT 1
+    `).get(id);
+
+    const finalAmount = (new_amount !== undefined && new_amount !== null && new_amount !== '')
+      ? Number(new_amount)
+      : (currentVersion ? Number(currentVersion.amount) : 0);
+
+    const finalPm = (payment_method !== undefined && payment_method !== null && String(payment_method).trim() !== '')
+      ? String(payment_method).trim()
+      : (currentVersion?.payment_method || 'Mercado Pago');
+
+    const resolved = resolveTransactionAccount(account_id !== undefined ? account_id : currentVersion?.account_id, finalPm);
+    const finalAccId = resolved.error ? (currentVersion?.account_id || null) : resolved.accountId;
 
     const prevMonth = getPreviousMonth(effective_from);
 
     // 1. Close any existing version that was active up to or overlapping this new month
-    // If there's an open version (effective_to IS NULL) starting before or at effective_from, cap it to prevMonth
     db.prepare(`
       UPDATE fixed_expense_versions
       SET effective_to = ?
@@ -238,7 +288,7 @@ router.put('/:id/update-amount', (req, res) => {
         AND (effective_to IS NULL OR effective_to >= ?)
     `).run(prevMonth, id, effective_from, effective_from);
 
-    // If an existing version started EXACTLY at effective_from, we can update it directly
+    // 2. If an existing version started EXACTLY at effective_from, we update it directly
     const exactMatch = db.prepare(`
       SELECT id FROM fixed_expense_versions
       WHERE fixed_expense_id = ? AND effective_from = ?
@@ -247,20 +297,29 @@ router.put('/:id/update-amount', (req, res) => {
     if (exactMatch) {
       db.prepare(`
         UPDATE fixed_expense_versions
-        SET amount = ?
+        SET amount = ?, payment_method = ?, account_id = ?
         WHERE id = ?
-      `).run(Number(new_amount), exactMatch.id);
+      `).run(finalAmount, finalPm, finalAccId, exactMatch.id);
     } else {
+      // Find if there is a next version starting after effective_from
+      const nextVersion = db.prepare(`
+        SELECT effective_from FROM fixed_expense_versions
+        WHERE fixed_expense_id = ? AND effective_from > ?
+        ORDER BY effective_from ASC
+        LIMIT 1
+      `).get(id, effective_from);
+      const effectiveTo = nextVersion ? getPreviousMonth(nextVersion.effective_from) : null;
+
       // Insert new version
       db.prepare(`
-        INSERT INTO fixed_expense_versions (fixed_expense_id, amount, effective_from, effective_to)
-        VALUES (?, ?, ?, NULL)
-      `).run(id, Number(new_amount), effective_from);
+        INSERT INTO fixed_expense_versions (fixed_expense_id, amount, effective_from, effective_to, payment_method, account_id)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `).run(id, finalAmount, effective_from, effectiveTo, finalPm, finalAccId);
     }
 
     res.json({
       success: true,
-      message: `Gasto fijo actualizado a $${new_amount} con vigencia a partir de ${effective_from}. Los meses anteriores se conservan sin modificaciones.`
+      message: `Gasto fijo actualizado a $${finalAmount} (${finalPm}) con vigencia a partir de ${effective_from}. Los meses anteriores se conservan sin modificaciones.`
     });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
@@ -271,18 +330,45 @@ router.put('/:id/update-amount', (req, res) => {
 router.put('/:id', (req, res) => {
   try {
     const { id } = req.params;
+    const existing = db.prepare('SELECT * FROM fixed_expenses WHERE id = ?').get(id);
+    if (!existing) {
+      return res.status(404).json({ success: false, message: 'Gasto fijo no encontrado.' });
+    }
+
     const { name, category_id, subdivision_id, due_day, notes, is_active } = req.body;
 
-    db.prepare(`
-      UPDATE fixed_expenses
-      SET name = COALESCE(?, name),
-          category_id = COALESCE(?, category_id),
-          subdivision_id = COALESCE(?, subdivision_id),
-          due_day = COALESCE(?, due_day),
-          notes = COALESCE(?, notes),
-          is_active = COALESCE(?, is_active)
-      WHERE id = ?
-    `).run(name ? name.trim() : null, category_id, subdivision_id, due_day, notes, is_active, id);
+    const updates = [];
+    const params = [];
+
+    if (name !== undefined) {
+      updates.push('name = ?');
+      params.push(String(name).trim());
+    }
+    if (category_id !== undefined) {
+      updates.push('category_id = ?');
+      params.push(category_id || null);
+    }
+    if (subdivision_id !== undefined) {
+      updates.push('subdivision_id = ?');
+      params.push(subdivision_id || null);
+    }
+    if (due_day !== undefined) {
+      updates.push('due_day = ?');
+      params.push(Number(due_day));
+    }
+    if (notes !== undefined) {
+      updates.push('notes = ?');
+      params.push(notes ? String(notes).trim() : null);
+    }
+    if (is_active !== undefined) {
+      updates.push('is_active = ?');
+      params.push(is_active ? 1 : 0);
+    }
+
+    if (updates.length > 0) {
+      params.push(id);
+      db.prepare(`UPDATE fixed_expenses SET ${updates.join(', ')} WHERE id = ?`).run(...params);
+    }
 
     const updated = db.prepare('SELECT * FROM fixed_expenses WHERE id = ?').get(id);
     res.json({ success: true, data: updated });
@@ -330,8 +416,9 @@ router.post('/:id/payment', (req, res) => {
       const todayDate = now.split('T')[0];
 
       if (create_transaction && (!existing || !existing.transaction_id)) {
-        const pm = payment_method || 'Mercado Pago';
-        const resolved = resolveTransactionAccount(account_id, pm);
+        const pm = (payment_method && String(payment_method).trim()) || (version && version.payment_method) || 'Mercado Pago';
+        const targetAccountId = account_id !== undefined ? account_id : (version ? version.account_id : null);
+        const resolved = resolveTransactionAccount(targetAccountId, pm);
         if (resolved.error) {
           return res.status(400).json({ success: false, message: resolved.error });
         }

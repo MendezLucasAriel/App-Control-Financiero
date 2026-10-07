@@ -33,7 +33,8 @@ Control-Financiero-AntiGravity/
 │   ├── routes/                     # Controladores y endpoints REST
 │   │   ├── transactions.js         # CRUD de movimientos y exportación CSV
 │   │   ├── categories.js           # CRUD de categorías y subdivisiones
-│   │   ├── fixedExpenses.js        # Gastos fijos con versionado temporal y estado de pago mensual
+│   │   ├── fixedExpenses.js        # Gastos fijos con versionado temporal de montos y medios de pago, y estado mensual
+│   │   ├── fixedExpenses.test.js   # Tests unitarios de versionado temporal de medios de pago, estabilidad histórica y override mensual
 │   │   ├── installments.js         # Compras en cuotas (tarjetas), progreso y vencimientos
 │   │   ├── installments.test.js    # Tests unitarios de inicialización y categorización automática de cuotas
 │   │   ├── analytics.js            # Resumen mensual, proyecciones y distribución jerárquica
@@ -74,7 +75,7 @@ Control-Financiero-AntiGravity/
         │   ├── Header.jsx          # Barra de navegación superior, selector de mes y accesos rápidos
         │   ├── DashboardView.jsx   # Vista principal con KPIs, franja de patrimonio neto, gráficos y accesos directos
         │   ├── TransactionsView.jsx# Vista de movimientos con filtros avanzados, búsqueda, comprobantes y badge de cuenta
-        │   ├── FixedExpensesView.jsx # Vista de gastos fijos con versionado mensual y registro de pagos
+        │   ├── FixedExpensesView.jsx # Vista de gastos fijos con versionado temporal de montos y medios de pago, pago a 1 clic, override mensual y modal integral de edición
         │   ├── InstallmentsView.jsx # Vista de compras en cuotas con barras de progreso y cálculo de meses
         │   ├── CreditCardsView.jsx # Vista de tarjetas de crédito con tarjetero visual, ciclos y resúmenes
         │   ├── CategoryAnalyticsView.jsx # Vista dedicada de Distribución & Porcentajes (Sunburst / Pie)
@@ -130,7 +131,7 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 | `categories` | `id`, `name`, `type` ('ingreso'\|'gasto'), `icon`, `color`, `is_default` | Categorías de primer nivel. |
 | `subdivisions` | `id`, `category_id`, `name`, `is_default` | Subcategorías jerárquicas asociadas a una categoría padre (`FK: category_id -> categories.id ON DELETE CASCADE`). |
 | `fixed_expenses` | `id`, `name`, `category_id`, `subdivision_id`, `due_day`, `notes`, `is_active`, `created_at` | Registro maestro del gasto fijo recurrente mensual. |
-| `fixed_expense_versions` | `id`, `fixed_expense_id`, `amount`, `effective_from` (YYYY-MM), `effective_to` (YYYY-MM\|NULL) | **Histórico de importes**: Permite que un aumento a partir de un mes NO modifique los meses pasados. |
+| `fixed_expense_versions` | `id`, `fixed_expense_id`, `amount`, `effective_from` (YYYY-MM), `effective_to` (YYYY-MM\|NULL), `payment_method`, `account_id` | **Histórico de importes y medios de pago**: Permite predeterminar el medio de pago/cuenta y versionar aumentos o cambios de medio de pago a partir de un mes sin alterar meses pasados (`FK: account_id -> accounts.id ON DELETE SET NULL`). |
 | `fixed_expense_payments` | `id`, `fixed_expense_id`, `month` (YYYY-MM), `status` ('pending'\|'paid'), `paid_at`, `transaction_id` | Control de estado de pago mes a mes por cada gasto fijo (`UNIQUE(fixed_expense_id, month)`). |
 | `installments` | `id`, `description`, `total_amount`, `installment_amount`, `total_installments`, `start_month`, `end_month`, `due_day`, `card_or_entity`, `category_id`, `subdivision_id`, `is_active` | Planes de compras en cuotas (tarjetas o préstamos) categorizadas automáticamente en "Pago de obligaciones". |
 | `installment_payments` | `id`, `installment_id`, `month`, `installment_number`, `status` ('pending'\|'paid'), `paid_at`, `transaction_id` | Seguimiento mensual de cada cuota individual (`UNIQUE(installment_id, month)`). |
@@ -183,11 +184,12 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 - `DELETE /api/categories/subdivisions/:id`: Elimina una subdivisión.
 
 ### C. Gastos Fijos (`server/routes/fixedExpenses.js`)
-- `GET /api/fixed-expenses?month=YYYY-MM`: Obtiene los gastos fijos activos y calcula el monto exacto vigente para el mes indicado, junto con su estado de pago (`paid`, `pending` o `overdue` si superó su `due_day` sin abonar). **Filtro histórico estricto**: excluye automáticamente obligaciones si su vigencia de creación (`effective_from`) es posterior al mes consultado (evitando obligaciones fantasma en meses pasados). Para cuotas activas, sincroniza el `due_day` con la tarjeta de crédito vinculada (`credit_cards`), preservando el `due_day` histórico en meses pasados.
-- `POST /api/fixed-expenses`: Registra un nuevo gasto fijo y crea su primera versión histórica.
-- `PUT /api/fixed-expenses/:id/update-amount`: Registra un cambio de valor con vigencia temporal (`new_amount`, `effective_from`), cerrando la versión anterior.
-- `POST /api/fixed-expenses/:id/payment`: Marca o desmarca un gasto fijo como pagado en un mes específico.
-- `GET /api/fixed-expenses/:id/history`: Historial completo de aumentos y versiones del gasto fijo.
+- `GET /api/fixed-expenses?month=YYYY-MM`: Obtiene los gastos fijos activos y calcula el monto exacto y medio de pago vigente para el mes indicado, junto con su estado de pago (`paid`, `pending` o `overdue` si superó su `due_day` sin abonar). **Principio de Doble Verdad Histórica**: Para meses pagados, devuelve el `payment_method` y `account_id` reales de la transacción contable vinculada; para meses pendientes, devuelve la versión temporal activa. Excluye automáticamente obligaciones si su vigencia de creación (`effective_from`) es posterior al mes consultado. Para cuotas activas, sincroniza el `due_day` con la tarjeta de crédito vinculada (`credit_cards`), preservando el `due_day` histórico en meses pasados.
+- `POST /api/fixed-expenses`: Registra un nuevo gasto fijo, recibe `payment_method` y `account_id` opcionales, y crea su primera versión histórica.
+- `PUT /api/fixed-expenses/:id`: Actualiza datos generales del gasto fijo (`name`, `category_id`, `subdivision_id`, `due_day`, `notes`, `is_active`).
+- `PUT /api/fixed-expenses/:id/update-amount`: Registra un cambio de condiciones con vigencia temporal (`new_amount`, `payment_method`, `account_id`, `effective_from`), cerrando la versión anterior (`effective_to`) y preservando intactos los meses pasados.
+- `POST /api/fixed-expenses/:id/payment`: Marca o desmarca un gasto fijo como pagado en un mes específico. Soporta override de medio de pago puntual para ese mes (`payment_method`, `account_id`), generando automáticamente la transacción contable imputada a la cuenta correspondiente e impactando en el balance de Patrimonio & Inversiones.
+- `GET /api/fixed-expenses/:id/history`: Historial completo de aumentos, cambios de medio de pago y versiones del gasto fijo.
 - `DELETE /api/fixed-expenses/:id`: Desactiva o borra el gasto fijo.
 
 ### D. Cuotas / Installments (`server/routes/installments.js`)

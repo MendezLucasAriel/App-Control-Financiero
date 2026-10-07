@@ -10,17 +10,23 @@ import {
   Info,
   X,
   CreditCard,
-  AlertTriangle
+  AlertTriangle,
+  ChevronDown,
+  Check
 } from 'lucide-react';
 import { 
   fetchFixedExpenses, 
   fetchFixedExpenseHistory, 
   createFixedExpense, 
+  updateFixedExpense,
   updateFixedExpenseAmount, 
   updateFixedExpensePayment, 
   deleteFixedExpense,
-  updateInstallmentPayment
+  updateInstallmentPayment,
+  fetchAccounts,
+  fetchCreditCards
 } from '../services/api';
+import AccountSelect from './investments/AccountSelect';
 import { formatCurrency, formatMonthName } from '../utils/format';
 
 export default function FixedExpensesView({ currentMonth, categories, refreshKey, onRefreshNeeded }) {
@@ -28,11 +34,23 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
   const [loading, setLoading] = useState(true);
   const [, setError] = useState(null);
 
-  // Update Amount Modal state
-  const [selectedExpenseForUpdate, setSelectedExpenseForUpdate] = useState(null);
-  const [newAmount, setNewAmount] = useState('');
-  const [effectiveFromMonth, setEffectiveFromMonth] = useState(currentMonth);
-  const [isUpdatingAmount, setIsUpdatingAmount] = useState(false);
+  // Available Accounts & Cards for payment method selection
+  const [availableAccounts, setAvailableAccounts] = useState([]);
+  const [availableCards, setAvailableCards] = useState([]);
+  const [openOverrideMenuId, setOpenOverrideMenuId] = useState(null);
+
+  // Edit Modal state (general info + versioned amount & payment method)
+  const [selectedExpenseForEdit, setSelectedExpenseForEdit] = useState(null);
+  const [editName, setEditName] = useState('');
+  const [editAmount, setEditAmount] = useState('');
+  const [editDueDay, setEditDueDay] = useState(10);
+  const [editCategoryId, setEditCategoryId] = useState('');
+  const [editSubdivisionId, setEditSubdivisionId] = useState('');
+  const [editNotes, setEditNotes] = useState('');
+  const [editPaymentMethod, setEditPaymentMethod] = useState('Mercado Pago');
+  const [editAccountId, setEditAccountId] = useState('');
+  const [editEffectiveFrom, setEditEffectiveFrom] = useState(currentMonth);
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
 
   // History Modal state
   const [selectedExpenseForHistory, setSelectedExpenseForHistory] = useState(null);
@@ -47,6 +65,8 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
   const [newCategoryId, setNewCategoryId] = useState('');
   const [newSubdivisionId, setNewSubdivisionId] = useState('');
   const [newNotes, setNewNotes] = useState('');
+  const [newPaymentMethod, setNewPaymentMethod] = useState('Mercado Pago');
+  const [newAccountId, setNewAccountId] = useState('');
   const [isCreating, setIsCreating] = useState(false);
 
   const loadFixedExpenses = useCallback(async () => {
@@ -71,7 +91,16 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
     loadFixedExpenses();
   }, [loadFixedExpenses, refreshKey]);
 
-  // Handle Payment Status Toggle
+  useEffect(() => {
+    fetchAccounts(false).then((res) => {
+      if (res.success) setAvailableAccounts(res.data || []);
+    }).catch(() => {});
+    fetchCreditCards().then((res) => {
+      if (res.success) setAvailableCards(res.data || []);
+    }).catch(() => {});
+  }, []);
+
+  // Handle Payment Status Toggle (1-click default payment)
   const handleTogglePayment = async (item) => {
     const newStatus = item.payment_status === 'paid' ? 'pending' : 'paid';
     try {
@@ -87,7 +116,8 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
           month: currentMonth,
           status: newStatus,
           create_transaction: true,
-          payment_method: 'Mercado Pago'
+          payment_method: item.payment_method || 'Mercado Pago',
+          account_id: item.account_id || null
         });
       }
       await loadFixedExpenses();
@@ -97,40 +127,82 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
     }
   };
 
-  // Open Update Amount Modal
-  const handleOpenUpdateModal = (item) => {
-    setSelectedExpenseForUpdate(item);
-    setNewAmount(String(item.current_amount || ''));
-    setEffectiveFromMonth(currentMonth);
+  // Handle Override Payment for this specific month only
+  const handlePayWithOverride = async (item, overridePm, overrideAccId = null) => {
+    setOpenOverrideMenuId(null);
+    try {
+      await updateFixedExpensePayment(item.id, {
+        month: currentMonth,
+        status: 'paid',
+        create_transaction: true,
+        payment_method: overridePm || 'Mercado Pago',
+        account_id: overrideAccId
+      });
+      await loadFixedExpenses();
+      if (onRefreshNeeded) onRefreshNeeded();
+    } catch (err) {
+      alert('Error al registrar pago con medio alternativo: ' + err.message);
+    }
   };
 
-  const handleSaveUpdatedAmount = async (e) => {
+  // Open Edit Modal
+  const handleOpenEditModal = (item) => {
+    setSelectedExpenseForEdit(item);
+    setEditName(item.name || '');
+    setEditAmount(String(item.current_amount || ''));
+    setEditDueDay(item.due_day || 10);
+    setEditCategoryId(item.category_id ? String(item.category_id) : '');
+    setEditSubdivisionId(item.subdivision_id ? String(item.subdivision_id) : '');
+    setEditNotes(item.notes || '');
+    setEditPaymentMethod(item.default_payment_method || item.payment_method || 'Mercado Pago');
+    setEditAccountId(item.default_account_id ? String(item.default_account_id) : (item.account_id ? String(item.account_id) : ''));
+    setEditEffectiveFrom(currentMonth);
+  };
+
+  // Save Edit Modal
+  const handleSaveEdit = async (e) => {
     e.preventDefault();
-    if (!newAmount || isNaN(newAmount) || Number(newAmount) <= 0) {
+    if (!editName.trim()) {
+      alert('Por favor ingresa un nombre.');
+      return;
+    }
+    if (!editAmount || isNaN(editAmount) || Number(editAmount) <= 0) {
       alert('Por favor ingresa un monto válido.');
       return;
     }
-    if (!effectiveFromMonth) {
+    if (!editEffectiveFrom) {
       alert('Por favor selecciona el mes a partir del cual rige el cambio.');
       return;
     }
 
-    setIsUpdatingAmount(true);
+    setIsSavingEdit(true);
     try {
-      const res = await updateFixedExpenseAmount(selectedExpenseForUpdate.id, {
-        new_amount: Number(newAmount),
-        effective_from: effectiveFromMonth
+      // 1. Update general info
+      const generalRes = await updateFixedExpense(selectedExpenseForEdit.id, {
+        name: editName.trim(),
+        category_id: editCategoryId ? Number(editCategoryId) : null,
+        subdivision_id: editSubdivisionId ? Number(editSubdivisionId) : null,
+        due_day: Number(editDueDay),
+        notes: editNotes.trim() || null
       });
+      if (!generalRes.success) throw new Error(generalRes.message || 'Error al actualizar información general');
 
-      if (!res.success) throw new Error(res.message || 'Error al actualizar');
+      // 2. Update versioned amount & payment method
+      const versionRes = await updateFixedExpenseAmount(selectedExpenseForEdit.id, {
+        new_amount: Number(editAmount),
+        payment_method: editPaymentMethod.trim() || 'Mercado Pago',
+        account_id: editAccountId ? Number(editAccountId) : null,
+        effective_from: editEffectiveFrom
+      });
+      if (!versionRes.success) throw new Error(versionRes.message || 'Error al actualizar condiciones');
 
-      setSelectedExpenseForUpdate(null);
+      setSelectedExpenseForEdit(null);
       await loadFixedExpenses();
       if (onRefreshNeeded) onRefreshNeeded();
     } catch (err) {
       alert(err.message);
     } finally {
-      setIsUpdatingAmount(false);
+      setIsSavingEdit(false);
     }
   };
 
@@ -164,7 +236,9 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
         due_day: Number(newDueDay),
         category_id: newCategoryId ? Number(newCategoryId) : null,
         subdivision_id: newSubdivisionId ? Number(newSubdivisionId) : null,
-        notes: newNotes.trim() || null
+        notes: newNotes.trim() || null,
+        payment_method: newPaymentMethod.trim() || 'Mercado Pago',
+        account_id: newAccountId ? Number(newAccountId) : null
       });
 
       if (!res.success) throw new Error(res.message);
@@ -173,6 +247,8 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
       setNewName('');
       setNewInitialAmount('');
       setNewNotes('');
+      setNewPaymentMethod('Mercado Pago');
+      setNewAccountId('');
       await loadFixedExpenses();
       if (onRefreshNeeded) onRefreshNeeded();
     } catch (err) {
@@ -322,31 +398,97 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
                 >
                   {/* Left: Info */}
                   <div className="flex items-start gap-3">
-                    <button
-                      onClick={() => handleTogglePayment(item)}
-                      title={
-                        isPaid 
-                          ? 'Marcar como pendiente' 
-                          : isOverdue 
-                            ? 'Vencida: Marcar como pagado' 
-                            : 'Marcar como pagado'
-                      }
-                      className={`p-2 rounded-xl border transition mt-0.5 ${
-                        isPaid 
-                          ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30' 
-                          : isOverdue
-                            ? 'bg-rose-500/20 text-rose-400 border-rose-500/40 hover:bg-emerald-500/20 hover:text-emerald-400 hover:border-emerald-500/30'
-                            : 'bg-slate-800 text-slate-400 border-slate-700 hover:text-emerald-400 hover:border-emerald-500/30'
-                      }`}
-                    >
-                      {isPaid ? (
-                        <CheckCircle2 className="w-5 h-5" />
-                      ) : isOverdue ? (
-                        <AlertTriangle className="w-5 h-5" />
-                      ) : (
-                        <Clock className="w-5 h-5" />
+                    <div className="relative flex items-center shrink-0">
+                      <button
+                        onClick={() => handleTogglePayment(item)}
+                        title={
+                          isPaid 
+                            ? 'Marcar como pendiente' 
+                            : isOverdue 
+                              ? `Vencida: Marcar como pagado (con ${item.payment_method})` 
+                              : `Marcar como pagado (con ${item.payment_method})`
+                        }
+                        className={`p-2 rounded-xl border transition mt-0.5 ${
+                          isPaid 
+                            ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30' 
+                            : isOverdue
+                              ? 'bg-rose-500/20 text-rose-400 border-rose-500/40 hover:bg-emerald-500/20 hover:text-emerald-400 hover:border-emerald-500/30'
+                              : 'bg-slate-800 text-slate-400 border-slate-700 hover:text-emerald-400 hover:border-emerald-500/30'
+                        }`}
+                      >
+                        {isPaid ? (
+                          <CheckCircle2 className="w-5 h-5" />
+                        ) : isOverdue ? (
+                          <AlertTriangle className="w-5 h-5" />
+                        ) : (
+                          <Clock className="w-5 h-5" />
+                        )}
+                      </button>
+
+                      {!item.is_installment && !isPaid && (
+                        <div className="relative ml-1">
+                          <button
+                            type="button"
+                            onClick={() => setOpenOverrideMenuId(openOverrideMenuId === item.id ? null : item.id)}
+                            title="Pagar solo este mes con otro medio..."
+                            className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition border border-transparent hover:border-slate-700"
+                          >
+                            <ChevronDown className="w-3.5 h-3.5" />
+                          </button>
+
+                          {openOverrideMenuId === item.id && (
+                            <>
+                              <div 
+                                className="fixed inset-0 z-20" 
+                                onClick={(e) => { e.stopPropagation(); setOpenOverrideMenuId(null); }} 
+                              />
+                              <div className="absolute left-0 top-full mt-1.5 z-30 w-60 p-2 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl space-y-1">
+                                <div className="px-2 py-1 text-[11px] font-semibold text-slate-400 border-b border-slate-800">
+                                  Pagar {formatMonthName(currentMonth)} con:
+                                </div>
+                                <div className="max-h-52 overflow-y-auto space-y-0.5 py-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => handlePayWithOverride(item, item.default_payment_method || item.payment_method || 'Mercado Pago', item.default_account_id || item.account_id)}
+                                    className="w-full text-left px-2 py-1.5 rounded-lg text-xs font-semibold text-indigo-300 hover:bg-indigo-950/60 flex items-center justify-between"
+                                  >
+                                    <span className="truncate">Predeterminado ({item.default_payment_method || item.payment_method})</span>
+                                    <Check className="w-3 h-3 ml-1 shrink-0 text-indigo-400" />
+                                  </button>
+
+                                  {['Mercado Pago', 'Efectivo', 'Transferencia']
+                                    .filter(m => m !== (item.default_payment_method || item.payment_method))
+                                    .map(method => (
+                                      <button
+                                        key={method}
+                                        type="button"
+                                        onClick={() => handlePayWithOverride(item, method, null)}
+                                        className="w-full text-left px-2 py-1.5 rounded-lg text-xs text-slate-300 hover:text-white hover:bg-slate-800 transition"
+                                      >
+                                        {method}
+                                      </button>
+                                    ))}
+
+                                  {availableAccounts
+                                    .filter(a => a.name !== (item.default_payment_method || item.payment_method))
+                                    .map(acc => (
+                                      <button
+                                        key={acc.id}
+                                        type="button"
+                                        onClick={() => handlePayWithOverride(item, acc.name, acc.id)}
+                                        className="w-full text-left px-2 py-1.5 rounded-lg text-xs text-slate-300 hover:text-white hover:bg-slate-800 transition flex items-center justify-between"
+                                      >
+                                        <span className="truncate">{acc.name}</span>
+                                        <span className="text-[10px] text-slate-500 font-mono shrink-0 ml-1">{acc.type}</span>
+                                      </button>
+                                    ))}
+                                </div>
+                              </div>
+                            </>
+                          )}
+                        </div>
                       )}
-                    </button>
+                    </div>
 
                     <div>
                       <div className="flex items-center gap-2 flex-wrap">
@@ -389,6 +531,13 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
                           </>
                         ) : (
                           <>
+                            <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium border ${
+                              isPaid 
+                                ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/20' 
+                                : 'bg-indigo-500/10 text-indigo-300 border-indigo-500/20'
+                            }`}>
+                              💳 {isPaid ? `Pagado con ${item.payment_method}` : `Se abona con ${item.payment_method}`}
+                            </span>
                             {item.category_name && (
                               <span>{item.category_name} {item.subdivision_name ? `› ${item.subdivision_name}` : ''}</span>
                             )}
@@ -422,14 +571,14 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
                     <div className="flex items-center gap-1 border-l border-slate-800 pl-3">
                       {!item.is_installment ? (
                         <>
-                          {/* Update Amount Button */}
+                          {/* Edit Button */}
                           <button
-                            onClick={() => handleOpenUpdateModal(item)}
-                            title="Actualizar valor a partir de este mes"
+                            onClick={() => handleOpenEditModal(item)}
+                            title="Editar parámetros y condiciones de este gasto fijo"
                             className="px-2.5 py-1.5 rounded-lg bg-indigo-600/20 text-indigo-300 hover:bg-indigo-600/40 border border-indigo-500/30 text-xs font-medium transition flex items-center gap-1"
                           >
                             <Edit3 className="w-3.5 h-3.5" />
-                            <span className="hidden md:inline">Actualizar $</span>
+                            <span className="hidden md:inline">Editar</span>
                           </button>
 
                           {/* History Button */}
@@ -464,92 +613,203 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
         )}
       </div>
 
-      {/* MODAL: Actualizar Monto con Versionado */}
-      {selectedExpenseForUpdate && (
+      {/* MODAL: Editar Gasto Fijo y Condiciones con Versionado */}
+      {selectedExpenseForEdit && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm">
-          <div className="relative w-full max-w-md bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl overflow-hidden">
-            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800">
+          <div className="relative w-full max-w-lg bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl overflow-hidden max-h-[90vh] flex flex-col">
+            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 shrink-0">
               <div className="flex items-center gap-2">
                 <Edit3 className="w-5 h-5 text-indigo-400" />
                 <h3 className="text-base font-bold text-white">
-                  Actualizar {selectedExpenseForUpdate.name}
+                  Editar: {selectedExpenseForEdit.name}
                 </h3>
               </div>
               <button
-                onClick={() => setSelectedExpenseForUpdate(null)}
+                onClick={() => setSelectedExpenseForEdit(null)}
                 className="text-slate-400 hover:text-white"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveUpdatedAmount} className="p-6 space-y-4">
-              {/* Informative Banner */}
-              <div className="p-3.5 rounded-xl bg-indigo-950/40 border border-indigo-800/60 text-xs text-indigo-200 flex items-start gap-2.5">
-                <Info className="w-4 h-4 text-indigo-400 shrink-0 mt-0.5" />
-                <p>
-                  <strong className="text-white">Versionado histórico:</strong> Este nuevo precio solo afectará a los cálculos desde el mes seleccionado en adelante. Los meses anteriores se mantendrán intactos con su valor histórico original.
-                </p>
-              </div>
-
+            <form onSubmit={handleSaveEdit} className="p-6 space-y-4 overflow-y-auto">
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Monto Actual ({formatMonthName(currentMonth)})
+                  Nombre del Gasto Fijo *
                 </label>
-                <div className="px-3 py-2 bg-slate-950 border border-slate-800 rounded-xl text-slate-400 font-bold text-sm">
-                  {formatCurrency(selectedExpenseForUpdate.current_amount)}
+                <input
+                  type="text"
+                  required
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  placeholder="Ej: Alquiler, Fibertel, Netflix"
+                  className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Categoría
+                  </label>
+                  <select
+                    value={editCategoryId}
+                    onChange={(e) => {
+                      setEditCategoryId(e.target.value);
+                      const cat = expenseCategories.find(c => String(c.id) === e.target.value);
+                      if (cat?.subdivisions?.length > 0) {
+                        setEditSubdivisionId(String(cat.subdivisions[0].id));
+                      } else {
+                        setEditSubdivisionId('');
+                      }
+                    }}
+                    className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  >
+                    <option value="">Seleccionar categoría</option>
+                    {expenseCategories.map(c => (
+                      <option key={c.id} value={c.id}>{c.name}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Subdivisión
+                  </label>
+                  <select
+                    value={editSubdivisionId}
+                    onChange={(e) => setEditSubdivisionId(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  >
+                    <option value="">Sin subdivisión</option>
+                    {expenseCategories.find(c => String(c.id) === String(editCategoryId))?.subdivisions?.map(s => (
+                      <option key={s.id} value={s.id}>{s.name}</option>
+                    ))}
+                  </select>
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  Nuevo Monto ($) *
-                </label>
-                <div className="relative">
-                  <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400 font-bold">$</span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Día de Vencimiento (1 al 31)
+                  </label>
                   <input
                     type="number"
-                    step="0.01"
-                    required
-                    autoFocus
-                    value={newAmount}
-                    onChange={(e) => setNewAmount(e.target.value)}
-                    placeholder="Nuevo monto"
-                    className="w-full pl-8 pr-3 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-white font-bold text-base focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    min="1"
+                    max="31"
+                    value={editDueDay}
+                    onChange={(e) => setEditDueDay(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Notas / Observaciones
+                  </label>
+                  <input
+                    type="text"
+                    value={editNotes}
+                    onChange={(e) => setEditNotes(e.target.value)}
+                    placeholder="Número de cliente, notas..."
+                    className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   />
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-semibold text-slate-300 mb-1">
-                  ¿A partir de qué mes entra en vigencia? *
-                </label>
-                <input
-                  type="month"
-                  required
-                  value={effectiveFromMonth}
-                  onChange={(e) => setEffectiveFromMonth(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                />
-                <p className="text-[11px] text-slate-400 mt-1">
-                  Recomendado: el mes actual ({currentMonth}) o el siguiente.
+              {/* Box: Condiciones con Versionado Temporal */}
+              <div className="p-4 rounded-xl bg-slate-950/70 border border-slate-800 space-y-3">
+                <div className="text-xs font-bold text-indigo-300 flex items-center gap-1.5">
+                  <Info className="w-4 h-4 text-indigo-400 shrink-0" />
+                  <span>Condiciones con versionado temporal</span>
+                </div>
+                <p className="text-[11px] text-slate-400 leading-relaxed">
+                  El monto y medio de pago se aplicarán a partir del mes seleccionado. Los meses anteriores se mantendrán intactos con sus valores históricos.
                 </p>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">
+                      Monto Vigente ($) *
+                    </label>
+                    <div className="relative">
+                      <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400 font-bold">$</span>
+                      <input
+                        type="number"
+                        step="0.01"
+                        required
+                        value={editAmount}
+                        onChange={(e) => setEditAmount(e.target.value)}
+                        placeholder="0.00"
+                        className="w-full pl-8 pr-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white font-bold text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">
+                      ¿Rige a partir de qué mes? *
+                    </label>
+                    <input
+                      type="month"
+                      required
+                      value={editEffectiveFrom}
+                      onChange={(e) => setEditEffectiveFrom(e.target.value)}
+                      className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">
+                      Medio de Pago habitual *
+                    </label>
+                    <input
+                      type="text"
+                      list="edit-fe-payment-methods"
+                      value={editPaymentMethod}
+                      onChange={(e) => setEditPaymentMethod(e.target.value)}
+                      placeholder="Mercado Pago, Efectivo..."
+                      className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                    <datalist id="edit-fe-payment-methods">
+                      <option value="Mercado Pago" />
+                      <option value="Efectivo" />
+                      <option value="Transferencia" />
+                      {availableCards.map(c => <option key={c.id} value={c.name} />)}
+                      {availableAccounts.map(a => <option key={a.id} value={a.name} />)}
+                    </datalist>
+                  </div>
+
+                  <div>
+                    <AccountSelect
+                      value={editAccountId}
+                      onChange={(id, acc) => {
+                        setEditAccountId(id);
+                        if (acc) setEditPaymentMethod(acc.name);
+                      }}
+                      className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                </div>
               </div>
 
               <div className="pt-2 flex gap-2">
                 <button
                   type="button"
-                  onClick={() => setSelectedExpenseForUpdate(null)}
+                  onClick={() => setSelectedExpenseForEdit(null)}
                   className="flex-1 py-2.5 rounded-xl bg-slate-800 text-slate-300 hover:text-white text-xs font-semibold transition"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  disabled={isUpdatingAmount}
+                  disabled={isSavingEdit}
                   className="flex-1 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition shadow-md shadow-indigo-600/25 disabled:opacity-50"
                 >
-                  {isUpdatingAmount ? 'Guardando...' : 'Aplicar Cambio'}
+                  {isSavingEdit ? 'Guardando...' : 'Guardar Cambios'}
                 </button>
               </div>
             </form>
@@ -557,7 +817,7 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
         </div>
       )}
 
-      {/* MODAL: Historial de Precios */}
+      {/* MODAL: Historial de Precios y Medios de Pago */}
       {selectedExpenseForHistory && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm">
           <div className="relative w-full max-w-md bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl overflow-hidden">
@@ -578,7 +838,7 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
 
             <div className="p-6 space-y-4 max-h-[70vh] overflow-y-auto">
               <p className="text-xs text-slate-400">
-                Evolución de los importes a lo largo del tiempo:
+                Evolución de los importes y medios de pago a lo largo del tiempo:
               </p>
 
               {loadingHistory ? (
@@ -599,9 +859,14 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
                         }`}
                       >
                         <div className="flex items-center justify-between">
-                          <span className="text-base font-bold text-white">
-                            {formatCurrency(ver.amount)}
-                          </span>
+                          <div>
+                            <span className="text-base font-bold text-white">
+                              {formatCurrency(ver.amount)}
+                            </span>
+                            <span className="ml-2 text-xs text-indigo-300 font-medium">
+                              • {ver.payment_method || 'Mercado Pago'}
+                            </span>
+                          </div>
                           {isCurrent && (
                             <span className="text-[10px] uppercase font-bold px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/40">
                               Vigente este mes
@@ -735,6 +1000,40 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
                       <option key={s.id} value={s.id}>{s.name}</option>
                     ))}
                   </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Medio de Pago habitual *
+                  </label>
+                  <input
+                    type="text"
+                    list="new-fe-payment-methods"
+                    value={newPaymentMethod}
+                    onChange={(e) => setNewPaymentMethod(e.target.value)}
+                    placeholder="Mercado Pago, Efectivo..."
+                    className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                  <datalist id="new-fe-payment-methods">
+                    <option value="Mercado Pago" />
+                    <option value="Efectivo" />
+                    <option value="Transferencia" />
+                    {availableCards.map(c => <option key={c.id} value={c.name} />)}
+                    {availableAccounts.map(a => <option key={a.id} value={a.name} />)}
+                  </datalist>
+                </div>
+
+                <div>
+                  <AccountSelect
+                    value={newAccountId}
+                    onChange={(id, acc) => {
+                      setNewAccountId(id);
+                      if (acc) setNewPaymentMethod(acc.name);
+                    }}
+                    className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
                 </div>
               </div>
 

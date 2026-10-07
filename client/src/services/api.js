@@ -98,11 +98,20 @@ export async function createFixedExpense(data) {
   return res.json();
 }
 
-export async function updateFixedExpenseAmount(id, { new_amount, effective_from }) {
+export async function updateFixedExpense(id, data) {
+  const res = await fetch(`${API_BASE}/fixed-expenses/${id}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(data)
+  });
+  return res.json();
+}
+
+export async function updateFixedExpenseAmount(id, data) {
   const res = await fetch(`${API_BASE}/fixed-expenses/${id}/update-amount`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ new_amount, effective_from })
+    body: JSON.stringify(data)
   });
   return res.json();
 }
