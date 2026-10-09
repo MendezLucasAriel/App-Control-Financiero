@@ -80,8 +80,58 @@ export async function testTelegramToken(token) {
   }
 }
 
+function escapeRegex(s) {
+  return String(s || '').replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
+}
+
+const SUBDIVISION_KEYWORDS = [
+  // GASTOS
+  { subPattern: /combustible/i, keywords: /\b(gnc|nafta|combustible|gasoil|ypf|shell|axion|puma|infill|estacion de servicio)\b/i },
+  { subPattern: /transporte p[uú]blico/i, keywords: /\b(sube|colectivo|subte|tren|bondi|metrob[uú]s)\b/i },
+  { subPattern: /taxi|uber|cabify/i, keywords: /\b(taxi|uber|cabify|didi|remis|remise)\b/i },
+  { subPattern: /peaje|estacionamiento/i, keywords: /\b(peaje|estacionamiento|telepase|parking|cochera|parquimetro)\b/i },
+  { subPattern: /mantenimiento.*taller|taller/i, keywords: /\b(mecanico|mec[aá]nico|taller|lavadero|gomeria|gomer[ií]a|cubiertas|neumaticos|repuestos|repuesto|service auto)\b/i },
+  { subPattern: /seguro auto/i, keywords: /\b(seguro auto|seguro moto|patente)\b/i },
+  { subPattern: /supermercado/i, keywords: /\b(super|supermercado|coto|carrefour|dia|d[ií]a|jumbo|disco|vea|chango\s*mas|vital|makro|maxiconsumo)\b/i },
+  { subPattern: /almac[eé]n/i, keywords: /\b(almacen|almac[eé]n|chino|despensa|autoservicio|minimercado)\b/i },
+  { subPattern: /carnicer[ií]a|verduler[ií]a/i, keywords: /\b(carniceria|carnicer[ií]a|verduleria|verduler[ií]a|polleria|poller[ií]a|fruteria|fruter[ií]a|pescaderia)\b/i },
+  { subPattern: /panader[ií]a/i, keywords: /\b(panaderia|panader[ií]a|pan|facturas|medialunas)\b/i },
+  { subPattern: /delivery/i, keywords: /\b(delivery|pedidosya|rappi|mcdonalds|mc donalds|mostaza|burger\s*king|empanadas|pizza|sushi)\b/i },
+  { subPattern: /farmacia/i, keywords: /\b(farmacia|farmacity|dr\s*ahorro|medicamento|medicamentos|remedio|remedios|aspirina|ibuprofeno)\b/i },
+  { subPattern: /gimnasio/i, keywords: /\b(gimnasio|gym|sportclub|megatlon|crossfit|unlam|pesas|entrenamiento|padel|futbol)\b/i },
+  { subPattern: /consultas m[eé]dicas|prepaga/i, keywords: /\b(medico|m[eé]dico|dentista|odontologo|odont[oó]logo|oculista|analisis|prepaga|osde|swiss\s*medical|galeno)\b/i },
+  { subPattern: /peluquer[ií]a|est[eé]tica/i, keywords: /\b(peluqueria|peluquer[ií]a|barberia|barber[ií]a|unas|uñas|estetica|est[eé]tica|manicura)\b/i },
+  { subPattern: /salidas|restaurante|bares/i, keywords: /\b(bar|restaurante|resto|cerveceria|cervecer[ií]a|boliche|cena|almuerzo|cafe|caf[eé]|starbucks|havanna)\b/i },
+  { subPattern: /streaming/i, keywords: /\b(netflix|spotify|youtube|disney|hbo|max|prime\s*video|star\+|apple\s*tv|crunchyroll)\b/i },
+  { subPattern: /cine|teatro/i, keywords: /\b(cine|cinemark|hoyts|teatro|recital|show)\b/i },
+  { subPattern: /luz|electricidad/i, keywords: /\b(edenor|edesur|luz|electricidad)\b/i },
+  { subPattern: /gas/i, keywords: /\b(metrogas|naturgy|gas\s*natural|garrafa)\b/i },
+  { subPattern: /agua/i, keywords: /\b(aysa|aguas)\b/i },
+  { subPattern: /internet|cable/i, keywords: /\b(telecentro|fibertel|flow|personal\s*flow|claro|movistar|internet|wifi|cablevision)\b/i },
+  { subPattern: /alquiler/i, keywords: /\b(alquiler|renta)\b/i },
+  { subPattern: /expensas/i, keywords: /\b(expensas)\b/i },
+  { subPattern: /caf[eé] al paso/i, keywords: /\b(cafecito|cafe al paso|caf[eé] al paso)\b/i },
+  { subPattern: /kiosco.*golosinas/i, keywords: /\b(kiosco|golosinas|alfajor|chicle|chocolate|caramelos)\b/i },
+  { subPattern: /cigarrillos/i, keywords: /\b(cigarros|cigarrillos|puchos|tabaco|vape)\b/i },
+  { subPattern: /propinas/i, keywords: /\b(propina|propinas)\b/i },
+
+  // INGRESOS
+  { subPattern: /sueldo neto|sueldo/i, keywords: /\b(sueldo|salario|recibo de sueldo|quincena)\b/i },
+  { subPattern: /aguinaldo/i, keywords: /\b(aguinaldo|sac)\b/i },
+  { subPattern: /bono/i, keywords: /\b(bono|incentivo|premio produccion)\b/i },
+  { subPattern: /horas extras/i, keywords: /\b(horas extras|hs extras)\b/i },
+  { subPattern: /freelance/i, keywords: /\b(freelance|proyecto|proyectos|honorarios|cliente|laburo extra)\b/i },
+  { subPattern: /changas|asesor[ií]as/i, keywords: /\b(changa|changas|asesoria|asesor[ií]a|consultoria|consultor[ií]a)\b/i },
+  { subPattern: /comisiones/i, keywords: /\b(comision|comisiones)\b/i },
+  { subPattern: /ventas particulares/i, keywords: /\b(venta|ventas|vendo|marketplace)\b/i },
+  { subPattern: /rendimientos billeteras/i, keywords: /\b(rendimiento|rendimientos|intereses mp)\b/i },
+  { subPattern: /plazo fijo/i, keywords: /\b(plazo fijo|interes|intereses)\b/i },
+  { subPattern: /cripto|acciones/i, keywords: /\b(cripto|dividendos|dividendo)\b/i },
+  { subPattern: /reintegros|cashback/i, keywords: /\b(reintegro|reintegros|cashback|devolucion|devoluci[oó]n)\b/i }
+];
+
 // Heuristic parsing for text messages
-function parseTextMessage(text) {
+export function parseTextMessage(text) {
   const clean = text.trim();
   const isIncome = clean.startsWith('+') || /^(ingreso|cobro|sueldo|honorarios)/i.test(clean);
   const stripped = clean.replace(/^\+/, '').trim();
@@ -98,73 +148,161 @@ function parseTextMessage(text) {
   let description = stripped.replace(matchAmount[0], '').trim();
   description = description.replace(/^(\$|de|en|por)\s+/i, '').trim();
 
-  // Detect payment method keywords
-  let paymentMethod = 'Mercado Pago';
-  if (/d[eé]bito/i.test(description)) {
-    paymentMethod = 'Tarjeta de Débito';
-    description = description.replace(/d[eé]bito/i, '').trim();
-  } else if (/cr[eé]dito/i.test(description)) {
-    paymentMethod = 'Tarjeta de Crédito';
-    description = description.replace(/cr[eé]dito/i, '').trim();
-  } else if (/efectivo/i.test(description)) {
-    paymentMethod = 'Efectivo';
-    description = description.replace(/efectivo/i, '').trim();
-  } else if (/lemon/i.test(description)) {
-    paymentMethod = 'Lemon';
-    description = description.replace(/lemon/i, '').trim();
-  } else if (/galicia/i.test(description)) {
-    paymentMethod = 'Banco Galicia';
-    description = description.replace(/galicia/i, '').trim();
-  } else if (/santander/i.test(description)) {
-    paymentMethod = 'Banco Santander';
-    description = description.replace(/santander/i, '').trim();
-  } else if (/bbva/i.test(description)) {
-    paymentMethod = 'Banco BBVA';
-    description = description.replace(/bbva/i, '').trim();
-  } else if (/mp|mercado\s*pago/i.test(description)) {
-    paymentMethod = 'Mercado Pago';
-    description = description.replace(/mp|mercado\s*pago/i, '').trim();
+  // Load active accounts and mapped methods from DB
+  let accounts = [];
+  try {
+    accounts = db.prepare('SELECT id, name FROM accounts WHERE is_active = 1').all();
+  } catch (_) {}
+
+  let mappedMethods = [];
+  try {
+    mappedMethods = db.prepare('SELECT payment_method FROM payment_method_accounts').all().map(r => r.payment_method);
+  } catch (_) {}
+
+  // List of common Argentine payment method aliases
+  const aliasMap = [
+    { pattern: /\b(ual[aá])\b/i, canonical: 'Ualá' },
+    { pattern: /\b(mp|mercado\s*pago)\b/i, canonical: 'Mercado Pago' },
+    { pattern: /\b(efectivo|cash)\b/i, canonical: 'Efectivo' },
+    { pattern: /\b(d[eé]bito|tarjeta\s*(?:de\s*)?d[eé]bito)\b/i, canonical: 'Tarjeta de Débito' },
+    { pattern: /\b(cr[eé]dito|tarjeta\s*(?:de\s*)?cr[eé]dito)\b/i, canonical: 'Tarjeta de Crédito' },
+    { pattern: /\b(lemon|lemon\s*cash)\b/i, canonical: 'Lemon' },
+    { pattern: /\b(galicia|banco\s*galicia)\b/i, canonical: 'Banco Galicia' },
+    { pattern: /\b(santander|banco\s*santander)\b/i, canonical: 'Banco Santander' },
+    { pattern: /\b(bbva|banco\s*bbva)\b/i, canonical: 'Banco BBVA' },
+    { pattern: /\b(supervielle|banco\s*supervielle)\b/i, canonical: 'Supervielle' },
+    { pattern: /\b(macro|banco\s*macro)\b/i, canonical: 'Banco Macro' },
+    { pattern: /\b(naci[oó]n|banco\s*naci[oó]n)\b/i, canonical: 'Banco Nación' },
+    { pattern: /\b(provincia|banco\s*provincia)\b/i, canonical: 'Banco Provincia' },
+    { pattern: /\b(brubank)\b/i, canonical: 'Brubank' },
+    { pattern: /\b(naranja\s*x|naranja)\b/i, canonical: 'Naranja X' },
+    { pattern: /\b(cuenta\s*dni)\b/i, canonical: 'Cuenta DNI' },
+    { pattern: /\b(modo)\b/i, canonical: 'MODO' },
+    { pattern: /\b(personal\s*pay)\b/i, canonical: 'Personal Pay' },
+    { pattern: /\b(prex)\b/i, canonical: 'Prex' },
+    { pattern: /\b(belo)\b/i, canonical: 'Belo' }
+  ];
+
+  let paymentMethod = null;
+  let resolvedAccountId = null;
+
+  // 1. Check known aliases
+  for (const item of aliasMap) {
+    if (item.pattern.test(description)) {
+      const matchedAccount = accounts.find(a => a.name.toLowerCase() === item.canonical.toLowerCase() || item.pattern.test(a.name));
+      if (matchedAccount) {
+        paymentMethod = matchedAccount.name;
+        resolvedAccountId = matchedAccount.id;
+      } else {
+        const matchedMapped = mappedMethods.find(m => m.toLowerCase() === item.canonical.toLowerCase() || item.pattern.test(m));
+        paymentMethod = matchedMapped || item.canonical;
+      }
+      description = description.replace(item.pattern, '').trim();
+      break;
+    }
+  }
+
+  // 2. Check accounts directly by name
+  if (!paymentMethod) {
+    for (const acc of accounts) {
+      const accRegex = new RegExp('\\b' + escapeRegex(acc.name) + '\\b', 'i');
+      if (accRegex.test(description)) {
+        paymentMethod = acc.name;
+        resolvedAccountId = acc.id;
+        description = description.replace(accRegex, '').trim();
+        break;
+      }
+    }
+  }
+
+  // 3. Fallback to most frequent payment method or Mercado Pago
+  if (!paymentMethod) {
+    try {
+      const topMethod = db.prepare('SELECT payment_method FROM transactions GROUP BY payment_method ORDER BY COUNT(*) DESC LIMIT 1').get();
+      paymentMethod = topMethod?.payment_method || 'Mercado Pago';
+    } catch (_) {
+      paymentMethod = 'Mercado Pago';
+    }
   }
 
   // Cleanup description
-  description = description.replace(/^(en|con|de|por)\s+/i, '').trim();
+  description = description.replace(/^(\$|de|en|por|con)\s+/i, '').replace(/\s+/g, ' ').trim();
   if (!description) {
     description = isIncome ? 'Ingreso registrado' : 'Gasto registrado';
   }
 
-  // Best-effort category matching
+  // Best-effort category and subdivision matching
+  const targetType = isIncome ? 'ingreso' : 'gasto';
   let categoryId = null;
   let subdivisionId = null;
-  const targetType = isIncome ? 'ingreso' : 'gasto';
 
+  // A. Local history memory (learns from user's past transactions)
   try {
-    const cats = db.prepare('SELECT id, name FROM categories WHERE type = ?').all(targetType);
-    for (const c of cats) {
-      if (new RegExp(c.name, 'i').test(description)) {
-        categoryId = c.id;
-        break;
+    const historyRows = db.prepare(`
+      SELECT LOWER(TRIM(description)) as norm_desc, category_id, subdivision_id
+      FROM transactions
+      WHERE category_id IS NOT NULL AND description IS NOT NULL AND TRIM(description) != ''
+      GROUP BY norm_desc, category_id, subdivision_id
+      ORDER BY id DESC
+    `).all();
+
+    for (const hr of historyRows) {
+      if (hr.norm_desc.length >= 3) {
+        const histRegex = new RegExp('\\b' + escapeRegex(hr.norm_desc) + '\\b', 'i');
+        if (histRegex.test(description)) {
+          categoryId = hr.category_id;
+          subdivisionId = hr.subdivision_id;
+          break;
+        }
       }
     }
+  } catch (_) {}
 
-    if (!categoryId && cats.length > 0) {
-      // Common keywords
-      if (/super|coto|dia|carrefour|chino|almacen|verduleria|panaderia/i.test(description)) {
-        const foodCat = cats.find(c => /aliment|comida|super/i.test(c.name));
-        if (foodCat) categoryId = foodCat.id;
-      } else if (/farmacia|medic|remedio|salud/i.test(description)) {
-        const healthCat = cats.find(c => /salud|farmacia/i.test(c.name));
-        if (healthCat) categoryId = healthCat.id;
-      } else if (/uber|cabify|taxi|nafta|combustible|colectivo|sube/i.test(description)) {
-        const transCat = cats.find(c => /transporte|auto|viaje/i.test(c.name));
-        if (transCat) categoryId = transCat.id;
+  // B. Subdivisions keywords
+  if (!categoryId) {
+    try {
+      const allSubs = db.prepare(`
+        SELECT s.id as sub_id, s.name as sub_name, c.id as cat_id, c.name as cat_name
+        FROM subdivisions s
+        JOIN categories c ON s.category_id = c.id
+        WHERE c.type = ?
+      `).all(targetType);
+
+      for (const rule of SUBDIVISION_KEYWORDS) {
+        if (rule.keywords.test(description)) {
+          const matchedSub = allSubs.find(s => rule.subPattern.test(s.sub_name));
+          if (matchedSub) {
+            categoryId = matchedSub.cat_id;
+            subdivisionId = matchedSub.sub_id;
+            break;
+          }
+        }
       }
-    }
 
-    if (!categoryId && cats.length > 0) {
-      categoryId = cats[0].id;
-    }
-  } catch {
-    // Ignore category matching errors
+      // C. Subdivisions direct name match
+      if (!categoryId) {
+        for (const s of allSubs) {
+          const subRegex = new RegExp('\\b' + escapeRegex(s.sub_name.toLowerCase()) + '\\b', 'i');
+          if (subRegex.test(description)) {
+            categoryId = s.cat_id;
+            subdivisionId = s.sub_id;
+            break;
+          }
+        }
+      }
+
+      // D. Categories direct name match
+      if (!categoryId) {
+        const allCats = db.prepare('SELECT id, name FROM categories WHERE type = ?').all(targetType);
+        for (const c of allCats) {
+          const catRegex = new RegExp('\\b' + escapeRegex(c.name.toLowerCase()) + '\\b', 'i');
+          if (catRegex.test(description)) {
+            categoryId = c.id;
+            break;
+          }
+        }
+      }
+    } catch (_) {}
   }
 
   // Detect microexpense (under 5000 or typical impulse words)
@@ -175,6 +313,7 @@ function parseTextMessage(text) {
     amount,
     description,
     payment_method: paymentMethod,
+    account_id: resolvedAccountId,
     category_id: categoryId,
     subdivision_id: subdivisionId,
     is_microexpense: isMicro ? 1 : 0
@@ -215,10 +354,11 @@ function insertTransaction(data) {
   );
 
   return db.prepare(`
-    SELECT t.*, c.name as category_name, s.name as subdivision_name
+    SELECT t.*, c.name as category_name, s.name as subdivision_name, a.name as account_name
     FROM transactions t
     LEFT JOIN categories c ON t.category_id = c.id
     LEFT JOIN subdivisions s ON t.subdivision_id = s.id
+    LEFT JOIN accounts a ON t.account_id = a.id
     WHERE t.id = ?
   `).get(info.lastInsertRowid);
 }
@@ -328,12 +468,17 @@ Enviame una foto de un ticket de compra o una captura de Mercado Pago y la extra
         receipt_url: `/uploads/${filename}`
       });
 
+      const catDisplay = tx.category_name
+        ? (tx.subdivision_name ? `${tx.category_name} ➔ ${tx.subdivision_name}` : tx.category_name)
+        : 'General';
+      const methodDisplay = tx.payment_method + (tx.account_name && tx.account_name !== tx.payment_method ? ` (${tx.account_name})` : '');
+
       const successMsg = `✅ *Comprobante procesado y guardado*
 
 📝 *Concepto:* ${tx.description}
 💵 *Monto:* ${formatMoney(tx.amount)}
-🏷️ *Categoria:* ${tx.category_name || 'General'}
-💳 *Medio:* ${tx.payment_method}
+🏷️ *Categoría:* ${catDisplay}
+💳 *Medio:* ${methodDisplay}
 📅 *Fecha:* ${tx.date}`;
 
       await sendTelegramMessage(token, chatId, successMsg);
@@ -359,14 +504,18 @@ Enviame una foto de un ticket de compra o una captura de Mercado Pago y la extra
 
     const tx = insertTransaction(parsed);
     const isInc = tx.type === 'ingreso';
+    const catDisplay = tx.category_name
+      ? (tx.subdivision_name ? `${tx.category_name} ➔ ${tx.subdivision_name}` : tx.category_name)
+      : 'Sin categoría';
+    const methodDisplay = tx.payment_method + (tx.account_name && tx.account_name !== tx.payment_method ? ` (${tx.account_name})` : '');
 
     const reply = `✅ *Movimiento guardado exitosamente*
 
 📝 *Concepto:* ${tx.description}
 💵 *Monto:* ${isInc ? '+' : '-'}${formatMoney(tx.amount)}
 🏷️ *Tipo:* ${isInc ? 'Ingreso' : 'Gasto'}
-📁 *Categoria:* ${tx.category_name || 'Sin categoria'}
-💳 *Medio:* ${tx.payment_method}
+📁 *Categoría:* ${catDisplay}
+💳 *Medio:* ${methodDisplay}
 📅 *Fecha:* ${tx.date}`;
 
     await sendTelegramMessage(token, chatId, reply);
