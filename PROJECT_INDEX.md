@@ -52,10 +52,10 @@ Control-Financiero-AntiGravity/
 │   │   ├── portfolio.js            # Lógica financiera pura: conversiones multimoneda, dólar promedio y consolidación
 │   │   ├── portfolio.test.js       # Tests unitarios de cálculos FX y conversiones
 │   │   ├── portfolioQueries.js     # Consultas comunes, settings de patrimonio, cotizaciones y posiciones valuadas (loadPositions)
-│   │   ├── telegramBot.js          # Servicio de bot de Telegram: long polling nativo, parseo heurístico, OCR vía Gemini, notas de voz con Whisper e inserción contable
-│   │   ├── telegramBot.test.js     # Tests unitarios de estado, test de token, parseo de texto y lifecycle del bot de Telegram
-│   │   ├── whisperService.js       # Servicio modular de transcripción con Whisper.cpp (GPU Vulkan AMD/NVIDIA/Intel, fallback CPU con -ng, diagnóstico y ffmpeg)
-│   │   └── whisperService.test.js  # Tests unitarios de configuración, parsing de dispositivos Vulkan y diagnósticos de hardware
+│   │   ├── telegramBot.js          # Servicio de bot de Telegram: long polling nativo, parseo heurístico con aprendizaje histórico, OCR vía Gemini, notas de voz con Whisper, teclados inline interactivos ([Deshacer] / [Editar categoría con subcategorías y medios]), comandos (/resumen, /movimientos, /deshacer) y persistencia con timestamp original de Telegram
+│   │   ├── telegramBot.test.js     # Tests unitarios de estado, test de token, parseo de texto, lifecycle, teclados inline, recibos y timestamps del bot de Telegram
+│   │   ├── whisperService.js       # Servicio modular de transcripción con Whisper.cpp (GPU Vulkan AMD/NVIDIA/Intel, fallback CPU con -ng, modelo medium.bin/small.bin, prompt de sesgo in-context dinámico, diagnóstico y ffmpeg)
+│   │   └── whisperService.test.js  # Tests unitarios de configuración, parsing de dispositivos Vulkan, diagnósticos de hardware y prompt dinámico
 │   └── utils/
 │       ├── csvParser.js            # Parser nativo RFC-4180 optimizado para extractos bancarios argentinos
 │       ├── csvParser.test.js       # Tests unitarios del parser CSV nativo
@@ -223,11 +223,11 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 - `POST /api/ai/parse-base64`: Procesa una imagen en base64 (capturas pegadas con <kbd>Ctrl</kbd> + <kbd>V</kbd>).
 
 ### G. Configuración y Copias de Seguridad (`server/routes/settings.js`)
-- `GET /api/settings`: Obtiene configuración (con API key y token de Telegram enmascarados por seguridad, y configuración de Whisper con defaults autodetectados).
-- `POST /api/settings`: Actualiza moneda, umbral de gasto hormiga, clave de Gemini, credenciales de Telegram (`telegram_bot_token`, `telegram_chat_id`, `telegram_bot_enabled`) y parámetros de Whisper (`whisper_exe_path`, `whisper_model_path`, `whisper_device_id`, `whisper_backend`, `whisper_threads`, `whisper_enabled`), aplicando reinicio en caliente del bot en segundo plano.
+- `GET /api/settings`: Obtiene configuración (con API key y token de Telegram enmascarados por seguridad, y configuración de Whisper con defaults autodetectados y `whisper_custom_prompt`).
+- `POST /api/settings`: Actualiza moneda, umbral de gasto hormiga, clave de Gemini, credenciales de Telegram (`telegram_bot_token`, `telegram_chat_id`, `telegram_bot_enabled`) y parámetros de Whisper (`whisper_exe_path`, `whisper_model_path`, `whisper_device_id`, `whisper_backend`, `whisper_threads`, `whisper_enabled`, `whisper_custom_prompt`), aplicando reinicio en caliente del bot en segundo plano.
 - `GET /api/settings/telegram/status`: Devuelve el estado en tiempo real del servicio de bot de Telegram (`isRunning`, `isEnabled`, `hasToken`, `hasChatId`, `username`, `botName`, `lastError`).
 - `POST /api/settings/telegram/test`: Valida un token contra la API oficial de Telegram (`getMe`) devolviendo el nombre y usuario del bot sin guardar cambios en la base de datos.
-- `GET /api/settings/whisper/diagnostics`: Ejecuta diagnóstico en caliente de Whisper CLI y FFmpeg. Detecta binarios, valida el modelo .bin, detecta aceleradores GPU Vulkan disponibles (AMD/NVIDIA/Intel) y devuelve dispositivos utilizables o capacidades de CPU.
+- `GET /api/settings/whisper/diagnostics`: Ejecuta diagnóstico en caliente de Whisper CLI y FFmpeg. Detecta binarios, valida el modelo .bin, detecta aceleradores GPU Vulkan disponibles (AMD/NVIDIA/Intel), devuelve `activePrompt` dinámico y dispositivos utilizables o capacidades de CPU.
 - `GET /api/settings/backup`: **Exportación total JSON** (v1.5) de todas las tablas base (`categories`, `subdivisions`, `fixed_expenses`, `fixed_expense_versions`, `fixed_expense_payments`, `installments`, `installment_payments`, `transactions` con `account_id`, `settings`) y tablas del módulo patrimonio, inversiones, estrategias y mapeos (`accounts`, `fx_rates`, `account_transfers`, `currency_conversions`, `account_movements`, `investment_assets`, `asset_trades`, `asset_yields`, `investment_strategies`, `strategy_allocations`, `payment_method_accounts`).
 - `POST /api/settings/restore`: **Restauración total JSON** atómica con transacción SQLite y validación de estructura. Soporta backups v1.5 y retrocompatibilidad v1.0/v1.1/v1.2/v1.3/v1.4 (preservando cuotas y datos existentes si no están en el backup).
 
