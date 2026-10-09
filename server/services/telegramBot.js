@@ -616,6 +616,8 @@ Enviame una foto de un ticket de compra o una captura de Mercado Pago y la extra
 
 📊 *Consultas rapidas:*
 • /resumen - Ver ingresos, gastos y balance de este mes
+• /movimientos - Ver los últimos 10 movimientos registrados
+• /deshacer - Cancelar el último movimiento
 • /ayuda - Mostrar este mensaje de asistencia`;
 
     await sendTelegramMessage(token, chatId, welcomeText);
@@ -641,6 +643,41 @@ Enviame una foto de un ticket de compra o una captura de Mercado Pago y la extra
 📝 *Movimientos registrados:* ${countRow?.count || 0}`;
 
     await sendTelegramMessage(token, chatId, summaryText);
+    return;
+  }
+
+  // Handle /movimientos or /ultimos command
+  if (text.startsWith('/movimientos') || text.startsWith('/ultimos') || text.startsWith('/historial')) {
+    const rows = db.prepare(`
+      SELECT t.id, t.date, t.description, t.amount, t.type, t.payment_method,
+             c.name as category_name, s.name as subdivision_name
+      FROM transactions t
+      LEFT JOIN categories c ON t.category_id = c.id
+      LEFT JOIN subdivisions s ON t.subdivision_id = s.id
+      ORDER BY t.date DESC, t.id DESC
+      LIMIT 10
+    `).all();
+
+    if (!rows || rows.length === 0) {
+      await sendTelegramMessage(token, chatId, 'ℹ️ *No hay movimientos registrados todavía.*');
+      return;
+    }
+
+    let msg = `📋 *Últimos ${rows.length} movimientos:*\n\n`;
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      const isInc = r.type === 'ingreso';
+      const icon = isInc ? '🟢' : '🔴';
+      const sign = isInc ? '+' : '-';
+      const cat = r.category_name
+        ? (r.subdivision_name ? `${r.category_name} ➔ ${r.subdivision_name}` : r.category_name)
+        : 'Sin categoría';
+
+      msg += `${i + 1}. ${icon} *${sign}${formatMoney(r.amount)}* | ${r.description}\n`;
+      msg += `   └ _${cat}_ • ${r.payment_method || 'General'} • \`${r.date}\`\n\n`;
+    }
+
+    await sendTelegramMessage(token, chatId, msg.trim());
     return;
   }
 
