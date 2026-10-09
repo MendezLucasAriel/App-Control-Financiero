@@ -44,3 +44,14 @@ test('TelegramBot: parseTextMessage parses income with freelance', () => {
   assert.strictEqual(res.amount, 150000);
   assert.ok(res.description.includes('freelance'));
 });
+
+test('TelegramBot: parseTextMessage parses lunch expense with cash and cleans filler words', () => {
+  const res = parseTextMessage('Almuerzo milanesa de carne 7500 pesos medio de pago efectivo');
+  assert.ok(res);
+  assert.strictEqual(res.type, 'gasto');
+  assert.strictEqual(res.amount, 7500);
+  assert.strictEqual(res.payment_method, 'Efectivo');
+  assert.strictEqual(res.description, 'Almuerzo milanesa de carne');
+  assert.ok(res.category_id);
+  assert.ok(res.subdivision_id);
+});

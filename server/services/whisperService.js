@@ -232,6 +232,7 @@ export async function transcribeAudio(inputFilePath, options = {}) {
         '-m', config.modelPath,
         '-f', tempWav,
         '-l', lang,
+        '--prompt', options.prompt || 'Gastos, ingresos, compras, almuerzo, cena, comida, combustible, supermercado, farmacia, pesos argentinos, efectivo, débito, crédito, Ualá, Mercado Pago.',
         '-oj',
         '-of', tempOutBase,
         '-nt',

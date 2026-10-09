@@ -19,9 +19,35 @@ const __dirname = path.dirname(__filename);
 const uploadsDir = path.resolve(__dirname, '../../uploads');
 
 let isRunning = false;
-let abortController = null;
+let isStarting = false;
+let activeAbortController = null;
+let activeLoopPromise = null;
 let botUsername = null;
 let lastError = null;
+let currentOffset = 0;
+
+const processedUpdateIds = new Set();
+const processedMessageIds = new Set();
+const MAX_TRACKED_IDS = 2000;
+
+function trackId(set, id) {
+  set.add(id);
+  if (set.size > MAX_TRACKED_IDS) {
+    const first = set.values().next().value;
+    set.delete(first);
+  }
+}
+
+function abortableSleep(ms, signal) {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve();
+    const timer = setTimeout(resolve, ms);
+    signal?.addEventListener('abort', () => {
+      clearTimeout(timer);
+      resolve();
+    }, { once: true });
+  });
+}
 
 // Read settings from DB
 export function getTelegramSettings() {
@@ -95,14 +121,14 @@ const SUBDIVISION_KEYWORDS = [
   { subPattern: /seguro auto/i, keywords: /\b(seguro auto|seguro moto|patente)\b/i },
   { subPattern: /supermercado/i, keywords: /\b(super|supermercado|coto|carrefour|dia|d[ií]a|jumbo|disco|vea|chango\s*mas|vital|makro|maxiconsumo)\b/i },
   { subPattern: /almac[eé]n/i, keywords: /\b(almacen|almac[eé]n|chino|despensa|autoservicio|minimercado)\b/i },
-  { subPattern: /carnicer[ií]a|verduler[ií]a/i, keywords: /\b(carniceria|carnicer[ií]a|verduleria|verduler[ií]a|polleria|poller[ií]a|fruteria|fruter[ií]a|pescaderia)\b/i },
-  { subPattern: /panader[ií]a/i, keywords: /\b(panaderia|panader[ií]a|pan|facturas|medialunas)\b/i },
-  { subPattern: /delivery/i, keywords: /\b(delivery|pedidosya|rappi|mcdonalds|mc donalds|mostaza|burger\s*king|empanadas|pizza|sushi)\b/i },
+  { subPattern: /carnicer[ií]a|verduler[ií]a/i, keywords: /\b(carniceria|carnicer[ií]a|verduleria|verduler[ií]a|polleria|poller[ií]a|fruteria|fruter[ií]a|pescaderia|carne\s*picada|asado|costillar|achuras)\b/i },
+  { subPattern: /panader[ií]a/i, keywords: /\b(panaderia|panader[ií]a|pan|facturas|medialunas|medialuna|bizcochitos)\b/i },
+  { subPattern: /delivery|comida al paso/i, keywords: /\b(delivery|pedidosya|rappi|mcdonalds|mc donalds|mostaza|burger\s*king|empanadas|empanada|pizza|pizzas|sushi|milanesa|milanesas|hamburguesa|hamburguesas|sandwich|sandwiches|lomito|lomitos|vianda|viandas|rotiseria|rotiser[ií]a|comida|almuerzo|almorzar|almorc[eé]|almonso|cena|cenar|men[uú]|morfi|tacos)\b/i },
   { subPattern: /farmacia/i, keywords: /\b(farmacia|farmacity|dr\s*ahorro|medicamento|medicamentos|remedio|remedios|aspirina|ibuprofeno)\b/i },
   { subPattern: /gimnasio/i, keywords: /\b(gimnasio|gym|sportclub|megatlon|crossfit|unlam|pesas|entrenamiento|padel|futbol)\b/i },
   { subPattern: /consultas m[eé]dicas|prepaga/i, keywords: /\b(medico|m[eé]dico|dentista|odontologo|odont[oó]logo|oculista|analisis|prepaga|osde|swiss\s*medical|galeno)\b/i },
   { subPattern: /peluquer[ií]a|est[eé]tica/i, keywords: /\b(peluqueria|peluquer[ií]a|barberia|barber[ií]a|unas|uñas|estetica|est[eé]tica|manicura)\b/i },
-  { subPattern: /salidas|restaurante|bares/i, keywords: /\b(bar|restaurante|resto|cerveceria|cervecer[ií]a|boliche|cena|almuerzo|cafe|caf[eé]|starbucks|havanna)\b/i },
+  { subPattern: /salidas|restaurante|bares/i, keywords: /\b(bar|bares|restaurante|restaurantes|resto|cerveceria|cervecer[ií]a|boliche|pub|starbucks|havanna|salida|salidas)\b/i },
   { subPattern: /streaming/i, keywords: /\b(netflix|spotify|youtube|disney|hbo|max|prime\s*video|star\+|apple\s*tv|crunchyroll)\b/i },
   { subPattern: /cine|teatro/i, keywords: /\b(cine|cinemark|hoyts|teatro|recital|show)\b/i },
   { subPattern: /luz|electricidad/i, keywords: /\b(edenor|edesur|luz|electricidad)\b/i },
@@ -226,8 +252,15 @@ export function parseTextMessage(text) {
     }
   }
 
-  // Cleanup description
-  description = description.replace(/^(\$|de|en|por|con)\s+/i, '').replace(/\s+/g, ' ').trim();
+  // Cleanup description from currency names, payment method filler phrases, trailing punctuation
+  description = description
+    .replace(/\b(pesos\s*argentinos|pesos|ars|\$)\b/gi, '')
+    .replace(/\b(medio\s*de\s*pago|forma\s*de\s*pago|pagado\s*con|pago\s*con|abonado\s*con|medio|forma)\b/gi, '')
+    .replace(/[.,;:]+$/, '')
+    .replace(/^(\$|de|en|por|con)\s+/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
   if (!description) {
     description = isIncome ? 'Ingreso registrado' : 'Gasto registrado';
   }
@@ -604,38 +637,55 @@ Enviame una foto de un ticket de compra o una captura de Mercado Pago y la extra
 
 // Long polling loop
 async function pollingLoop(token, authorizedChatId, signal) {
-  let offset = 0;
   console.log(`[TelegramBot] Iniciando Long Polling para @${botUsername}...`);
 
   while (!signal.aborted) {
     try {
-      const url = `https://api.telegram.org/bot${token}/getUpdates?offset=${offset}&timeout=30`;
+      const url = `https://api.telegram.org/bot${token}/getUpdates?offset=${currentOffset}&timeout=30`;
       const res = await fetch(url, { signal });
 
       if (!res.ok) {
         if (res.status === 409) {
           lastError = 'Conflicto (409): Otra instancia del bot ya esta ejecutandose.';
           console.warn('[TelegramBot]', lastError);
-          await new Promise(r => setTimeout(r, 6000));
+          await abortableSleep(6000, signal);
           continue;
         }
-        await new Promise(r => setTimeout(r, 4000));
+        await abortableSleep(4000, signal);
         continue;
       }
 
       const data = await res.json();
       if (data.ok && Array.isArray(data.result)) {
         for (const update of data.result) {
+          // Immediately advance offset so Telegram marks update as received
+          currentOffset = Math.max(currentOffset, update.update_id + 1);
+
+          // Deduplicate by update_id
+          if (processedUpdateIds.has(update.update_id)) {
+            continue;
+          }
+          trackId(processedUpdateIds, update.update_id);
+
           if (update.message) {
+            const chatId = String(update.message.chat?.id || update.message.from?.id || '');
+            const msgId = update.message.message_id;
+            const dedupKey = `${chatId}:${msgId}`;
+
+            // Deduplicate by message_id
+            if (processedMessageIds.has(dedupKey)) {
+              continue;
+            }
+            trackId(processedMessageIds, dedupKey);
+
             await handleTelegramMessage(update.message, token, authorizedChatId);
           }
-          offset = update.update_id + 1;
         }
       }
     } catch (err) {
       if (signal.aborted) break;
-      // Network interruption backoff
-      await new Promise(r => setTimeout(r, 4000));
+      // Network interruption backoff with abortable sleep
+      await abortableSleep(4000, signal);
     }
   }
 
@@ -656,44 +706,83 @@ export async function startTelegramBot() {
     return { running: true, bot_username: botUsername };
   }
 
-  // Verify token first
-  const test = await testTelegramToken(token);
-  if (!test.success) {
-    lastError = test.error;
-    isRunning = false;
-    console.error('[TelegramBot] Error verificando token:', test.error);
-    return { running: false, error: test.error };
+  if (isStarting) {
+    return { running: false, reason: 'already_starting' };
   }
 
-  botUsername = test.bot?.username || 'bot';
-  lastError = null;
-  isRunning = true;
-  abortController = new AbortController();
+  isStarting = true;
 
-  // Run in background without blocking
-  pollingLoop(token, chatId, abortController.signal).catch((err) => {
-    console.error('[TelegramBot] Error en loop:', err);
-    isRunning = false;
-  });
+  try {
+    // Ensure any previously active loop is completely terminated
+    if (activeAbortController) {
+      activeAbortController.abort();
+      activeAbortController = null;
+    }
+    if (activeLoopPromise) {
+      try {
+        await Promise.race([
+          activeLoopPromise,
+          new Promise(r => setTimeout(r, 2000))
+        ]);
+      } catch (_) {}
+      activeLoopPromise = null;
+    }
 
-  return { running: true, bot_username: botUsername };
+    // Verify token first
+    const test = await testTelegramToken(token);
+    if (!test.success) {
+      lastError = test.error;
+      isRunning = false;
+      console.error('[TelegramBot] Error verificando token:', test.error);
+      return { running: false, error: test.error };
+    }
+
+    botUsername = test.bot?.username || 'bot';
+    lastError = null;
+    isRunning = true;
+    activeAbortController = new AbortController();
+
+    // Run in background without blocking caller, tracking promise
+    activeLoopPromise = pollingLoop(token, chatId, activeAbortController.signal)
+      .catch((err) => {
+        console.error('[TelegramBot] Error en loop:', err);
+      })
+      .finally(() => {
+        isRunning = false;
+        activeLoopPromise = null;
+      });
+
+    return { running: true, bot_username: botUsername };
+  } finally {
+    isStarting = false;
+  }
 }
 
 // Stop Telegram Bot Service
-export function stopTelegramBot() {
-  if (abortController) {
-    abortController.abort();
-    abortController = null;
+export async function stopTelegramBot() {
+  if (activeAbortController) {
+    activeAbortController.abort();
+    activeAbortController = null;
   }
   isRunning = false;
   botUsername = null;
+
+  if (activeLoopPromise) {
+    try {
+      await Promise.race([
+        activeLoopPromise,
+        new Promise(r => setTimeout(r, 2000))
+      ]);
+    } catch (_) {}
+    activeLoopPromise = null;
+  }
+
   return { running: false };
 }
 
 // Restart Telegram Bot Service
 export async function restartTelegramBot() {
-  stopTelegramBot();
-  // Small pause to let previous connection abort cleanly
+  await stopTelegramBot();
   await new Promise(r => setTimeout(r, 500));
   return await startTelegramBot();
 }
