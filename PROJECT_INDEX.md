@@ -46,8 +46,11 @@ Control-Financiero-AntiGravity/
 │   │   ├── creditCards.js          # CRUD de tarjetas de crédito, ciclos de facturación, consolidación de resúmenes y pagos
 │   │   ├── creditCards.test.js     # Tests unitarios de cálculo de ciclos y vinculación retroactiva
 │   │   ├── import.js               # Procesamiento de CSVs, detección de duplicados, clasificación IA y confirmación batch
-│   │   └── import.test.js          # Tests unitarios de endpoints de importación masiva
+│   │   ├── import.test.js          # Tests unitarios de endpoints de importación masiva
+│   │   └── events.js               # Endpoint SSE (Server-Sent Events) para sincronización en vivo del frontend
 │   ├── services/
+│   │   ├── eventBus.js             # Bus de eventos en memoria (EventEmitter nativo) para notificaciones en tiempo real
+│   │   ├── eventBus.test.js        # Tests unitarios del bus de eventos
 │   │   ├── geminiParser.js         # Integración y prompts con el SDK de Google Gemini
 │   │   ├── portfolio.js            # Lógica financiera pura: conversiones multimoneda, dólar promedio y consolidación
 │   │   ├── portfolio.test.js       # Tests unitarios de cálculos FX y conversiones
@@ -292,11 +295,18 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 - `POST /api/import/classify-ai`: Auto-clasifica conceptos desconocidos con Gemini en un único lote estructurado (máx 50 ítems) respetando la privacidad del usuario (sin montos ni saldos).
 - `POST /api/import/confirm`: Inserción atómica en lote dentro de `withTransaction` en la tabla `transactions`.
 
+### M. Eventos en Tiempo Real SSE (`server/routes/events.js`)
+- `GET /api/events`: Canal Server-Sent Events (SSE) nativo para emitir notificaciones en tiempo real al frontend (`transaction_change`) ante creaciones, modificaciones o bajas de transacciones (ej. desde el bot de Telegram o APIs), con heartbeat keep-alive automático cada 30 segundos y limpieza en desconexión.
+
 ---
 
 ## 4. 🖥️ Mapeo del Frontend (`client/src/`)
 
-### A. Estructura de Pestañas (`activeTab` en `App.jsx`)
+### A. Estructura de Pestañas (`activeTab` en `App.jsx`) y Sincronización en Vivo
+`App.jsx` mantiene una conexión continua al canal SSE (`/api/events`) mediante `EventSource` nativo. Ante cualquier evento `transaction_change`:
+- Incrementa `refreshKey`, disparando la recarga en vivo de `TransactionsView`, `CategoryAnalyticsView` e `InvestmentsView` (con sus sub-paneles de cuentas, portfolio e historial).
+- Invoca `loadData()`, actualizando el estado global `analytics` que alimenta inmediatamente a `DashboardView`.
+- Conserva el mes actualmente visualizado por el usuario para no interrumpir la navegación histórica.
 1. `'dashboard'`: Renderiza `DashboardView.jsx` (resumen general, tarjetas métricas, franja de patrimonio neto `NetWorthStrip`, gráficos globales y radar hormiga).
 2. `'transactions'`: Renderiza `TransactionsView.jsx` (tabla de movimientos con badge de cuenta vinculada, filtros, paginación, comprobantes, exportar e importar CSV).
 3. `'fixed_expenses'`: Renderiza `FixedExpensesView.jsx` (administración y versionador de gastos fijos, estados de pago).

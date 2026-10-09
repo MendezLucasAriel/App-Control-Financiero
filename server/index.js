@@ -18,6 +18,7 @@ import investmentsRouter from './routes/investments.js';
 import strategiesRouter from './routes/strategies.js';
 import creditCardsRouter from './routes/creditCards.js';
 import importRouter from './routes/import.js';
+import eventsRouter from './routes/events.js';
 import { startTelegramBot } from './services/telegramBot.js';
 
 dotenv.config();
@@ -71,6 +72,7 @@ app.use('/api/investments', investmentsRouter);
 app.use('/api/strategies', strategiesRouter);
 app.use('/api/credit-cards', creditCardsRouter);
 app.use('/api/import', importRouter);
+app.use('/api/events', eventsRouter);
 
 // Health check
 app.get('/api/health', (req, res) => {

@@ -5,6 +5,7 @@ import { db } from '../db.js';
 import { resolveTransactionAccount } from '../utils/paymentMethods.js';
 import { parseReceiptWithGemini } from './geminiParser.js';
 import { transcribeAudio } from './whisperService.js';
+import { notifyTransactionChange } from './eventBus.js';
 
 function formatMoney(amount) {
   try {
@@ -527,7 +528,11 @@ function insertTransaction(data) {
     resolved.accountId || null
   );
 
-  return getTransactionById(info.lastInsertRowid);
+  const tx = getTransactionById(info.lastInsertRowid);
+  if (tx) {
+    notifyTransactionChange({ action: 'create', transaction: tx });
+  }
+  return tx;
 }
 
 // Fetch full transaction details with joins
@@ -559,6 +564,7 @@ export function deleteTransactionById(txId) {
     `).run(txId);
 
     db.prepare('DELETE FROM transactions WHERE id = ?').run(txId);
+    notifyTransactionChange({ action: 'delete', transaction: tx });
     return tx;
   } catch (err) {
     console.error(`Error eliminando transacción #${txId}:`, err);
@@ -1058,6 +1064,9 @@ export async function handleTelegramCallbackQuery(callbackQuery, token, authoriz
     try {
       db.prepare('UPDATE transactions SET category_id = ?, subdivision_id = NULL WHERE id = ?').run(catId, txId);
       const updatedTx = getTransactionById(txId);
+      if (updatedTx) {
+        notifyTransactionChange({ action: 'update', transaction: updatedTx });
+      }
       await answerTelegramCallbackQuery(token, queryId, `Categoría: ${updatedTx?.category_name || 'Actualizada'}`);
       if (messageId && updatedTx) {
         const receipt = formatTransactionReceipt(updatedTx);
@@ -1082,6 +1091,9 @@ export async function handleTelegramCallbackQuery(callbackQuery, token, authoriz
       const finalSubId = subId > 0 ? subId : null;
       db.prepare('UPDATE transactions SET category_id = ?, subdivision_id = ? WHERE id = ?').run(catId, finalSubId, txId);
       const updatedTx = getTransactionById(txId);
+      if (updatedTx) {
+        notifyTransactionChange({ action: 'update', transaction: updatedTx });
+      }
       const displayLabel = updatedTx?.subdivision_name
         ? `${updatedTx.category_name} ➔ ${updatedTx.subdivision_name}`
         : (updatedTx?.category_name || 'Actualizada');
@@ -1129,6 +1141,9 @@ export async function handleTelegramCallbackQuery(callbackQuery, token, authoriz
         db.prepare('UPDATE transactions SET account_id = ?, payment_method = ? WHERE id = ?').run(acc.id, acc.name, txId);
       }
       const updatedTx = getTransactionById(txId);
+      if (updatedTx) {
+        notifyTransactionChange({ action: 'update', transaction: updatedTx });
+      }
       await answerTelegramCallbackQuery(token, queryId, `Medio: ${acc?.name || 'Actualizado'}`);
       if (messageId && updatedTx) {
         const receipt = formatTransactionReceipt(updatedTx);

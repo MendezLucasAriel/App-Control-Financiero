@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import Header from './components/Header';
 import DashboardView from './components/DashboardView';
 import TransactionsView from './components/TransactionsView';
@@ -54,6 +54,34 @@ export default function App() {
     // eslint-disable-next-line react/set-state-in-effect
     loadData(currentMonth);
   }, [currentMonth]);
+
+  const currentMonthRef = useRef(currentMonth);
+  useEffect(() => {
+    currentMonthRef.current = currentMonth;
+  }, [currentMonth]);
+
+  // Server-Sent Events (SSE) listener for real-time remote updates (Telegram bot, etc.)
+  useEffect(() => {
+    const es = new EventSource('/api/events');
+
+    es.onmessage = (event) => {
+      try {
+        const payload = JSON.parse(event.data);
+        if (payload?.type === 'transaction_change') {
+          // Increment refreshKey to trigger child tabs reload (Transactions, Distribution, Investments, etc.)
+          setRefreshKey((prev) => prev + 1);
+          // Reload global analytics for currently active month
+          loadData(currentMonthRef.current);
+        }
+      } catch (err) {
+        console.error('Error parsing SSE event:', err);
+      }
+    };
+
+    return () => {
+      es.close();
+    };
+  }, []);
 
   const handleRefreshNeeded = (createdTx) => {
     setRefreshKey(prev => prev + 1);
