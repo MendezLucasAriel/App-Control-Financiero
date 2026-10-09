@@ -477,10 +477,27 @@ export function parseTextMessage(text) {
   };
 }
 
+// Extract local date (YYYY-MM-DD) and time (HH:MM) from Telegram epoch timestamp (seconds)
+export function parseTelegramTimestamp(unixSeconds) {
+  if (!unixSeconds || typeof unixSeconds !== 'number') {
+    const now = new Date();
+    return {
+      date: now.toLocaleDateString('en-CA'),
+      time: now.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false })
+    };
+  }
+  const d = new Date(unixSeconds * 1000);
+  return {
+    date: d.toLocaleDateString('en-CA'),
+    time: d.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false })
+  };
+}
+
 // Insert transaction into SQLite database
 function insertTransaction(data) {
-  const date = data.date || new Date().toISOString().split('T')[0];
-  const time = data.time || new Date().toTimeString().slice(0, 5);
+  const now = new Date();
+  const date = data.date || now.toLocaleDateString('en-CA');
+  const time = data.time || now.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false });
 
   const resolved = resolveTransactionAccount(data.account_id, data.payment_method);
   let finalPaymentMethod = data.payment_method ? String(data.payment_method).trim() : 'Mercado Pago';
@@ -585,6 +602,7 @@ export function buildTransactionInlineKeyboard(txId) {
 async function handleTelegramMessage(message, token, authorizedChatId) {
   const chatId = String(message.chat?.id || message.from?.id || '');
   const text = message.text ? message.text.trim() : '';
+  const messageDateInfo = parseTelegramTimestamp(message.date);
 
   // Security whitelist check
   if (authorizedChatId && chatId !== authorizedChatId) {
@@ -737,8 +755,8 @@ Enviame una foto de un ticket de compra o una captura de Mercado Pago y la extra
       const tx = insertTransaction({
         type: extracted.type || 'gasto',
         amount: extracted.amount || 0,
-        date: extracted.date || new Date().toISOString().split('T')[0],
-        time: extracted.time || new Date().toTimeString().slice(0, 5),
+        date: extracted.date || messageDateInfo.date,
+        time: extracted.time || messageDateInfo.time,
         description: extracted.description || 'Comprobante Telegram',
         payment_method: extracted.payment_method || 'Mercado Pago',
         category_id: extracted.category_id || null,
@@ -807,7 +825,11 @@ Enviame una foto de un ticket de compra o una captura de Mercado Pago y la extra
         return;
       }
 
-      const tx = insertTransaction(parsed);
+      const tx = insertTransaction({
+        ...parsed,
+        date: parsed.date || messageDateInfo.date,
+        time: parsed.time || messageDateInfo.time
+      });
       const modeNote = transcriptionResult.modeUsed === 'gpu' ? '⚡ GPU' : '💻 CPU';
       const extraHeader = `🎙️ *Audio:* _"${rawTranscript}"_ (${modeNote})`;
       const reply = formatTransactionReceipt(tx, extraHeader);
@@ -835,7 +857,11 @@ Enviame una foto de un ticket de compra o una captura de Mercado Pago y la extra
       return;
     }
 
-    const tx = insertTransaction(parsed);
+    const tx = insertTransaction({
+      ...parsed,
+      date: parsed.date || messageDateInfo.date,
+      time: parsed.time || messageDateInfo.time
+    });
     const reply = formatTransactionReceipt(tx);
 
     await sendTelegramMessage(token, chatId, reply, {

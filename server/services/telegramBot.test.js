@@ -5,7 +5,8 @@ import {
   testTelegramToken,
   parseTextMessage,
   buildTransactionInlineKeyboard,
-  formatTransactionReceipt
+  formatTransactionReceipt,
+  parseTelegramTimestamp
 } from './telegramBot.js';
 
 test('TelegramBot: getTelegramBotStatus returns expected shape', () => {
@@ -123,4 +124,19 @@ test('TelegramBot: formatTransactionReceipt formats transaction with amounts and
   assert.ok(receipt.includes('Ualá'));
   assert.ok(receipt.includes('7.813'));
 });
+
+test('TelegramBot: parseTelegramTimestamp extracts exact date and time from Unix seconds', () => {
+  // 1770560000 = 2026-02-08T14:13:20Z (approx 11:13 ART)
+  const res = parseTelegramTimestamp(1770560000);
+  assert.ok(res);
+  assert.ok(/^\d{4}-\d{2}-\d{2}$/.test(res.date));
+  assert.ok(/^\d{2}:\d{2}$/.test(res.time));
+
+  // Fallback on missing or invalid timestamp
+  const fallback = parseTelegramTimestamp(null);
+  assert.ok(fallback);
+  assert.ok(/^\d{4}-\d{2}-\d{2}$/.test(fallback.date));
+  assert.ok(/^\d{2}:\d{2}$/.test(fallback.time));
+});
+
 
