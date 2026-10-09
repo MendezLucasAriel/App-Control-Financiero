@@ -55,3 +55,33 @@ test('TelegramBot: parseTextMessage parses lunch expense with cash and cleans fi
   assert.ok(res.category_id);
   assert.ok(res.subdivision_id);
 });
+
+test('TelegramBot: parseTextMessage handles spoken "12 mil", corrects "milenia" and strips "pago en"', () => {
+  const res = parseTextMessage('Almuerzo, milenia de carne, 12 mil , pago en efectivo');
+  assert.ok(res);
+  assert.strictEqual(res.type, 'gasto');
+  assert.strictEqual(res.amount, 12000);
+  assert.strictEqual(res.payment_method, 'Efectivo');
+  assert.strictEqual(res.description, 'Almuerzo, milanesa de carne');
+  assert.ok(res.category_id);
+  assert.ok(res.subdivision_id);
+});
+
+test('TelegramBot: parseTextMessage handles "3500 . Pago en efectivo" cleanly', () => {
+  const res = parseTextMessage('Café al paso, 3500 . Pago en efectivo');
+  assert.ok(res);
+  assert.strictEqual(res.type, 'gasto');
+  assert.strictEqual(res.amount, 3500);
+  assert.strictEqual(res.payment_method, 'Efectivo');
+  assert.strictEqual(res.description, 'Café al paso');
+  assert.ok(res.category_id);
+});
+
+test('TelegramBot: parseTextMessage handles "12 lucas" and "pavo en efectivo"', () => {
+  const res = parseTextMessage('Almuerzo milanesa de carne, 12 lucas, pavo en efectivo');
+  assert.ok(res);
+  assert.strictEqual(res.type, 'gasto');
+  assert.strictEqual(res.amount, 12000);
+  assert.strictEqual(res.payment_method, 'Efectivo');
+  assert.strictEqual(res.description, 'Almuerzo milanesa de carne');
+});

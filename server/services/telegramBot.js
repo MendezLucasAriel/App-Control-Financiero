@@ -157,22 +157,99 @@ const SUBDIVISION_KEYWORDS = [
   { subPattern: /reintegros|cashback/i, keywords: /\b(reintegro|reintegros|cashback|devolucion|devoluci[oó]n)\b/i }
 ];
 
+// Spoken and written amount extractor (Argentine slang and numbers: '12 mil', '12 lucas', '12k', 'doce mil', etc.)
+export function extractSpokenAmount(text) {
+  // 1. Digits with 'mil', 'lucas', 'k' (e.g. '12 mil', '12mil', '12 lucas', '12 luca', '12k', '1.5 mil', '1,5 lucas')
+  const milRegex = /(?:\$?\s*)(\d+(?:[.,]\d+)?)\s*(?:mil(?:es)?|lucas?|k)\b/i;
+  const matchMil = text.match(milRegex);
+  if (matchMil) {
+    const num = parseFloat(matchMil[1].replace(',', '.'));
+    if (!isNaN(num) && num > 0) {
+      return { amount: Math.round(num * 1000), matchedString: matchMil[0] };
+    }
+  }
+
+  // 2. Digits with 'millon', 'millones', 'palo', 'palos'
+  const millonRegex = /(?:\$?\s*)(\d+(?:[.,]\d+)?)\s*(?:millones?|mill[oó]n|palos?)\b/i;
+  const matchMillon = text.match(millonRegex);
+  if (matchMillon) {
+    const num = parseFloat(matchMillon[1].replace(',', '.'));
+    if (!isNaN(num) && num > 0) {
+      return { amount: Math.round(num * 1000000), matchedString: matchMillon[0] };
+    }
+  }
+
+  // 3. Spoken word numbers (e.g. 'doce mil', 'quince mil', 'dos mil quinientos')
+  const wordMap = {
+    'un': 1, 'uno': 1, 'dos': 2, 'tres': 3, 'cuatro': 4, 'cinco': 5,
+    'seis': 6, 'siete': 7, 'ocho': 8, 'nueve': 9, 'diez': 10,
+    'once': 11, 'doce': 12, 'trece': 13, 'catorce': 14, 'quince': 15,
+    'dieciseis': 16, 'dieciséis': 16, 'diecisiete': 17, 'dieciocho': 18, 'diecinueve': 19,
+    'veinte': 20, 'veintiuno': 21, 'veintidos': 22, 'veintidós': 22, 'veintitres': 23, 'veintitrés': 23,
+    'veinticuatro': 24, 'veinticinco': 25, 'veintiseis': 26, 'veintiséis': 26, 'veintisiete': 27,
+    'veintiocho': 28, 'veintinueve': 29, 'treinta': 30, 'cuarenta': 40, 'cincuenta': 50,
+    'sesenta': 60, 'setenta': 70, 'ochenta': 80, 'noventa': 90,
+    'cien': 100, 'ciento': 100, 'doscientos': 200, 'trescientos': 300, 'cuatrocientos': 400,
+    'quinientos': 500, 'seiscientos': 600, 'setecientos': 700, 'ochocientos': 800, 'novecientos': 900
+  };
+
+  const spokenMilRegex = /\b((?:un|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|trece|catorce|quince|diecis[eé]is|diecisiete|dieciocho|diecinueve|veinte|veinticinco|treinta|cuarenta|cincuenta|sesenta|setenta|ochenta|noventa|cien|ciento)(?:\s+(?:y\s+)?(?:uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve))?)\s+mil(?:\s+(quinientos|doscientos|trescientos|cuatrocientos|seiscientos|setecientos|ochocientos|novecientos|cien))?\b/i;
+  const matchSpokenMil = text.match(spokenMilRegex);
+  if (matchSpokenMil) {
+    const baseWords = matchSpokenMil[1].toLowerCase().trim();
+    let thousands = 0;
+    if (wordMap[baseWords]) {
+      thousands = wordMap[baseWords];
+    } else {
+      const parts = baseWords.split(/\s+(?:y\s+)?/);
+      thousands = parts.reduce((acc, w) => acc + (wordMap[w] || 0), 0);
+    }
+    let total = thousands * 1000;
+    if (matchSpokenMil[2]) {
+      total += (wordMap[matchSpokenMil[2].toLowerCase()] || 0);
+    }
+    return { amount: total, matchedString: matchSpokenMil[0] };
+  }
+
+  // Standalone 'mil' or 'mil y pico'
+  const justMilRegex = /\bmil(?:\s+(quinientos|doscientos|trescientos|cuatrocientos|seiscientos|setecientos|ochocientos|novecientos|cien))?\b/i;
+  const matchJustMil = text.match(justMilRegex);
+  if (matchJustMil) {
+    let total = 1000;
+    if (matchJustMil[1]) {
+      total += (wordMap[matchJustMil[1].toLowerCase()] || 0);
+    }
+    return { amount: total, matchedString: matchJustMil[0] };
+  }
+
+  // 4. Standard numeric format: $12.000, 12000, 12000,50
+  const stdRegex = /(?:\$?\s*)(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?)/;
+  const matchStd = text.match(stdRegex);
+  if (matchStd) {
+    let raw = matchStd[1].replace(/\./g, '').replace(',', '.');
+    const num = parseFloat(raw);
+    if (!isNaN(num) && num > 0) {
+      return { amount: num, matchedString: matchStd[0] };
+    }
+  }
+
+  return null;
+}
+
 // Heuristic parsing for text messages
 export function parseTextMessage(text) {
   const clean = text.trim();
   const isIncome = clean.startsWith('+') || /^(ingreso|cobro|sueldo|honorarios)/i.test(clean);
   const stripped = clean.replace(/^\+/, '').trim();
 
-  // Find numeric amount: allows $5000, 5000, 50.000, 50000, 5000,50
-  const matchAmount = stripped.match(/(?:\$?\s*)(\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d+(?:[.,]\d+)?)/);
-  if (!matchAmount) return null;
+  // Find numeric amount using spoken amount parser (handles '12 mil', '12 lucas', '12k', 'doce mil', etc.)
+  const parsedAmount = extractSpokenAmount(stripped);
+  if (!parsedAmount) return null;
 
-  let rawAmount = matchAmount[1].replace(/\./g, '').replace(',', '.');
-  const amount = parseFloat(rawAmount);
-  if (isNaN(amount) || amount <= 0) return null;
+  const { amount, matchedString } = parsedAmount;
 
   // Extract description removing the amount
-  let description = stripped.replace(matchAmount[0], '').trim();
+  let description = stripped.replace(matchedString, ' ').trim();
   description = description.replace(/^(\$|de|en|por)\s+/i, '').trim();
 
   // Load active accounts and mapped methods from DB
@@ -212,10 +289,12 @@ export function parseTextMessage(text) {
 
   let paymentMethod = null;
   let resolvedAccountId = null;
+  let matchedPaymentPattern = null;
 
   // 1. Check known aliases
   for (const item of aliasMap) {
     if (item.pattern.test(description)) {
+      matchedPaymentPattern = item.pattern;
       const matchedAccount = accounts.find(a => a.name.toLowerCase() === item.canonical.toLowerCase() || item.pattern.test(a.name));
       if (matchedAccount) {
         paymentMethod = matchedAccount.name;
@@ -224,7 +303,6 @@ export function parseTextMessage(text) {
         const matchedMapped = mappedMethods.find(m => m.toLowerCase() === item.canonical.toLowerCase() || item.pattern.test(m));
         paymentMethod = matchedMapped || item.canonical;
       }
-      description = description.replace(item.pattern, '').trim();
       break;
     }
   }
@@ -234,12 +312,23 @@ export function parseTextMessage(text) {
     for (const acc of accounts) {
       const accRegex = new RegExp('\\b' + escapeRegex(acc.name) + '\\b', 'i');
       if (accRegex.test(description)) {
+        matchedPaymentPattern = accRegex;
         paymentMethod = acc.name;
         resolvedAccountId = acc.id;
-        description = description.replace(accRegex, '').trim();
         break;
       }
     }
+  }
+
+  // Remove the payment method clause cleanly (e.g. 'pago en efectivo', 'en efectivo', 'medio de pago efectivo')
+  if (matchedPaymentPattern) {
+    const paymentClause = new RegExp(
+      '(?:[,;\\s-]*\\b(?:medio\\s*de\\s*pago|forma\\s*de\\s*pago|pago\\s*en|pago\\s*con|pago|pagu[eé]|pagado|pavo\\s*en|pavo\\s*con|pavo|abon[oó]|abon[eé]|abonado|en|con)\\b)?\\s*' +
+      matchedPaymentPattern.source +
+      '(?:\\s*(?:en|con|de|por))?',
+      'i'
+    );
+    description = description.replace(paymentClause, ' ');
   }
 
   // 3. Fallback to most frequent payment method or Mercado Pago
@@ -252,13 +341,19 @@ export function parseTextMessage(text) {
     }
   }
 
-  // Cleanup description from currency names, payment method filler phrases, trailing punctuation
+  // Common Whisper phonetic corrections in Argentine food
+  description = description.replace(/\bmilenia\b/gi, 'milanesa');
+
+  // Deep cleanup of description from currency names, payment filler phrases, punctuation
   description = description
-    .replace(/\b(pesos\s*argentinos|pesos|ars|\$)\b/gi, '')
-    .replace(/\b(medio\s*de\s*pago|forma\s*de\s*pago|pagado\s*con|pago\s*con|abonado\s*con|medio|forma)\b/gi, '')
-    .replace(/[.,;:]+$/, '')
-    .replace(/^(\$|de|en|por|con)\s+/i, '')
+    .replace(/\b(pesos\s*argentinos|pesos|ars|\$)\b/gi, ' ')
+    .replace(/\b(medio\s*de\s*pago|forma\s*de\s*pago|pagado\s*(?:con|en)?|pago\s*(?:con|en)?|pagu[eé]\s*(?:con|en)?|pavo\s*(?:con|en)?|pavo|abonado\s*(?:con|en)?|abon[eé]\s*(?:con|en)?|medio|forma)\b/gi, ' ')
+    .replace(/\b(en|con|por)\s*$/gi, '')
+    .replace(/[,;:\s.-]+$/, '')
+    .replace(/^[,;:\s.-]+/, '')
+    .replace(/[,;\s.-]*[,;][,;\s.-]*/g, ', ')
     .replace(/\s+/g, ' ')
+    .replace(/[,;:\s.-]+$/, '')
     .trim();
 
   if (!description) {
