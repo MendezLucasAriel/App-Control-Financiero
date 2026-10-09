@@ -821,10 +821,40 @@ function buildCategorySelectorKeyboard(txId, targetType = 'gasto') {
       }
     }
     if (row.length > 0) keyboard.push(row);
-    keyboard.push([{ text: '🔙 Volver', callback_data: `tx_view:${txId}` }]);
+    keyboard.push([{ text: '🔙 Volver', callback_data: `tx_edit:${txId}` }]);
     return { inline_keyboard: keyboard };
   } catch (_) {
-    return { inline_keyboard: [[{ text: '🔙 Volver', callback_data: `tx_view:${txId}` }]] };
+    return { inline_keyboard: [[{ text: '🔙 Volver', callback_data: `tx_edit:${txId}` }]] };
+  }
+}
+
+// Build subdivision selector inline keyboard for a specific category
+function buildSubdivisionSelectorKeyboard(txId, catId) {
+  try {
+    const subs = db.prepare('SELECT id, name FROM subdivisions WHERE category_id = ? ORDER BY id ASC LIMIT 12').all(catId);
+    const keyboard = [];
+    let row = [];
+    for (const s of subs) {
+      // Clean up extra details for compact buttons
+      const shortName = s.name.replace(/\(.*?\)/g, '').trim();
+      row.push({ text: shortName, callback_data: `tx_setsub:${txId}:${catId}:${s.id}` });
+      if (row.length === 2) {
+        keyboard.push(row);
+        row = [];
+      }
+    }
+    if (row.length > 0) keyboard.push(row);
+    // Option to keep category without subdivision
+    keyboard.push([
+      { text: '📁 Solo Categoría General', callback_data: `tx_setsub:${txId}:${catId}:0` }
+    ]);
+    keyboard.push([{ text: '🔙 Volver a Categorías', callback_data: `tx_cat:${txId}` }]);
+    return { inline_keyboard: keyboard, hasSubs: subs.length > 0 };
+  } catch (_) {
+    return {
+      inline_keyboard: [[{ text: '🔙 Volver a Categorías', callback_data: `tx_cat:${txId}` }]],
+      hasSubs: false
+    };
   }
 }
 
@@ -842,10 +872,10 @@ function buildPaymentMethodSelectorKeyboard(txId) {
       }
     }
     if (row.length > 0) keyboard.push(row);
-    keyboard.push([{ text: '🔙 Volver', callback_data: `tx_view:${txId}` }]);
+    keyboard.push([{ text: '🔙 Volver', callback_data: `tx_edit:${txId}` }]);
     return { inline_keyboard: keyboard };
   } catch (_) {
-    return { inline_keyboard: [[{ text: '🔙 Volver', callback_data: `tx_view:${txId}` }]] };
+    return { inline_keyboard: [[{ text: '🔙 Volver', callback_data: `tx_edit:${txId}` }]] };
   }
 }
 
@@ -934,12 +964,34 @@ export async function handleTelegramCallbackQuery(callbackQuery, token, authoriz
     return;
   }
 
-  // 4. Set category: tx_setcat:<txId>:<catId>
+  // 4. Select category: tx_setcat:<txId>:<catId>
   if (data.startsWith('tx_setcat:')) {
     const [, txIdStr, catIdStr] = data.split(':');
     const txId = Number(txIdStr);
     const catId = Number(catIdStr);
 
+    const tx = getTransactionById(txId);
+    if (!tx) {
+      await answerTelegramCallbackQuery(token, queryId, 'El movimiento ya no existe.');
+      return;
+    }
+
+    // Check if this category has subdivisions
+    const subKeyboardInfo = buildSubdivisionSelectorKeyboard(txId, catId);
+    if (subKeyboardInfo.hasSubs) {
+      // Prompt for subdivision
+      await answerTelegramCallbackQuery(token, queryId);
+      if (messageId) {
+        const catRow = db.prepare('SELECT name FROM categories WHERE id = ?').get(catId);
+        const catName = catRow?.name || 'Categoría';
+        await editTelegramMessageText(token, chatId, messageId, `📁 *${catName}*\n\nSelecciona una subcategoría para: _"${tx.description}"_`, {
+          reply_markup: subKeyboardInfo.inline_keyboard ? subKeyboardInfo : { inline_keyboard: subKeyboardInfo.inline_keyboard }
+        });
+      }
+      return;
+    }
+
+    // If no subdivisions exist, set category directly
     try {
       db.prepare('UPDATE transactions SET category_id = ?, subdivision_id = NULL WHERE id = ?').run(catId, txId);
       const updatedTx = getTransactionById(txId);
@@ -952,6 +1004,33 @@ export async function handleTelegramCallbackQuery(callbackQuery, token, authoriz
       }
     } catch (err) {
       await answerTelegramCallbackQuery(token, queryId, 'Error actualizando categoría.', true);
+    }
+    return;
+  }
+
+  // 4b. Set category with subdivision: tx_setsub:<txId>:<catId>:<subId>
+  if (data.startsWith('tx_setsub:')) {
+    const [, txIdStr, catIdStr, subIdStr] = data.split(':');
+    const txId = Number(txIdStr);
+    const catId = Number(catIdStr);
+    const subId = Number(subIdStr);
+
+    try {
+      const finalSubId = subId > 0 ? subId : null;
+      db.prepare('UPDATE transactions SET category_id = ?, subdivision_id = ? WHERE id = ?').run(catId, finalSubId, txId);
+      const updatedTx = getTransactionById(txId);
+      const displayLabel = updatedTx?.subdivision_name
+        ? `${updatedTx.category_name} ➔ ${updatedTx.subdivision_name}`
+        : (updatedTx?.category_name || 'Actualizada');
+      await answerTelegramCallbackQuery(token, queryId, `Categoría: ${displayLabel}`);
+      if (messageId && updatedTx) {
+        const receipt = formatTransactionReceipt(updatedTx);
+        await editTelegramMessageText(token, chatId, messageId, receipt, {
+          reply_markup: buildTransactionInlineKeyboard(txId)
+        });
+      }
+    } catch (err) {
+      await answerTelegramCallbackQuery(token, queryId, 'Error actualizando subcategoría.', true);
     }
     return;
   }
