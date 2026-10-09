@@ -198,6 +198,20 @@ export async function saveSettings(data) {
   return res.json();
 }
 
+export async function fetchTelegramBotStatus() {
+  const res = await fetch(`${API_BASE}/settings/telegram/status`);
+  return res.json();
+}
+
+export async function testTelegramBotConnection(token) {
+  const res = await fetch(`${API_BASE}/settings/telegram/test`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token })
+  });
+  return res.json();
+}
+
 export async function fetchCapitalProjection(params = {}) {
   const searchParams = new URLSearchParams();
   if (params.month) searchParams.append('month', params.month);

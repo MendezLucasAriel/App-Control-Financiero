@@ -7,6 +7,8 @@ const router = Router();
 // Later phases append their tables to this list.
 const PATRIMONIO_TABLES = ['accounts', 'fx_rates', 'account_transfers', 'currency_conversions', 'account_movements', 'investment_assets', 'asset_trades', 'asset_yields', 'investment_strategies', 'strategy_allocations', 'payment_method_accounts'];
 
+import { restartTelegramBot, getTelegramBotStatus, testTelegramToken } from '../services/telegramBot.js';
+
 // Generic insert keeping the ids. Only uses columns present both in the table and in the row.
 function insertRows(table, rows) {
   if (!Array.isArray(rows) || rows.length === 0) return 0;
@@ -30,16 +32,53 @@ router.get('/', (req, res) => {
     for (const r of rows) {
       settings[r.key] = r.value;
     }
-    // Mask API key for security if present
+    // Mask API keys for security if present
     const hasApiKey = Boolean(settings.gemini_api_key && settings.gemini_api_key.trim().length > 5);
+    const hasTelegramToken = Boolean(settings.telegram_bot_token && settings.telegram_bot_token.trim().length > 5);
+
     res.json({
       success: true,
       data: {
         ...settings,
         has_gemini_api_key: hasApiKey,
-        gemini_api_key: hasApiKey ? '••••••••••••' + settings.gemini_api_key.slice(-4) : ''
+        gemini_api_key: hasApiKey ? '••••••••••••' + settings.gemini_api_key.slice(-4) : '',
+        has_telegram_bot_token: hasTelegramToken,
+        telegram_bot_token: hasTelegramToken ? '••••••••••••' + settings.telegram_bot_token.slice(-4) : '',
+        telegram_chat_id: settings.telegram_chat_id || '',
+        telegram_bot_enabled: settings.telegram_bot_enabled || '0'
       }
     });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// GET /api/settings/telegram/status (Must be registered before parameterized routes)
+router.get('/telegram/status', (req, res) => {
+  try {
+    const status = getTelegramBotStatus();
+    res.json({ success: true, data: status });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// POST /api/settings/telegram/test
+router.post('/telegram/test', async (req, res) => {
+  try {
+    let { token } = req.body;
+    if (!token || (typeof token === 'string' && token.startsWith('••••••••••••'))) {
+      const row = db.prepare("SELECT value FROM settings WHERE key = 'telegram_bot_token'").get();
+      token = row?.value;
+    }
+    if (!token) {
+      return res.status(400).json({ success: false, error: 'No hay token provisto ni configurado.' });
+    }
+    const result = await testTelegramToken(token);
+    if (!result.success) {
+      return res.status(400).json({ success: false, error: result.error });
+    }
+    res.json({ success: true, data: result.bot });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
@@ -54,14 +93,23 @@ router.post('/', (req, res) => {
       ON CONFLICT(key) DO UPDATE SET value = excluded.value
     `);
 
+    let telegramSettingsChanged = false;
+
     for (const [key, value] of Object.entries(updates)) {
       if (value !== undefined) {
         // If user submitted masked key, don't overwrite real key
-        if (key === 'gemini_api_key' && value.startsWith('••••••••••••')) {
+        if ((key === 'gemini_api_key' || key === 'telegram_bot_token') && typeof value === 'string' && value.startsWith('••••••••••••')) {
           continue;
+        }
+        if (key === 'telegram_bot_token' || key === 'telegram_chat_id' || key === 'telegram_bot_enabled') {
+          telegramSettingsChanged = true;
         }
         stmt.run(key, String(value));
       }
+    }
+
+    if (telegramSettingsChanged) {
+      restartTelegramBot().catch((err) => console.error('Error reiniciando bot de Telegram:', err));
     }
 
     res.json({ success: true, message: 'Configuración guardada exitosamente.' });

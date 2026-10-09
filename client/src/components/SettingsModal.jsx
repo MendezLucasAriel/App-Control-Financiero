@@ -12,7 +12,7 @@ import {
   Save,
   Loader2
 } from 'lucide-react';
-import { fetchSettings, saveSettings, restoreBackup } from '../services/api';
+import { fetchSettings, saveSettings, restoreBackup, fetchTelegramBotStatus, testTelegramBotConnection } from '../services/api';
 
 export default function SettingsModal({ isOpen, onClose, onSettingsUpdated }) {
   const [apiKey, setApiKey] = useState('');
@@ -25,6 +25,16 @@ export default function SettingsModal({ isOpen, onClose, onSettingsUpdated }) {
   const [successMsg, setSuccessMsg] = useState(null);
   const [error, setError] = useState(null);
 
+  // Telegram bot state
+  const [telegramToken, setTelegramToken] = useState('');
+  const [hasExistingTelegramToken, setHasExistingTelegramToken] = useState(false);
+  const [telegramChatId, setTelegramChatId] = useState('');
+  const [telegramEnabled, setTelegramEnabled] = useState(false);
+  const [botStatus, setBotStatus] = useState(null);
+  const [testingBot, setTestingBot] = useState(false);
+  const [testBotMsg, setTestBotMsg] = useState(null);
+  const [testBotErr, setTestBotErr] = useState(null);
+
   // Restore backup state
   const fileInputRef = useRef(null);
   const [restoring, setRestoring] = useState(false);
@@ -34,13 +44,25 @@ export default function SettingsModal({ isOpen, onClose, onSettingsUpdated }) {
   const loadSettings = async () => {
     setLoading(true);
     try {
-      const res = await fetchSettings();
+      const [res, botRes] = await Promise.all([
+        fetchSettings(),
+        fetchTelegramBotStatus().catch(() => ({ success: false }))
+      ]);
+
       if (res.success && res.data) {
         setHasExistingKey(res.data.has_gemini_api_key);
         setApiKey(res.data.gemini_api_key || '');
+        setHasExistingTelegramToken(res.data.has_telegram_bot_token || false);
+        setTelegramToken(res.data.telegram_bot_token || '');
+        setTelegramChatId(res.data.telegram_chat_id || '');
+        setTelegramEnabled(res.data.telegram_bot_enabled === '1');
         setCurrencySymbol(res.data.currency_symbol || '$');
         setCurrencyCode(res.data.currency_code || 'ARS');
         setAntThreshold(res.data.ant_expense_threshold || '5000');
+      }
+
+      if (botRes?.success && botRes?.data) {
+        setBotStatus(botRes.data);
       }
     } catch (err) {
       console.error(err);
@@ -60,6 +82,24 @@ export default function SettingsModal({ isOpen, onClose, onSettingsUpdated }) {
 
   if (!isOpen) return null;
 
+  const handleTestBot = async () => {
+    setTestingBot(true);
+    setTestBotMsg(null);
+    setTestBotErr(null);
+    try {
+      const res = await testTelegramBotConnection(telegramToken);
+      if (res.success && res.data) {
+        setTestBotMsg(`¡Conexión exitosa! Bot: @${res.data.username || res.data.first_name}`);
+      } else {
+        setTestBotErr(res.error || 'No se pudo conectar con Telegram.');
+      }
+    } catch (err) {
+      setTestBotErr(err.message || 'Error al probar conexión.');
+    } finally {
+      setTestingBot(false);
+    }
+  };
+
   const handleSave = async (e) => {
     e.preventDefault();
     setSaving(true);
@@ -69,6 +109,9 @@ export default function SettingsModal({ isOpen, onClose, onSettingsUpdated }) {
     try {
       const res = await saveSettings({
         gemini_api_key: apiKey.trim(),
+        telegram_bot_token: telegramToken.trim(),
+        telegram_chat_id: telegramChatId.trim(),
+        telegram_bot_enabled: telegramEnabled ? '1' : '0',
         currency_symbol: currencySymbol,
         currency_code: currencyCode,
         ant_expense_threshold: antThreshold
@@ -245,6 +288,106 @@ export default function SettingsModal({ isOpen, onClose, onSettingsUpdated }) {
                 onChange={(e) => setApiKey(e.target.value)}
                 className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-white text-xs font-mono focus:outline-none focus:ring-2 focus:ring-purple-500"
               />
+            </div>
+
+            {/* Telegram Bot Section */}
+            <div className="p-4 rounded-xl bg-slate-800/40 border border-slate-700/60 space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <span className="text-base">🤖</span>
+                  <span className="text-xs font-bold text-white">Bot de Telegram para Celular</span>
+                </div>
+                {botStatus?.running ? (
+                  <span className="inline-flex items-center gap-1 text-[11px] text-emerald-400 font-semibold bg-emerald-950/40 px-2 py-0.5 rounded-full border border-emerald-800/60">
+                    <ShieldCheck className="w-3.5 h-3.5" /> Conectado {botStatus.bot_username ? `(@${botStatus.bot_username})` : ''}
+                  </span>
+                ) : telegramEnabled ? (
+                  <span className="text-[11px] text-amber-400 font-medium">Habilitado (esperando conexión)</span>
+                ) : (
+                  <span className="text-[11px] text-slate-500 font-medium">Inactivo</span>
+                )}
+              </div>
+
+              <p className="text-[11px] text-slate-400 leading-relaxed">
+                Permite registrar gastos e ingresos al instante desde tu teléfono enviando mensajes de texto o fotos de tickets y comprobantes mediante Long Polling local.
+              </p>
+
+              {/* Link to embedded PDF guide */}
+              <div className="pt-0.5 pb-0.5">
+                <a
+                  href="/instructivo_bot_telegram.pdf"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-indigo-600/20 hover:bg-indigo-600/30 text-indigo-300 border border-indigo-500/30 text-xs font-semibold transition"
+                >
+                  <span>📄 Ver instructivo paso a paso (PDF)</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              </div>
+
+              <div className="flex items-center gap-2 pt-1">
+                <input
+                  type="checkbox"
+                  id="telegram_enabled"
+                  checked={telegramEnabled}
+                  onChange={(e) => setTelegramEnabled(e.target.checked)}
+                  className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 bg-slate-900 border-slate-700 cursor-pointer"
+                />
+                <label htmlFor="telegram_enabled" className="text-xs font-medium text-slate-300 select-none cursor-pointer">
+                  Habilitar Bot de Telegram (Long Polling local)
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Token del Bot (de @BotFather)
+                  </label>
+                  <input
+                    type="password"
+                    placeholder={hasExistingTelegramToken ? 'Dejar en blanco para mantener token' : '7123456789:AAH...'}
+                    value={telegramToken}
+                    onChange={(e) => setTelegramToken(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-white text-xs font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Tu Telegram Chat ID (de @userinfobot)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Ej: 987654321"
+                    value={telegramChatId}
+                    onChange={(e) => setTelegramChatId(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-white text-xs font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+              </div>
+
+              {/* Bot test button & feedback */}
+              <div className="flex items-center gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={handleTestBot}
+                  disabled={testingBot || (!telegramToken && !hasExistingTelegramToken)}
+                  className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-750 text-slate-200 border border-slate-700 text-xs font-medium transition disabled:opacity-50 flex items-center gap-1.5"
+                >
+                  {testingBot && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>Probar Conexión con Bot</span>
+                </button>
+                {testBotMsg && (
+                  <span className="text-[11px] text-emerald-400 flex items-center gap-1">
+                    <Check className="w-3.5 h-3.5" /> {testBotMsg}
+                  </span>
+                )}
+                {testBotErr && (
+                  <span className="text-[11px] text-rose-400 flex items-center gap-1">
+                    <AlertCircle className="w-3.5 h-3.5" /> {testBotErr}
+                  </span>
+                )}
+              </div>
             </div>
 
             {/* Currency settings */}

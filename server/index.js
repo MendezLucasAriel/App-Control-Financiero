@@ -18,6 +18,7 @@ import investmentsRouter from './routes/investments.js';
 import strategiesRouter from './routes/strategies.js';
 import creditCardsRouter from './routes/creditCards.js';
 import importRouter from './routes/import.js';
+import { startTelegramBot } from './services/telegramBot.js';
 
 dotenv.config();
 
@@ -89,9 +90,15 @@ if (fs.existsSync(clientDist)) {
   });
 }
 
-// SEC-04: bind to localhost only
 const HOST = process.env.HOST || '127.0.0.1';
 app.listen(PORT, HOST, () => {
   console.log(`Backend server running on http://${HOST}:${PORT}`);
   console.log(`Health check: http://${HOST}:${PORT}/api/health`);
+  startTelegramBot().then((res) => {
+    if (res?.running) {
+      console.log(`[TelegramBot] Bot activo y escuchando (@${res.bot_username})`);
+    }
+  }).catch((err) => {
+    console.error('[TelegramBot] No se pudo inicializar:', err.message);
+  });
 });

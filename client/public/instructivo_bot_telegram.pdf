@@ -1,0 +1,71 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>
+endobj
+6 0 obj
+<< /Length 3459 >>
+stream
+BT /F2 16 Tf 50 780 Td (FINANZASAPP - GUIA OFICIAL DE CONFIGURACION) Tj ET
+BT /F2 13 Tf 50 760 Td (Configuracion del Bot de Telegram para Carga Remota) Tj ET
+BT /F1 10 Tf 50 745 Td (---------------------------------------------------------------------------------------------------) Tj ET
+BT /F2 12 Tf 50 720 Td (1. Crear tu Bot en Telegram con @BotFather) Tj ET
+BT /F1 10 Tf 65 705 Td (a. Abre la aplicacion de Telegram en tu celular o computadora.) Tj ET
+BT /F1 10 Tf 65 690 Td (b. En la barra de busqueda, escribe @BotFather \(busca el que tiene tilde azul\).) Tj ET
+BT /F1 10 Tf 65 675 Td (c. Presiona Iniciar y envia el comando: /newbot) Tj ET
+BT /F1 10 Tf 65 660 Td (d. Elige un nombre visible para tu bot \(ejemplo: Mi Control Financiero\).) Tj ET
+BT /F1 10 Tf 65 645 Td (e. Elige un nombre de usuario unico que termine en "bot" \(ejemplo: mi_finanzas_bot\).) Tj ET
+BT /F1 10 Tf 65 630 Td (f. BotFather te respondera con un mensaje de exito y tu TOKEN HTTP API.) Tj ET
+BT /F2 9 Tf 65 615 Td (   Tiene un formato como: 7123456789:AAHk1_abcdef1234567890. Copialo.) Tj ET
+BT /F2 12 Tf 50 585 Td (2. Obtener tu ID Personal de Telegram \(Chat ID\)) Tj ET
+BT /F1 10 Tf 65 570 Td (Por seguridad, el bot solo te respondera a ti y rechazara mensajes de terceros.) Tj ET
+BT /F1 10 Tf 65 555 Td (a. En el buscador de Telegram, busca el bot @userinfobot.) Tj ET
+BT /F1 10 Tf 65 540 Td (b. Presiona Iniciar o enviale cualquier mensaje de saludo.) Tj ET
+BT /F1 10 Tf 65 525 Td (c. El bot te respondera con tu informacion. Copia el numero que dice Id.) Tj ET
+BT /F2 9 Tf 65 510 Td (   Ejemplo de Id: 987654321 \(es un numero entero de 8 a 10 digitos\).) Tj ET
+BT /F2 12 Tf 50 480 Td (3. Cargar las Credenciales en FinanzasApp) Tj ET
+BT /F1 10 Tf 65 465 Td (a. Abre la aplicacion web y ve a la seccion "Configuracion".) Tj ET
+BT /F1 10 Tf 65 450 Td (b. En la tarjeta "Bot de Telegram para Celular", completa los campos:) Tj ET
+BT /F1 10 Tf 75 435 Td (   - Token del Bot: Pega el token que te dio BotFather en el Paso 1.) Tj ET
+BT /F1 10 Tf 75 420 Td (   - ID de Usuario Autorizado: Pega tu Id obtenido en el Paso 2.) Tj ET
+BT /F1 10 Tf 75 405 Td (   - Habilitar Bot de Telegram: Asegurate de marcar la casilla de activacion.) Tj ET
+BT /F1 10 Tf 65 390 Td (c. Presiona el boton "Guardar Configuracion".) Tj ET
+BT /F2 12 Tf 50 360 Td (4. Como Usar el Bot desde la Calle \(Ejemplos Reales\)) Tj ET
+BT /F1 10 Tf 65 345 Td (Abre el chat con tu nuevo bot en Telegram y enviale el comando /start.) Tj ET
+BT /F1 10 Tf 65 330 Td (Podes registrar gastos en cualquier momento enviando:) Tj ET
+BT /F2 9.5 Tf 75 315 Td ( - Texto directo: "Coto 35000 debito" o "Farmacia 14200" o "Almuerzo 8500") Tj ET
+BT /F2 9.5 Tf 75 300 Td ( - Ingresos de dinero: "+ 150000 cobro freelance" o "Sueldo 800000") Tj ET
+BT /F1 10 Tf 75 285 Td ( - Fotos de comprobantes: Envia la foto de un ticket o captura de Mercado Pago.) Tj ET
+BT /F1 10 Tf 75 270 Td (   El motor de IA extraera monto, comercio, medio de pago y categoria.) Tj ET
+BT /F2 12 Tf 50 240 Td (5. Comandos Utiles) Tj ET
+BT /F1 10 Tf 65 225 Td ( - /resumen : Muestra el total de ingresos, gastos y balance neto del mes actual.) Tj ET
+BT /F1 10 Tf 65 210 Td ( - /ayuda   : Muestra el menu de asistencia con ejemplos de formato.) Tj ET
+BT /F2 9 Tf 50 160 Td (Privacidad y Seguridad: El bot corre en tu PC local mediante Long Polling seguro.) Tj ET
+BT /F1 9 Tf 50 145 Td (No expone puertos ni transfiere tu base de datos a internet.) Tj ET
+endstream
+endobj
+xref
+0 7
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000257 00000 n 
+0000000327 00000 n 
+0000000402 00000 n 
+trailer
+<< /Size 7 /Root 1 0 R >>
+startxref
+3912
+%%EOF
