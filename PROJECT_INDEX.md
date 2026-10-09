@@ -3,7 +3,7 @@
 > **⚠️ PROTOCOLO OBLIGATORIO DE MANTENIMIENTO PARA LA IA (Antigravity):**
 > Este documento es la fuente de verdad arquitectónica del proyecto. Cada vez que desarrollemos o modifiquemos una funcionalidad, agreguemos endpoints, creemos componentes o alteremos el esquema de base de datos, **la IA DEBE actualizar este archivo** para mantener sincronizado el mapa de navegación rápido y evitar inspecciones de carpetas innecesarias o pérdida de contexto entre sesiones.
 >
-> *Última actualización: 2026-10-03*
+> *Última actualización: 2026-10-09*
 
 ---
 
@@ -51,7 +51,9 @@ Control-Financiero-AntiGravity/
 │   │   ├── geminiParser.js         # Integración y prompts con el SDK de Google Gemini
 │   │   ├── portfolio.js            # Lógica financiera pura: conversiones multimoneda, dólar promedio y consolidación
 │   │   ├── portfolio.test.js       # Tests unitarios de cálculos FX y conversiones
-│   │   └── portfolioQueries.js     # Consultas comunes, settings de patrimonio, cotizaciones y posiciones valuadas (loadPositions)
+│   │   ├── portfolioQueries.js     # Consultas comunes, settings de patrimonio, cotizaciones y posiciones valuadas (loadPositions)
+│   │   ├── telegramBot.js          # Servicio de bot de Telegram: long polling nativo, parseo heurístico, OCR vía Gemini e inserción contable
+│   │   └── telegramBot.test.js     # Tests unitarios de estado, test de token y lifecycle del bot de Telegram
 │   └── utils/
 │       ├── csvParser.js            # Parser nativo RFC-4180 optimizado para extractos bancarios argentinos
 │       ├── csvParser.test.js       # Tests unitarios del parser CSV nativo
@@ -67,6 +69,8 @@ Control-Financiero-AntiGravity/
     ├── package.json                # Dependencias frontend (Lucide, Recharts, etc.)
     ├── vite.config.js              # Configuración de compilación Vite y proxy hacia el backend
     ├── tailwind.config.js          # Configuración de estilos y paleta de colores
+    ├── public/                     # Recursos estáticos servidos directamente
+    │   └── instructivo_bot_telegram.pdf # Guía paso a paso en PDF para configurar el bot de Telegram
     └── src/
         ├── main.jsx                # Punto de entrada ReactDOM
         ├── App.jsx                 # Estado global, barra de pestañas y orquestador de modales
@@ -136,7 +140,7 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 | `installments` | `id`, `description`, `total_amount`, `installment_amount`, `total_installments`, `start_month`, `end_month`, `due_day`, `card_or_entity`, `category_id`, `subdivision_id`, `is_active` | Planes de compras en cuotas (tarjetas o préstamos) categorizadas automáticamente en "Pago de obligaciones". |
 | `installment_payments` | `id`, `installment_id`, `month`, `installment_number`, `status` ('pending'\|'paid'), `paid_at`, `transaction_id` | Seguimiento mensual de cada cuota individual (`UNIQUE(installment_id, month)`). |
 | `transactions` | `id`, `type` ('ingreso'\|'gasto'), `amount`, `date` (YYYY-MM-DD), `time`, `category_id`, `subdivision_id`, `description`, `payment_method`, `is_microexpense`, `fixed_expense_id`, `receipt_url`, `extracted_data_json`, `account_id` | Movimientos individuales registrados manual o automáticamente vinculados opcionalmente a una cuenta (`FK: account_id -> accounts.id ON DELETE SET NULL`). |
-| `settings` | `key` (PRIMARY KEY), `value` | Pares clave-valor: `gemini_api_key`, `currency_symbol`, `currency_code`, `ant_expense_threshold`, `consolidation_rate_type`, `usdt_usd_rate`, etc. |
+| `settings` | `key` (PRIMARY KEY), `value` | Pares clave-valor: `gemini_api_key`, `currency_symbol`, `currency_code`, `ant_expense_threshold`, `consolidation_rate_type`, `usdt_usd_rate`, `telegram_bot_token`, `telegram_chat_id`, `telegram_bot_enabled`. |
 | `accounts` | `id`, `name`, `type` ('bank'\|'wallet'\|'broker'\|'exchange'\|'cash'), `include_in_portfolio`, `color`, `is_active`, `notes`, `created_at` | Registro maestro de cuentas y entidades financieras. |
 | `account_movements` | `id`, `account_id`, `currency` ('ARS'\|'USD'\|'USDT'), `amount`, `kind`, `ref_type`, `ref_id`, `date`, `notes` | **Ledger de movimientos contables**. Los saldos NO se guardan: se calculan como `SUM(account_movements.amount)` con `date <= hoy`. |
 | `account_transfers` | `id`, `source_account_id`, `target_account_id`, `currency`, `amount_debited`, `amount_credited`, `date`, `notes` | Transferencias entre cuentas con soporte de comisiones. |
@@ -217,8 +221,10 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 - `POST /api/ai/parse-base64`: Procesa una imagen en base64 (capturas pegadas con <kbd>Ctrl</kbd> + <kbd>V</kbd>).
 
 ### G. Configuración y Copias de Seguridad (`server/routes/settings.js`)
-- `GET /api/settings`: Obtiene configuración (con API key enmascarada por seguridad).
-- `POST /api/settings`: Actualiza moneda, umbral de gasto hormiga o clave de Gemini.
+- `GET /api/settings`: Obtiene configuración (con API key y token de Telegram enmascarados por seguridad).
+- `POST /api/settings`: Actualiza moneda, umbral de gasto hormiga, clave de Gemini y credenciales de Telegram (`telegram_bot_token`, `telegram_chat_id`, `telegram_bot_enabled`), aplicando reinicio en caliente del bot en segundo plano.
+- `GET /api/settings/telegram/status`: Devuelve el estado en tiempo real del servicio de bot de Telegram (`isRunning`, `isEnabled`, `hasToken`, `hasChatId`, `username`, `botName`, `lastError`).
+- `POST /api/settings/telegram/test`: Valida un token contra la API oficial de Telegram (`getMe`) devolviendo el nombre y usuario del bot sin guardar cambios en la base de datos.
 - `GET /api/settings/backup`: **Exportación total JSON** (v1.5) de todas las tablas base (`categories`, `subdivisions`, `fixed_expenses`, `fixed_expense_versions`, `fixed_expense_payments`, `installments`, `installment_payments`, `transactions` con `account_id`, `settings`) y tablas del módulo patrimonio, inversiones, estrategias y mapeos (`accounts`, `fx_rates`, `account_transfers`, `currency_conversions`, `account_movements`, `investment_assets`, `asset_trades`, `asset_yields`, `investment_strategies`, `strategy_allocations`, `payment_method_accounts`).
 - `POST /api/settings/restore`: **Restauración total JSON** atómica con transacción SQLite y validación de estructura. Soporta backups v1.5 y retrocompatibilidad v1.0/v1.1/v1.2/v1.3/v1.4 (preservando cuotas y datos existentes si no están en el backup).
 
@@ -302,7 +308,7 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 - `QuickExpenseModal.jsx`: Registro exprés de gastos variables y gastos hormiga con sugerencia de medios de pago, selector opcional de cuenta y botones predefinidos.
 - `CreditCardModal.jsx`: Alta y edición de plásticos con selector de marcas y días de ciclo.
 - `ImportModal.jsx`: Modal guiado paso a paso para carga, mapeo interactivo, previsualización con detección de duplicados, asignación masiva/IA y confirmación en batch de extractos CSV.
-- `SettingsModal.jsx`: Configuración del sistema, descarga de backup JSON y botón para restaurar backup.
+- `SettingsModal.jsx`: Configuración del sistema (API key, moneda, backup JSON, restore, integración con Bot de Telegram para celular, test de conexión y enlace al manual instructivo PDF).
 
 ---
 
