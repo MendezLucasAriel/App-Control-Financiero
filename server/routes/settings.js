@@ -53,7 +53,8 @@ router.get('/', (req, res) => {
         whisper_device_id: settings.whisper_device_id || whisperCfg.deviceId,
         whisper_backend: settings.whisper_backend || whisperCfg.backend,
         whisper_threads: settings.whisper_threads || whisperCfg.threads,
-        whisper_enabled: settings.whisper_enabled !== undefined ? settings.whisper_enabled : (whisperCfg.enabled ? '1' : '0')
+        whisper_enabled: settings.whisper_enabled !== undefined ? settings.whisper_enabled : (whisperCfg.enabled ? '1' : '0'),
+        whisper_custom_prompt: settings.whisper_custom_prompt || ''
       }
     });
   } catch (err) {

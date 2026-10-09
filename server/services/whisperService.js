@@ -28,7 +28,8 @@ export function getWhisperConfig() {
         'whisper_device_id',
         'whisper_backend',
         'whisper_threads',
-        'whisper_enabled'
+        'whisper_enabled',
+        'whisper_custom_prompt'
       )
     `).all();
 
@@ -49,6 +50,7 @@ export function getWhisperConfig() {
     const backend = (map.whisper_backend || 'auto').toLowerCase().trim(); // 'auto' | 'gpu' | 'cpu'
     const threads = map.whisper_threads ? String(map.whisper_threads).trim() : '4';
     const enabled = map.whisper_enabled !== undefined ? map.whisper_enabled === '1' : true;
+    const customPrompt = map.whisper_custom_prompt !== undefined ? map.whisper_custom_prompt.trim() : '';
 
     return {
       exePath,
@@ -56,7 +58,8 @@ export function getWhisperConfig() {
       deviceId: deviceId || '0',
       backend: ['auto', 'gpu', 'cpu'].includes(backend) ? backend : 'auto',
       threads: threads || '4',
-      enabled
+      enabled,
+      customPrompt
     };
   } catch (err) {
     return {
@@ -66,9 +69,84 @@ export function getWhisperConfig() {
       backend: 'auto',
       threads: '4',
       enabled: false,
+      customPrompt: '',
       error: err.message
     };
   }
+}
+
+/**
+ * Builds a dynamic in-context biasing prompt for Whisper based on:
+ * 1. Active user accounts (Ualá, Mercado Pago, Supervielle, Efectivo, etc.)
+ * 2. Categories & subdivisions (Combustible, Supermercado, Almuerzo, etc.)
+ * 3. Frequent Argentine commercial and financial vocabulary (YPF, GNC, Coto, etc.)
+ * 4. User custom prompt if configured
+ */
+export function buildDynamicWhisperPrompt() {
+  const config = getWhisperConfig();
+  if (config.customPrompt) {
+    return config.customPrompt;
+  }
+
+  const terms = new Set();
+
+  // Core transaction verbs & currency terms
+  terms.add('Gastos');
+  terms.add('ingresos');
+  terms.add('pesos');
+  terms.add('mil');
+  terms.add('lucas');
+  terms.add('efectivo');
+  terms.add('débito');
+  terms.add('crédito');
+
+  // Accounts
+  try {
+    const accounts = db.prepare('SELECT name FROM accounts WHERE is_active = 1').all();
+    for (const a of accounts) {
+      if (a.name) terms.add(a.name.trim());
+    }
+  } catch (_) {}
+
+  // Common brands & merchants in Argentina
+  terms.add('Ualá');
+  terms.add('Mercado Pago');
+  terms.add('YPF');
+  terms.add('GNC');
+  terms.add('Coto');
+  terms.add('Carrefour');
+  terms.add('Día');
+  terms.add('SUBE');
+
+  // Popular category / food items
+  terms.add('combustible');
+  terms.add('almuerzo');
+  terms.add('cena');
+  terms.add('milanesa');
+  terms.add('delivery');
+  terms.add('café al paso');
+  terms.add('supermercado');
+  terms.add('farmacia');
+
+  // Top categories & subdivisions from database
+  try {
+    const cats = db.prepare('SELECT name FROM categories LIMIT 10').all();
+    for (const c of cats) {
+      if (c.name && c.name.length < 25) terms.add(c.name.trim());
+    }
+    const subs = db.prepare('SELECT name FROM subdivisions LIMIT 10').all();
+    for (const s of subs) {
+      if (s.name && s.name.length < 25) {
+        // Strip parenthetical text like '(Netflix, Spotify, etc.)'
+        const cleanSub = s.name.replace(/\(.*?\)/g, '').trim();
+        if (cleanSub) terms.add(cleanSub);
+      }
+    }
+  } catch (_) {}
+
+  // Join into a clean, comma-separated sentence suitable for Whisper prompt
+  const promptList = Array.from(terms).slice(0, 35);
+  return promptList.join(', ') + '.';
 }
 
 /**
@@ -179,6 +257,8 @@ export async function diagnoseWhisper(customConfig = null) {
     selectedDeviceName: selectedDevice ? selectedDevice.name : (activeMode === 'cpu' ? 'Procesador (CPU)' : 'Desconocido'),
     threads: config.threads,
     canTranscribe,
+    activePrompt: buildDynamicWhisperPrompt(),
+    customPrompt: config.customPrompt,
     error: cliError
   };
 }
@@ -228,13 +308,14 @@ export async function transcribeAudio(inputFilePath, options = {}) {
     // 2. Prepare whisper-cli arguments
     const lang = options.language || 'es';
     const isCpuMode = config.backend === 'cpu';
+    const promptToUse = options.prompt || buildDynamicWhisperPrompt();
 
     const buildArgs = (useCpu) => {
       const args = [
         '-m', config.modelPath,
         '-f', tempWav,
         '-l', lang,
-        '--prompt', options.prompt || 'Gastos, ingresos, compras, almuerzo, milanesa, comida, delivery, café al paso, cena, combustible, supermercado, farmacia, pesos argentinos, pago en efectivo, débito, crédito, Ualá, Mercado Pago.',
+        '--prompt', promptToUse,
         '-oj',
         '-of', tempOutBase,
         '-nt',

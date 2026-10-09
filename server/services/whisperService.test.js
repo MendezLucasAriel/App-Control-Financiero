@@ -4,7 +4,8 @@ import {
   getWhisperConfig,
   checkFfmpeg,
   parseVulkanDevices,
-  diagnoseWhisper
+  diagnoseWhisper,
+  buildDynamicWhisperPrompt
 } from './whisperService.js';
 
 test('WhisperService: getWhisperConfig returns expected configuration shape', () => {
@@ -15,6 +16,7 @@ test('WhisperService: getWhisperConfig returns expected configuration shape', ()
   assert.ok('deviceId' in config);
   assert.ok(['auto', 'gpu', 'cpu'].includes(config.backend));
   assert.ok(typeof config.enabled === 'boolean');
+  assert.ok('customPrompt' in config);
 });
 
 test('WhisperService: parseVulkanDevices extracts GPU devices correctly', () => {
@@ -44,7 +46,15 @@ test('WhisperService: checkFfmpeg returns boolean', () => {
   assert.ok(typeof res === 'boolean');
 });
 
-test('WhisperService: diagnoseWhisper returns detailed diagnostics', async () => {
+test('WhisperService: buildDynamicWhisperPrompt constructs prompt with core financial terms', () => {
+  const prompt = buildDynamicWhisperPrompt();
+  assert.ok(typeof prompt === 'string');
+  assert.ok(prompt.length > 20);
+  // Should include core Argentine vocabulary and key brands
+  assert.ok(/Ualá|Mercado Pago|YPF|pesos|efectivo|débito/i.test(prompt));
+});
+
+test('WhisperService: diagnoseWhisper returns detailed diagnostics and activePrompt', async () => {
   const diag = await diagnoseWhisper();
   assert.strictEqual(diag.success, true);
   assert.ok(typeof diag.ffmpegAvailable === 'boolean');
@@ -52,4 +62,7 @@ test('WhisperService: diagnoseWhisper returns detailed diagnostics', async () =>
   assert.ok(typeof diag.modelExists === 'boolean');
   assert.ok(Array.isArray(diag.devices));
   assert.ok(['gpu', 'cpu'].includes(diag.activeMode));
+  assert.ok(typeof diag.activePrompt === 'string');
+  assert.ok(diag.activePrompt.length > 0);
 });
+

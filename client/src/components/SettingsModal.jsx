@@ -42,6 +42,7 @@ export default function SettingsModal({ isOpen, onClose, onSettingsUpdated }) {
   const [whisperBackend, setWhisperBackend] = useState('auto'); // 'auto' | 'gpu' | 'cpu'
   const [whisperThreads, setWhisperThreads] = useState('4');
   const [whisperEnabled, setWhisperEnabled] = useState(true);
+  const [whisperCustomPrompt, setWhisperCustomPrompt] = useState('');
   const [whisperDiag, setWhisperDiag] = useState(null);
   const [diagnosingWhisper, setDiagnosingWhisper] = useState(false);
   const [diagMsg, setDiagMsg] = useState(null);
@@ -77,6 +78,7 @@ export default function SettingsModal({ isOpen, onClose, onSettingsUpdated }) {
         setWhisperBackend(res.data.whisper_backend || 'auto');
         setWhisperThreads(res.data.whisper_threads || '4');
         setWhisperEnabled(res.data.whisper_enabled !== undefined ? res.data.whisper_enabled === '1' : true);
+        setWhisperCustomPrompt(res.data.whisper_custom_prompt || '');
       }
 
       if (botRes?.success && botRes?.data) {
@@ -164,6 +166,7 @@ export default function SettingsModal({ isOpen, onClose, onSettingsUpdated }) {
         whisper_backend: whisperBackend,
         whisper_threads: String(whisperThreads).trim(),
         whisper_enabled: whisperEnabled ? '1' : '0',
+        whisper_custom_prompt: whisperCustomPrompt.trim(),
         currency_symbol: currencySymbol,
         currency_code: currencyCode,
         ant_expense_threshold: antThreshold
@@ -573,6 +576,34 @@ export default function SettingsModal({ isOpen, onClose, onSettingsUpdated }) {
                   <span className="text-[11px] text-rose-400 flex items-center gap-1">
                     <AlertCircle className="w-3.5 h-3.5" /> {diagErr}
                   </span>
+                )}
+              </div>
+
+              {/* Whisper prompt biasing configuration */}
+              <div className="pt-2 border-t border-slate-800">
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="block text-xs font-semibold text-slate-300">
+                    Prompt de Sesgo / Palabras Clave (In-Context Biasing)
+                  </label>
+                  <span className="text-[10px] text-slate-400">
+                    Opcional (guía la fonética de marcas y cuentas)
+                  </span>
+                </div>
+                <input
+                  type="text"
+                  placeholder="Por defecto: cuentas activas + categorías + YPF, GNC, Ualá, Coto, etc."
+                  value={whisperCustomPrompt}
+                  onChange={(e) => setWhisperCustomPrompt(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-white text-xs font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+                <p className="text-[11px] text-slate-400 mt-1 leading-relaxed">
+                  Whisper prioriza estas palabras fonéticamente para evitar confundir marcas o medios de pago (ej. <em>Ualá</em>, <em>YPF</em>, <em>GNC</em>). Si lo dejás en blanco, se genera dinámicamente según tus cuentas y categorías reales.
+                </p>
+                {whisperDiag?.activePrompt && !whisperCustomPrompt && (
+                  <div className="mt-1.5 p-2 bg-slate-900/40 border border-slate-800 rounded-lg text-[10px] text-indigo-300/80 font-mono break-words">
+                    <span className="font-semibold text-slate-400">Prompt dinámico activo: </span>
+                    {whisperDiag.activePrompt}
+                  </div>
                 )}
               </div>
 
