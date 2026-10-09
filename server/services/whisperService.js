@@ -10,7 +10,9 @@ const execFileAsync = promisify(execFile);
 // Default paths to check if none are saved in DB
 const DEFAULT_DND_DIR = 'C:\\Users\\teenc\\Documents\\antigravity\\DND Recorder';
 const DEFAULT_EXE = path.join(DEFAULT_DND_DIR, 'bin', 'vulkan', 'whisper-cli.exe');
-const DEFAULT_MODEL = path.join(DEFAULT_DND_DIR, 'bin', 'vulkan', 'models', 'ggml-small.bin');
+const DEFAULT_MODEL = fs.existsSync(path.join(DEFAULT_DND_DIR, 'bin', 'vulkan', 'models', 'ggml-medium.bin'))
+  ? path.join(DEFAULT_DND_DIR, 'bin', 'vulkan', 'models', 'ggml-medium.bin')
+  : path.join(DEFAULT_DND_DIR, 'bin', 'vulkan', 'models', 'ggml-small.bin');
 
 /**
  * Retrieves the current Whisper configuration from SQLite settings,

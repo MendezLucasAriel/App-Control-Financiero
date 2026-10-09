@@ -513,7 +513,7 @@ export default function SettingsModal({ isOpen, onClose, onSettingsUpdated }) {
                   </label>
                   <input
                     type="text"
-                    placeholder="C:\...\ggml-small.bin"
+                    placeholder="C:\...\ggml-medium.bin"
                     value={whisperModelPath}
                     onChange={(e) => setWhisperModelPath(e.target.value)}
                     className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-white text-xs font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
