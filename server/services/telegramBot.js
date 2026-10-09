@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { db } from '../db.js';
 import { resolveTransactionAccount } from '../utils/paymentMethods.js';
 import { parseReceiptWithGemini } from './geminiParser.js';
+import { transcribeAudio } from './whisperService.js';
 
 function formatMoney(amount) {
   try {
@@ -390,6 +391,9 @@ Podes registrar gastos o ingresos al instante desde tu celular:
 • \`Farmacia 14200\`
 • \`+ 150000 cobro freelance\` _(ingreso)_
 
+🎙️ *Notas de voz:*
+Mandame un audio diciendo tu gasto (ej: _"Cargué 8 mil en la YPF con Ualá"_) y lo transcribo en segundos con Whisper.
+
 📸 *Comprobantes y Tickets:*
 Enviame una foto de un ticket de compra o una captura de Mercado Pago y la extraigo con IA.
 
@@ -486,6 +490,82 @@ Enviame una foto de un ticket de compra o una captura de Mercado Pago y la extra
     } catch (err) {
       console.error('Error procesando foto de Telegram:', err);
       await sendTelegramMessage(token, chatId, `⚠️ *No se pudo procesar la imagen:* ${err.message}`);
+      return;
+    }
+  }
+
+  // Handle Voice / Audio Notes with Whisper
+  const audioObj = message.voice || message.audio;
+  if (audioObj && audioObj.file_id) {
+    await sendTelegramMessage(token, chatId, '🎙️ _Escuchando nota de voz y transcribiendo con Whisper..._');
+    try {
+      const fileRes = await callTelegram(token, 'getFile', { file_id: audioObj.file_id });
+      if (!fileRes.ok || !fileRes.result?.file_path) {
+        throw new Error('No se pudo descargar la nota de voz desde Telegram.');
+      }
+
+      const fileUrl = `https://api.telegram.org/file/bot${token}/${fileRes.result.file_path}`;
+      const audioFetch = await fetch(fileUrl);
+      const arrayBuffer = await audioFetch.arrayBuffer();
+      const buffer = Buffer.from(arrayBuffer);
+
+      if (!fs.existsSync(uploadsDir)) {
+        fs.mkdirSync(uploadsDir, { recursive: true });
+      }
+      const ext = path.extname(fileRes.result.file_path) || '.ogg';
+      const tempAudioName = `audio-tg-${Date.now()}${ext}`;
+      const tempAudioPath = path.join(uploadsDir, tempAudioName);
+      fs.writeFileSync(tempAudioPath, buffer);
+
+      let transcriptionResult;
+      try {
+        transcriptionResult = await transcribeAudio(tempAudioPath, { language: 'es' });
+      } finally {
+        try {
+          if (fs.existsSync(tempAudioPath)) fs.unlinkSync(tempAudioPath);
+        } catch (_) {}
+      }
+
+      const rawTranscript = transcriptionResult?.text ? transcriptionResult.text.trim() : '';
+      if (!rawTranscript) {
+        await sendTelegramMessage(token, chatId, '⚠️ *No pude detectar voz ni palabras comprensibles en el audio.*');
+        return;
+      }
+
+      const parsed = parseTextMessage(rawTranscript);
+      if (!parsed) {
+        await sendTelegramMessage(
+          token,
+          chatId,
+          `🎙️ *Audio transcripto:* _"${rawTranscript}"_\n\n❓ *No pude entender el monto.* Por favor volvé a mandarlo indicando el monto (ej. *"Coto 35000 débito"*).`
+        );
+        return;
+      }
+
+      const tx = insertTransaction(parsed);
+      const isInc = tx.type === 'ingreso';
+      const catDisplay = tx.category_name
+        ? (tx.subdivision_name ? `${tx.category_name} ➔ ${tx.subdivision_name}` : tx.category_name)
+        : 'Sin categoría';
+      const methodDisplay = tx.payment_method + (tx.account_name && tx.account_name !== tx.payment_method ? ` (${tx.account_name})` : '');
+      const modeNote = transcriptionResult.modeUsed === 'gpu' ? '⚡ GPU' : '💻 CPU';
+
+      const reply = `🎙️ *Audio:* _"${rawTranscript}"_ (${modeNote})
+
+✅ *Movimiento guardado exitosamente*
+
+📝 *Concepto:* ${tx.description}
+💵 *Monto:* ${isInc ? '+' : '-'}${formatMoney(tx.amount)}
+🏷️ *Tipo:* ${isInc ? 'Ingreso' : 'Gasto'}
+📁 *Categoría:* ${catDisplay}
+💳 *Medio:* ${methodDisplay}
+📅 *Fecha:* ${tx.date}`;
+
+      await sendTelegramMessage(token, chatId, reply);
+      return;
+    } catch (err) {
+      console.error('[TelegramBot] Error procesando audio:', err);
+      await sendTelegramMessage(token, chatId, `⚠️ *Error procesando nota de voz:* ${err.message}`);
       return;
     }
   }

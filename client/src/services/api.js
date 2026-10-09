@@ -212,6 +212,11 @@ export async function testTelegramBotConnection(token) {
   return res.json();
 }
 
+export async function fetchWhisperDiagnostics() {
+  const res = await fetch(`${API_BASE}/settings/whisper/diagnostics`);
+  return res.json();
+}
+
 export async function fetchCapitalProjection(params = {}) {
   const searchParams = new URLSearchParams();
   if (params.month) searchParams.append('month', params.month);

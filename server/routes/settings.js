@@ -8,6 +8,7 @@ const router = Router();
 const PATRIMONIO_TABLES = ['accounts', 'fx_rates', 'account_transfers', 'currency_conversions', 'account_movements', 'investment_assets', 'asset_trades', 'asset_yields', 'investment_strategies', 'strategy_allocations', 'payment_method_accounts'];
 
 import { restartTelegramBot, getTelegramBotStatus, testTelegramToken } from '../services/telegramBot.js';
+import { diagnoseWhisper, getWhisperConfig } from '../services/whisperService.js';
 
 // Generic insert keeping the ids. Only uses columns present both in the table and in the row.
 function insertRows(table, rows) {
@@ -35,6 +36,7 @@ router.get('/', (req, res) => {
     // Mask API keys for security if present
     const hasApiKey = Boolean(settings.gemini_api_key && settings.gemini_api_key.trim().length > 5);
     const hasTelegramToken = Boolean(settings.telegram_bot_token && settings.telegram_bot_token.trim().length > 5);
+    const whisperCfg = getWhisperConfig();
 
     res.json({
       success: true,
@@ -45,9 +47,25 @@ router.get('/', (req, res) => {
         has_telegram_bot_token: hasTelegramToken,
         telegram_bot_token: hasTelegramToken ? '••••••••••••' + settings.telegram_bot_token.slice(-4) : '',
         telegram_chat_id: settings.telegram_chat_id || '',
-        telegram_bot_enabled: settings.telegram_bot_enabled || '0'
+        telegram_bot_enabled: settings.telegram_bot_enabled || '0',
+        whisper_exe_path: settings.whisper_exe_path || whisperCfg.exePath,
+        whisper_model_path: settings.whisper_model_path || whisperCfg.modelPath,
+        whisper_device_id: settings.whisper_device_id || whisperCfg.deviceId,
+        whisper_backend: settings.whisper_backend || whisperCfg.backend,
+        whisper_threads: settings.whisper_threads || whisperCfg.threads,
+        whisper_enabled: settings.whisper_enabled !== undefined ? settings.whisper_enabled : (whisperCfg.enabled ? '1' : '0')
       }
     });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// GET /api/settings/whisper/diagnostics
+router.get('/whisper/diagnostics', async (req, res) => {
+  try {
+    const diag = await diagnoseWhisper();
+    res.json({ success: true, data: diag });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }

@@ -12,7 +12,7 @@ import {
   Save,
   Loader2
 } from 'lucide-react';
-import { fetchSettings, saveSettings, restoreBackup, fetchTelegramBotStatus, testTelegramBotConnection } from '../services/api';
+import { fetchSettings, saveSettings, restoreBackup, fetchTelegramBotStatus, testTelegramBotConnection, fetchWhisperDiagnostics } from '../services/api';
 
 export default function SettingsModal({ isOpen, onClose, onSettingsUpdated }) {
   const [apiKey, setApiKey] = useState('');
@@ -34,6 +34,18 @@ export default function SettingsModal({ isOpen, onClose, onSettingsUpdated }) {
   const [testingBot, setTestingBot] = useState(false);
   const [testBotMsg, setTestBotMsg] = useState(null);
   const [testBotErr, setTestBotErr] = useState(null);
+
+  // Whisper / Voice notes state
+  const [whisperExePath, setWhisperExePath] = useState('');
+  const [whisperModelPath, setWhisperModelPath] = useState('');
+  const [whisperDeviceId, setWhisperDeviceId] = useState('0');
+  const [whisperBackend, setWhisperBackend] = useState('auto'); // 'auto' | 'gpu' | 'cpu'
+  const [whisperThreads, setWhisperThreads] = useState('4');
+  const [whisperEnabled, setWhisperEnabled] = useState(true);
+  const [whisperDiag, setWhisperDiag] = useState(null);
+  const [diagnosingWhisper, setDiagnosingWhisper] = useState(false);
+  const [diagMsg, setDiagMsg] = useState(null);
+  const [diagErr, setDiagErr] = useState(null);
 
   // Restore backup state
   const fileInputRef = useRef(null);
@@ -59,11 +71,21 @@ export default function SettingsModal({ isOpen, onClose, onSettingsUpdated }) {
         setCurrencySymbol(res.data.currency_symbol || '$');
         setCurrencyCode(res.data.currency_code || 'ARS');
         setAntThreshold(res.data.ant_expense_threshold || '5000');
+        setWhisperExePath(res.data.whisper_exe_path || '');
+        setWhisperModelPath(res.data.whisper_model_path || '');
+        setWhisperDeviceId(res.data.whisper_device_id || '0');
+        setWhisperBackend(res.data.whisper_backend || 'auto');
+        setWhisperThreads(res.data.whisper_threads || '4');
+        setWhisperEnabled(res.data.whisper_enabled !== undefined ? res.data.whisper_enabled === '1' : true);
       }
 
       if (botRes?.success && botRes?.data) {
         setBotStatus(botRes.data);
       }
+
+      fetchWhisperDiagnostics().then((dRes) => {
+        if (dRes?.success) setWhisperDiag(dRes.data);
+      }).catch(() => {});
     } catch (err) {
       console.error(err);
     } finally {
@@ -100,6 +122,30 @@ export default function SettingsModal({ isOpen, onClose, onSettingsUpdated }) {
     }
   };
 
+  const handleDiagnoseWhisper = async () => {
+    setDiagnosingWhisper(true);
+    setDiagMsg(null);
+    setDiagErr(null);
+    try {
+      const res = await fetchWhisperDiagnostics();
+      if (res.success && res.data) {
+        setWhisperDiag(res.data);
+        if (res.data.canTranscribe) {
+          const deviceLabel = res.data.activeMode === 'gpu' ? (res.data.selectedDeviceName || 'GPU Vulkan') : 'Modo CPU (-ng)';
+          setDiagMsg(`¡Hardware listo! Transcripción activa en: ${deviceLabel}`);
+        } else {
+          setDiagErr('Faltan dependencias o archivos (verifique ejecutable/modelo/ffmpeg).');
+        }
+      } else {
+        setDiagErr(res.error || 'Error al ejecutar diagnóstico de Whisper.');
+      }
+    } catch (err) {
+      setDiagErr(err.message || 'Error de conexión con el servicio de diagnóstico.');
+    } finally {
+      setDiagnosingWhisper(false);
+    }
+  };
+
   const handleSave = async (e) => {
     e.preventDefault();
     setSaving(true);
@@ -112,6 +158,12 @@ export default function SettingsModal({ isOpen, onClose, onSettingsUpdated }) {
         telegram_bot_token: telegramToken.trim(),
         telegram_chat_id: telegramChatId.trim(),
         telegram_bot_enabled: telegramEnabled ? '1' : '0',
+        whisper_exe_path: whisperExePath.trim(),
+        whisper_model_path: whisperModelPath.trim(),
+        whisper_device_id: String(whisperDeviceId).trim(),
+        whisper_backend: whisperBackend,
+        whisper_threads: String(whisperThreads).trim(),
+        whisper_enabled: whisperEnabled ? '1' : '0',
         currency_symbol: currencySymbol,
         currency_code: currencyCode,
         ant_expense_threshold: antThreshold
@@ -388,6 +440,164 @@ export default function SettingsModal({ isOpen, onClose, onSettingsUpdated }) {
                   </span>
                 )}
               </div>
+            </div>
+
+            {/* Whisper Local Audio Transcription Section */}
+            <div className="p-4 rounded-xl bg-slate-800/40 border border-slate-700/60 space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <span className="text-base">🎙️</span>
+                  <span className="text-xs font-bold text-white">Notas de Voz & Whisper (GPU/CPU Local)</span>
+                </div>
+                {whisperDiag?.canTranscribe ? (
+                  <span className="inline-flex items-center gap-1 text-[11px] text-emerald-400 font-semibold bg-emerald-950/40 px-2 py-0.5 rounded-full border border-emerald-800/60">
+                    <ShieldCheck className="w-3.5 h-3.5" /> {whisperDiag.activeMode === 'gpu' ? (whisperDiag.selectedDeviceName || 'GPU Activa') : 'Modo CPU Activo'}
+                  </span>
+                ) : whisperEnabled ? (
+                  <span className="text-[11px] text-amber-400 font-medium">Configurar paths / Diagnosticar</span>
+                ) : (
+                  <span className="text-[11px] text-slate-500 font-medium">Inactivo</span>
+                )}
+              </div>
+
+              <p className="text-[11px] text-slate-400 leading-relaxed">
+                Permite enviarle audios y notas de voz al Bot de Telegram. Transcribe en menos de 1 segundo de forma 100% local y privada usando Whisper en tu placa de video (Vulkan/AMD/NVIDIA) o por procesador (CPU).
+              </p>
+
+              <div className="flex items-center gap-2 pt-1">
+                <input
+                  type="checkbox"
+                  id="whisper_enabled"
+                  checked={whisperEnabled}
+                  onChange={(e) => setWhisperEnabled(e.target.checked)}
+                  className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 bg-slate-900 border-slate-700 cursor-pointer"
+                />
+                <label htmlFor="whisper_enabled" className="text-xs font-medium text-slate-300 select-none cursor-pointer">
+                  Habilitar transcripción de notas de voz con Whisper
+                </label>
+              </div>
+
+              {/* Hardware backend selector */}
+              <div className="pt-1">
+                <label className="block text-xs font-semibold text-slate-300 mb-1">
+                  Modo de Aceleración de Hardware
+                </label>
+                <select
+                  value={whisperBackend}
+                  onChange={(e) => setWhisperBackend(e.target.value)}
+                  className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-white text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
+                >
+                  <option value="auto">Automático (Detecta GPU Vulkan, fallback a CPU)</option>
+                  <option value="gpu">Forzar GPU (Vulkan / AMD Radeon / NVIDIA / Intel)</option>
+                  <option value="cpu">Forzar CPU (-ng / No utiliza tarjeta gráfica)</option>
+                </select>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Ruta al ejecutable (whisper-cli.exe)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="C:\...\whisper-cli.exe"
+                    value={whisperExePath}
+                    onChange={(e) => setWhisperExePath(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-white text-xs font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Ruta al modelo (.bin)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="C:\...\ggml-small.bin"
+                    value={whisperModelPath}
+                    onChange={(e) => setWhisperModelPath(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-white text-xs font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+              </div>
+
+              {whisperBackend !== 'cpu' && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">
+                      ID Dispositivo GPU
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="0"
+                      value={whisperDeviceId}
+                      onChange={(e) => setWhisperDeviceId(e.target.value)}
+                      className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-white text-xs font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">
+                      Hilos CPU para fallback (-t)
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="32"
+                      value={whisperThreads}
+                      onChange={(e) => setWhisperThreads(e.target.value)}
+                      className="w-full px-3 py-2 bg-slate-900 border border-slate-700 rounded-xl text-white text-xs font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Diagnose button & status feedback */}
+              <div className="flex flex-wrap items-center gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={handleDiagnoseWhisper}
+                  disabled={diagnosingWhisper}
+                  className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-750 text-slate-200 border border-slate-700 text-xs font-medium transition disabled:opacity-50 flex items-center gap-1.5"
+                >
+                  {diagnosingWhisper && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                  <span>Diagnosticar Hardware y Detectar GPU</span>
+                </button>
+
+                {diagMsg && (
+                  <span className="text-[11px] text-emerald-400 flex items-center gap-1">
+                    <Check className="w-3.5 h-3.5" /> {diagMsg}
+                  </span>
+                )}
+                {diagErr && (
+                  <span className="text-[11px] text-rose-400 flex items-center gap-1">
+                    <AlertCircle className="w-3.5 h-3.5" /> {diagErr}
+                  </span>
+                )}
+              </div>
+
+              {whisperDiag && (
+                <div className="p-2.5 rounded-lg bg-slate-900/60 border border-slate-700/60 text-[11px] text-slate-300 space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span>GPU Detectada:</span>
+                    <span className="font-semibold text-indigo-300">
+                      {whisperDiag.devices?.length > 0 ? whisperDiag.devices.map(d => `${d.id}: ${d.name}`).join(', ') : 'Ninguna (usará CPU)'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span>Conversor ffmpeg:</span>
+                    <span className={whisperDiag.ffmpegAvailable ? 'text-emerald-400 font-semibold' : 'text-rose-400 font-semibold'}>
+                      {whisperDiag.ffmpegAvailable ? 'Instalado y disponible' : 'No encontrado en PATH'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span>Modelo GGML:</span>
+                    <span className={whisperDiag.modelExists ? 'text-emerald-400 font-semibold' : 'text-rose-400 font-semibold'}>
+                      {whisperDiag.modelExists ? `Presente (${whisperDiag.modelSizeMb} MB)` : 'Archivo no encontrado'}
+                    </span>
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Currency settings */}
