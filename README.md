@@ -71,6 +71,12 @@ Una aplicación web completa, moderna y adaptable a dispositivos móviles para e
 - **Exportación 100% completa**: Descarga en un archivo JSON seguro toda tu base de datos (categorías, subdivisiones, transacciones, gastos fijos, versiones, cuotas, pagos y configuraciones).
 - **Restauración directa**: Sube tu backup JSON desde **Configuración > Copia de Seguridad y Restauración** para restablecer o migrar todos tus datos con validación de seguridad transaccional en SQLite.
 
+### 9. 🤖 Bot de Telegram & Transcripción de Voz con Whisper.cpp
+- **Carga remota de gastos desde el celular**: Envía mensajes de texto, fotos de comprobantes o notas de voz a tu bot de Telegram personal.
+- **Transcripción de audio local y privada**: Motor Whisper.cpp con aceleración por GPU (Vulkan) y fallback automático a CPU.
+- **Sincronización en vivo**: Los movimientos cargados por Telegram se reflejan al instante en la web mediante Server-Sent Events (SSE).
+- **Guía de configuración de Whisper**: Ver [GUIA_WHISPER.md](GUIA_WHISPER.md) para instalar y configurar el motor en cualquier ruta de tu PC.
+
 ---
 
 ## ⚡ Instalación Inicial en 1 Clic (Nueva Máquina)
