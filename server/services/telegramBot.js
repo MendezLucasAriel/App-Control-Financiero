@@ -94,6 +94,34 @@ export async function sendTelegramMessage(token, chatId, text, options = {}) {
   }
 }
 
+// Edit Telegram Message Text
+export async function editTelegramMessageText(token, chatId, messageId, text, options = {}) {
+  try {
+    return await callTelegram(token, 'editMessageText', {
+      chat_id: chatId,
+      message_id: messageId,
+      text,
+      parse_mode: 'Markdown',
+      ...options
+    });
+  } catch (err) {
+    console.error('Error editando mensaje de Telegram:', err.message);
+  }
+}
+
+// Answer Callback Query (acknowledges button click in Telegram)
+export async function answerTelegramCallbackQuery(token, callbackQueryId, text = '', showAlert = false) {
+  try {
+    return await callTelegram(token, 'answerCallbackQuery', {
+      callback_query_id: callbackQueryId,
+      text: text || undefined,
+      show_alert: showAlert
+    });
+  } catch (err) {
+    console.error('Error respondiendo callback query de Telegram:', err.message);
+  }
+}
+
 // Test token validity via getMe
 export async function testTelegramToken(token) {
   try {
@@ -482,14 +510,75 @@ function insertTransaction(data) {
     resolved.accountId || null
   );
 
-  return db.prepare(`
-    SELECT t.*, c.name as category_name, s.name as subdivision_name, a.name as account_name
-    FROM transactions t
-    LEFT JOIN categories c ON t.category_id = c.id
-    LEFT JOIN subdivisions s ON t.subdivision_id = s.id
-    LEFT JOIN accounts a ON t.account_id = a.id
-    WHERE t.id = ?
-  `).get(info.lastInsertRowid);
+  return getTransactionById(info.lastInsertRowid);
+}
+
+// Fetch full transaction details with joins
+export function getTransactionById(txId) {
+  try {
+    return db.prepare(`
+      SELECT t.*, c.name as category_name, s.name as subdivision_name, a.name as account_name
+      FROM transactions t
+      LEFT JOIN categories c ON t.category_id = c.id
+      LEFT JOIN subdivisions s ON t.subdivision_id = s.id
+      LEFT JOIN accounts a ON t.account_id = a.id
+      WHERE t.id = ?
+    `).get(txId);
+  } catch (_) {
+    return null;
+  }
+}
+
+// Delete transaction and unlink from fixed expense payments if any
+export function deleteTransactionById(txId) {
+  try {
+    const tx = getTransactionById(txId);
+    if (!tx) return null;
+
+    db.prepare(`
+      UPDATE fixed_expense_payments
+      SET status = 'pending', paid_at = NULL, transaction_id = NULL
+      WHERE transaction_id = ?
+    `).run(txId);
+
+    db.prepare('DELETE FROM transactions WHERE id = ?').run(txId);
+    return tx;
+  } catch (err) {
+    console.error(`Error eliminando transacción #${txId}:`, err);
+    return null;
+  }
+}
+
+// Build standard receipt text
+export function formatTransactionReceipt(tx, extraNote = '') {
+  const isInc = tx.type === 'ingreso';
+  const catDisplay = tx.category_name
+    ? (tx.subdivision_name ? `${tx.category_name} ➔ ${tx.subdivision_name}` : tx.category_name)
+    : 'Sin categoría';
+  const methodDisplay = tx.payment_method + (tx.account_name && tx.account_name !== tx.payment_method ? ` (${tx.account_name})` : '');
+
+  let text = '';
+  if (extraNote) text += `${extraNote}\n\n`;
+  text += `✅ *Movimiento guardado exitosamente*\n\n`;
+  text += `📝 *Concepto:* ${tx.description}\n`;
+  text += `💵 *Monto:* ${isInc ? '+' : '-'}${formatMoney(tx.amount)}\n`;
+  text += `🏷️ *Tipo:* ${isInc ? 'Ingreso' : 'Gasto'}\n`;
+  text += `📁 *Categoría:* ${catDisplay}\n`;
+  text += `💳 *Medio:* ${methodDisplay}\n`;
+  text += `📅 *Fecha:* ${tx.date}`;
+  return text;
+}
+
+// Build main inline keyboard with Undo and Edit
+export function buildTransactionInlineKeyboard(txId) {
+  return {
+    inline_keyboard: [
+      [
+        { text: '🗑️ Deshacer', callback_data: `tx_del:${txId}` },
+        { text: '✏️ Editar', callback_data: `tx_edit:${txId}` }
+      ]
+    ]
+  };
 }
 
 // Process a single Telegram update message
@@ -555,6 +644,27 @@ Enviame una foto de un ticket de compra o una captura de Mercado Pago y la extra
     return;
   }
 
+  // Handle /deshacer or /cancelar command
+  if (text.startsWith('/deshacer') || text.startsWith('/cancelar')) {
+    const lastTx = db.prepare('SELECT id, description, amount, type FROM transactions ORDER BY id DESC LIMIT 1').get();
+    if (!lastTx) {
+      await sendTelegramMessage(token, chatId, 'ℹ️ *No hay movimientos recientes para deshacer.*');
+      return;
+    }
+
+    const deleted = deleteTransactionById(lastTx.id);
+    if (deleted) {
+      await sendTelegramMessage(
+        token,
+        chatId,
+        `🗑️ *Se deshizo el último movimiento:*\n~${deleted.description} (${formatMoney(deleted.amount)})~`
+      );
+    } else {
+      await sendTelegramMessage(token, chatId, '⚠️ *No se pudo deshacer el último movimiento.*');
+    }
+    return;
+  }
+
   // Handle Photos / Receipts
   if (Array.isArray(message.photo) && message.photo.length > 0) {
     await sendTelegramMessage(token, chatId, '🔍 _Analizando comprobante con IA, aguarda un momento..._');
@@ -600,20 +710,10 @@ Enviame una foto de un ticket de compra o una captura de Mercado Pago y la extra
         receipt_url: `/uploads/${filename}`
       });
 
-      const catDisplay = tx.category_name
-        ? (tx.subdivision_name ? `${tx.category_name} ➔ ${tx.subdivision_name}` : tx.category_name)
-        : 'General';
-      const methodDisplay = tx.payment_method + (tx.account_name && tx.account_name !== tx.payment_method ? ` (${tx.account_name})` : '');
-
-      const successMsg = `✅ *Comprobante procesado y guardado*
-
-📝 *Concepto:* ${tx.description}
-💵 *Monto:* ${formatMoney(tx.amount)}
-🏷️ *Categoría:* ${catDisplay}
-💳 *Medio:* ${methodDisplay}
-📅 *Fecha:* ${tx.date}`;
-
-      await sendTelegramMessage(token, chatId, successMsg);
+      const successMsg = formatTransactionReceipt(tx);
+      await sendTelegramMessage(token, chatId, successMsg, {
+        reply_markup: buildTransactionInlineKeyboard(tx.id)
+      });
       return;
     } catch (err) {
       console.error('Error procesando foto de Telegram:', err);
@@ -671,25 +771,13 @@ Enviame una foto de un ticket de compra o una captura de Mercado Pago y la extra
       }
 
       const tx = insertTransaction(parsed);
-      const isInc = tx.type === 'ingreso';
-      const catDisplay = tx.category_name
-        ? (tx.subdivision_name ? `${tx.category_name} ➔ ${tx.subdivision_name}` : tx.category_name)
-        : 'Sin categoría';
-      const methodDisplay = tx.payment_method + (tx.account_name && tx.account_name !== tx.payment_method ? ` (${tx.account_name})` : '');
       const modeNote = transcriptionResult.modeUsed === 'gpu' ? '⚡ GPU' : '💻 CPU';
+      const extraHeader = `🎙️ *Audio:* _"${rawTranscript}"_ (${modeNote})`;
+      const reply = formatTransactionReceipt(tx, extraHeader);
 
-      const reply = `🎙️ *Audio:* _"${rawTranscript}"_ (${modeNote})
-
-✅ *Movimiento guardado exitosamente*
-
-📝 *Concepto:* ${tx.description}
-💵 *Monto:* ${isInc ? '+' : '-'}${formatMoney(tx.amount)}
-🏷️ *Tipo:* ${isInc ? 'Ingreso' : 'Gasto'}
-📁 *Categoría:* ${catDisplay}
-💳 *Medio:* ${methodDisplay}
-📅 *Fecha:* ${tx.date}`;
-
-      await sendTelegramMessage(token, chatId, reply);
+      await sendTelegramMessage(token, chatId, reply, {
+        reply_markup: buildTransactionInlineKeyboard(tx.id)
+      });
       return;
     } catch (err) {
       console.error('[TelegramBot] Error procesando audio:', err);
@@ -711,23 +799,227 @@ Enviame una foto de un ticket de compra o una captura de Mercado Pago y la extra
     }
 
     const tx = insertTransaction(parsed);
-    const isInc = tx.type === 'ingreso';
-    const catDisplay = tx.category_name
-      ? (tx.subdivision_name ? `${tx.category_name} ➔ ${tx.subdivision_name}` : tx.category_name)
-      : 'Sin categoría';
-    const methodDisplay = tx.payment_method + (tx.account_name && tx.account_name !== tx.payment_method ? ` (${tx.account_name})` : '');
+    const reply = formatTransactionReceipt(tx);
 
-    const reply = `✅ *Movimiento guardado exitosamente*
-
-📝 *Concepto:* ${tx.description}
-💵 *Monto:* ${isInc ? '+' : '-'}${formatMoney(tx.amount)}
-🏷️ *Tipo:* ${isInc ? 'Ingreso' : 'Gasto'}
-📁 *Categoría:* ${catDisplay}
-💳 *Medio:* ${methodDisplay}
-📅 *Fecha:* ${tx.date}`;
-
-    await sendTelegramMessage(token, chatId, reply);
+    await sendTelegramMessage(token, chatId, reply, {
+      reply_markup: buildTransactionInlineKeyboard(tx.id)
+    });
   }
+}
+
+// Build category selector inline keyboard
+function buildCategorySelectorKeyboard(txId, targetType = 'gasto') {
+  try {
+    const cats = db.prepare('SELECT id, name FROM categories WHERE type = ? ORDER BY id ASC LIMIT 12').all(targetType);
+    const keyboard = [];
+    let row = [];
+    for (const c of cats) {
+      row.push({ text: c.name, callback_data: `tx_setcat:${txId}:${c.id}` });
+      if (row.length === 2) {
+        keyboard.push(row);
+        row = [];
+      }
+    }
+    if (row.length > 0) keyboard.push(row);
+    keyboard.push([{ text: '🔙 Volver', callback_data: `tx_view:${txId}` }]);
+    return { inline_keyboard: keyboard };
+  } catch (_) {
+    return { inline_keyboard: [[{ text: '🔙 Volver', callback_data: `tx_view:${txId}` }]] };
+  }
+}
+
+// Build payment method selector inline keyboard
+function buildPaymentMethodSelectorKeyboard(txId) {
+  try {
+    const accounts = db.prepare('SELECT id, name FROM accounts WHERE is_active = 1 ORDER BY id ASC LIMIT 8').all();
+    const keyboard = [];
+    let row = [];
+    for (const a of accounts) {
+      row.push({ text: a.name, callback_data: `tx_setmed:${txId}:${a.id}` });
+      if (row.length === 2) {
+        keyboard.push(row);
+        row = [];
+      }
+    }
+    if (row.length > 0) keyboard.push(row);
+    keyboard.push([{ text: '🔙 Volver', callback_data: `tx_view:${txId}` }]);
+    return { inline_keyboard: keyboard };
+  } catch (_) {
+    return { inline_keyboard: [[{ text: '🔙 Volver', callback_data: `tx_view:${txId}` }]] };
+  }
+}
+
+// Handle interactive inline button clicks (callback_query)
+export async function handleTelegramCallbackQuery(callbackQuery, token, authorizedChatId) {
+  const queryId = callbackQuery.id;
+  const fromId = String(callbackQuery.from?.id || '');
+  const data = callbackQuery.data || '';
+  const message = callbackQuery.message;
+  const chatId = String(message?.chat?.id || fromId);
+  const messageId = message?.message_id;
+
+  // Security whitelist check
+  if (authorizedChatId && fromId !== authorizedChatId && chatId !== authorizedChatId) {
+    await answerTelegramCallbackQuery(token, queryId, '⛔ No autorizado');
+    return;
+  }
+
+  // 1. Delete / Undo: tx_del:<txId>
+  if (data.startsWith('tx_del:')) {
+    const txId = Number(data.split(':')[1]);
+    const tx = getTransactionById(txId);
+    if (!tx) {
+      await answerTelegramCallbackQuery(token, queryId, 'El movimiento ya no existe.');
+      if (messageId) {
+        await editTelegramMessageText(token, chatId, messageId, 'ℹ️ _Este movimiento ya fue eliminado._');
+      }
+      return;
+    }
+
+    const deleted = deleteTransactionById(txId);
+    if (deleted) {
+      await answerTelegramCallbackQuery(token, queryId, 'Movimiento eliminado.');
+      if (messageId) {
+        const deletedText = `🗑️ *Movimiento eliminado:* ~${deleted.description} (${formatMoney(deleted.amount)})~`;
+        await editTelegramMessageText(token, chatId, messageId, deletedText);
+      }
+    } else {
+      await answerTelegramCallbackQuery(token, queryId, 'Error al eliminar.', true);
+    }
+    return;
+  }
+
+  // 2. Open edit menu: tx_edit:<txId>
+  if (data.startsWith('tx_edit:')) {
+    const txId = Number(data.split(':')[1]);
+    const tx = getTransactionById(txId);
+    if (!tx) {
+      await answerTelegramCallbackQuery(token, queryId, 'El movimiento ya no existe.');
+      return;
+    }
+
+    await answerTelegramCallbackQuery(token, queryId);
+    if (messageId) {
+      const editMenuKeyboard = {
+        inline_keyboard: [
+          [{ text: '📁 Cambiar Categoría', callback_data: `tx_cat:${txId}` }],
+          [{ text: '💳 Cambiar Medio de Pago', callback_data: `tx_med:${txId}` }],
+          [{ text: '🔙 Volver al Recibo', callback_data: `tx_view:${txId}` }]
+        ]
+      };
+      const promptText = `✏️ *Editando movimiento #${txId}*\n\n📝 *Concepto:* ${tx.description}\n💵 *Monto:* ${formatMoney(tx.amount)}\n\n¿Qué dato deseas modificar?`;
+      await editTelegramMessageText(token, chatId, messageId, promptText, {
+        reply_markup: editMenuKeyboard
+      });
+    }
+    return;
+  }
+
+  // 3. Category selector menu: tx_cat:<txId>
+  if (data.startsWith('tx_cat:')) {
+    const txId = Number(data.split(':')[1]);
+    const tx = getTransactionById(txId);
+    if (!tx) {
+      await answerTelegramCallbackQuery(token, queryId, 'El movimiento ya no existe.');
+      return;
+    }
+
+    await answerTelegramCallbackQuery(token, queryId);
+    if (messageId) {
+      const catKeyboard = buildCategorySelectorKeyboard(txId, tx.type || 'gasto');
+      await editTelegramMessageText(token, chatId, messageId, `📁 *Selecciona la nueva categoría para:* _"${tx.description}"_`, {
+        reply_markup: catKeyboard
+      });
+    }
+    return;
+  }
+
+  // 4. Set category: tx_setcat:<txId>:<catId>
+  if (data.startsWith('tx_setcat:')) {
+    const [, txIdStr, catIdStr] = data.split(':');
+    const txId = Number(txIdStr);
+    const catId = Number(catIdStr);
+
+    try {
+      db.prepare('UPDATE transactions SET category_id = ?, subdivision_id = NULL WHERE id = ?').run(catId, txId);
+      const updatedTx = getTransactionById(txId);
+      await answerTelegramCallbackQuery(token, queryId, `Categoría: ${updatedTx?.category_name || 'Actualizada'}`);
+      if (messageId && updatedTx) {
+        const receipt = formatTransactionReceipt(updatedTx);
+        await editTelegramMessageText(token, chatId, messageId, receipt, {
+          reply_markup: buildTransactionInlineKeyboard(txId)
+        });
+      }
+    } catch (err) {
+      await answerTelegramCallbackQuery(token, queryId, 'Error actualizando categoría.', true);
+    }
+    return;
+  }
+
+  // 5. Payment method selector menu: tx_med:<txId>
+  if (data.startsWith('tx_med:')) {
+    const txId = Number(data.split(':')[1]);
+    const tx = getTransactionById(txId);
+    if (!tx) {
+      await answerTelegramCallbackQuery(token, queryId, 'El movimiento ya no existe.');
+      return;
+    }
+
+    await answerTelegramCallbackQuery(token, queryId);
+    if (messageId) {
+      const medKeyboard = buildPaymentMethodSelectorKeyboard(txId);
+      await editTelegramMessageText(token, chatId, messageId, `💳 *Selecciona el medio de pago para:* _"${tx.description}"_`, {
+        reply_markup: medKeyboard
+      });
+    }
+    return;
+  }
+
+  // 6. Set payment method: tx_setmed:<txId>:<accId>
+  if (data.startsWith('tx_setmed:')) {
+    const [, txIdStr, accIdStr] = data.split(':');
+    const txId = Number(txIdStr);
+    const accId = Number(accIdStr);
+
+    try {
+      const acc = db.prepare('SELECT id, name FROM accounts WHERE id = ?').get(accId);
+      if (acc) {
+        db.prepare('UPDATE transactions SET account_id = ?, payment_method = ? WHERE id = ?').run(acc.id, acc.name, txId);
+      }
+      const updatedTx = getTransactionById(txId);
+      await answerTelegramCallbackQuery(token, queryId, `Medio: ${acc?.name || 'Actualizado'}`);
+      if (messageId && updatedTx) {
+        const receipt = formatTransactionReceipt(updatedTx);
+        await editTelegramMessageText(token, chatId, messageId, receipt, {
+          reply_markup: buildTransactionInlineKeyboard(txId)
+        });
+      }
+    } catch (err) {
+      await answerTelegramCallbackQuery(token, queryId, 'Error actualizando medio.', true);
+    }
+    return;
+  }
+
+  // 7. Return to main receipt: tx_view:<txId>
+  if (data.startsWith('tx_view:')) {
+    const txId = Number(data.split(':')[1]);
+    const tx = getTransactionById(txId);
+    await answerTelegramCallbackQuery(token, queryId);
+    if (messageId) {
+      if (!tx) {
+        await editTelegramMessageText(token, chatId, messageId, 'ℹ️ _Este movimiento ya no existe._');
+      } else {
+        const receipt = formatTransactionReceipt(tx);
+        await editTelegramMessageText(token, chatId, messageId, receipt, {
+          reply_markup: buildTransactionInlineKeyboard(txId)
+        });
+      }
+    }
+    return;
+  }
+
+  // Default ack
+  await answerTelegramCallbackQuery(token, queryId);
 }
 
 // Long polling loop
@@ -761,6 +1053,12 @@ async function pollingLoop(token, authorizedChatId, signal) {
             continue;
           }
           trackId(processedUpdateIds, update.update_id);
+
+          // Handle incoming callback query (button clicks)
+          if (update.callback_query) {
+            await handleTelegramCallbackQuery(update.callback_query, token, authorizedChatId);
+            continue;
+          }
 
           if (update.message) {
             const chatId = String(update.message.chat?.id || update.message.from?.id || '');

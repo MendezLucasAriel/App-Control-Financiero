@@ -1,6 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert';
-import { getTelegramBotStatus, testTelegramToken, parseTextMessage } from './telegramBot.js';
+import {
+  getTelegramBotStatus,
+  testTelegramToken,
+  parseTextMessage,
+  buildTransactionInlineKeyboard,
+  formatTransactionReceipt
+} from './telegramBot.js';
 
 test('TelegramBot: getTelegramBotStatus returns expected shape', () => {
   const status = getTelegramBotStatus();
@@ -85,3 +91,36 @@ test('TelegramBot: parseTextMessage handles "12 lucas" and "pavo en efectivo"', 
   assert.strictEqual(res.payment_method, 'Efectivo');
   assert.strictEqual(res.description, 'Almuerzo milanesa de carne');
 });
+
+test('TelegramBot: buildTransactionInlineKeyboard generates Undo and Edit buttons', () => {
+  const keyboard = buildTransactionInlineKeyboard(999);
+  assert.ok(keyboard);
+  assert.ok(Array.isArray(keyboard.inline_keyboard));
+  assert.strictEqual(keyboard.inline_keyboard.length, 1);
+  const row = keyboard.inline_keyboard[0];
+  assert.strictEqual(row.length, 2);
+  assert.strictEqual(row[0].text, '🗑️ Deshacer');
+  assert.strictEqual(row[0].callback_data, 'tx_del:999');
+  assert.strictEqual(row[1].text, '✏️ Editar');
+  assert.strictEqual(row[1].callback_data, 'tx_edit:999');
+});
+
+test('TelegramBot: formatTransactionReceipt formats transaction with amounts and accounts', () => {
+  const sampleTx = {
+    id: 123,
+    type: 'gasto',
+    amount: 7813,
+    description: 'YPF GNC carga',
+    payment_method: 'Ualá',
+    account_name: 'Ualá',
+    category_name: 'Transporte',
+    subdivision_name: 'Combustible',
+    date: '2026-10-09'
+  };
+  const receipt = formatTransactionReceipt(sampleTx);
+  assert.ok(receipt.includes('YPF GNC carga'));
+  assert.ok(receipt.includes('Transporte ➔ Combustible'));
+  assert.ok(receipt.includes('Ualá'));
+  assert.ok(receipt.includes('7.813'));
+});
+
