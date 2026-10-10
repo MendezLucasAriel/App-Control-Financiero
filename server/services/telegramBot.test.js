@@ -6,7 +6,10 @@ import {
   parseTextMessage,
   buildTransactionInlineKeyboard,
   formatTransactionReceipt,
-  parseTelegramTimestamp
+  parseTelegramTimestamp,
+  isWithinOneHour,
+  canUndoTransaction,
+  UNDO_TIME_LIMIT_MS
 } from './telegramBot.js';
 
 test('TelegramBot: getTelegramBotStatus returns expected shape', () => {
@@ -138,5 +141,64 @@ test('TelegramBot: parseTelegramTimestamp extracts exact date and time from Unix
   assert.ok(/^\d{4}-\d{2}-\d{2}$/.test(fallback.date));
   assert.ok(/^\d{2}:\d{2}$/.test(fallback.time));
 });
+
+test('TelegramBot: isWithinOneHour allows transactions within 60 minutes and rejects older ones', () => {
+  const refTime = new Date('2026-10-10T12:00:00Z');
+
+  // SQLite format UTC: 'YYYY-MM-DD HH:MM:SS'
+  assert.strictEqual(isWithinOneHour('2026-10-10 11:55:00', refTime), true, '5 minutes ago should be allowed');
+  assert.strictEqual(isWithinOneHour('2026-10-10 11:30:00', refTime), true, '30 minutes ago should be allowed');
+  assert.strictEqual(isWithinOneHour('2026-10-10 11:01:00', refTime), true, '59 minutes ago should be allowed');
+  assert.strictEqual(isWithinOneHour('2026-10-10 10:59:00', refTime), false, '61 minutes ago must be rejected');
+  assert.strictEqual(isWithinOneHour('2026-10-10 10:00:00', refTime), false, '2 hours ago must be rejected');
+  assert.strictEqual(isWithinOneHour('2026-10-09 12:00:00', refTime), false, '1 day ago must be rejected');
+
+  // ISO format UTC: 'YYYY-MM-DDTHH:MM:SS.sssZ'
+  assert.strictEqual(isWithinOneHour('2026-10-10T11:45:00.000Z', refTime), true, 'ISO 15m ago should be allowed');
+  assert.strictEqual(isWithinOneHour('2026-10-10T10:45:00.000Z', refTime), false, 'ISO 75m ago must be rejected');
+
+  // ISO format with timezone offset
+  assert.strictEqual(isWithinOneHour('2026-10-10T08:45:00-03:00', refTime), true, 'Offset 15m ago should be allowed');
+  assert.strictEqual(isWithinOneHour('2026-10-10T07:45:00-03:00', refTime), false, 'Offset 75m ago must be rejected');
+
+  // Edge cases: small clock skew tolerance (future within 60s)
+  assert.strictEqual(isWithinOneHour('2026-10-10 12:00:20', refTime), true, '20s in future allowed due to clock skew');
+  assert.strictEqual(isWithinOneHour('2026-10-10 12:05:00', refTime), false, '5m in future rejected');
+
+  // Invalid / missing values
+  assert.strictEqual(isWithinOneHour(null, refTime), false);
+  assert.strictEqual(isWithinOneHour(undefined, refTime), false);
+  assert.strictEqual(isWithinOneHour('', refTime), false);
+  assert.strictEqual(isWithinOneHour('invalid-timestamp', refTime), false);
+});
+
+test('TelegramBot: canUndoTransaction returns true only for recent transactions under 1 hour', () => {
+  const refTime = new Date('2026-10-10T15:00:00Z');
+
+  const recentTx = {
+    id: 1,
+    description: 'Café',
+    amount: 3500,
+    created_at: '2026-10-10 14:40:00'
+  };
+  assert.strictEqual(canUndoTransaction(recentTx, refTime), true);
+
+  const oldTx = {
+    id: 2,
+    description: 'Supermercado',
+    amount: 45000,
+    created_at: '2026-10-10 13:30:00'
+  };
+  assert.strictEqual(canUndoTransaction(oldTx, refTime), false);
+
+  const txWithoutCreatedAt = {
+    id: 3,
+    description: 'Sin fecha',
+    amount: 1000
+  };
+  assert.strictEqual(canUndoTransaction(txWithoutCreatedAt, refTime), false);
+  assert.strictEqual(canUndoTransaction(null, refTime), false);
+});
+
 
 

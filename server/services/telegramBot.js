@@ -494,6 +494,30 @@ export function parseTelegramTimestamp(unixSeconds) {
   };
 }
 
+// Time limit for undoing a transaction via Telegram (1 hour)
+export const UNDO_TIME_LIMIT_MS = 60 * 60 * 1000;
+
+export function isWithinOneHour(createdAt, referenceDate = new Date()) {
+  if (!createdAt) return false;
+  const str = String(createdAt).trim();
+  const iso = str.includes('T')
+    ? (str.endsWith('Z') || /[+-]\d{2}:\d{2}$/.test(str) ? str : `${str}Z`)
+    : `${str.replace(' ', 'T')}Z`;
+
+  const createdTime = new Date(iso).getTime();
+  if (Number.isNaN(createdTime)) return false;
+
+  const nowTime = referenceDate.getTime();
+  const diffMs = nowTime - createdTime;
+
+  return diffMs >= -60_000 && diffMs <= UNDO_TIME_LIMIT_MS;
+}
+
+export function canUndoTransaction(tx, referenceDate = new Date()) {
+  if (!tx || !tx.created_at) return false;
+  return isWithinOneHour(tx.created_at, referenceDate);
+}
+
 // Insert transaction into SQLite database
 function insertTransaction(data) {
   const now = new Date();
@@ -707,9 +731,18 @@ Enviame una foto de un ticket de compra o una captura de Mercado Pago y la extra
 
   // Handle /deshacer or /cancelar command
   if (text.startsWith('/deshacer') || text.startsWith('/cancelar')) {
-    const lastTx = db.prepare('SELECT id, description, amount, type FROM transactions ORDER BY id DESC LIMIT 1').get();
+    const lastTx = db.prepare('SELECT id, description, amount, type, created_at FROM transactions ORDER BY id DESC LIMIT 1').get();
     if (!lastTx) {
       await sendTelegramMessage(token, chatId, 'ℹ️ *No hay movimientos recientes para deshacer.*');
+      return;
+    }
+
+    if (!canUndoTransaction(lastTx)) {
+      await sendTelegramMessage(
+        token,
+        chatId,
+        '⏱️ *No se puede deshacer:* solo podés cancelar movimientos registrados en la última hora.'
+      );
       return;
     }
 
@@ -972,6 +1005,11 @@ export async function handleTelegramCallbackQuery(callbackQuery, token, authoriz
       if (messageId) {
         await editTelegramMessageText(token, chatId, messageId, 'ℹ️ _Este movimiento ya fue eliminado._');
       }
+      return;
+    }
+
+    if (!canUndoTransaction(tx)) {
+      await answerTelegramCallbackQuery(token, queryId, 'Solo podés deshacer movimientos registrados en la última hora.', true);
       return;
     }
 
