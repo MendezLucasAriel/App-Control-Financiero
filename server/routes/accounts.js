@@ -24,7 +24,7 @@ router.get('/movements', (req, res) => {
     const lim = Math.min(Math.max(1, Number(limit) || 200), 1000);
     const off = Math.max(0, Number(offset) || 0);
 
-    const shouldIncludeTx = include_transactions === '1' && (!currency || currency === 'ARS') && !kind;
+    const shouldIncludeTx = include_transactions === '1' && (!currency || currency === 'ARS' || currency === 'USD') && !kind;
 
     let query = `
       SELECT m.*, a.name AS account_name
@@ -66,7 +66,8 @@ router.get('/movements', (req, res) => {
     const movementRows = db.prepare(`${query} ORDER BY m.date DESC, m.id DESC`).all(...params);
 
     let txQuery = `
-      SELECT t.id, t.account_id, a.name AS account_name, t.amount, t.type, t.date, t.description
+      SELECT t.id, t.account_id, a.name AS account_name, t.amount, t.type, t.date, t.description,
+             COALESCE(t.currency, 'ARS') AS currency
       FROM transactions t
       JOIN accounts a ON a.id = t.account_id
       WHERE t.account_id IS NOT NULL
@@ -76,6 +77,10 @@ router.get('/movements', (req, res) => {
     if (account_id) {
       txQuery += ' AND t.account_id = ?';
       txParams.push(Number(account_id));
+    }
+    if (currency) {
+      txQuery += " AND COALESCE(t.currency, 'ARS') = ?";
+      txParams.push(currency);
     }
     if (from) {
       txQuery += ' AND t.date >= ?';
@@ -91,7 +96,7 @@ router.get('/movements', (req, res) => {
       id: `tx-${t.id}`,
       account_id: t.account_id,
       account_name: t.account_name,
-      currency: 'ARS',
+      currency: t.currency,
       amount: t.type === 'ingreso' ? t.amount : -t.amount,
       kind: t.type === 'ingreso' ? 'income' : 'expense',
       ref_type: 'transaction',

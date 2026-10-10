@@ -2,10 +2,12 @@ import { db } from '../db.js';
 import { roundMoney } from './decimal.js';
 import { todayISO } from './validation.js';
 
-// ARS balance impact of transactions linked to accounts.
+// Multi-currency balance impact of transactions linked to accounts.
 // Mirror incomes of asset yields are excluded (the yield is already in the ledger).
 const TX_IMPACT_SQL = `
-  SELECT t.account_id, COALESCE(SUM(CASE WHEN t.type = 'ingreso' THEN t.amount ELSE -t.amount END), 0) AS total
+  SELECT t.account_id,
+         COALESCE(t.currency, 'ARS') AS currency,
+         COALESCE(SUM(CASE WHEN t.type = 'ingreso' THEN t.amount ELSE -t.amount END), 0) AS total
   FROM transactions t
   WHERE t.account_id IS NOT NULL
     AND t.date <= ?
@@ -38,8 +40,12 @@ export function getBalances(accountId, until = todayISO()) {
   `).all(accountId, until);
   const balances = EMPTY_BALANCES();
   for (const r of rows) balances[r.currency] = roundMoney(r.total, r.currency);
-  const tx = db.prepare(`${TX_IMPACT_SQL} AND t.account_id = ? GROUP BY t.account_id`).get(until, accountId);
-  if (tx) balances.ARS = roundMoney(balances.ARS + tx.total, 'ARS');
+  const txRows = db.prepare(`${TX_IMPACT_SQL} AND t.account_id = ? GROUP BY t.account_id, COALESCE(t.currency, 'ARS')`).all(until, accountId);
+  for (const tx of txRows) {
+    if (balances[tx.currency] !== undefined) {
+      balances[tx.currency] = roundMoney(balances[tx.currency] + tx.total, tx.currency);
+    }
+  }
   return balances;
 }
 
@@ -56,9 +62,11 @@ export function getAllBalances(until = todayISO()) {
     if (!result[r.account_id]) result[r.account_id] = EMPTY_BALANCES();
     result[r.account_id][r.currency] = roundMoney(r.total, r.currency);
   }
-  for (const tx of db.prepare(`${TX_IMPACT_SQL} GROUP BY t.account_id`).all(until)) {
+  for (const tx of db.prepare(`${TX_IMPACT_SQL} GROUP BY t.account_id, COALESCE(t.currency, 'ARS')`).all(until)) {
     if (!result[tx.account_id]) result[tx.account_id] = EMPTY_BALANCES();
-    result[tx.account_id].ARS = roundMoney(result[tx.account_id].ARS + tx.total, 'ARS');
+    if (result[tx.account_id][tx.currency] !== undefined) {
+      result[tx.account_id][tx.currency] = roundMoney(result[tx.account_id][tx.currency] + tx.total, tx.currency);
+    }
   }
   return result;
 }
