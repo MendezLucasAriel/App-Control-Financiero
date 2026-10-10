@@ -61,3 +61,34 @@ test('EventBus broadcasts to multiple subscribers', () => {
   unsubscribeTransactionChanges(listener1);
   unsubscribeTransactionChanges(listener2);
 });
+
+test('GET /api/events establishes SSE connection with connected handshake', async () => {
+  const express = (await import('express')).default;
+  const eventsRouter = (await import('../routes/events.js')).default;
+
+  const app = express();
+  app.use('/api/events', eventsRouter);
+
+  const server = app.listen(0);
+  const port = server.address().port;
+
+  try {
+    const controller = new AbortController();
+    const res = await fetch(`http://127.0.0.1:${port}/api/events`, {
+      signal: controller.signal
+    });
+
+    assert.equal(res.headers.get('content-type'), 'text/event-stream');
+    assert.equal(res.headers.get('cache-control'), 'no-cache');
+
+    const reader = res.body.getReader();
+    const { value } = await reader.read();
+    const text = new TextDecoder().decode(value);
+    assert.match(text, /"type":"connected"/);
+
+    controller.abort();
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
