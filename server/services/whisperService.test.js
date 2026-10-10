@@ -46,10 +46,20 @@ test('WhisperService: checkFfmpeg returns boolean', () => {
   assert.ok(typeof res === 'boolean');
 });
 
+test('WhisperService: parseVulkanDevices handles single device and whitespace', () => {
+  const single = 'ggml_vulkan: 0 = Intel(R) Arc(TM) A770 Graphics | uma: 0 | fp16: 1\n';
+  const devices = parseVulkanDevices(single);
+  assert.strictEqual(devices.length, 1);
+  assert.strictEqual(devices[0].id, 0);
+  assert.ok(devices[0].name.includes('Intel(R) Arc(TM) A770'));
+});
+
 test('WhisperService: buildDynamicWhisperPrompt constructs prompt with core financial terms', () => {
   const prompt = buildDynamicWhisperPrompt();
   assert.ok(typeof prompt === 'string');
   assert.ok(prompt.length > 20);
+  assert.ok(prompt.endsWith('.'), 'Prompt must end with period');
+  assert.ok(prompt.split(', ').length <= 35, 'Prompt terms must not exceed 35 items');
   // Should include core Argentine vocabulary and key brands
   assert.ok(/Ualá|Mercado Pago|YPF|pesos|efectivo|débito/i.test(prompt));
 });
@@ -65,4 +75,5 @@ test('WhisperService: diagnoseWhisper returns detailed diagnostics and activePro
   assert.ok(typeof diag.activePrompt === 'string');
   assert.ok(diag.activePrompt.length > 0);
 });
+
 

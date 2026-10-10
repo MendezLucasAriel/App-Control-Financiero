@@ -2,8 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert';
 import {
   getTelegramBotStatus,
+  getTelegramSettings,
   testTelegramToken,
   parseTextMessage,
+  extractSpokenAmount,
   buildTransactionInlineKeyboard,
   formatTransactionReceipt,
   parseTelegramTimestamp,
@@ -199,6 +201,126 @@ test('TelegramBot: canUndoTransaction returns true only for recent transactions 
   assert.strictEqual(canUndoTransaction(txWithoutCreatedAt, refTime), false);
   assert.strictEqual(canUndoTransaction(null, refTime), false);
 });
+
+test('TelegramBot: extractSpokenAmount parses Argentine numbers, slang and edge cases', () => {
+  // Digits with 'k' and decimals
+  assert.strictEqual(extractSpokenAmount('12k')?.amount, 12000);
+  assert.strictEqual(extractSpokenAmount('1.5 mil')?.amount, 1500);
+
+  // Millions and 'palos'
+  assert.strictEqual(extractSpokenAmount('Cobro 2 millones')?.amount, 2000000);
+  assert.strictEqual(extractSpokenAmount('Auto 1 palo')?.amount, 1000000);
+  assert.strictEqual(extractSpokenAmount('1.5 palos')?.amount, 1500000);
+
+  // Word numbers: compound thousands
+  assert.strictEqual(extractSpokenAmount('Pago veinticinco mil')?.amount, 25000);
+  assert.strictEqual(extractSpokenAmount('treinta y cinco mil')?.amount, 35000);
+
+  // Word numbers: thousands with hundreds
+  assert.strictEqual(extractSpokenAmount('doce mil quinientos')?.amount, 12500);
+  assert.strictEqual(extractSpokenAmount('tres mil doscientos')?.amount, 3200);
+
+  // Standalone mil with hundreds
+  assert.strictEqual(extractSpokenAmount('mil quinientos')?.amount, 1500);
+  assert.strictEqual(extractSpokenAmount('mil doscientos')?.amount, 1200);
+
+  // Standard dots and decimals
+  assert.strictEqual(extractSpokenAmount('$12.500')?.amount, 12500);
+  assert.strictEqual(extractSpokenAmount('12500,50')?.amount, 12500.5);
+
+  // Rejections for zero or non-numeric
+  assert.strictEqual(extractSpokenAmount('0k'), null);
+  assert.strictEqual(extractSpokenAmount('0 lucas'), null);
+  assert.strictEqual(extractSpokenAmount('0 pesos'), null);
+  assert.strictEqual(extractSpokenAmount('0 millones'), null);
+  assert.strictEqual(extractSpokenAmount('0 palos'), null);
+  assert.strictEqual(extractSpokenAmount('hola bot sin monto'), null);
+});
+
+test('TelegramBot: parseTextMessage microexpense classification', () => {
+  // Amount <= 5000 is always microexpense regardless of description
+  const small = parseTextMessage('Almacen 2500 debito');
+  assert.ok(small);
+  assert.strictEqual(small.is_microexpense, 1);
+
+  // Amount > 5000 but with typical impulse keyword (kiosco, café, golosina) is microexpense
+  const impulse = parseTextMessage('Kiosco golosinas 8000 debito');
+  assert.ok(impulse);
+  assert.strictEqual(impulse.is_microexpense, 1);
+
+  const cafe = parseTextMessage('Cafecito con amigos 6500 debito');
+  assert.ok(cafe);
+  assert.strictEqual(cafe.is_microexpense, 1);
+
+  // Amount > 5000 without impulse keyword is NOT microexpense
+  const regular = parseTextMessage('Cena restaurante 18000 debito');
+  assert.ok(regular);
+  assert.strictEqual(regular.is_microexpense, 0);
+});
+
+test('TelegramBot: parseTextMessage recognizes payment method aliases', () => {
+  const santander = parseTextMessage('Super 10000 Santander');
+  assert.strictEqual(santander?.payment_method, 'Banco Santander');
+
+  const galicia = parseTextMessage('Farmacia 5000 Galicia');
+  assert.strictEqual(galicia?.payment_method, 'Banco Galicia');
+
+  const lemon = parseTextMessage('Cena 15000 Lemon');
+  assert.strictEqual(lemon?.payment_method, 'Lemon');
+
+  const mp = parseTextMessage('Kiosco 2000 MP');
+  assert.strictEqual(mp?.payment_method, 'Mercado Pago');
+});
+
+test('TelegramBot: parseTelegramTimestamp type safety and fallbacks', () => {
+  // String timestamp triggers safe fallback to current date
+  const fromString = parseTelegramTimestamp('1770560000');
+  assert.ok(fromString);
+  assert.ok(/^\d{4}-\d{2}-\d{2}$/.test(fromString.date));
+
+  // Undefined triggers safe fallback
+  const fromUndefined = parseTelegramTimestamp(undefined);
+  assert.ok(fromUndefined);
+  assert.ok(/^\d{4}-\d{2}-\d{2}$/.test(fromUndefined.date));
+
+  // Zero timestamp triggers safe fallback to current date (not epoch 1970)
+  const fromZero = parseTelegramTimestamp(0);
+  assert.ok(fromZero);
+  assert.notStrictEqual(fromZero.date, '1970-01-01');
+  assert.ok(/^\d{4}-\d{2}-\d{2}$/.test(fromZero.date));
+
+  // Valid number timestamp extracts exact date
+  const valid = parseTelegramTimestamp(1770560000);
+  assert.strictEqual(valid.date, '2026-02-08');
+});
+
+test('TelegramBot: formatTransactionReceipt formats zero amounts properly', () => {
+  const receipt = formatTransactionReceipt({
+    id: 1,
+    type: 'gasto',
+    amount: 0,
+    description: 'Promo gratis',
+    date: '2026-10-10'
+  });
+  assert.ok(receipt.includes('Promo gratis'));
+  assert.ok(receipt.includes('0,00'));
+});
+
+test('TelegramBot: getTelegramSettings reads settings and falls back to environment', () => {
+  const originalEnvToken = process.env.TELEGRAM_BOT_TOKEN;
+  const originalEnvEnabled = process.env.TELEGRAM_BOT_ENABLED;
+  try {
+    process.env.TELEGRAM_BOT_TOKEN = 'test_env_token_999';
+    process.env.TELEGRAM_BOT_ENABLED = 'true';
+    const settings = getTelegramSettings();
+    assert.ok(typeof settings.token === 'string');
+    assert.ok(typeof settings.enabled === 'boolean');
+  } finally {
+    process.env.TELEGRAM_BOT_TOKEN = originalEnvToken;
+    process.env.TELEGRAM_BOT_ENABLED = originalEnvEnabled;
+  }
+});
+
 
 
 
