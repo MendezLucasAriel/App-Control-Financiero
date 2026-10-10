@@ -29,7 +29,7 @@ import {
   deleteInstallment,
   fetchCreditCards
 } from '../services/api';
-import { formatCurrency, formatMonthName } from '../utils/format';
+import { formatCurrency, formatMonthName, getTodayLocalDate, getCurrentLocalTime } from '../utils/format';
 
 export default function InstallmentsView({ currentMonth, refreshKey, onRefreshNeeded }) {
   const [installments, setInstallments] = useState([]);
@@ -87,7 +87,9 @@ export default function InstallmentsView({ currentMonth, refreshKey, onRefreshNe
         month: currentMonth,
         status: newStatus,
         create_transaction: true,
-        payment_method: item.card_or_entity
+        payment_method: item.card_or_entity,
+        date: getTodayLocalDate(),
+        time: getCurrentLocalTime()
       });
       await loadData();
       if (onRefreshNeeded) onRefreshNeeded();

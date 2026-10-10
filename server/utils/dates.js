@@ -19,3 +19,19 @@ export function getMonthDifference(startMonth, targetMonth) {
 export function getPreviousMonth(monthStr) {
   return addMonths(monthStr, -1);
 }
+
+// Get date string 'YYYY-MM-DD' in Argentine local time (America/Argentina/Buenos_Aires)
+export function getLocalDate(dateObj = new Date()) {
+  return dateObj.toLocaleDateString('en-CA', { timeZone: 'America/Argentina/Buenos_Aires' });
+}
+
+// Get time string 'HH:MM' in Argentine local time (America/Argentina/Buenos_Aires)
+export function getLocalTime(dateObj = new Date()) {
+  return dateObj.toLocaleTimeString('es-AR', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+    timeZone: 'America/Argentina/Buenos_Aires'
+  });
+}
+

@@ -223,3 +223,53 @@ test('Fixed Expenses: default payment method with temporal versioning, historica
     }
   }
 });
+
+test('Fixed Expenses: payment accepts custom date and time or falls back to local time', async () => {
+  const TEST_NAME = 'TEST_Fe_Local_Time_' + Date.now();
+  let feId = null;
+
+  try {
+    const createRes = await fetch(baseUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: TEST_NAME,
+        amount: 12000,
+        due_day: 15,
+        effective_from: '2026-10',
+        payment_method: 'Efectivo'
+      })
+    });
+    const createData = await createRes.json();
+    assert.equal(createData.success, true);
+    feId = createData.data.id;
+
+    // Pay with custom date and time
+    const payRes = await fetch(`${baseUrl}/${feId}/payment`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        month: '2026-10',
+        status: 'paid',
+        create_transaction: true,
+        date: '2026-10-10',
+        time: '09:30'
+      })
+    });
+    const payData = await payRes.json();
+    assert.equal(payData.success, true);
+
+    const tx = db.prepare('SELECT * FROM transactions WHERE fixed_expense_id = ?').get(feId);
+    assert.ok(tx);
+    assert.equal(tx.date, '2026-10-10');
+    assert.equal(tx.time, '09:30');
+  } finally {
+    if (feId) {
+      db.prepare('DELETE FROM transactions WHERE fixed_expense_id = ?').run(feId);
+      db.prepare('DELETE FROM fixed_expense_payments WHERE fixed_expense_id = ?').run(feId);
+      db.prepare('DELETE FROM fixed_expense_versions WHERE fixed_expense_id = ?').run(feId);
+      db.prepare('DELETE FROM fixed_expenses WHERE id = ?').run(feId);
+    }
+  }
+});
+

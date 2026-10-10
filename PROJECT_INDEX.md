@@ -199,7 +199,7 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 - `POST /api/fixed-expenses`: Registra un nuevo gasto fijo, recibe `payment_method` y `account_id` opcionales, y crea su primera versión histórica.
 - `PUT /api/fixed-expenses/:id`: Actualiza datos generales del gasto fijo (`name`, `category_id`, `subdivision_id`, `due_day`, `notes`, `is_active`).
 - `PUT /api/fixed-expenses/:id/update-amount`: Registra un cambio de condiciones con vigencia temporal (`new_amount`, `payment_method`, `account_id`, `effective_from`), cerrando la versión anterior (`effective_to`) y preservando intactos los meses pasados.
-- `POST /api/fixed-expenses/:id/payment`: Marca o desmarca un gasto fijo como pagado en un mes específico. Soporta override de medio de pago puntual para ese mes (`payment_method`, `account_id`), generando automáticamente la transacción contable imputada a la cuenta correspondiente e impactando en el balance de Patrimonio & Inversiones.
+- `POST /api/fixed-expenses/:id/payment`: Marca o desmarca un gasto fijo como pagado en un mes específico. Soporta override de medio de pago puntual para ese mes (`payment_method`, `account_id`) y fecha/hora personalizada (`date`, `time`, con fallback a fecha y hora local de Argentina), generando automáticamente la transacción contable imputada a la cuenta correspondiente e impactando en el balance de Patrimonio & Inversiones.
 - `GET /api/fixed-expenses/:id/history`: Historial completo de aumentos, cambios de medio de pago y versiones del gasto fijo.
 - `DELETE /api/fixed-expenses/:id`: Desactiva o borra el gasto fijo.
 
@@ -207,7 +207,7 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 - `GET /api/installments?month=YYYY-MM`: Lista planes de cuotas activos en el mes, cuota actual y estado mensual (`paid`, `pending` o `overdue` con `days_overdue`). Sincroniza el vencimiento con la tarjeta de crédito vinculada para meses vigentes y preserva el `due_day` original en meses pasados. Excluye planes fuera del rango `[start_month, end_month]`.
 - `GET /api/installments/summary?month=YYYY-MM`: Métricas acumuladas de cuotas (compromiso total del mes, abonado, pendientes y alertas de cuotas vencidas).
 - `POST /api/installments`: Crea un nuevo plan de cuotas calculando `start_month` y `end_month`, autocompletando el vencimiento de la tarjeta si está registrada.
-- `POST /api/installments/:id/payment`: Marca como abonada o pendiente una cuota del mes.
+- `POST /api/installments/:id/payment`: Marca como abonada o pendiente una cuota del mes, soportando `date` y `time` locales para la transacción generada.
 - `DELETE /api/installments/:id`: Elimina un plan de cuotas.
 
 ### E. Analítica e Inteligencia Financiera (`server/routes/analytics.js`)

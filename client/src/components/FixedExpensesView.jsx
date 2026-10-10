@@ -27,7 +27,7 @@ import {
   fetchCreditCards
 } from '../services/api';
 import AccountSelect from './investments/AccountSelect';
-import { formatCurrency, formatMonthName } from '../utils/format';
+import { formatCurrency, formatMonthName, getTodayLocalDate, getCurrentLocalTime } from '../utils/format';
 
 export default function FixedExpensesView({ currentMonth, categories, refreshKey, onRefreshNeeded }) {
   const [fixedExpenses, setFixedExpenses] = useState([]);
@@ -109,7 +109,9 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
           month: currentMonth,
           status: newStatus,
           create_transaction: true,
-          payment_method: item.card_or_entity
+          payment_method: item.card_or_entity,
+          date: getTodayLocalDate(),
+          time: getCurrentLocalTime()
         });
       } else {
         await updateFixedExpensePayment(item.id, {
@@ -117,7 +119,9 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
           status: newStatus,
           create_transaction: true,
           payment_method: item.payment_method || 'Mercado Pago',
-          account_id: item.account_id || null
+          account_id: item.account_id || null,
+          date: getTodayLocalDate(),
+          time: getCurrentLocalTime()
         });
       }
       await loadFixedExpenses();
@@ -136,7 +140,9 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
         status: 'paid',
         create_transaction: true,
         payment_method: overridePm || 'Mercado Pago',
-        account_id: overrideAccId
+        account_id: overrideAccId,
+        date: getTodayLocalDate(),
+        time: getCurrentLocalTime()
       });
       await loadFixedExpenses();
       if (onRefreshNeeded) onRefreshNeeded();

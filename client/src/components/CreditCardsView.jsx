@@ -20,7 +20,7 @@ import {
   deleteCreditCard,
   updateInstallmentPayment
 } from '../services/api';
-import { formatCurrency, formatDate, formatMonthName } from '../utils/format';
+import { formatCurrency, formatDate, formatMonthName, getTodayLocalDate, getCurrentLocalTime } from '../utils/format';
 import CreditCardModal from './CreditCardModal';
 
 export default function CreditCardsView({ currentMonth, refreshKey, onRefreshNeeded }) {
@@ -166,7 +166,9 @@ export default function CreditCardsView({ currentMonth, refreshKey, onRefreshNee
         month: currentMonth,
         status: newStatus,
         payment_method: statement?.card?.name || 'Tarjeta de Crédito',
-        create_transaction: true
+        create_transaction: true,
+        date: getTodayLocalDate(),
+        time: getCurrentLocalTime()
       });
       loadCards();
       loadStatement(selectedCardId);

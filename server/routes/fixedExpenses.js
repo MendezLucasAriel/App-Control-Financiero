@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { db } from '../db.js';
-import { getPreviousMonth, getMonthDifference } from '../utils/dates.js';
+import { getPreviousMonth, getMonthDifference, getLocalDate, getLocalTime } from '../utils/dates.js';
 import { resolveTransactionAccount } from '../utils/paymentMethods.js';
 
 const router = Router();
@@ -381,7 +381,15 @@ router.put('/:id', (req, res) => {
 router.post('/:id/payment', (req, res) => {
   try {
     const { id } = req.params;
-    const { month, status, create_transaction, payment_method, account_id } = req.body;
+    const {
+      month,
+      status,
+      create_transaction,
+      payment_method,
+      account_id,
+      date: customDate,
+      time: customTime
+    } = req.body;
 
     if (!month || !status) {
       return res.status(400).json({ success: false, message: 'month y status son requeridos.' });
@@ -412,8 +420,9 @@ router.post('/:id/payment', (req, res) => {
     `).get(id, month);
 
     if (status === 'paid') {
-      const now = new Date().toISOString();
-      const todayDate = now.split('T')[0];
+      const nowIso = new Date().toISOString();
+      const todayDate = customDate || getLocalDate();
+      const todayTime = customTime || getLocalTime();
 
       if (create_transaction && (!existing || !existing.transaction_id)) {
         const pm = (payment_method && String(payment_method).trim()) || (version && version.payment_method) || 'Mercado Pago';
@@ -434,7 +443,7 @@ router.post('/:id/payment', (req, res) => {
           'gasto',
           amount,
           todayDate,
-          now.slice(11, 16),
+          todayTime,
           fixedExp.category_id,
           fixedExp.subdivision_id,
           `Pago de gasto fijo: ${fixedExp.name} (${month})`,
@@ -452,12 +461,12 @@ router.post('/:id/payment', (req, res) => {
           UPDATE fixed_expense_payments
           SET status = 'paid', paid_at = ?, transaction_id = COALESCE(?, transaction_id)
           WHERE id = ?
-        `).run(now, transactionId, existing.id);
+        `).run(nowIso, transactionId, existing.id);
       } else {
         db.prepare(`
           INSERT INTO fixed_expense_payments (fixed_expense_id, month, status, paid_at, transaction_id)
           VALUES (?, ?, 'paid', ?, ?)
-        `).run(id, month, now, transactionId);
+        `).run(id, month, nowIso, transactionId);
       }
     } else {
       // Mark as pending

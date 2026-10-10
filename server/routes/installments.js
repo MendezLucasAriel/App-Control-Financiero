@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { db } from '../db.js';
-import { addMonths, getMonthDifference } from '../utils/dates.js';
+import { addMonths, getMonthDifference, getLocalDate, getLocalTime } from '../utils/dates.js';
 import { resolveTransactionAccount } from '../utils/paymentMethods.js';
 import { getOrCreateObligationsCategory } from '../utils/obligationsCategory.js';
 
@@ -278,7 +278,15 @@ router.post('/', (req, res) => {
 router.post('/:id/payment', (req, res) => {
   try {
     const { id } = req.params;
-    const { month, status, create_transaction, payment_method, account_id } = req.body;
+    const {
+      month,
+      status,
+      create_transaction,
+      payment_method,
+      account_id,
+      date: customDate,
+      time: customTime
+    } = req.body;
 
     if (!month || !status) {
       return res.status(400).json({ success: false, message: 'month y status son requeridos.' });
@@ -300,8 +308,9 @@ router.post('/:id/payment', (req, res) => {
     let transactionId = null;
 
     if (status === 'paid') {
-      const now = new Date().toISOString();
-      const todayDate = now.split('T')[0];
+      const nowIso = new Date().toISOString();
+      const todayDate = customDate || getLocalDate();
+      const todayTime = customTime || getLocalTime();
 
       if (create_transaction && (!existing || !existing.transaction_id)) {
         const pm = payment_method || inst.card_or_entity || 'Tarjeta de Crédito';
@@ -327,7 +336,7 @@ router.post('/:id/payment', (req, res) => {
           'gasto',
           inst.installment_amount,
           todayDate,
-          now.slice(11, 16),
+          todayTime,
           txCatId,
           txSubId,
           `Cuota ${installmentNumber}/${inst.total_installments}: ${inst.description} (${inst.card_or_entity})`,
@@ -344,13 +353,13 @@ router.post('/:id/payment', (req, res) => {
           UPDATE installment_payments
           SET status = 'paid', paid_at = ?, transaction_id = COALESCE(?, transaction_id)
           WHERE id = ?
-        `).run(now, transactionId, existing.id);
+        `).run(nowIso, transactionId, existing.id);
       } else {
         db.prepare(`
           INSERT INTO installment_payments (
             installment_id, month, installment_number, status, paid_at, transaction_id
           ) VALUES (?, ?, ?, 'paid', ?, ?)
-        `).run(id, month, installmentNumber, now, transactionId);
+        `).run(id, month, installmentNumber, nowIso, transactionId);
       }
     } else {
       // Pending
