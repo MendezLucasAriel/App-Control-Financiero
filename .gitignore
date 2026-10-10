@@ -39,3 +39,8 @@ Thumbs.db
 
 # Auditorías y reportes locales
 audit/
+
+# Kit Orquestador (experimental / local)
+docs/orquestador/
+PROMPT_RELEVO.md
+
