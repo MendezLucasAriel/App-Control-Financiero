@@ -1,13 +1,14 @@
 import { Router } from 'express';
 import { db } from '../db.js';
 import { resolveTransactionAccount } from '../utils/paymentMethods.js';
+import { roundMoney } from '../utils/decimal.js';
 
 const router = Router();
 
 // GET /api/transactions with filtering
 router.get('/', (req, res) => {
   try {
-    const { month, type, category_id, subdivision_id, is_microexpense, search, account_id, limit = 200, offset = 0 } = req.query;
+    const { month, type, category_id, subdivision_id, is_microexpense, search, account_id, currency, limit = 200, offset = 0 } = req.query;
 
     let query = `
       SELECT t.*,
@@ -21,6 +22,11 @@ router.get('/', (req, res) => {
       WHERE 1=1
     `;
     const params = [];
+
+    if (currency) {
+      query += ` AND COALESCE(t.currency, 'ARS') = ?`;
+      params.push(currency.toUpperCase().trim());
+    }
 
     if (month) {
       query += ` AND strftime('%Y-%m', t.date) = ?`;
@@ -67,6 +73,7 @@ router.post('/', (req, res) => {
     const {
       type,
       amount,
+      currency,
       date,
       time,
       category_id,
@@ -82,6 +89,11 @@ router.post('/', (req, res) => {
 
     if (!type || amount === undefined || !date) {
       return res.status(400).json({ success: false, message: 'type, amount y date son requeridos.' });
+    }
+
+    const finalCurrency = currency ? String(currency).toUpperCase().trim() : 'ARS';
+    if (!['ARS', 'USD'].includes(finalCurrency)) {
+      return res.status(400).json({ success: false, message: 'La moneda debe ser ARS o USD.' });
     }
 
     const resolved = resolveTransactionAccount(account_id, payment_method);
@@ -100,15 +112,16 @@ router.post('/', (req, res) => {
 
     const stmt = db.prepare(`
       INSERT INTO transactions (
-        type, amount, date, time, category_id, subdivision_id,
+        type, amount, currency, date, time, category_id, subdivision_id,
         description, payment_method, is_microexpense, fixed_expense_id,
         receipt_url, extracted_data_json, account_id
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     const info = stmt.run(
       type,
-      Number(amount),
+      roundMoney(Number(amount), finalCurrency),
+      finalCurrency,
       date,
       time || null,
       category_id || null,
@@ -147,6 +160,7 @@ router.put('/:id', (req, res) => {
     const {
       type,
       amount,
+      currency,
       date,
       time,
       category_id,
@@ -157,10 +171,27 @@ router.put('/:id', (req, res) => {
       receipt_url
     } = req.body;
 
+    let finalCurrency = undefined;
+    if (currency !== undefined) {
+      finalCurrency = String(currency).toUpperCase().trim();
+      if (!['ARS', 'USD'].includes(finalCurrency)) {
+        return res.status(400).json({ success: false, message: 'La moneda debe ser ARS o USD.' });
+      }
+    }
+
+    const existingTx = db.prepare('SELECT * FROM transactions WHERE id = ?').get(id);
+    if (!existingTx) {
+      return res.status(404).json({ success: false, message: 'Transacción no encontrada.' });
+    }
+
+    const currForAmount = finalCurrency || existingTx.currency || 'ARS';
+    const roundedAmount = amount !== undefined ? roundMoney(Number(amount), currForAmount) : null;
+
     db.prepare(`
       UPDATE transactions
       SET type = COALESCE(?, type),
           amount = COALESCE(?, amount),
+          currency = COALESCE(?, currency),
           date = COALESCE(?, date),
           time = COALESCE(?, time),
           category_id = COALESCE(?, category_id),
@@ -171,16 +202,17 @@ router.put('/:id', (req, res) => {
           receipt_url = COALESCE(?, receipt_url)
       WHERE id = ?
     `).run(
-      type,
-      amount !== undefined ? Number(amount) : null,
-      date,
-      time,
-      category_id,
-      subdivision_id,
-      description,
-      payment_method,
+      type ?? null,
+      roundedAmount,
+      finalCurrency ?? null,
+      date ?? null,
+      time ?? null,
+      category_id ?? null,
+      subdivision_id ?? null,
+      description ?? null,
+      payment_method ?? null,
       is_microexpense !== undefined ? (is_microexpense ? 1 : 0) : null,
-      receipt_url,
+      receipt_url ?? null,
       id
     );
 
