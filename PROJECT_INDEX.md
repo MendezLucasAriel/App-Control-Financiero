@@ -3,7 +3,7 @@
 > **⚠️ PROTOCOLO OBLIGATORIO DE MANTENIMIENTO PARA LA IA (Antigravity):**
 > Este documento es la fuente de verdad arquitectónica del proyecto. Cada vez que desarrollemos o modifiquemos una funcionalidad, agreguemos endpoints, creemos componentes o alteremos el esquema de base de datos, **la IA DEBE actualizar este archivo** para mantener sincronizado el mapa de navegación rápido y evitar inspecciones de carpetas innecesarias o pérdida de contexto entre sesiones.
 >
-> *Última actualización: 2026-10-09*
+> *Última actualización: 2026-10-10*
 
 ---
 
@@ -32,7 +32,8 @@ Control-Financiero-AntiGravity/
 │   │   ├── seed_dummy_data.js      # Generador de datos simulados realistas (400+ transacciones, 9 meses de historial)
 │   │   └── seed_dev_db.js          # Reseteo y siembra de datos de desarrollo realistas para Patrimonio, Inversiones y Estrategias
 │   ├── routes/                     # Controladores y endpoints REST
-│   │   ├── transactions.js         # CRUD de movimientos y exportación CSV
+│   │   ├── transactions.js         # CRUD de movimientos con soporte multi-moneda (ARS/USD) y exportación CSV
+│   │   ├── transactions.test.js    # Tests unitarios de endpoints y cálculos de transacciones multi-moneda (ARS/USD)
 │   │   ├── categories.js           # CRUD de categorías y subdivisiones
 │   │   ├── fixedExpenses.js        # Gastos fijos con versionado temporal de montos y medios de pago, y estado mensual
 │   │   ├── fixedExpenses.test.js   # Tests unitarios de versionado temporal de medios de pago, estabilidad histórica y override mensual
@@ -145,7 +146,7 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 | `fixed_expense_payments` | `id`, `fixed_expense_id`, `month` (YYYY-MM), `status` ('pending'\|'paid'), `paid_at`, `transaction_id` | Control de estado de pago mes a mes por cada gasto fijo (`UNIQUE(fixed_expense_id, month)`). |
 | `installments` | `id`, `description`, `total_amount`, `installment_amount`, `total_installments`, `start_month`, `end_month`, `due_day`, `card_or_entity`, `category_id`, `subdivision_id`, `is_active` | Planes de compras en cuotas (tarjetas o préstamos) categorizadas automáticamente en "Pago de obligaciones". |
 | `installment_payments` | `id`, `installment_id`, `month`, `installment_number`, `status` ('pending'\|'paid'), `paid_at`, `transaction_id` | Seguimiento mensual de cada cuota individual (`UNIQUE(installment_id, month)`). |
-| `transactions` | `id`, `type` ('ingreso'\|'gasto'), `amount`, `date` (YYYY-MM-DD), `time`, `category_id`, `subdivision_id`, `description`, `payment_method`, `is_microexpense`, `fixed_expense_id`, `receipt_url`, `extracted_data_json`, `account_id` | Movimientos individuales registrados manual o automáticamente vinculados opcionalmente a una cuenta (`FK: account_id -> accounts.id ON DELETE SET NULL`). |
+| `transactions` | `id`, `type` ('ingreso'\|'gasto'), `amount`, `currency` ('ARS'\|'USD'), `date` (YYYY-MM-DD), `time`, `category_id`, `subdivision_id`, `description`, `payment_method`, `is_microexpense`, `fixed_expense_id`, `receipt_url`, `extracted_data_json`, `account_id` | Movimientos individuales registrados con soporte multi-moneda (ARS/USD) vinculados opcionalmente a una cuenta (`FK: account_id -> accounts.id ON DELETE SET NULL`). |
 | `settings` | `key` (PRIMARY KEY), `value` | Pares clave-valor: `gemini_api_key`, `currency_symbol`, `currency_code`, `ant_expense_threshold`, `consolidation_rate_type`, `usdt_usd_rate`, `telegram_bot_token`, `telegram_chat_id`, `telegram_bot_enabled`, `whisper_exe_path`, `whisper_model_path`, `whisper_device_id`, `whisper_backend`, `whisper_threads`, `whisper_enabled`. |
 | `accounts` | `id`, `name`, `type` ('bank'\|'wallet'\|'broker'\|'exchange'\|'cash'), `include_in_portfolio`, `color`, `is_active`, `notes`, `created_at` | Registro maestro de cuentas y entidades financieras. |
 | `account_movements` | `id`, `account_id`, `currency` ('ARS'\|'USD'\|'USDT'), `amount`, `kind`, `ref_type`, `ref_id`, `date`, `notes` | **Ledger de movimientos contables**. Los saldos NO se guardan: se calculan como `SUM(account_movements.amount)` con `date <= hoy`. |
@@ -168,11 +169,11 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 > - No hay métricas de riesgo (volatilidad, correlaciones).
 
 > **Reglas de negocio de Integración Transacciones ↔ Cuentas:**
-> - Las transacciones son **siempre en ARS**: impactan en el saldo ARS de la cuenta vinculada (`ingreso` suma, `gasto` resta).
-> - Las transacciones **no se copian al ledger**: `getBalances` y `getAllBalances` las suman directamente (`date <= hoy`).
+> - Soporte multi-moneda (ARS y USD): Una transacción con cuenta suma (`ingreso`) o resta (`gasto`) al saldo de la moneda correspondiente de esa cuenta (`balances.ARS` o `balances.USD`).
+> - Las transacciones **no se copian al ledger**: `getBalances` y `getAllBalances` las agrupan por moneda y las suman directamente (`date <= hoy`).
 > - Se excluyen del saldo los ingresos espejo de rentas (`asset_yields.transaction_id`) para no duplicar cómputos.
 > - Prioridad de resolución: `account_id` explícito gana; si no, se busca el mapeo en `payment_method_accounts`. Si no existe o es 'ignorar' (`account_id` NULL), la transacción queda sin cuenta.
-> - Las transacciones vinculadas a cuentas de inversión (`include_in_portfolio = 1`) impactan en los aportes netos (`getNetContributions`).
+> - Las transacciones vinculadas a cuentas de inversión (`include_in_portfolio = 1`) impactan en los aportes netos (`getNetContributions`) en su moneda respectiva (ARS o USD).
 
 ---
 
