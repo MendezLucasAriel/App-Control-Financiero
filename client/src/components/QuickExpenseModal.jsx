@@ -22,6 +22,7 @@ export default function QuickExpenseModal({
 }) {
   const [mode, setMode] = useState(initialMode); // 'gasto', 'ingreso', 'hormiga'
   const [amount, setAmount] = useState('');
+  const [currency, setCurrency] = useState('ARS'); // 'ARS' | 'USD'
   const [date, setDate] = useState(getTodayLocalDate);
   const [time, setTime] = useState(getCurrentLocalTime);
   const [description, setDescription] = useState('');
@@ -48,6 +49,7 @@ export default function QuickExpenseModal({
       // eslint-disable-next-line react/set-state-in-effect -- reset form state each time the modal opens
       setMode(initialMode);
       setAmount('');
+      setCurrency('ARS');
       setDescription('');
       setAccountId('');
       setError(null);
@@ -151,6 +153,7 @@ export default function QuickExpenseModal({
       const res = await createTransaction({
         type,
         amount: Number(amount),
+        currency,
         date,
         time,
         category_id: categoryId ? Number(categoryId) : null,
@@ -320,14 +323,44 @@ export default function QuickExpenseModal({
             </div>
           )}
 
-          {/* Amount input */}
+          {/* Amount input & Currency Toggle */}
           <div>
-            <label className="block text-xs font-semibold text-slate-300 mb-1">
-              Monto ($) *
-            </label>
+            <div className="flex items-center justify-between mb-1">
+              <label className="text-xs font-semibold text-slate-300">
+                Monto ({currency === 'USD' ? 'US$' : '$'}) *
+              </label>
+              {mode !== 'hormiga' && (
+                <div className="inline-flex rounded-lg bg-slate-800 p-0.5 border border-slate-700">
+                  <button
+                    type="button"
+                    onClick={() => setCurrency('ARS')}
+                    className={`px-2.5 py-0.5 rounded-md text-xs font-semibold transition ${
+                      currency === 'ARS'
+                        ? 'bg-indigo-600 text-white shadow-sm'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    ARS ($)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCurrency('USD')}
+                    className={`px-2.5 py-0.5 rounded-md text-xs font-semibold transition ${
+                      currency === 'USD'
+                        ? 'bg-emerald-600 text-white shadow-sm'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    USD (US$)
+                  </button>
+                </div>
+              )}
+            </div>
             <div className="relative">
-              <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400 text-base font-bold">
-                $
+              <span className={`absolute inset-y-0 left-0 pl-3 flex items-center text-base font-bold ${
+                currency === 'USD' ? 'text-emerald-400' : 'text-slate-400'
+              }`}>
+                {currency === 'USD' ? 'US$' : '$'}
               </span>
               <input
                 type="number"
@@ -337,7 +370,9 @@ export default function QuickExpenseModal({
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
                 placeholder="0.00"
-                className="w-full pl-8 pr-3 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-white font-bold text-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                className={`w-full ${currency === 'USD' ? 'pl-12' : 'pl-8'} pr-3 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-white font-bold text-lg focus:outline-none focus:ring-2 ${
+                  currency === 'USD' ? 'focus:ring-emerald-500' : 'focus:ring-indigo-500'
+                }`}
               />
             </div>
           </div>
