@@ -333,6 +333,20 @@ export function initDatabase() {
   addColumnIfMissing('fixed_expense_versions', 'account_id', 'INTEGER REFERENCES accounts(id) ON DELETE SET NULL');
   db.exec("UPDATE fixed_expense_versions SET payment_method = 'Mercado Pago' WHERE payment_method IS NULL;");
 
+  // --- Telegram due reminders tracking ---
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS due_reminders (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      reminder_type TEXT NOT NULL CHECK(reminder_type IN ('fixed_expense', 'installment')),
+      ref_id INTEGER NOT NULL,
+      month TEXT NOT NULL,
+      threshold_days INTEGER NOT NULL,
+      sent_at TEXT DEFAULT (datetime('now')),
+      UNIQUE(reminder_type, ref_id, month, threshold_days)
+    );
+    CREATE INDEX IF NOT EXISTS idx_due_reminders_lookup ON due_reminders(reminder_type, ref_id, month, threshold_days);
+  `);
+
   seedInitialData();
 }
 

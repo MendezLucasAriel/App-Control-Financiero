@@ -6,6 +6,7 @@ import { resolveTransactionAccount } from '../utils/paymentMethods.js';
 import { parseReceiptWithGemini } from './geminiParser.js';
 import { transcribeAudio } from './whisperService.js';
 import { notifyTransactionChange } from './eventBus.js';
+import { startReminderScheduler, stopReminderScheduler } from './reminderScheduler.js';
 
 function formatMoney(amount) {
   try {
@@ -1340,6 +1341,9 @@ export async function startTelegramBot() {
         activeLoopPromise = null;
       });
 
+    // Start due date reminder scheduler
+    startReminderScheduler();
+
     return { running: true, bot_username: botUsername };
   } finally {
     isStarting = false;
@@ -1348,6 +1352,8 @@ export async function startTelegramBot() {
 
 // Stop Telegram Bot Service
 export async function stopTelegramBot() {
+  stopReminderScheduler();
+
   if (activeAbortController) {
     activeAbortController.abort();
     activeAbortController = null;

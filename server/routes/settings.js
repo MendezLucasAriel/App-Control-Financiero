@@ -221,6 +221,7 @@ router.post('/restore', (req, res) => {
         DELETE FROM transactions;
         DELETE FROM subdivisions;
         DELETE FROM categories;
+        DELETE FROM due_reminders;
       `);
 
       // If backup has installments explicitly defined, replace them
