@@ -24,6 +24,37 @@ describe('CSV Parser Utilities (Argentine bank extracts)', () => {
       const csv = 'Fecha\tDetalle\tMonto\n2026-09-01\tYPF\t4500\n';
       assert.strictEqual(detectDelimiter(csv), '\t');
     });
+
+    it('handles empty, null or whitespace input returning default comma', () => {
+      assert.strictEqual(detectDelimiter(''), ',');
+      assert.strictEqual(detectDelimiter(null), ',');
+      assert.strictEqual(detectDelimiter(undefined), ',');
+      assert.strictEqual(detectDelimiter('   \n  \n'), ',');
+    });
+
+    it('filters empty lines at top so leading blank lines do not hide delimiter', () => {
+      const csv = '\n\n\n\n\nFecha;Concepto;Monto\n2026-10-10;Super;1200\n';
+      assert.strictEqual(detectDelimiter(csv), ';');
+    });
+
+    it('returns comma when text has no delimiters at all (zero counts)', () => {
+      assert.strictEqual(detectDelimiter('SoloUnaPalabraSinDelimitador'), ',');
+    });
+
+    it('chooses tab over comma when tabs are more frequent than commas', () => {
+      const csv = 'col1\tcol2\tcol3\nval1\tval2\tval3';
+      assert.strictEqual(detectDelimiter(csv), '\t');
+    });
+
+    it('prefers comma over tab on exact tie', () => {
+      const csv = 'col1,col2\tval1';
+      assert.strictEqual(detectDelimiter(csv), ',');
+    });
+
+    it('chooses comma when semicolons are zero and commas are present', () => {
+      const csv = 'a,b,c\n1,2,3';
+      assert.strictEqual(detectDelimiter(csv), ',');
+    });
   });
 
   describe('parseCSV (RFC-4180 handling)', () => {
@@ -49,6 +80,57 @@ describe('CSV Parser Utilities (Argentine bank extracts)', () => {
       const rows = parseCSV(csv);
       assert.strictEqual(rows[0][0], 'Fecha');
     });
+
+    it('handles empty input returning empty array', () => {
+      assert.deepStrictEqual(parseCSV(''), []);
+      assert.deepStrictEqual(parseCSV(null), []);
+      assert.deepStrictEqual(parseCSV(undefined), []);
+    });
+
+    it('handles CRLF (\\r\\n) and standalone CR (\\r) line breaks properly', () => {
+      const csv = "h1;h2\r\nv1;v2\r\nv3;v4\r";
+      const rows = parseCSV(csv, ';');
+      assert.strictEqual(rows.length, 3);
+      assert.deepStrictEqual(rows[0], ['h1', 'h2']);
+      assert.deepStrictEqual(rows[1], ['v1', 'v2']);
+      assert.deepStrictEqual(rows[2], ['v3', 'v4']);
+    });
+
+    it('handles legacy standalone CR without swallowing next row characters', () => {
+      const csv = "h1,h2\rval1,val2";
+      const rows = parseCSV(csv, ',');
+      assert.strictEqual(rows.length, 2);
+      assert.deepStrictEqual(rows[1], ['val1', 'val2']);
+    });
+
+    it('skips lines where all cells are empty string', () => {
+      const csv = "col1,col2\n,\nval1,val2\n";
+      const rows = parseCSV(csv, ',');
+      assert.strictEqual(rows.length, 2);
+      assert.deepStrictEqual(rows[0], ['col1', 'col2']);
+      assert.deepStrictEqual(rows[1], ['val1', 'val2']);
+    });
+
+    it('skips consecutive CRLF empty lines and trailing newlines without ghost rows', () => {
+      const csv = "col1;col2\r\n\r\nval1;val2\r\n\r\n";
+      const rows = parseCSV(csv, ';');
+      assert.strictEqual(rows.length, 2);
+      assert.deepStrictEqual(rows[0], ['col1', 'col2']);
+      assert.deepStrictEqual(rows[1], ['val1', 'val2']);
+    });
+
+    it('skips empty lines and whitespace lines', () => {
+      const csv = "col1;col2\n\nval1;val2\n  \nval3;val4\n";
+      const rows = parseCSV(csv, ';');
+      assert.strictEqual(rows.length, 3);
+    });
+
+    it('handles final row without trailing newline', () => {
+      const csv = "a,b\n1,2";
+      const rows = parseCSV(csv, ',');
+      assert.strictEqual(rows.length, 2);
+      assert.deepStrictEqual(rows[1], ['1', '2']);
+    });
   });
 
   describe('parseAmount', () => {
@@ -68,16 +150,60 @@ describe('CSV Parser Utilities (Argentine bank extracts)', () => {
       assert.strictEqual(res2.isNegative, true);
     });
 
-    it('parses standard dot decimal format', () => {
+    it('parses amounts with trailing minus (SAP banking export format)', () => {
+      const res = parseAmount('3500,50-');
+      assert.strictEqual(res.amount, 3500.5);
+      assert.strictEqual(res.isNegative, true);
+    });
+
+    it('parses standard dot decimal format and US comma thousands format', () => {
       const res = parseAmount('4500.75');
       assert.strictEqual(res.amount, 4500.75);
       assert.strictEqual(res.isNegative, false);
+
+      const resUS = parseAmount('1,250.50');
+      assert.strictEqual(resUS.amount, 1250.5);
+      assert.strictEqual(resUS.isNegative, false);
     });
 
-    it('handles plain integers', () => {
+    it('parses single comma with 1 or 2 decimals or thousand commas without dot', () => {
+      const res1Dec = parseAmount('1250,5');
+      assert.strictEqual(res1Dec.amount, 1250.5);
+
+      const resThousand = parseAmount('1,500');
+      assert.strictEqual(resThousand.amount, 1500);
+    });
+
+    it('handles numeric numbers directly including zero and negative', () => {
+      const resZero = parseAmount(0);
+      assert.strictEqual(resZero.amount, 0);
+      assert.strictEqual(resZero.isNegative, false); // 0 must NOT be negative!
+
+      const resPos = parseAmount(100.5);
+      assert.strictEqual(resPos.amount, 100.5);
+      assert.strictEqual(resPos.isNegative, false);
+
+      const resNeg = parseAmount(-100.5);
+      assert.strictEqual(resNeg.amount, 100.5);
+      assert.strictEqual(resNeg.isNegative, true);
+    });
+
+    it('handles null, undefined, objects, non-string and non-numeric artifacts', () => {
+      assert.deepStrictEqual(parseAmount(''), { amount: 0, isNegative: false, raw: '' });
+      assert.deepStrictEqual(parseAmount(null), { amount: 0, isNegative: false, raw: '' });
+      assert.deepStrictEqual(parseAmount(undefined), { amount: 0, isNegative: false, raw: '' });
+      assert.deepStrictEqual(parseAmount({}), { amount: 0, isNegative: false, raw: '' });
+      assert.deepStrictEqual(parseAmount('abc'), { amount: 0, isNegative: false, raw: 'abc' });
+    });
+
+    it('handles plain integer strings', () => {
       const res = parseAmount('-2500');
       assert.strictEqual(res.amount, 2500);
       assert.strictEqual(res.isNegative, true);
+
+      const resPosInt = parseAmount('5000');
+      assert.strictEqual(resPosInt.amount, 5000);
+      assert.strictEqual(resPosInt.isNegative, false);
     });
   });
 
@@ -85,6 +211,7 @@ describe('CSV Parser Utilities (Argentine bank extracts)', () => {
     it('parses DD/MM/YYYY into YYYY-MM-DD', () => {
       const res = parseDate('24/09/2026');
       assert.strictEqual(res.date, '2026-09-24');
+      assert.strictEqual(res.time, null);
     });
 
     it('parses DD-MM-YYYY into YYYY-MM-DD', () => {
@@ -106,6 +233,15 @@ describe('CSV Parser Utilities (Argentine bank extracts)', () => {
     it('handles 2-digit year DD/MM/YY', () => {
       const res = parseDate('10/05/26');
       assert.strictEqual(res.date, '2026-05-10');
+    });
+
+    it('handles null, undefined, empty string or non-string inputs returning null', () => {
+      assert.strictEqual(parseDate(null), null);
+      assert.strictEqual(parseDate(undefined), null);
+      assert.strictEqual(parseDate(''), null);
+      assert.strictEqual(parseDate('   '), null);
+      assert.strictEqual(parseDate(12345), null);
+      assert.strictEqual(parseDate('fecha_invalida'), null);
     });
   });
 
