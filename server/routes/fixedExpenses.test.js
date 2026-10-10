@@ -273,3 +273,126 @@ test('Fixed Expenses: payment accepts custom date and time or falls back to loca
   }
 });
 
+test('Fixed Expenses: overdue status calculation in past and current month, and effective account_id resolution', async () => {
+  const TEST_NAME_PAST = 'TEST_FE_Overdue_Past';
+  const TEST_NAME_TODAY = 'TEST_FE_Overdue_Today';
+  const TEST_NAME_EXACT = 'TEST_FE_Overdue_Exact';
+  const TEST_NAME_FUTURE = 'TEST_FE_Overdue_Future';
+  let pastId, todayId, exactId, futureId;
+
+  const todayMonthStr = new Date().toISOString().slice(0, 7);
+  const todayDayNum = parseInt(new Date().toISOString().slice(8, 10), 10);
+
+  try {
+    // 1. Unpaid fixed expense in a past month (e.g. 2026-01) -> must be overdue
+    const pastRes = await fetch(baseUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: TEST_NAME_PAST,
+        amount: 3000,
+        due_day: 10,
+        effective_from: '2026-01',
+        payment_method: 'Efectivo',
+        account_id: 1
+      })
+    });
+    pastId = (await pastRes.json()).data.id;
+
+    const listPastRes = await (await fetch(`${baseUrl}?month=2026-01`)).json();
+    const itemPast = listPastRes.data.find(i => i.id === pastId);
+    assert.ok(itemPast);
+    assert.equal(itemPast.is_overdue, true);
+    assert.equal(itemPast.payment_status, 'overdue');
+    assert.equal(itemPast.account_id, 1, 'effectiveAccountId must reflect version.account_id');
+    assert.equal(itemPast.default_account_id, 1, 'default_account_id must reflect version.account_id');
+
+    // Pay with override account_id 2 to verify tx.account_id takes precedence on paid item
+    const payOverrideRes = await fetch(`${baseUrl}/${pastId}/payment`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        month: '2026-01',
+        status: 'paid',
+        create_transaction: true,
+        account_id: 2
+      })
+    });
+    assert.equal(payOverrideRes.status, 200);
+
+    const listPastPaid = await (await fetch(`${baseUrl}?month=2026-01`)).json();
+    const itemPastPaid = listPastPaid.data.find(i => i.id === pastId);
+    assert.equal(itemPastPaid.account_id, 2);
+    assert.equal(itemPastPaid.default_account_id, 1);
+
+    // 2. Unpaid fixed expense in current month with past due_day (day 1) -> overdue
+    const todayRes = await fetch(baseUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: TEST_NAME_TODAY,
+        amount: 4000,
+        due_day: 1,
+        effective_from: todayMonthStr,
+        payment_method: 'Efectivo'
+      })
+    });
+    todayId = (await todayRes.json()).data.id;
+
+    // 3. Unpaid fixed expense in current month with EXACT today day -> NOT overdue (pending)
+    const exactRes = await fetch(baseUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: TEST_NAME_EXACT,
+        amount: 5000,
+        due_day: todayDayNum,
+        effective_from: todayMonthStr,
+        payment_method: 'Efectivo'
+      })
+    });
+    exactId = (await exactRes.json()).data.id;
+
+    // 4. Unpaid fixed expense in current month with future day (day 28) -> pending
+    const futureRes = await fetch(baseUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: TEST_NAME_FUTURE,
+        amount: 6000,
+        due_day: 28,
+        effective_from: todayMonthStr,
+        payment_method: 'Efectivo'
+      })
+    });
+    futureId = (await futureRes.json()).data.id;
+
+    const listTodayRes = await (await fetch(`${baseUrl}?month=${todayMonthStr}`)).json();
+    const itemToday = listTodayRes.data.find(i => i.id === todayId);
+    const itemExact = listTodayRes.data.find(i => i.id === exactId);
+    const itemFuture = listTodayRes.data.find(i => i.id === futureId);
+
+    if (todayDayNum > 1) {
+      assert.equal(itemToday.is_overdue, true);
+      assert.equal(itemToday.payment_status, 'overdue');
+      assert.equal(itemToday.days_overdue, todayDayNum - 1);
+    }
+
+    assert.equal(itemExact.is_overdue, false);
+    assert.equal(itemExact.payment_status, 'pending');
+
+    if (todayDayNum <= 28) {
+      assert.equal(itemFuture.is_overdue, false);
+      assert.equal(itemFuture.payment_status, 'pending');
+    }
+  } finally {
+    const ids = [pastId, todayId, exactId, futureId].filter(Boolean);
+    for (const id of ids) {
+      db.prepare('DELETE FROM transactions WHERE fixed_expense_id = ?').run(id);
+      db.prepare('DELETE FROM fixed_expense_payments WHERE fixed_expense_id = ?').run(id);
+      db.prepare('DELETE FROM fixed_expense_versions WHERE fixed_expense_id = ?').run(id);
+      db.prepare('DELETE FROM fixed_expenses WHERE id = ?').run(id);
+    }
+  }
+});
+
