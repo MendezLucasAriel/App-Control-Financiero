@@ -229,3 +229,100 @@ test('strategyOverlap', () => {
   ), 40);
 });
 
+test('USD average: same-date sorting tiebreakers and foreign currency fees', () => {
+  // Same date: order must resolve by ID (buy with id 1 before sell with id 2)
+  const cBuy = { id: 1, date: '2026-01-01', from_currency: 'ARS', from_amount: 1000000, to_currency: 'USD', to_amount: 1000, fee: 0 };
+  const cSell = { id: 2, date: '2026-01-01', from_currency: 'USD', from_amount: 500, to_currency: 'ARS', to_amount: 600000, fee: 0 };
+  const sortedResult = computeUsdAverage([cSell, cBuy]);
+  assert.equal(sortedResult.unmatched_usd_sold, 0);
+  assert.equal(sortedResult.usd_held, 500);
+
+  // Buy USD with foreign currency fee (USD or USDT fee deducted from USD received)
+  const buyWithUsdFee = computeUsdAverage([
+    { id: 1, date: '2026-01-01', from_currency: 'ARS', from_amount: 1000000, to_currency: 'USD', to_amount: 1000, fee: 10, fee_currency: 'USD' }
+  ]);
+  assert.equal(buyWithUsdFee.usd_held, 990);
+  close(buyWithUsdFee.avg_rate, 1000000 / 990);
+
+  const buyWithUsdtFee = computeUsdAverage([
+    { id: 1, date: '2026-01-01', from_currency: 'ARS', from_amount: 1000000, to_currency: 'USD', to_amount: 1000, fee: 10, fee_currency: 'USDT' }
+  ], 0.9);
+  assert.equal(buyWithUsdtFee.usd_held, 991); // 1000 - (10 * 0.9)
+
+  // Sell USD with foreign currency fee (adds to USD sold)
+  const sellWithUsdFee = computeUsdAverage([
+    { id: 1, date: '2026-01-01', from_currency: 'ARS', from_amount: 1200000, to_currency: 'USD', to_amount: 1000, fee: 0 },
+    { id: 2, date: '2026-01-02', from_currency: 'USD', from_amount: 400, to_currency: 'ARS', to_amount: 500000, fee: 10, fee_currency: 'USD' }
+  ]);
+  assert.equal(sellWithUsdFee.usd_held, 590); // 1000 - (400 + 10)
+});
+
+test('valuate: zero cost basis and plazo fijo accrual edge cases', () => {
+  // Zero cost basis position
+  const zeroPos = { quantity: '10', cost_basis: 0, is_closed: false };
+  const vZero = valuate(zeroPos, { asset_type: 'stock', current_price: 15, price_divisor: 1 }, '2026-01-01');
+  assert.equal(vZero.unrealized_pnl_pct, null);
+  assert.equal(vZero.unrealized_pnl, 150);
+
+  // Plazo fijo without rate -> valued at cost
+  const pfNoRate = valuate(
+    { quantity: '1000', cost_basis: 1000, is_closed: false, opened_at: '2026-01-01' },
+    { asset_type: 'plazo_fijo', rate_tna: null, current_price: null, price_divisor: 1 },
+    '2026-02-01'
+  );
+  assert.equal(pfNoRate.valued_at_cost, true);
+  assert.equal(pfNoRate.value, 1000);
+
+  // Plazo fijo before maturity date (interest accrues until today, not maturity)
+  const pfActive = valuate(
+    { quantity: '1000000', cost_basis: 1000000, is_closed: false, opened_at: '2026-01-01' },
+    { asset_type: 'plazo_fijo', rate_tna: 36.5, maturity_date: '2026-01-31' },
+    '2026-01-15'
+  );
+  // 14 days accrual: 14 * 36.5% / 365 = 1.4% -> 1014000
+  close(pfActive.value, 1014000);
+});
+
+test('validateAllocations edge cases: null array, 100% boundary, tolerance margin', () => {
+  assert.match(validateAllocations(null), /al menos una asignación/);
+  assert.match(validateAllocations([]), /al menos una asignación/);
+  assert.equal(validateAllocations([{ asset_type: 'stock', target_weight_pct: 100 }]), null);
+  // Sum of 100.009 across two allocations is within WEIGHT_TOLERANCE (0.01)
+  assert.equal(validateAllocations([
+    { asset_type: 'stock', target_weight_pct: 50.004 },
+    { asset_type: 'bond', target_weight_pct: 50.005 }
+  ]), null);
+  assert.match(validateAllocations([{ asset_type: 'stock', target_weight_pct: 0 }]), /mayor a 0/);
+});
+
+test('compareAllocations: zero total and unassigned bucket handling', () => {
+  // Empty portfolio (total 0)
+  const rowsZero = compareAllocations({ 'type:stock': 0, unassigned: 0 }, 0, [
+    { asset_type: 'stock', asset_id: null, target_weight_pct: 100, label: 'Acciones' }
+  ]);
+  assert.equal(rowsZero.length, 1);
+  assert.equal(rowsZero[0].actual_pct, 0);
+
+  // Non-zero unassigned bucket produces unassigned row
+  const rowsUnassigned = compareAllocations({ 'type:stock': 80, unassigned: 20 }, 100, [
+    { asset_type: 'stock', asset_id: null, target_weight_pct: 100, label: 'Acciones' }
+  ]);
+  assert.equal(rowsUnassigned.length, 2);
+  const unassignedRow = rowsUnassigned.find((r) => r.key === 'unassigned');
+  assert.ok(unassignedRow);
+  assert.equal(unassignedRow.actual_value, 20);
+  assert.equal(unassignedRow.actual_pct, 20);
+});
+
+test('suggestRebalance: zero contribution returns empty actions without allocating', () => {
+  const rows = compareAllocations({ 'type:stock': 40, 'type:bond': 60, unassigned: 0 }, 100, [
+    { asset_type: 'stock', asset_id: null, target_weight_pct: 50, label: 'Acciones' },
+    { asset_type: 'bond', asset_id: null, target_weight_pct: 50, label: 'Bonos' }
+  ]);
+  // Deficit exists (D = 10 for stock), but contribution is 0
+  const r = suggestRebalance(rows, 100, 0, false);
+  assert.deepEqual(r.actions, []);
+  assert.equal(r.unallocated, 0);
+});
+
+
