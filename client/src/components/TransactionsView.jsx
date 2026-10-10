@@ -13,7 +13,7 @@ import {
   Plus
 } from 'lucide-react';
 import { fetchTransactions, deleteTransaction } from '../services/api';
-import { formatCurrency, formatDate, formatMonthName } from '../utils/format';
+import { formatMoney, formatDate, formatMonthName } from '../utils/format';
 import ImportModal from './ImportModal';
 
 export default function TransactionsView({ 
@@ -29,6 +29,7 @@ export default function TransactionsView({
   const [searchTerm, setSearchTerm] = useState('');
   const [typeFilter, setTypeFilter] = useState(''); // '', 'ingreso', 'gasto', 'hormiga'
   const [categoryFilter, setCategoryFilter] = useState('');
+  const [currencyFilter, setCurrencyFilter] = useState(''); // '', 'ARS', 'USD'
   const [previewImage, setPreviewImage] = useState(null);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
 
@@ -40,7 +41,8 @@ export default function TransactionsView({
         search: searchTerm || undefined,
         type: typeFilter === 'hormiga' ? 'gasto' : (typeFilter || undefined),
         is_microexpense: typeFilter === 'hormiga' ? '1' : undefined,
-        category_id: categoryFilter || undefined
+        category_id: categoryFilter || undefined,
+        currency: currencyFilter || undefined
       };
       const res = await fetchTransactions(filters);
       if (res.success) {
@@ -57,7 +59,7 @@ export default function TransactionsView({
     // eslint-disable-next-line react/set-state-in-effect -- data fetch on month, filter or refresh change
     loadData();
     // eslint-disable-next-line react/exhaustive-deps -- loadData also reads searchTerm, which is debounced in the effect below
-  }, [currentMonth, typeFilter, categoryFilter, refreshKey]);
+  }, [currentMonth, typeFilter, categoryFilter, currencyFilter, refreshKey]);
 
   // Debounced search
   useEffect(() => {
@@ -88,13 +90,14 @@ export default function TransactionsView({
       return;
     }
 
-    const headers = ['ID', 'Fecha', 'Hora', 'Tipo', 'Monto', 'Categoría', 'Subdivisión', 'Descripción', 'Medio de Pago', 'Es Hormiga'];
+    const headers = ['ID', 'Fecha', 'Hora', 'Tipo', 'Monto', 'Moneda', 'Categoría', 'Subdivisión', 'Descripción', 'Medio de Pago', 'Es Hormiga'];
     const rows = transactions.map(t => [
       t.id,
       t.date,
       t.time || '',
       t.type,
       t.amount,
+      t.currency || 'ARS',
       `"${t.category_name || ''}"`,
       `"${t.subdivision_name || ''}"`,
       `"${(t.description || '').replace(/"/g, '""')}"`,
@@ -166,7 +169,7 @@ export default function TransactionsView({
       {/* Filter Bar */}
       <div className="p-4 rounded-2xl bg-slate-900/80 border border-slate-800 grid grid-cols-1 sm:grid-cols-12 gap-3">
         {/* Search */}
-        <div className="sm:col-span-5 relative">
+        <div className="sm:col-span-4 relative">
           <Search className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
           <input
             type="text"
@@ -192,7 +195,7 @@ export default function TransactionsView({
         </div>
 
         {/* Category Filter */}
-        <div className="sm:col-span-4">
+        <div className="sm:col-span-3">
           <select
             value={categoryFilter}
             onChange={(e) => setCategoryFilter(e.target.value)}
@@ -204,6 +207,19 @@ export default function TransactionsView({
                 [{c.type === 'ingreso' ? 'Ingreso' : 'Gasto'}] {c.name}
               </option>
             ))}
+          </select>
+        </div>
+
+        {/* Currency Filter */}
+        <div className="sm:col-span-2">
+          <select
+            value={currencyFilter}
+            onChange={(e) => setCurrencyFilter(e.target.value)}
+            className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500"
+          >
+            <option value="">Moneda (Todas)</option>
+            <option value="ARS">Solo ARS ($)</option>
+            <option value="USD">Solo USD (US$)</option>
           </select>
         </div>
       </div>
@@ -320,11 +336,18 @@ export default function TransactionsView({
 
                       {/* Monto */}
                       <td className="px-6 py-4 whitespace-nowrap text-right">
-                        <span className={`font-bold text-sm ${
-                          isIncome ? 'text-emerald-400' : 'text-red-400'
-                        }`}>
-                          {isIncome ? '+' : '-'} {formatCurrency(item.amount)}
-                        </span>
+                        <div className="flex items-center justify-end gap-1.5">
+                          {item.currency === 'USD' && (
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                              USD
+                            </span>
+                          )}
+                          <span className={`font-bold text-sm ${
+                            isIncome ? 'text-emerald-400' : 'text-red-400'
+                          }`}>
+                            {isIncome ? '+' : '-'} {formatMoney(item.amount, item.currency || 'ARS')}
+                          </span>
+                        </div>
                       </td>
 
                       {/* Acciones */}
