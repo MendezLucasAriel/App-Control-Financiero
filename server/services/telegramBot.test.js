@@ -527,24 +527,26 @@ test('TelegramBot: calculateInstallmentDates handles billing cycle rollover when
     `).run(TEST_CARD);
     cardId = Number(info.lastInsertRowid);
 
-    // Case 1: Date is before or on closing day (day 15 <= 20) -> starts current month (2026-10)
+    // Case 1: Standard card (dueDay 7 < closingDay 20)
+    // Date on or before closing day (day 15 <= 20) -> billed in month's closing (Oct 20) -> paid next month (Nov, 2026-11)
     const refDateBeforeClosing = new Date('2026-10-15T12:00:00Z');
     const datesBefore = calculateInstallmentDates(TEST_CARD, 6, refDateBeforeClosing);
-    assert.strictEqual(datesBefore.startMonth, '2026-10');
-    assert.strictEqual(datesBefore.endMonth, '2027-03');
+    assert.strictEqual(datesBefore.startMonth, '2026-11');
+    assert.strictEqual(datesBefore.endMonth, '2027-04');
     assert.strictEqual(datesBefore.dueDay, 7);
 
-    // Case 2: Date is after closing day (day 25 > 20) -> rolls over to next month (2026-11)
+    // Case 2: Standard card (dueDay 7 < closingDay 20)
+    // Date after closing day (day 25 > 20) -> billed in next month's closing (Nov 20) -> paid in two months (Dec, 2026-12)
     const refDateAfterClosing = new Date('2026-10-25T12:00:00Z');
     const datesAfter = calculateInstallmentDates(TEST_CARD, 6, refDateAfterClosing);
-    assert.strictEqual(datesAfter.startMonth, '2026-11');
-    assert.strictEqual(datesAfter.endMonth, '2027-04');
+    assert.strictEqual(datesAfter.startMonth, '2026-12');
+    assert.strictEqual(datesAfter.endMonth, '2027-05');
     assert.strictEqual(datesAfter.dueDay, 7);
 
-    // Case 3: Unknown card or card without closing day -> starts current month, default due day 10
+    // Case 3: Unknown card or card without closing day -> paid starting following month (Nov, 2026-11)
     const unknownDates = calculateInstallmentDates('Entidad Desconocida', 3, refDateAfterClosing);
-    assert.strictEqual(unknownDates.startMonth, '2026-10');
-    assert.strictEqual(unknownDates.endMonth, '2026-12');
+    assert.strictEqual(unknownDates.startMonth, '2026-11');
+    assert.strictEqual(unknownDates.endMonth, '2027-01');
     assert.strictEqual(unknownDates.dueDay, 10);
   } finally {
     if (cardId) {

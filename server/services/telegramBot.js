@@ -687,8 +687,22 @@ export function calculateInstallmentDates(cardName, totalInstallments = 1, refer
     }
   } catch (_) {}
 
-  let startMonth = currentMonth;
-  if (closingDay && todayDay > closingDay) {
+  let startMonth;
+  if (closingDay) {
+    if (dueDay < closingDay) {
+      // Standard Argentine billing cycle: closes in month M and is due in month M+1.
+      // - Purchase on or before closingDay: enters current month's closing -> due next month (M+1).
+      // - Purchase after closingDay: enters next month's closing -> due in two months (M+2).
+      startMonth = todayDay > closingDay ? addMonths(currentMonth, 2) : addMonths(currentMonth, 1);
+    } else {
+      // Same-month billing cycle (dueDay >= closingDay):
+      // - Purchase on or before closingDay: enters current month's closing -> due current month (M).
+      // - Purchase after closingDay: enters next month's closing -> due next month (M+1).
+      startMonth = todayDay > closingDay ? addMonths(currentMonth, 1) : currentMonth;
+    }
+  } else {
+    // Default fallback when closing day is not configured:
+    // Credit card installments are billed and paid starting the following month (M+1).
     startMonth = addMonths(currentMonth, 1);
   }
 
