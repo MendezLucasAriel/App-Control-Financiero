@@ -175,18 +175,21 @@ const SUBDIVISION_KEYWORDS = [
   { subPattern: /propinas/i, keywords: /\b(propina|propinas)\b/i },
 
   // INGRESOS
-  { subPattern: /sueldo neto|sueldo/i, keywords: /\b(sueldo|salario|recibo de sueldo|quincena)\b/i },
+  { subPattern: /sueldo neto|sueldo/i, keywords: /\b(sueldo|salario|recibo de sueldo|quincena|haberes)\b/i },
   { subPattern: /aguinaldo/i, keywords: /\b(aguinaldo|sac)\b/i },
   { subPattern: /bono/i, keywords: /\b(bono|incentivo|premio produccion)\b/i },
   { subPattern: /horas extras/i, keywords: /\b(horas extras|hs extras)\b/i },
-  { subPattern: /freelance/i, keywords: /\b(freelance|proyecto|proyectos|honorarios|cliente|laburo extra)\b/i },
-  { subPattern: /changas|asesor[ií]as/i, keywords: /\b(changa|changas|asesoria|asesor[ií]a|consultoria|consultor[ií]a)\b/i },
+  { subPattern: /freelance/i, keywords: /\b(freelance|proyecto|proyectos|honorarios|cliente|laburo extra|dise[ñn]o|programaci[oó]n|desarrollo)\b/i },
+  { subPattern: /changas|asesor[ií]as/i, keywords: /\b(changa|changas|asesoria|asesor[ií]a|consultoria|consultor[ií]a|arreglo|trabajito)\b/i },
   { subPattern: /comisiones/i, keywords: /\b(comision|comisiones)\b/i },
-  { subPattern: /ventas particulares/i, keywords: /\b(venta|ventas|vendo|marketplace)\b/i },
+  { subPattern: /ventas particulares/i, keywords: /\b(venta|ventas|vendo|marketplace|feria|ferias|artesan[ií]a|artesan[ií]as|emprendimiento)\b/i },
   { subPattern: /rendimientos billeteras/i, keywords: /\b(rendimiento|rendimientos|intereses mp)\b/i },
   { subPattern: /plazo fijo/i, keywords: /\b(plazo fijo|interes|intereses)\b/i },
   { subPattern: /cripto|acciones/i, keywords: /\b(cripto|dividendos|dividendo)\b/i },
-  { subPattern: /reintegros|cashback/i, keywords: /\b(reintegro|reintegros|cashback|devolucion|devoluci[oó]n)\b/i }
+  { subPattern: /reintegros|cashback/i, keywords: /\b(reintegro|reintegros|cashback|devolucion|devoluci[oó]n)\b/i },
+  { subPattern: /regalos|premios/i, keywords: /\b(regalo|premio|sorteo|cumplea[ñn]os|cumple)\b/i },
+  { subPattern: /pr[eé]stamos recibidos/i, keywords: /\b(pr[eé]stamo|prestamo|prestado)\b/i },
+  { subPattern: /varios/i, keywords: /\b(pago recibido|transferencia recibida|dinero recibido)\b/i }
 ];
 
 // Spoken and written amount extractor (Argentine slang and numbers: '12 mil', '12 lucas', '12k', 'doce mil', etc.)
@@ -268,10 +271,71 @@ export function extractSpokenAmount(text) {
   return null;
 }
 
+// Heuristic to detect transaction type ('ingreso' | 'gasto') from natural Spanish phrasing
+export function detectTransactionType(text) {
+  if (!text || typeof text !== 'string') return 'gasto';
+  const clean = text.trim();
+
+  // 1. Explicit sign prefixes
+  if (clean.startsWith('+')) return 'ingreso';
+  if (clean.startsWith('-')) return 'gasto';
+
+  // 2. Explicit phrase where someone charged the user ("me cobraron ...") -> gasto
+  if (/(?<![a-záéíóúñ])me\s+cobraron(?![a-záéíóúñ])/i.test(clean)) return 'gasto';
+
+  // 3. Explicit expense verbs/actions override ambiguous terms:
+  // e.g. "pagué el sueldo a la empleada", "gasto de...", "compré..."
+  const isExplicitExpense = /(?<![a-záéíóúñ])(?:pagu[eé]|gast[eé]|compr[eé]|gasto\s+(?:en|de)|pago\s+de\s+(?:sueldo|comisi[oó]n|alquiler|expensas|servicios?|luz|gas|agua|tarjeta|cuota))(?![a-záéíóúñ])/i.test(clean);
+
+  // 4. Inflow verbs: someone paid, transferred, deposited, sent, passed money to the user:
+  // "me pagó", "me pagaron", "nos pagaron", "me transfirieron", "me transfirió", "me depositaron", "me depositó",
+  // "me pasaron", "me pasó", "me enviaron", "me envió", "me mandaron", "me mandó", "me giraron", "me giró", "me abonaron", "me abonó", "me dio", "me dieron"
+  const isReceivedPayment = /(?<![a-záéíóúñ])(?:me|nos)\s+(?:pag[oó]|pagaron|transfiri[oó]|transfirieron|deposit[oó]|depositaron|pas[oó]|pasaron|envi[oó]|enviaron|mand[oó]|mandaron|gir[oó]|giraron|abon[oó]|abonaron|di[oó]|dieron)(?![a-záéíóúñ])/i.test(clean);
+  if (isReceivedPayment) return 'ingreso';
+
+  // 5. Inflow collection verbs: "cobré", "cobre", "cobramos", "le cobré", "le cobre", "recibí", "recibi", "recibimos"
+  const isCollected = /(?<![a-záéíóúñ])(?:le\s+)?cobr[eé](?:mos)?(?![a-záéíóúñ])/i.test(clean) ||
+                      /(?<![a-záéíóúñ])(?:recib[ií]|recibimos|recibido|recibida)(?![a-záéíóúñ])/i.test(clean);
+  if (isCollected) return 'ingreso';
+
+  // 6. Explicit bank inflow phrases: "acreditación de...", "transferencia recibida", "pago recibido", "dinero recibido"
+  const isInflowBank = /(?<![a-záéíóúñ])(?:acreditaci[oó]n\s+de\s+(?:haberes|sueldo|fondos)|transferencia\s+recibida|dep[oó]sito\s+recibido|dinero\s+recibido|pago\s+recibido)(?![a-záéíóúñ])/i.test(clean);
+  if (isInflowBank) return 'ingreso';
+
+  // 7. Non-expense salary, labor, sales, refunds, or general income
+  if (!isExplicitExpense) {
+    // Salary, labor, honorarios, aguinaldo
+    if (/(?<![a-záéíóúñ])(?:sueldo|salario|aguinaldo|honorarios|quincena|haberes)(?![a-záéíóúñ])/i.test(clean)) {
+      return 'ingreso';
+    }
+
+    // General income nouns & inflow phrases: "ingreso", "ingresos", "ingresó", "ingresaron", "entró dinero", "entraron", etc.
+    if (/(?<![a-záéíóúñ])(?:ingreso|ingresos|ingres[oó]|ingresaron)(?![a-záéíóúñ])/i.test(clean) ||
+        /(?<![a-záéíóúñ])entr[oó](?:ron)?\s+(?:dinero|plata|pago|transferencia)(?![a-záéíóúñ])/i.test(clean) ||
+        /(?<![a-záéíóúñ])cobro\s+(?:de|por)?\s*(?:freelance|cliente|proyecto|trabajo|laburo|honorarios|alquiler|se[ñn]a|comisi[oó]n|ventas?)(?![a-záéíóúñ])/i.test(clean) ||
+        /^(?:cobro|ingreso|sueldo|honorarios)(?![a-záéíóúñ])/i.test(clean)) {
+      return 'ingreso';
+    }
+
+    // Sales: "vendí", "vendi", "venta de", "ventas particulares", "marketplace"
+    if (/(?<![a-záéíóúñ])(?:vend[ií]|venta\s+de|ventas?\s+particulares?)(?![a-záéíóúñ])/i.test(clean)) {
+      return 'ingreso';
+    }
+
+    // Refunds, cashback, yields: "reintegro", "reintegros", "cashback", "devolución", "rendimiento", "rendimientos"
+    if (/(?<![a-záéíóúñ])(?:reintegro|reintegros|cashback|devoluci[oó]n|rendimiento|rendimientos|intereses?\s+(?:mp|lemon|plazo\s*fijo))(?![a-záéíóúñ])/i.test(clean)) {
+      return 'ingreso';
+    }
+  }
+
+  return 'gasto';
+}
+
 // Heuristic parsing for text messages
 export function parseTextMessage(text) {
   const clean = text.trim();
-  const isIncome = clean.startsWith('+') || /^(ingreso|cobro|sueldo|honorarios)/i.test(clean);
+  const targetType = detectTransactionType(clean);
+  const isIncome = targetType === 'ingreso';
   const stripped = clean.replace(/^\+/, '').trim();
 
   // Find numeric amount using spoken amount parser (handles '12 mil', '12 lucas', '12k', 'doce mil', etc.)
@@ -376,24 +440,32 @@ export function parseTextMessage(text) {
   // Common Whisper phonetic corrections in Argentine food
   description = description.replace(/\bmilenia\b/gi, 'milanesa');
 
+  // Strip income action phrases from description so they don't clutter the concept
+  if (isIncome) {
+    description = description
+      .replace(/(?<![a-záéíóúñ])(?:me|nos)\s+(?:pag[oó]|pagaron|transfiri[oó]|transfirieron|deposit[oó]|depositaron|pas[oó]|pasaron|envi[oó]|enviaron|mand[oó]|mandaron|gir[oó]|giraron|abon[oó]|abonaron|di[oó]|dieron)(?![a-záéíóúñ])/gi, ' ')
+      .replace(/(?<![a-záéíóúñ])(?:le\s+)?cobr[eé](?:mos)?(?![a-záéíóúñ])/gi, ' ')
+      .replace(/(?<![a-záéíóúñ])(?:recib[ií]|recibimos)(?![a-záéíóúñ])/gi, ' ')
+      .replace(/^(?:cobro|ingreso)\s+(?:de|por)?\s*/gi, ' ');
+  }
+
   // Deep cleanup of description from currency names, payment filler phrases, punctuation
   description = description
     .replace(/\b(pesos\s*argentinos|pesos|ars|\$)\b/gi, ' ')
     .replace(/\b(medio\s*de\s*pago|forma\s*de\s*pago|pagado\s*(?:con|en)?|pago\s*(?:con|en)?|pagu[eé]\s*(?:con|en)?|pavo\s*(?:con|en)?|pavo|abonado\s*(?:con|en)?|abon[eé]\s*(?:con|en)?|medio|forma)\b/gi, ' ')
-    .replace(/\b(en|con|por)\s*$/gi, '')
+    .replace(/\b(en|con|por|de|a)\s*$/gi, '')
+    .replace(/^(\$|de|en|por|a)\s+/gi, '')
     .replace(/[,;:\s.-]+$/, '')
     .replace(/^[,;:\s.-]+/, '')
     .replace(/[,;\s.-]*[,;][,;\s.-]*/g, ', ')
     .replace(/\s+/g, ' ')
-    .replace(/[,;:\s.-]+$/, '')
     .trim();
 
   if (!description) {
-    description = isIncome ? 'Ingreso registrado' : 'Gasto registrado';
+    description = isIncome ? 'Pago recibido' : 'Gasto registrado';
   }
 
   // Best-effort category and subdivision matching
-  const targetType = isIncome ? 'ingreso' : 'gasto';
   let categoryId = null;
   let subdivisionId = null;
 
@@ -463,11 +535,27 @@ export function parseTextMessage(text) {
           }
         }
       }
+
+      // E. Default fallback for incomes without specific keyword match
+      if (!categoryId && targetType === 'ingreso') {
+        const defaultCat = db.prepare(`
+          SELECT c.id as cat_id, s.id as sub_id
+          FROM categories c
+          LEFT JOIN subdivisions s ON s.category_id = c.id AND (LOWER(s.name) LIKE '%varios%' OR s.is_default = 1)
+          WHERE c.type = 'ingreso' AND (LOWER(c.name) LIKE '%otros%' OR c.is_default = 1)
+          ORDER BY c.id ASC
+          LIMIT 1
+        `).get();
+        if (defaultCat) {
+          categoryId = defaultCat.cat_id;
+          subdivisionId = defaultCat.sub_id || null;
+        }
+      }
     } catch (_) {}
   }
 
-  // Detect microexpense (under 5000 or typical impulse words)
-  const isMicro = amount <= 5000 || /caf[eé]|kiosco|alfajor|golosina|propina|snack/i.test(description);
+  // Detect microexpense (under 5000 or typical impulse words) - only for gastos
+  const isMicro = !isIncome && (amount <= 5000 || /caf[eé]|kiosco|alfajor|golosina|propina|snack/i.test(description));
 
   return {
     type: targetType,
@@ -1055,10 +1143,10 @@ Podes registrar gastos, compras en cuotas o ingresos al instante desde tu celula
 • \`Zapatillas 120 mil en 6 cuotas con Visa\`
 • \`Heladera 800k cuotas\` _(te pregunta cuántas cuotas con botones)_
 • \`Almuerzo 8500 comida\`
-• \`+ 150000 cobro freelance\` _(ingreso)_
+• \`+ 150000 cobro freelance\` o \`Maria Feria me pagó 10000 efectivo\` _(ingreso)_
 
 🎙️ *Notas de voz:*
-Mandame un audio diciendo tu gasto o compra (ej: _"Cargué 8 mil en la YPF con Ualá"_ o _"Compré una tele en 12 cuotas de 60 mil con Santander"_) y lo proceso con Whisper.
+Mandame un audio diciendo tu gasto, ingreso o compra (ej: _"Me transfirieron 25 mil"_, _"Cargué 8 mil en la YPF con Ualá"_ o _"Compré una tele en 12 cuotas de 60 mil con Santander"_) y lo proceso con Whisper.
 
 📸 *Comprobantes y Tickets:*
 Enviame una foto de un ticket de compra o una captura de Mercado Pago y la extraigo con IA.

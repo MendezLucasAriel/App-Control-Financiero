@@ -6,6 +6,7 @@ import {
   getTelegramSettings,
   testTelegramToken,
   parseTextMessage,
+  detectTransactionType,
   extractSpokenAmount,
   buildTransactionInlineKeyboard,
   formatTransactionReceipt,
@@ -69,6 +70,61 @@ test('TelegramBot: parseTextMessage parses income with freelance', () => {
   assert.strictEqual(res.type, 'ingreso');
   assert.strictEqual(res.amount, 150000);
   assert.ok(res.description.includes('freelance'));
+});
+
+test('TelegramBot: detectTransactionType identifies income and expense accurately', () => {
+  // Inflow / Income phrases
+  assert.strictEqual(detectTransactionType('Maria Feria me pagó 10000 pesos en efectivo'), 'ingreso');
+  assert.strictEqual(detectTransactionType('Juan me transfirió 25000'), 'ingreso');
+  assert.strictEqual(detectTransactionType('Cobré 40000'), 'ingreso');
+  assert.strictEqual(detectTransactionType('Me depositaron el sueldo 850000'), 'ingreso');
+  assert.strictEqual(detectTransactionType('Vendí la bicicleta 75000'), 'ingreso');
+  assert.strictEqual(detectTransactionType('+ 150000 cobro freelance'), 'ingreso');
+  assert.strictEqual(detectTransactionType('Reintegro tarjeta 4500'), 'ingreso');
+  assert.strictEqual(detectTransactionType('Me enviaron 12000 por mercado pago'), 'ingreso');
+  assert.strictEqual(detectTransactionType('Nos pagaron 60000 del laburo'), 'ingreso');
+  assert.strictEqual(detectTransactionType('Recibí 30000 de regalo'), 'ingreso');
+
+  // Explicit expense phrases (even if containing tricky words)
+  assert.strictEqual(detectTransactionType('Coto 35000 debito'), 'gasto');
+  assert.strictEqual(detectTransactionType('Almuerzo 8000'), 'gasto');
+  assert.strictEqual(detectTransactionType('Me cobraron 500 de comision'), 'gasto');
+  assert.strictEqual(detectTransactionType('Pagué el sueldo de la niñera 80000'), 'gasto');
+  assert.strictEqual(detectTransactionType('Pago de alquiler 150000'), 'gasto');
+  assert.strictEqual(detectTransactionType('- 5000 farmacia'), 'gasto');
+  assert.strictEqual(detectTransactionType('Gasto en combustible 15000'), 'gasto');
+});
+
+test('TelegramBot: parseTextMessage parses natural income "Maria Feria me pagó 10000 pesos en efectivo"', () => {
+  const res = parseTextMessage('Maria Feria me pagó 10000 pesos en efectivo');
+  assert.ok(res);
+  assert.strictEqual(res.type, 'ingreso');
+  assert.strictEqual(res.amount, 10000);
+  assert.strictEqual(res.payment_method, 'Efectivo');
+  assert.strictEqual(res.description, 'Maria Feria');
+  assert.strictEqual(res.is_microexpense, 0);
+  assert.ok(res.category_id);
+});
+
+test('TelegramBot: parseTextMessage parses conversational transfer income "Juan me transfirió 25000 por mercado pago"', () => {
+  const res = parseTextMessage('Juan me transfirió 25000 por mercado pago');
+  assert.ok(res);
+  assert.strictEqual(res.type, 'ingreso');
+  assert.strictEqual(res.amount, 25000);
+  assert.strictEqual(res.payment_method, 'Mercado Pago');
+  assert.strictEqual(res.description, 'Juan');
+  assert.strictEqual(res.is_microexpense, 0);
+  assert.ok(res.category_id);
+});
+
+test('TelegramBot: parseTextMessage handles minimal "Cobré 45000" with default description and category', () => {
+  const res = parseTextMessage('Cobré 45000');
+  assert.ok(res);
+  assert.strictEqual(res.type, 'ingreso');
+  assert.strictEqual(res.amount, 45000);
+  assert.strictEqual(res.description, 'Pago recibido');
+  assert.strictEqual(res.is_microexpense, 0);
+  assert.ok(res.category_id);
 });
 
 test('TelegramBot: parseTextMessage parses lunch expense with cash and cleans filler words', () => {
