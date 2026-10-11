@@ -3,6 +3,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { db } from '../db.js';
 import { resolveTransactionAccount } from '../utils/paymentMethods.js';
+import { addMonths } from '../utils/dates.js';
+import { getOrCreateObligationsCategory } from '../utils/obligationsCategory.js';
 import { parseReceiptWithGemini } from './geminiParser.js';
 import { transcribeAudio } from './whisperService.js';
 import { notifyTransactionChange } from './eventBus.js';
@@ -479,6 +481,383 @@ export function parseTextMessage(text) {
   };
 }
 
+// Map words to integer numbers of installments
+const WORD_TO_INSTALLMENTS = {
+  'un': 1, 'una': 1, 'uno': 1, 'dos': 2, 'tres': 3, 'cuatro': 4,
+  'cinco': 5, 'seis': 6, 'siete': 7, 'ocho': 8, 'nueve': 9, 'diez': 10,
+  'once': 11, 'doce': 12, 'trece': 13, 'catorce': 14, 'quince': 15,
+  'dieciseis': 16, 'dieciséis': 16, 'diecisiete': 17, 'dieciocho': 18,
+  'veinte': 20, 'veintiuno': 21, 'veintidos': 22, 'veintidós': 22,
+  'veintitres': 23, 'veintitrés': 23, 'veinticuatro': 24, 'treinta': 30, 'treinta y seis': 36
+};
+
+export function parseInstallmentCount(str) {
+  if (!str) return null;
+  const s = str.trim().toLowerCase();
+  if (WORD_TO_INSTALLMENTS[s] !== undefined) {
+    return WORD_TO_INSTALLMENTS[s];
+  }
+  const n = parseInt(s, 10);
+  if (!isNaN(n) && n > 0 && n <= 60) {
+    return n;
+  }
+  return null;
+}
+
+function cleanInstallmentDescription(desc) {
+  return desc
+    .replace(/\b(pesos\s*argentinos|pesos|ars|\$)\b/gi, ' ')
+    .replace(/\b(tarjeta\s*de\s*cr[eé]dito|tarjeta|pago\s*en|pago\s*con|con\s*la|con|en|de|por)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function detectCreditCardOrEntity(text) {
+  const clean = text.toLowerCase();
+
+  // 1. Look up active credit cards in DB
+  try {
+    const cards = db.prepare('SELECT name, closing_day, due_day FROM credit_cards WHERE is_active = 1').all();
+    for (const card of cards) {
+      const cardRegex = new RegExp('\\b' + escapeRegex(card.name) + '\\b', 'i');
+      if (cardRegex.test(clean)) {
+        return { name: card.name, closing_day: card.closing_day, due_day: card.due_day, matchedPattern: cardRegex };
+      }
+    }
+  } catch (_) {}
+
+  // 2. Common card brands and banking entity patterns in Argentina
+  const cardAliases = [
+    { pattern: /\b(visa)\b/i, name: 'Visa' },
+    { pattern: /\b(mastercard|master)\b/i, name: 'Mastercard' },
+    { pattern: /\b(amex|american\s*express)\b/i, name: 'American Express' },
+    { pattern: /\b(cabal)\b/i, name: 'Cabal' },
+    { pattern: /\b(naranja\s*x|naranja)\b/i, name: 'Naranja X' },
+    { pattern: /\b(galicia|banco\s*galicia)\b/i, name: 'Banco Galicia' },
+    { pattern: /\b(santander|banco\s*santander)\b/i, name: 'Banco Santander' },
+    { pattern: /\b(bbva|banco\s*bbva)\b/i, name: 'Banco BBVA' },
+    { pattern: /\b(macro|banco\s*macro)\b/i, name: 'Banco Macro' },
+    { pattern: /\b(naci[oó]n|banco\s*naci[oó]n)\b/i, name: 'Banco Nación' },
+    { pattern: /\b(provincia|banco\s*provincia)\b/i, name: 'Banco Provincia' },
+    { pattern: /\b(supervielle)\b/i, name: 'Supervielle' },
+    { pattern: /\b(brubank)\b/i, name: 'Brubank' },
+    { pattern: /\b(ual[aá])\b/i, name: 'Ualá' },
+    { pattern: /\b(mp|mercado\s*pago)\b/i, name: 'Mercado Pago' }
+  ];
+
+  for (const item of cardAliases) {
+    if (item.pattern.test(clean)) {
+      return { name: item.name, closing_day: null, due_day: 10, matchedPattern: item.pattern };
+    }
+  }
+
+  return { name: 'Tarjeta de Crédito', closing_day: null, due_day: 10, matchedPattern: null };
+}
+
+export function extractInstallmentInfo(text) {
+  if (!text || typeof text !== 'string') return null;
+  const clean = text.trim();
+
+  // Exclude recurring fixed service fees: "cuota gimnasio", "cuota del club", "cuota colegio", "cuota prepaga"
+  if (/\bcuota\s+(?:del?\s+)?(?:gimnasio|gym|club|colegio|facultad|universidad|sindicato|obra\s*social|prepaga|alquiler|seguro)\b/i.test(clean)) {
+    return null;
+  }
+
+  // Detect card / entity
+  const cardInfo = detectCreditCardOrEntity(clean);
+
+  // Pattern A: Unitary installment: "<count> cuotas de <amount>" (e.g. "Campera 6 cuotas de 25 mil", "3 cuotas de 15000 zapatillas")
+  const patternUnitary = /\b(\d+|un[ao]?|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|dieciocho|veinticuatro)\s*(?:cuotas?|ctas?|pagos?)\s+(?:de|por)\s+(\$?\s*\d+(?:[.,]\d+)?(?:\s*(?:mil(?:es)?|lucas?|k|millones?|palos?))?)/i;
+  const matchUnitary = clean.match(patternUnitary);
+
+  if (matchUnitary) {
+    const count = parseInstallmentCount(matchUnitary[1]);
+    const parsedAmount = extractSpokenAmount(matchUnitary[2]);
+    if (count && parsedAmount && parsedAmount.amount > 0) {
+      const installmentAmount = parsedAmount.amount;
+      const totalAmount = Math.round(installmentAmount * count * 100) / 100;
+
+      let desc = clean
+        .replace(matchUnitary[0], ' ')
+        .replace(/[,;.]/g, ' ');
+      if (cardInfo.matchedPattern) {
+        desc = desc.replace(new RegExp('(?:con|en|de)?\\s*' + cardInfo.matchedPattern.source, 'gi'), ' ');
+      }
+      desc = cleanInstallmentDescription(desc);
+
+      return {
+        is_installment: true,
+        has_count: true,
+        total_installments: count,
+        total_amount: totalAmount,
+        installment_amount: installmentAmount,
+        description: desc || 'Compra en cuotas',
+        card_or_entity: cardInfo.name
+      };
+    }
+  }
+
+  // Pattern B: Total amount with installment count: "<amount> en <count> cuotas" or "<count> cuotas <amount>"
+  // e.g. "Zapatillas 120 mil en 6 cuotas con Visa", "Heladera 600000 12 cuotas", "6 cuotas zapatillas 120k"
+  const patternCount = /(?:en\s+)?(\d+|un[ao]?|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce|dieciocho|veinticuatro)\s*(?:cuotas?|ctas?|pagos?)\b/i;
+  const matchCount = clean.match(patternCount);
+
+  if (matchCount) {
+    const count = parseInstallmentCount(matchCount[1]);
+    const textWithoutCuotas = clean.replace(matchCount[0], ' ');
+    const parsedAmount = extractSpokenAmount(textWithoutCuotas);
+
+    if (count && parsedAmount && parsedAmount.amount > 0) {
+      const totalAmount = parsedAmount.amount;
+      const installmentAmount = Math.round((totalAmount / count) * 100) / 100;
+
+      let desc = textWithoutCuotas
+        .replace(parsedAmount.matchedString, ' ')
+        .replace(/[,;.]/g, ' ');
+      if (cardInfo.matchedPattern) {
+        desc = desc.replace(new RegExp('(?:con|en|de)?\\s*' + cardInfo.matchedPattern.source, 'gi'), ' ');
+      }
+      desc = cleanInstallmentDescription(desc);
+
+      return {
+        is_installment: true,
+        has_count: true,
+        total_installments: count,
+        total_amount: totalAmount,
+        installment_amount: installmentAmount,
+        description: desc || 'Compra en cuotas',
+        card_or_entity: cardInfo.name
+      };
+    }
+  }
+
+  // Pattern C: Installments mentioned without count: "Zapatillas 120 mil en cuotas con Visa", "Heladera 800k cuotas"
+  const patternNoCount = /\b(?:en\s+)?(?:cuotas?|ctas?)\b/i;
+  const matchNoCount = clean.match(patternNoCount);
+
+  if (matchNoCount) {
+    const textWithoutCuotas = clean.replace(matchNoCount[0], ' ');
+    const parsedAmount = extractSpokenAmount(textWithoutCuotas);
+
+    if (parsedAmount && parsedAmount.amount > 0) {
+      const totalAmount = parsedAmount.amount;
+
+      let desc = textWithoutCuotas
+        .replace(parsedAmount.matchedString, ' ')
+        .replace(/[,;.]/g, ' ');
+      if (cardInfo.matchedPattern) {
+        desc = desc.replace(new RegExp('(?:con|en|de)?\\s*' + cardInfo.matchedPattern.source, 'gi'), ' ');
+      }
+      desc = cleanInstallmentDescription(desc);
+
+      return {
+        is_installment: true,
+        has_count: false,
+        total_installments: null,
+        total_amount: totalAmount,
+        installment_amount: null,
+        description: desc || 'Compra en cuotas',
+        card_or_entity: cardInfo.name
+      };
+    }
+  }
+
+  return null;
+}
+
+export function calculateInstallmentDates(cardName, totalInstallments = 1, referenceDate = new Date()) {
+  const todayDate = referenceDate.toISOString().slice(0, 10);
+  const currentMonth = todayDate.slice(0, 7);
+  const todayDay = parseInt(todayDate.slice(8, 10), 10);
+
+  let closingDay = null;
+  let dueDay = 10;
+
+  try {
+    const card = db.prepare(`
+      SELECT closing_day, due_day 
+      FROM credit_cards 
+      WHERE is_active = 1 AND (LOWER(TRIM(name)) = LOWER(TRIM(?)) OR ? LIKE '%' || LOWER(TRIM(name)) || '%')
+      LIMIT 1
+    `).get(cardName || '', (cardName || '').toLowerCase());
+
+    if (card) {
+      closingDay = card.closing_day;
+      dueDay = card.due_day || 10;
+    }
+  } catch (_) {}
+
+  let startMonth = currentMonth;
+  if (closingDay && todayDay > closingDay) {
+    startMonth = addMonths(currentMonth, 1);
+  }
+
+  const endMonth = addMonths(startMonth, Math.max(1, totalInstallments) - 1);
+  return { startMonth, endMonth, dueDay };
+}
+
+export function insertInstallment(data) {
+  const stmt = db.prepare(`
+    INSERT INTO installments (
+      description, total_amount, installment_amount, total_installments,
+      start_month, end_month, due_day, card_or_entity,
+      category_id, subdivision_id, notes, is_active
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+  `);
+
+  const info = stmt.run(
+    data.description.trim(),
+    Number(data.total_amount),
+    Number(data.installment_amount),
+    Number(data.total_installments),
+    data.start_month,
+    data.end_month,
+    Number(data.due_day || 10),
+    data.card_or_entity || 'Tarjeta de Crédito',
+    data.category_id || null,
+    data.subdivision_id || null,
+    data.notes || null
+  );
+
+  return getInstallmentById(info.lastInsertRowid);
+}
+
+export function getInstallmentById(id) {
+  try {
+    const row = db.prepare(`
+      SELECT i.*, c.name as category_name, s.name as subdivision_name
+      FROM installments i
+      LEFT JOIN categories c ON i.category_id = c.id
+      LEFT JOIN subdivisions s ON i.subdivision_id = s.id
+      WHERE i.id = ?
+    `).get(id);
+    return row || null;
+  } catch (_) {
+    return null;
+  }
+}
+
+export function deleteInstallmentById(id) {
+  try {
+    const item = getInstallmentById(id);
+    if (!item) return null;
+    db.prepare('DELETE FROM installments WHERE id = ?').run(id);
+    return item;
+  } catch (err) {
+    console.error(`Error eliminando plan de cuotas #${id}:`, err);
+    return null;
+  }
+}
+
+export function canUndoInstallment(item, referenceDate = new Date()) {
+  if (!item || !item.created_at) return false;
+  return isWithinOneHour(item.created_at, referenceDate);
+}
+
+export function formatInstallmentReceipt(item, extraNote = '') {
+  const catDisplay = item.category_name
+    ? (item.subdivision_name ? `${item.category_name} ➔ ${item.subdivision_name}` : item.category_name)
+    : 'Pago de obligaciones';
+
+  let text = '';
+  if (extraNote) text += `${extraNote}\n\n`;
+  text += `💳 *Plan de Cuotas Registrado Exitosamente*\n\n`;
+  text += `📝 *Concepto:* ${item.description}\n`;
+  text += `💰 *Total Financiado:* ${formatMoney(item.total_amount)}\n`;
+  text += `🔢 *Plan:* ${item.total_installments} cuotas de ${formatMoney(item.installment_amount)}\n`;
+  text += `📅 *Período:* ${item.start_month} a ${item.end_month} (Vence día ${item.due_day})\n`;
+  text += `💳 *Tarjeta / Entidad:* ${item.card_or_entity || 'Tarjeta de Crédito'}\n`;
+  text += `📁 *Categoría:* ${catDisplay}`;
+  return text;
+}
+
+export function buildInstallmentInlineKeyboard(installmentId) {
+  return {
+    inline_keyboard: [
+      [
+        { text: '🗑️ Deshacer', callback_data: `inst_del:${installmentId}` }
+      ]
+    ]
+  };
+}
+
+export function buildInstallmentPromptKeyboard(tempId, totalAmount) {
+  const options = [3, 6, 9, 12, 18, 24];
+  const keyboard = [];
+  let row = [];
+
+  for (const count of options) {
+    const perMonth = Math.round((totalAmount / count) * 100) / 100;
+    row.push({
+      text: `${count} cuotas (${formatMoney(perMonth)})`,
+      callback_data: `inst_pick:${tempId}:${count}`
+    });
+    if (row.length === 2) {
+      keyboard.push(row);
+      row = [];
+    }
+  }
+  if (row.length > 0) keyboard.push(row);
+  keyboard.push([{ text: '❌ Cancelar', callback_data: `inst_cancel:${tempId}` }]);
+
+  return { inline_keyboard: keyboard };
+}
+
+export const pendingInstallments = new Map();
+
+export async function handleInstallmentFlow(instInfo, token, chatId, extraHeader = '') {
+  if (instInfo.has_count && instInfo.total_installments > 0) {
+    const dates = calculateInstallmentDates(instInfo.card_or_entity, instInfo.total_installments, new Date());
+    const obligations = getOrCreateObligationsCategory(db, instInfo.card_or_entity);
+
+    const inst = insertInstallment({
+      description: instInfo.description,
+      total_amount: instInfo.total_amount,
+      installment_amount: instInfo.installment_amount,
+      total_installments: instInfo.total_installments,
+      start_month: dates.startMonth,
+      end_month: dates.endMonth,
+      due_day: dates.dueDay,
+      card_or_entity: instInfo.card_or_entity,
+      category_id: obligations.categoryId,
+      subdivision_id: obligations.subdivisionId
+    });
+
+    const reply = formatInstallmentReceipt(inst, extraHeader);
+    await sendTelegramMessage(token, chatId, reply, {
+      reply_markup: buildInstallmentInlineKeyboard(inst.id)
+    });
+    return;
+  }
+
+  // Incomplete: prompt with common options
+  const tempId = `pi_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  pendingInstallments.set(tempId, {
+    description: instInfo.description,
+    total_amount: instInfo.total_amount,
+    card_or_entity: instInfo.card_or_entity,
+    extraHeader,
+    createdAt: Date.now()
+  });
+
+  // Clean old pending entries (>15 min)
+  for (const [k, v] of pendingInstallments.entries()) {
+    if (Date.now() - v.createdAt > 15 * 60 * 1000) {
+      pendingInstallments.delete(k);
+    }
+  }
+
+  const promptText = `💳 *¿En cuántas cuotas querés financiarlo?*\n\n` +
+    `📝 *Concepto:* ${instInfo.description}\n` +
+    `💰 *Monto total:* ${formatMoney(instInfo.total_amount)}\n` +
+    `💳 *Tarjeta:* ${instInfo.card_or_entity}\n\n` +
+    `_Selecciona una opción rápida:_`;
+
+  await sendTelegramMessage(token, chatId, promptText, {
+    reply_markup: buildInstallmentPromptKeyboard(tempId, instInfo.total_amount)
+  });
+}
+
 // Extract local date (YYYY-MM-DD) and time (HH:MM) from Telegram epoch timestamp (seconds)
 export function parseTelegramTimestamp(unixSeconds) {
   if (!unixSeconds || typeof unixSeconds !== 'number') {
@@ -498,15 +877,21 @@ export function parseTelegramTimestamp(unixSeconds) {
 // Time limit for undoing a transaction via Telegram (1 hour)
 export const UNDO_TIME_LIMIT_MS = 60 * 60 * 1000;
 
-export function isWithinOneHour(createdAt, referenceDate = new Date()) {
-  if (!createdAt) return false;
+export function parseCreatedAtMs(createdAt) {
+  if (!createdAt) return 0;
   const str = String(createdAt).trim();
   const iso = str.includes('T')
     ? (str.endsWith('Z') || /[+-]\d{2}:\d{2}$/.test(str) ? str : `${str}Z`)
     : `${str.replace(' ', 'T')}Z`;
 
   const createdTime = new Date(iso).getTime();
-  if (Number.isNaN(createdTime)) return false;
+  return Number.isNaN(createdTime) ? 0 : createdTime;
+}
+
+export function isWithinOneHour(createdAt, referenceDate = new Date()) {
+  if (!createdAt) return false;
+  const createdTime = parseCreatedAtMs(createdAt);
+  if (!createdTime) return false;
 
   const nowTime = referenceDate.getTime();
   const diffMs = nowTime - createdTime;
@@ -649,16 +1034,17 @@ async function handleTelegramMessage(message, token, authorizedChatId) {
   if (text.startsWith('/start') || text.startsWith('/ayuda') || text.startsWith('/help')) {
     const welcomeText = `👋 *¡Hola! Soy tu asistente de FinanzasApp.*
 
-Podes registrar gastos o ingresos al instante desde tu celular:
+Podes registrar gastos, compras en cuotas o ingresos al instante desde tu celular:
 
 💬 *Ejemplos de texto:*
 • \`Coto 35000 debito\`
+• \`Zapatillas 120 mil en 6 cuotas con Visa\`
+• \`Heladera 800k cuotas\` _(te pregunta cuántas cuotas con botones)_
 • \`Almuerzo 8500 comida\`
-• \`Farmacia 14200\`
 • \`+ 150000 cobro freelance\` _(ingreso)_
 
 🎙️ *Notas de voz:*
-Mandame un audio diciendo tu gasto (ej: _"Cargué 8 mil en la YPF con Ualá"_) y lo transcribo en segundos con Whisper.
+Mandame un audio diciendo tu gasto o compra (ej: _"Cargué 8 mil en la YPF con Ualá"_ o _"Compré una tele en 12 cuotas de 60 mil con Santander"_) y lo proceso con Whisper.
 
 📸 *Comprobantes y Tickets:*
 Enviame una foto de un ticket de compra o una captura de Mercado Pago y la extraigo con IA.
@@ -666,7 +1052,7 @@ Enviame una foto de un ticket de compra o una captura de Mercado Pago y la extra
 📊 *Consultas rapidas:*
 • /resumen - Ver ingresos, gastos y balance de este mes
 • /movimientos - Ver los últimos 10 movimientos registrados
-• /deshacer - Cancelar el último movimiento
+• /deshacer - Cancelar el último movimiento o plan de cuotas
 • /ayuda - Mostrar este mensaje de asistencia`;
 
     await sendTelegramMessage(token, chatId, welcomeText);
@@ -733,31 +1119,62 @@ Enviame una foto de un ticket de compra o una captura de Mercado Pago y la extra
   // Handle /deshacer or /cancelar command
   if (text.startsWith('/deshacer') || text.startsWith('/cancelar')) {
     const lastTx = db.prepare('SELECT id, description, amount, type, created_at FROM transactions ORDER BY id DESC LIMIT 1').get();
-    if (!lastTx) {
-      await sendTelegramMessage(token, chatId, 'ℹ️ *No hay movimientos recientes para deshacer.*');
+    const lastInst = db.prepare('SELECT id, description, total_amount, installment_amount, total_installments, created_at FROM installments ORDER BY id DESC LIMIT 1').get();
+
+    if (!lastTx && !lastInst) {
+      await sendTelegramMessage(token, chatId, 'ℹ️ *No hay registros recientes para deshacer.*');
       return;
     }
 
-    if (!canUndoTransaction(lastTx)) {
-      await sendTelegramMessage(
-        token,
-        chatId,
-        '⏱️ *No se puede deshacer:* solo podés cancelar movimientos registrados en la última hora.'
-      );
+    const txTime = parseCreatedAtMs(lastTx?.created_at);
+    const instTime = parseCreatedAtMs(lastInst?.created_at);
+
+    // Check if the installment plan was registered more recently
+    if (lastInst && instTime >= txTime) {
+      if (!canUndoInstallment(lastInst)) {
+        await sendTelegramMessage(
+          token,
+          chatId,
+          '⏱️ *No se puede deshacer:* solo podés cancelar planes registrados en la última hora.'
+        );
+        return;
+      }
+
+      const deleted = deleteInstallmentById(lastInst.id);
+      if (deleted) {
+        await sendTelegramMessage(
+          token,
+          chatId,
+          `🗑️ *Se deshizo el último plan de cuotas:*\n~${deleted.description} (${deleted.total_installments} cuotas de ${formatMoney(deleted.installment_amount)})~`
+        );
+      } else {
+        await sendTelegramMessage(token, chatId, '⚠️ *No se pudo deshacer el último plan de cuotas.*');
+      }
       return;
     }
 
-    const deleted = deleteTransactionById(lastTx.id);
-    if (deleted) {
-      await sendTelegramMessage(
-        token,
-        chatId,
-        `🗑️ *Se deshizo el último movimiento:*\n~${deleted.description} (${formatMoney(deleted.amount)})~`
-      );
-    } else {
-      await sendTelegramMessage(token, chatId, '⚠️ *No se pudo deshacer el último movimiento.*');
+    if (lastTx) {
+      if (!canUndoTransaction(lastTx)) {
+        await sendTelegramMessage(
+          token,
+          chatId,
+          '⏱️ *No se puede deshacer:* solo podés cancelar movimientos registrados en la última hora.'
+        );
+        return;
+      }
+
+      const deleted = deleteTransactionById(lastTx.id);
+      if (deleted) {
+        await sendTelegramMessage(
+          token,
+          chatId,
+          `🗑️ *Se deshizo el último movimiento:*\n~${deleted.description} (${formatMoney(deleted.amount)})~`
+        );
+      } else {
+        await sendTelegramMessage(token, chatId, '⚠️ *No se pudo deshacer el último movimiento.*');
+      }
+      return;
     }
-    return;
   }
 
   // Handle Photos / Receipts
@@ -855,12 +1272,23 @@ Enviame una foto de un ticket de compra o una captura de Mercado Pago y la extra
         return;
       }
 
+      const modeNote = transcriptionResult.modeUsed === 'gpu' ? '⚡ GPU' : '💻 CPU';
+      const extraHeader = `🎙️ *Audio:* _"${rawTranscript}"_ (${modeNote})`;
+
+      // 1. Check if the voice note is an installment purchase
+      const instInfoAudio = extractInstallmentInfo(rawTranscript);
+      if (instInfoAudio) {
+        await handleInstallmentFlow(instInfoAudio, token, chatId, extraHeader);
+        return;
+      }
+
+      // 2. Otherwise process as standard transaction
       const parsed = parseTextMessage(rawTranscript);
       if (!parsed) {
         await sendTelegramMessage(
           token,
           chatId,
-          `🎙️ *Audio transcripto:* _"${rawTranscript}"_\n\n❓ *No pude entender el monto.* Por favor volvé a mandarlo indicando el monto (ej. *"Coto 35000 débito"*).`
+          `🎙️ *Audio transcripto:* _"${rawTranscript}"_\n\n❓ *No pude entender el monto.* Por favor volvé a mandarlo indicando el monto (ej. *"Coto 35000 débito"* o *"Zapatillas 120 mil en 6 cuotas"*).`
         );
         return;
       }
@@ -870,8 +1298,6 @@ Enviame una foto de un ticket de compra o una captura de Mercado Pago y la extra
         date: parsed.date || messageDateInfo.date,
         time: parsed.time || messageDateInfo.time
       });
-      const modeNote = transcriptionResult.modeUsed === 'gpu' ? '⚡ GPU' : '💻 CPU';
-      const extraHeader = `🎙️ *Audio:* _"${rawTranscript}"_ (${modeNote})`;
       const reply = formatTransactionReceipt(tx, extraHeader);
 
       await sendTelegramMessage(token, chatId, reply, {
@@ -887,12 +1313,20 @@ Enviame una foto de un ticket de compra o una captura de Mercado Pago y la extra
 
   // Handle regular text message
   if (text) {
+    // 1. Check if the text message is an installment purchase
+    const instInfo = extractInstallmentInfo(text);
+    if (instInfo) {
+      await handleInstallmentFlow(instInfo, token, chatId);
+      return;
+    }
+
+    // 2. Otherwise process as standard transaction
     const parsed = parseTextMessage(text);
     if (!parsed) {
       await sendTelegramMessage(
         token,
         chatId,
-        '❓ *No pude entender el monto.*\n\nPor favor envialo con el formato:\n`Comercio 15000 debito` o `+ 80000 cobro`'
+        '❓ *No pude entender el monto.*\n\nPor favor envialo con el formato:\n`Comercio 15000 debito` o `Zapatillas 120 mil en 6 cuotas con Visa`'
       );
       return;
     }
@@ -994,6 +1428,95 @@ export async function handleTelegramCallbackQuery(callbackQuery, token, authoriz
   // Security whitelist check
   if (authorizedChatId && fromId !== authorizedChatId && chatId !== authorizedChatId) {
     await answerTelegramCallbackQuery(token, queryId, '⛔ No autorizado');
+    return;
+  }
+
+  // Installment Pick Option: inst_pick:<tempId>:<count>
+  if (data.startsWith('inst_pick:')) {
+    const [, tempId, countStr] = data.split(':');
+    const count = parseInt(countStr, 10);
+    const pending = pendingInstallments.get(tempId);
+
+    if (!pending) {
+      await answerTelegramCallbackQuery(token, queryId, 'La opción expiró o ya fue utilizada.');
+      if (messageId) {
+        await editTelegramMessageText(token, chatId, messageId, '⏱️ _Esta solicitud en cuotas expiró._');
+      }
+      return;
+    }
+
+    pendingInstallments.delete(tempId);
+    await answerTelegramCallbackQuery(token, queryId, `Plan de ${count} cuotas seleccionado`);
+
+    const installmentAmount = Math.round((pending.total_amount / count) * 100) / 100;
+    const dates = calculateInstallmentDates(pending.card_or_entity, count, new Date());
+    const obligations = getOrCreateObligationsCategory(db, pending.card_or_entity);
+
+    const inst = insertInstallment({
+      description: pending.description,
+      total_amount: pending.total_amount,
+      installment_amount: installmentAmount,
+      total_installments: count,
+      start_month: dates.startMonth,
+      end_month: dates.endMonth,
+      due_day: dates.dueDay,
+      card_or_entity: pending.card_or_entity,
+      category_id: obligations.categoryId,
+      subdivision_id: obligations.subdivisionId
+    });
+
+    const reply = formatInstallmentReceipt(inst, pending.extraHeader);
+    if (messageId) {
+      await editTelegramMessageText(token, chatId, messageId, reply, {
+        reply_markup: buildInstallmentInlineKeyboard(inst.id)
+      });
+    } else {
+      await sendTelegramMessage(token, chatId, reply, {
+        reply_markup: buildInstallmentInlineKeyboard(inst.id)
+      });
+    }
+    return;
+  }
+
+  // Installment Cancel: inst_cancel:<tempId>
+  if (data.startsWith('inst_cancel:')) {
+    const [, tempId] = data.split(':');
+    pendingInstallments.delete(tempId);
+    await answerTelegramCallbackQuery(token, queryId, 'Operación cancelada.');
+    if (messageId) {
+      await editTelegramMessageText(token, chatId, messageId, '❌ _Carga de cuotas cancelada._');
+    }
+    return;
+  }
+
+  // Installment Delete / Undo: inst_del:<instId>
+  if (data.startsWith('inst_del:')) {
+    const instId = Number(data.split(':')[1]);
+    const inst = getInstallmentById(instId);
+
+    if (!inst) {
+      await answerTelegramCallbackQuery(token, queryId, 'El plan ya no existe.');
+      if (messageId) {
+        await editTelegramMessageText(token, chatId, messageId, 'ℹ️ _Este plan de cuotas ya fue eliminado._');
+      }
+      return;
+    }
+
+    if (!canUndoInstallment(inst)) {
+      await answerTelegramCallbackQuery(token, queryId, 'Solo podés deshacer planes registrados en la última hora.', true);
+      return;
+    }
+
+    const deleted = deleteInstallmentById(instId);
+    if (deleted) {
+      await answerTelegramCallbackQuery(token, queryId, 'Plan eliminado.');
+      if (messageId) {
+        const deletedText = `🗑️ *Plan de cuotas eliminado:* ~${deleted.description} (${deleted.total_installments} cuotas de ${formatMoney(deleted.installment_amount)})~`;
+        await editTelegramMessageText(token, chatId, messageId, deletedText);
+      }
+    } else {
+      await answerTelegramCallbackQuery(token, queryId, 'Error al eliminar.', true);
+    }
     return;
   }
 

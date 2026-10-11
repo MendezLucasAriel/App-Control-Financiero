@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert';
+import { db } from '../db.js';
 import {
   getTelegramBotStatus,
   getTelegramSettings,
@@ -11,7 +12,20 @@ import {
   parseTelegramTimestamp,
   isWithinOneHour,
   canUndoTransaction,
-  UNDO_TIME_LIMIT_MS
+  UNDO_TIME_LIMIT_MS,
+  parseInstallmentCount,
+  detectCreditCardOrEntity,
+  extractInstallmentInfo,
+  calculateInstallmentDates,
+  insertInstallment,
+  getInstallmentById,
+  deleteInstallmentById,
+  canUndoInstallment,
+  formatInstallmentReceipt,
+  buildInstallmentInlineKeyboard,
+  buildInstallmentPromptKeyboard,
+  pendingInstallments,
+  handleTelegramCallbackQuery
 } from './telegramBot.js';
 
 test('TelegramBot: getTelegramBotStatus returns expected shape', () => {
@@ -320,6 +334,419 @@ test('TelegramBot: getTelegramSettings reads settings and falls back to environm
     process.env.TELEGRAM_BOT_ENABLED = originalEnvEnabled;
   }
 });
+
+test('TelegramBot: parseInstallmentCount parses Spanish words, numbers and rejects invalid values', () => {
+  // Spanish word numbers
+  assert.strictEqual(parseInstallmentCount('un'), 1);
+  assert.strictEqual(parseInstallmentCount('una'), 1);
+  assert.strictEqual(parseInstallmentCount('uno'), 1);
+  assert.strictEqual(parseInstallmentCount('dos'), 2);
+  assert.strictEqual(parseInstallmentCount('tres'), 3);
+  assert.strictEqual(parseInstallmentCount('cuatro'), 4);
+  assert.strictEqual(parseInstallmentCount('cinco'), 5);
+  assert.strictEqual(parseInstallmentCount('seis'), 6);
+  assert.strictEqual(parseInstallmentCount('nueve'), 9);
+  assert.strictEqual(parseInstallmentCount('diez'), 10);
+  assert.strictEqual(parseInstallmentCount('doce'), 12);
+  assert.strictEqual(parseInstallmentCount('dieciocho'), 18);
+  assert.strictEqual(parseInstallmentCount('veinticuatro'), 24);
+  assert.strictEqual(parseInstallmentCount('treinta'), 30);
+  assert.strictEqual(parseInstallmentCount('treinta y seis'), 36);
+
+  // String digits
+  assert.strictEqual(parseInstallmentCount('1'), 1);
+  assert.strictEqual(parseInstallmentCount('3'), 3);
+  assert.strictEqual(parseInstallmentCount('6'), 6);
+  assert.strictEqual(parseInstallmentCount('12'), 12);
+  assert.strictEqual(parseInstallmentCount('18'), 18);
+  assert.strictEqual(parseInstallmentCount('24'), 24);
+  assert.strictEqual(parseInstallmentCount('60'), 60);
+
+  // Invalid or out-of-range values
+  assert.strictEqual(parseInstallmentCount('0'), null);
+  assert.strictEqual(parseInstallmentCount('-3'), null);
+  assert.strictEqual(parseInstallmentCount('61'), null);
+  assert.strictEqual(parseInstallmentCount('cien'), null);
+  assert.strictEqual(parseInstallmentCount('palabras'), null);
+  assert.strictEqual(parseInstallmentCount(''), null);
+  assert.strictEqual(parseInstallmentCount(null), null);
+  assert.strictEqual(parseInstallmentCount(undefined), null);
+});
+
+test('TelegramBot: detectCreditCardOrEntity identifies card aliases and active DB cards', () => {
+  // Common Argentine aliases
+  assert.strictEqual(detectCreditCardOrEntity('Zapatillas 120 mil en 6 cuotas con Visa').name, 'Visa');
+  assert.strictEqual(detectCreditCardOrEntity('Heladera 300k en 12 cuotas con Master').name, 'Mastercard');
+  assert.strictEqual(detectCreditCardOrEntity('Televisor en 6 cuotas con Mastercard').name, 'Mastercard');
+  assert.strictEqual(detectCreditCardOrEntity('Campera 3 cuotas con Amex').name, 'American Express');
+  assert.strictEqual(detectCreditCardOrEntity('Zapatillas con Naranja X').name, 'Naranja X');
+  assert.strictEqual(detectCreditCardOrEntity('Compra 3 cuotas con Cabal').name, 'Cabal');
+  assert.strictEqual(detectCreditCardOrEntity('Heladera con Galicia').name, 'Banco Galicia');
+  assert.strictEqual(detectCreditCardOrEntity('Microondas con Santander').name, 'Banco Santander');
+  assert.strictEqual(detectCreditCardOrEntity('Celular con BBVA').name, 'Banco BBVA');
+  assert.strictEqual(detectCreditCardOrEntity('Compra con Uala').name, 'Ualá');
+  assert.strictEqual(detectCreditCardOrEntity('Compra con MP').name, 'Mercado Pago');
+
+  // Fallback when no brand or bank is found
+  assert.strictEqual(detectCreditCardOrEntity('Sin entidad especificada').name, 'Tarjeta de Crédito');
+
+  // Detection from credit_cards table in DB
+  const TEST_CARD_NAME = 'Test Tarjeta DB ' + Date.now();
+  let cardId = null;
+  try {
+    const info = db.prepare(`
+      INSERT INTO credit_cards (name, brand, closing_day, due_day, is_active)
+      VALUES (?, 'visa', 21, 5, 1)
+    `).run(TEST_CARD_NAME);
+    cardId = Number(info.lastInsertRowid);
+
+    const detected = detectCreditCardOrEntity(`Compré algo con ${TEST_CARD_NAME}`);
+    assert.strictEqual(detected.name, TEST_CARD_NAME);
+    assert.strictEqual(detected.closing_day, 21);
+    assert.strictEqual(detected.due_day, 5);
+  } finally {
+    if (cardId) {
+      db.prepare('DELETE FROM credit_cards WHERE id = ?').run(cardId);
+    }
+  }
+});
+
+test('TelegramBot: extractInstallmentInfo parses Pattern A (unitary installment and count)', () => {
+  // "Campera 6 cuotas de 25 mil con Galicia" -> total 150000, 6 of 25000
+  const res1 = extractInstallmentInfo('Campera 6 cuotas de 25 mil con Galicia');
+  assert.ok(res1);
+  assert.strictEqual(res1.is_installment, true);
+  assert.strictEqual(res1.has_count, true);
+  assert.strictEqual(res1.total_installments, 6);
+  assert.strictEqual(res1.installment_amount, 25000);
+  assert.strictEqual(res1.total_amount, 150000);
+  assert.strictEqual(res1.card_or_entity, 'Banco Galicia');
+  assert.ok(res1.description.toLowerCase().includes('campera'));
+
+  // "3 cuotas de 15000 zapatillas con Visa"
+  const res2 = extractInstallmentInfo('3 cuotas de 15000 zapatillas con Visa');
+  assert.ok(res2);
+  assert.strictEqual(res2.total_installments, 3);
+  assert.strictEqual(res2.installment_amount, 15000);
+  assert.strictEqual(res2.total_amount, 45000);
+  assert.strictEqual(res2.card_or_entity, 'Visa');
+
+  // Spoken word count: "Doce cuotas de 10k heladera con Santander"
+  const res3 = extractInstallmentInfo('Doce cuotas de 10k heladera con Santander');
+  assert.ok(res3);
+  assert.strictEqual(res3.total_installments, 12);
+  assert.strictEqual(res3.installment_amount, 10000);
+  assert.strictEqual(res3.total_amount, 120000);
+  assert.strictEqual(res3.card_or_entity, 'Banco Santander');
+});
+
+test('TelegramBot: extractInstallmentInfo parses Pattern B (total amount and installment count)', () => {
+  // "Zapatillas 120 mil en 6 cuotas con Visa" -> total 120000, 6 of 20000
+  const res1 = extractInstallmentInfo('Zapatillas 120 mil en 6 cuotas con Visa');
+  assert.ok(res1);
+  assert.strictEqual(res1.is_installment, true);
+  assert.strictEqual(res1.has_count, true);
+  assert.strictEqual(res1.total_installments, 6);
+  assert.strictEqual(res1.total_amount, 120000);
+  assert.strictEqual(res1.installment_amount, 20000);
+  assert.strictEqual(res1.card_or_entity, 'Visa');
+  assert.ok(res1.description.toLowerCase().includes('zapatillas'));
+
+  // "Heladera 600000 en 12 cuotas"
+  const res2 = extractInstallmentInfo('Heladera 600000 en 12 cuotas');
+  assert.ok(res2);
+  assert.strictEqual(res2.total_installments, 12);
+  assert.strictEqual(res2.total_amount, 600000);
+  assert.strictEqual(res2.installment_amount, 50000);
+  assert.strictEqual(res2.card_or_entity, 'Tarjeta de Crédito');
+
+  // Spoken numbers: "Microondas 180k en doce cuotas con Santander"
+  const res3 = extractInstallmentInfo('Microondas 180k en doce cuotas con Santander');
+  assert.ok(res3);
+  assert.strictEqual(res3.total_installments, 12);
+  assert.strictEqual(res3.total_amount, 180000);
+  assert.strictEqual(res3.installment_amount, 15000);
+  assert.strictEqual(res3.card_or_entity, 'Banco Santander');
+
+  // Without "en": "Celular 400000 10 cuotas"
+  const res4 = extractInstallmentInfo('Celular 400000 10 cuotas');
+  assert.ok(res4);
+  assert.strictEqual(res4.total_installments, 10);
+  assert.strictEqual(res4.total_amount, 400000);
+  assert.strictEqual(res4.installment_amount, 40000);
+});
+
+test('TelegramBot: extractInstallmentInfo parses Pattern C (unspecified count for interactive prompt)', () => {
+  // "Zapatillas 120 mil en cuotas con Visa"
+  const res1 = extractInstallmentInfo('Zapatillas 120 mil en cuotas con Visa');
+  assert.ok(res1);
+  assert.strictEqual(res1.is_installment, true);
+  assert.strictEqual(res1.has_count, false);
+  assert.strictEqual(res1.total_installments, null);
+  assert.strictEqual(res1.total_amount, 120000);
+  assert.strictEqual(res1.installment_amount, null);
+  assert.strictEqual(res1.card_or_entity, 'Visa');
+  assert.ok(res1.description.toLowerCase().includes('zapatillas'));
+
+  // "Televisor 450k en cuotas"
+  const res2 = extractInstallmentInfo('Televisor 450k en cuotas');
+  assert.ok(res2);
+  assert.strictEqual(res2.is_installment, true);
+  assert.strictEqual(res2.has_count, false);
+  assert.strictEqual(res2.total_amount, 450000);
+  assert.strictEqual(res2.installment_amount, null);
+  assert.strictEqual(res2.card_or_entity, 'Tarjeta de Crédito');
+});
+
+test('TelegramBot: extractInstallmentInfo excludes recurring service fees and regular transactions', () => {
+  // Common monthly memberships or service fees using "cuota"
+  assert.strictEqual(extractInstallmentInfo('Cuota gimnasio 15000 efectivo'), null);
+  assert.strictEqual(extractInstallmentInfo('Cuota gym 20000 debito'), null);
+  assert.strictEqual(extractInstallmentInfo('Cuota del club 25000 debito'), null);
+  assert.strictEqual(extractInstallmentInfo('Cuota colegio 80000'), null);
+  assert.strictEqual(extractInstallmentInfo('Cuota prepaga 95000'), null);
+  assert.strictEqual(extractInstallmentInfo('Cuota obra social 60000'), null);
+  assert.strictEqual(extractInstallmentInfo('Cuota facultad 70000'), null);
+
+  // Standard expenses and non-installment messages
+  assert.strictEqual(extractInstallmentInfo('Coto 35000 debito'), null);
+  assert.strictEqual(extractInstallmentInfo('Almuerzo 8000'), null);
+  assert.strictEqual(extractInstallmentInfo(''), null);
+  assert.strictEqual(extractInstallmentInfo(null), null);
+});
+
+test('TelegramBot: calculateInstallmentDates handles billing cycle rollover when today > closing_day', () => {
+  const TEST_CARD = 'Test Card Cycle ' + Date.now();
+  let cardId = null;
+
+  try {
+    // Card with closing day on the 20th and due day on the 7th
+    const info = db.prepare(`
+      INSERT INTO credit_cards (name, brand, closing_day, due_day, is_active)
+      VALUES (?, 'visa', 20, 7, 1)
+    `).run(TEST_CARD);
+    cardId = Number(info.lastInsertRowid);
+
+    // Case 1: Date is before or on closing day (day 15 <= 20) -> starts current month (2026-10)
+    const refDateBeforeClosing = new Date('2026-10-15T12:00:00Z');
+    const datesBefore = calculateInstallmentDates(TEST_CARD, 6, refDateBeforeClosing);
+    assert.strictEqual(datesBefore.startMonth, '2026-10');
+    assert.strictEqual(datesBefore.endMonth, '2027-03');
+    assert.strictEqual(datesBefore.dueDay, 7);
+
+    // Case 2: Date is after closing day (day 25 > 20) -> rolls over to next month (2026-11)
+    const refDateAfterClosing = new Date('2026-10-25T12:00:00Z');
+    const datesAfter = calculateInstallmentDates(TEST_CARD, 6, refDateAfterClosing);
+    assert.strictEqual(datesAfter.startMonth, '2026-11');
+    assert.strictEqual(datesAfter.endMonth, '2027-04');
+    assert.strictEqual(datesAfter.dueDay, 7);
+
+    // Case 3: Unknown card or card without closing day -> starts current month, default due day 10
+    const unknownDates = calculateInstallmentDates('Entidad Desconocida', 3, refDateAfterClosing);
+    assert.strictEqual(unknownDates.startMonth, '2026-10');
+    assert.strictEqual(unknownDates.endMonth, '2026-12');
+    assert.strictEqual(unknownDates.dueDay, 10);
+  } finally {
+    if (cardId) {
+      db.prepare('DELETE FROM credit_cards WHERE id = ?').run(cardId);
+    }
+  }
+});
+
+test('TelegramBot: insertInstallment, getInstallmentById, deleteInstallmentById and canUndoInstallment lifecycle', () => {
+  const TEST_DESC = 'Test Smart TV ' + Date.now();
+  let inst = null;
+
+  try {
+    inst = insertInstallment({
+      description: TEST_DESC,
+      total_amount: 180000,
+      installment_amount: 30000,
+      total_installments: 6,
+      start_month: '2026-10',
+      end_month: '2027-03',
+      due_day: 10,
+      card_or_entity: 'Visa Santander'
+    });
+
+    assert.ok(inst);
+    assert.ok(inst.id > 0);
+    assert.strictEqual(inst.description, TEST_DESC);
+    assert.strictEqual(inst.total_amount, 180000);
+    assert.strictEqual(inst.installment_amount, 30000);
+    assert.strictEqual(inst.total_installments, 6);
+    assert.strictEqual(inst.start_month, '2026-10');
+    assert.strictEqual(inst.end_month, '2027-03');
+    assert.strictEqual(inst.card_or_entity, 'Visa Santander');
+
+    // Retrieve by ID
+    const found = getInstallmentById(inst.id);
+    assert.ok(found);
+    assert.strictEqual(found.id, inst.id);
+
+    // canUndoInstallment: allows recent
+    assert.strictEqual(canUndoInstallment(inst), true);
+
+    // canUndoInstallment: rejects older than 1 hour
+    const oldInst = { ...inst, created_at: '2026-10-10 10:00:00' };
+    assert.strictEqual(canUndoInstallment(oldInst, new Date('2026-10-10T12:00:00Z')), false);
+
+    // canUndoInstallment: rejects null or invalid
+    assert.strictEqual(canUndoInstallment(null), false);
+    assert.strictEqual(canUndoInstallment({ id: 1 }), false);
+
+    // Delete installment
+    const deleted = deleteInstallmentById(inst.id);
+    assert.ok(deleted);
+    assert.strictEqual(deleted.id, inst.id);
+    assert.strictEqual(getInstallmentById(inst.id), null);
+    inst = null;
+  } finally {
+    if (inst?.id) {
+      db.prepare('DELETE FROM installments WHERE id = ?').run(inst.id);
+    }
+  }
+});
+
+test('TelegramBot: installment UI helpers (formatInstallmentReceipt, keyboards)', () => {
+  const sample = {
+    id: 88,
+    description: 'Sommier 2 plazas',
+    total_amount: 240000,
+    installment_amount: 40000,
+    total_installments: 6,
+    start_month: '2026-10',
+    end_month: '2027-03',
+    due_day: 10,
+    card_or_entity: 'Banco Galicia',
+    category_name: 'Pago de obligaciones',
+    subdivision_name: 'Tarjeta Santander'
+  };
+
+  const receipt = formatInstallmentReceipt(sample, '🎙️ *Audio:* _"Sommier en 6 cuotas"_');
+  assert.ok(receipt.includes('Plan de Cuotas Registrado Exitosamente'));
+  assert.ok(receipt.includes('Sommier 2 plazas'));
+  assert.ok(receipt.includes('240.000'));
+  assert.ok(receipt.includes('6 cuotas de'));
+  assert.ok(receipt.includes('40.000'));
+  assert.ok(receipt.includes('2026-10 a 2027-03'));
+  assert.ok(receipt.includes('Banco Galicia'));
+  assert.ok(receipt.includes('🎙️ *Audio:*'));
+
+  // buildInstallmentInlineKeyboard
+  const inlineKb = buildInstallmentInlineKeyboard(88);
+  assert.strictEqual(inlineKb.inline_keyboard[0][0].text, '🗑️ Deshacer');
+  assert.strictEqual(inlineKb.inline_keyboard[0][0].callback_data, 'inst_del:88');
+
+  // buildInstallmentPromptKeyboard
+  const promptKb = buildInstallmentPromptKeyboard('temp_123', 120000);
+  assert.ok(Array.isArray(promptKb.inline_keyboard));
+  // 6 options (3 rows of 2) + 1 cancel row = 4 rows
+  assert.strictEqual(promptKb.inline_keyboard.length, 4);
+
+  const flatButtons = promptKb.inline_keyboard.flat();
+  const option3 = flatButtons.find((b) => b.callback_data === 'inst_pick:temp_123:3');
+  assert.ok(option3);
+  assert.ok(option3.text.includes('3 cuotas'));
+  assert.ok(option3.text.includes('40.000'));
+
+  const option6 = flatButtons.find((b) => b.callback_data === 'inst_pick:temp_123:6');
+  assert.ok(option6);
+  assert.ok(option6.text.includes('6 cuotas'));
+  assert.ok(option6.text.includes('20.000'));
+
+  const cancelBtn = flatButtons.find((b) => b.callback_data === 'inst_cancel:temp_123');
+  assert.ok(cancelBtn);
+  assert.strictEqual(cancelBtn.text, '❌ Cancelar');
+});
+
+test('TelegramBot: handleTelegramCallbackQuery handles inst_pick, inst_cancel and inst_del', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => ({
+    ok: true,
+    json: async () => ({ ok: true, result: {} })
+  });
+
+  let createdInstId = null;
+
+  try {
+    // 1. inst_pick flow
+    const tempIdPick = 'test_pick_' + Date.now();
+    pendingInstallments.set(tempIdPick, {
+      description: 'Test Sillón Gamer',
+      total_amount: 120000,
+      card_or_entity: 'Visa',
+      extraHeader: '',
+      createdAt: Date.now()
+    });
+
+    await handleTelegramCallbackQuery(
+      {
+        id: 'query_1',
+        from: { id: 12345 },
+        data: `inst_pick:${tempIdPick}:6`,
+        message: { chat: { id: 12345 }, message_id: 101 }
+      },
+      'fake_token',
+      '12345'
+    );
+
+    // Should have deleted from pendingInstallments
+    assert.strictEqual(pendingInstallments.has(tempIdPick), false);
+
+    // Should have created an installment in DB with 6 installments of 20000
+    const inserted = db.prepare('SELECT * FROM installments WHERE description = ? ORDER BY id DESC LIMIT 1').get('Test Sillón Gamer');
+    assert.ok(inserted);
+    assert.strictEqual(inserted.total_installments, 6);
+    assert.strictEqual(inserted.total_amount, 120000);
+    assert.strictEqual(inserted.installment_amount, 20000);
+    createdInstId = inserted.id;
+
+    // 2. inst_cancel flow
+    const tempIdCancel = 'test_cancel_' + Date.now();
+    pendingInstallments.set(tempIdCancel, {
+      description: 'Cancel Item',
+      total_amount: 50000,
+      card_or_entity: 'Visa',
+      createdAt: Date.now()
+    });
+
+    await handleTelegramCallbackQuery(
+      {
+        id: 'query_2',
+        from: { id: 12345 },
+        data: `inst_cancel:${tempIdCancel}`,
+        message: { chat: { id: 12345 }, message_id: 102 }
+      },
+      'fake_token',
+      '12345'
+    );
+    assert.strictEqual(pendingInstallments.has(tempIdCancel), false);
+
+    // 3. inst_del flow
+    await handleTelegramCallbackQuery(
+      {
+        id: 'query_3',
+        from: { id: 12345 },
+        data: `inst_del:${createdInstId}`,
+        message: { chat: { id: 12345 }, message_id: 103 }
+      },
+      'fake_token',
+      '12345'
+    );
+
+    // Should have deleted installment from DB
+    const afterDel = getInstallmentById(createdInstId);
+    assert.strictEqual(afterDel, null);
+    createdInstId = null;
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (createdInstId) {
+      db.prepare('DELETE FROM installments WHERE id = ?').run(createdInstId);
+    }
+  }
+});
+
 
 
 
