@@ -4,6 +4,13 @@ import { addMonths } from '../utils/dates.js';
 
 const router = Router();
 
+// SQL filter to exclude transactions created as payment of fixed expenses or installments
+const NON_VARIABLE_EXPENSE_FILTER = `
+  fixed_expense_id IS NULL
+  AND id NOT IN (SELECT transaction_id FROM installment_payments WHERE transaction_id IS NOT NULL)
+  AND id NOT IN (SELECT transaction_id FROM fixed_expense_payments WHERE transaction_id IS NOT NULL)
+`;
+
 // GET /api/analytics/monthly?month=YYYY-MM
 router.get('/monthly', (req, res) => {
   try {
@@ -11,7 +18,9 @@ router.get('/monthly', (req, res) => {
 
     // 1. Transactions of the month
     const transactions = db.prepare(`
-      SELECT t.*, c.name as category_name, c.color as category_color, s.name as subdivision_name
+      SELECT t.*, c.name as category_name, c.color as category_color, s.name as subdivision_name,
+             (SELECT ip.id FROM installment_payments ip WHERE ip.transaction_id = t.id LIMIT 1) as installment_payment_id,
+             (SELECT fep.id FROM fixed_expense_payments fep WHERE fep.transaction_id = t.id LIMIT 1) as fixed_expense_payment_id
       FROM transactions t
       LEFT JOIN categories c ON t.category_id = c.id
       LEFT JOIN subdivisions s ON t.subdivision_id = s.id
@@ -45,7 +54,7 @@ router.get('/monthly', (req, res) => {
           microExpensesCount++;
           const subName = tx.subdivision_name || tx.description || 'Gasto Hormiga';
           microExpensesBySubdivisionMap[subName] = (microExpensesBySubdivisionMap[subName] || 0) + amount;
-        } else if (!tx.fixed_expense_id) {
+        } else if (!tx.fixed_expense_id && !tx.installment_payment_id && !tx.fixed_expense_payment_id) {
           totalVariableExpenses += amount;
         }
 
@@ -208,7 +217,7 @@ router.get('/monthly', (req, res) => {
 
       const varExpRow = db.prepare(`
         SELECT COALESCE(SUM(amount), 0) as total FROM transactions
-        WHERE type = 'gasto' AND fixed_expense_id IS NULL AND strftime('%Y-%m', date) = ?
+        WHERE type = 'gasto' AND ${NON_VARIABLE_EXPENSE_FILTER} AND strftime('%Y-%m', date) = ?
       `).get(hMonth);
 
       // Compute regular fixed expenses for that past month using versions
@@ -297,7 +306,7 @@ router.get('/monthly', (req, res) => {
 
       // Booked transactions remaining in the current month (after todayDate, but within todayMonth)
       const bookedRemainingIncTodayMonth = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso' AND date > ? AND strftime('%Y-%m', date) = ?").get(todayDate, todayMonth);
-      const bookedRemainingExpTodayMonth = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto' AND fixed_expense_id IS NULL AND date > ? AND strftime('%Y-%m', date) = ?").get(todayDate, todayMonth);
+      const bookedRemainingExpTodayMonth = db.prepare(`SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto' AND ${NON_VARIABLE_EXPENSE_FILTER} AND date > ? AND strftime('%Y-%m', date) = ?`).get(todayDate, todayMonth);
       const todayMonthEndBalance = currentBalance - pendingTodayMonth + Number(bookedRemainingIncTodayMonth.total) - Number(bookedRemainingExpTodayMonth.total);
 
       // Money user should have for this month:
@@ -317,7 +326,7 @@ router.get('/monthly', (req, res) => {
         while (curr <= month) {
           const comm = getMonthCommitments(curr);
           const bookedInc = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso' AND strftime('%Y-%m', date) = ?").get(curr);
-          const bookedExp = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto' AND fixed_expense_id IS NULL AND strftime('%Y-%m', date) = ?").get(curr);
+          const bookedExp = db.prepare(`SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto' AND ${NON_VARIABLE_EXPENSE_FILTER} AND strftime('%Y-%m', date) = ?`).get(curr);
           running = running - comm + Number(bookedInc.total) - Number(bookedExp.total);
           curr = addMonths(curr, 1);
         }
@@ -328,7 +337,7 @@ router.get('/monthly', (req, res) => {
       const nextMonthStr = addMonths(todayMonth, 1);
       const nextMonthCommitments = getMonthCommitments(nextMonthStr);
       const nextMonthBookedInc = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso' AND strftime('%Y-%m', date) = ?").get(nextMonthStr);
-      const nextMonthBookedExp = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto' AND fixed_expense_id IS NULL AND strftime('%Y-%m', date) = ?").get(nextMonthStr);
+      const nextMonthBookedExp = db.prepare(`SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto' AND ${NON_VARIABLE_EXPENSE_FILTER} AND strftime('%Y-%m', date) = ?`).get(nextMonthStr);
       const projectedNextMonthBalance = todayMonthEndBalance - nextMonthCommitments + Number(nextMonthBookedInc.total) - Number(nextMonthBookedExp.total);
 
       res.json({
@@ -453,7 +462,7 @@ router.get('/projection', (req, res) => {
       const hM = addMonths(startMonth, -k);
       const varExp = db.prepare(`
         SELECT COALESCE(SUM(amount), 0) as total FROM transactions
-        WHERE type = 'gasto' AND fixed_expense_id IS NULL AND strftime('%Y-%m', date) = ?
+        WHERE type = 'gasto' AND ${NON_VARIABLE_EXPENSE_FILTER} AND strftime('%Y-%m', date) = ?
       `).get(hM);
       const val = Number(varExp.total);
       if (val > 0) {
@@ -471,7 +480,7 @@ router.get('/projection', (req, res) => {
       const hM = addMonths(startMonth, -k);
       const varExp = db.prepare(`
         SELECT COALESCE(SUM(amount), 0) as total FROM transactions
-        WHERE type = 'gasto' AND fixed_expense_id IS NULL AND strftime('%Y-%m', date) = ?
+        WHERE type = 'gasto' AND ${NON_VARIABLE_EXPENSE_FILTER} AND strftime('%Y-%m', date) = ?
       `).get(hM);
       const val = Number(varExp.total);
       if (val > 0) {
@@ -526,7 +535,7 @@ router.get('/projection', (req, res) => {
     let endOfStartMonthBalance = currentBalance - pendingStartMonth;
     if (startMonth === todayMonth) {
       const bookedRemainingInc = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso' AND date > ? AND strftime('%Y-%m', date) = ?").get(todayDate, startMonth);
-      const bookedRemainingExp = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto' AND fixed_expense_id IS NULL AND date > ? AND strftime('%Y-%m', date) = ?").get(todayDate, startMonth);
+      const bookedRemainingExp = db.prepare(`SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto' AND ${NON_VARIABLE_EXPENSE_FILTER} AND date > ? AND strftime('%Y-%m', date) = ?`).get(todayDate, startMonth);
       endOfStartMonthBalance = currentBalance - pendingStartMonth + Number(bookedRemainingInc.total) - Number(bookedRemainingExp.total);
     } else if (startMonth < todayMonth) {
       const incPast = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso' AND strftime('%Y-%m', date) <= ?").get(startMonth);
@@ -607,7 +616,7 @@ router.get('/projection', (req, res) => {
         } else {
           // Pure runway (no salary, counting any booked income and deducting booked variable expenses)
           const booked = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso' AND strftime('%Y-%m', date) = ?").get(targetMonth);
-          const bookedExp = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto' AND fixed_expense_id IS NULL AND strftime('%Y-%m', date) = ?").get(targetMonth);
+          const bookedExp = db.prepare(`SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto' AND ${NON_VARIABLE_EXPENSE_FILTER} AND strftime('%Y-%m', date) = ?`).get(targetMonth);
           monthlyDelta = -totalCommitments + Number(booked.total) - Number(bookedExp.total);
           runningAccumulated += monthlyDelta;
         }

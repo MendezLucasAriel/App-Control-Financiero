@@ -39,7 +39,8 @@ Control-Financiero-AntiGravity/
 │   │   ├── fixedExpenses.test.js   # Tests unitarios de versionado temporal de medios de pago, estabilidad histórica y override mensual
 │   │   ├── installments.js         # Compras en cuotas (tarjetas), progreso y vencimientos
 │   │   ├── installments.test.js    # Tests unitarios de inicialización y categorización automática de cuotas
-│   │   ├── analytics.js            # Resumen mensual, proyecciones y distribución jerárquica
+│   │   ├── analytics.js            # Resumen mensual, proyecciones y distribución jerárquica (excluye pagos de cuotas y fijos de variables)
+│   │   ├── analytics.test.js       # Tests unitarios de invariancia de gastos variables al pagar cuotas y compromisos mensuales
 │   │   ├── ai.js                   # Extracción de comprobantes mediante Google Gemini Vision
 │   │   ├── settings.js             # Parámetros del sistema, exportación y restauración de backup JSON
 │   │   ├── accounts.js             # CRUD de cuentas, movimientos (ledger), transferencias, FX y patrimonio
