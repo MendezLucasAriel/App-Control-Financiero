@@ -1,9 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { db } from '../db.js';
+import { db, withTransaction } from '../db.js';
 import { resolveTransactionAccount } from '../utils/paymentMethods.js';
 import { addMonths } from '../utils/dates.js';
+import { insertMovement, deleteMovementsFor } from '../utils/ledger.js';
+import { roundMoney } from '../utils/decimal.js';
 import { getOrCreateObligationsCategory } from '../utils/obligationsCategory.js';
 import { parseReceiptWithGemini } from './geminiParser.js';
 import { transcribeAudio } from './whisperService.js';
@@ -141,6 +143,45 @@ export async function testTelegramToken(token) {
 
 function escapeRegex(s) {
   return String(s || '').replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
+}
+
+export const ACCOUNT_ALIASES = [
+  { pattern: /(?<![a-záéíóúñ])(?:ual[aá])(?![a-záéíóúñ])/i, canonical: 'Ualá' },
+  { pattern: /(?<![a-záéíóúñ])(?:mp|mercado\s*pago)(?![a-záéíóúñ])/i, canonical: 'Mercado Pago' },
+  { pattern: /(?<![a-záéíóúñ])(?:efectivo|cash)(?![a-záéíóúñ])/i, canonical: 'Efectivo' },
+  { pattern: /(?<![a-záéíóúñ])(?:d[eé]bito|tarjeta\s*(?:de\s*)?d[eé]bito)(?![a-záéíóúñ])/i, canonical: 'Tarjeta de Débito' },
+  { pattern: /(?<![a-záéíóúñ])(?:cr[eé]dito|tarjeta\s*(?:de\s*)?cr[eé]dito)(?![a-záéíóúñ])/i, canonical: 'Tarjeta de Crédito' },
+  { pattern: /(?<![a-záéíóúñ])(?:lemon|lemon\s*cash)(?![a-záéíóúñ])/i, canonical: 'Lemon' },
+  { pattern: /(?<![a-záéíóúñ])(?:galicia|banco\s*galicia)(?![a-záéíóúñ])/i, canonical: 'Banco Galicia' },
+  { pattern: /(?<![a-záéíóúñ])(?:santander|banco\s*santander)(?![a-záéíóúñ])/i, canonical: 'Banco Santander' },
+  { pattern: /(?<![a-záéíóúñ])(?:bbva|banco\s*bbva)(?![a-záéíóúñ])/i, canonical: 'Banco BBVA' },
+  { pattern: /(?<![a-záéíóúñ])(?:supervielle|banco\s*supervielle)(?![a-záéíóúñ])/i, canonical: 'Supervielle' },
+  { pattern: /(?<![a-záéíóúñ])(?:macro|banco\s*macro)(?![a-záéíóúñ])/i, canonical: 'Banco Macro' },
+  { pattern: /(?<![a-záéíóúñ])(?:naci[oó]n|banco\s*naci[oó]n)(?![a-záéíóúñ])/i, canonical: 'Banco Nación' },
+  { pattern: /(?<![a-záéíóúñ])(?:provincia|banco\s*provincia)(?![a-záéíóúñ])/i, canonical: 'Banco Provincia' },
+  { pattern: /(?<![a-záéíóúñ])(?:brubank)(?![a-záéíóúñ])/i, canonical: 'Brubank' },
+  { pattern: /(?<![a-záéíóúñ])(?:naranja\s*x|naranja)(?![a-záéíóúñ])/i, canonical: 'Naranja X' },
+  { pattern: /(?<![a-záéíóúñ])(?:cuenta\s*dni)(?![a-záéíóúñ])/i, canonical: 'Cuenta DNI' },
+  { pattern: /(?<![a-záéíóúñ])(?:modo)(?![a-záéíóúñ])/i, canonical: 'MODO' },
+  { pattern: /(?<![a-záéíóúñ])(?:personal\s*pay)(?![a-záéíóúñ])/i, canonical: 'Personal Pay' },
+  { pattern: /(?<![a-záéíóúñ])(?:prex)(?![a-záéíóúñ])/i, canonical: 'Prex' },
+  { pattern: /(?<![a-záéíóúñ])(?:belo)(?![a-záéíóúñ])/i, canonical: 'Belo' }
+];
+
+export function resolveAccountFromSnippet(snippet, accounts) {
+  if (!snippet || typeof snippet !== 'string' || !accounts || accounts.length === 0) return null;
+  const s = snippet.trim();
+  for (const acc of accounts) {
+    const r = new RegExp('(?<![a-záéíóúñ])' + escapeRegex(acc.name) + '(?![a-záéíóúñ])', 'i');
+    if (r.test(s)) return acc;
+  }
+  for (const a of ACCOUNT_ALIASES) {
+    if (a.pattern.test(s)) {
+      const found = accounts.find(acc => acc.name.toLowerCase() === a.canonical.toLowerCase() || a.pattern.test(acc.name));
+      if (found) return found;
+    }
+  }
+  return null;
 }
 
 const SUBDIVISION_KEYWORDS = [
@@ -360,28 +401,7 @@ export function parseTextMessage(text) {
   } catch (_) {}
 
   // List of common Argentine payment method aliases
-  const aliasMap = [
-    { pattern: /\b(ual[aá])\b/i, canonical: 'Ualá' },
-    { pattern: /\b(mp|mercado\s*pago)\b/i, canonical: 'Mercado Pago' },
-    { pattern: /\b(efectivo|cash)\b/i, canonical: 'Efectivo' },
-    { pattern: /\b(d[eé]bito|tarjeta\s*(?:de\s*)?d[eé]bito)\b/i, canonical: 'Tarjeta de Débito' },
-    { pattern: /\b(cr[eé]dito|tarjeta\s*(?:de\s*)?cr[eé]dito)\b/i, canonical: 'Tarjeta de Crédito' },
-    { pattern: /\b(lemon|lemon\s*cash)\b/i, canonical: 'Lemon' },
-    { pattern: /\b(galicia|banco\s*galicia)\b/i, canonical: 'Banco Galicia' },
-    { pattern: /\b(santander|banco\s*santander)\b/i, canonical: 'Banco Santander' },
-    { pattern: /\b(bbva|banco\s*bbva)\b/i, canonical: 'Banco BBVA' },
-    { pattern: /\b(supervielle|banco\s*supervielle)\b/i, canonical: 'Supervielle' },
-    { pattern: /\b(macro|banco\s*macro)\b/i, canonical: 'Banco Macro' },
-    { pattern: /\b(naci[oó]n|banco\s*naci[oó]n)\b/i, canonical: 'Banco Nación' },
-    { pattern: /\b(provincia|banco\s*provincia)\b/i, canonical: 'Banco Provincia' },
-    { pattern: /\b(brubank)\b/i, canonical: 'Brubank' },
-    { pattern: /\b(naranja\s*x|naranja)\b/i, canonical: 'Naranja X' },
-    { pattern: /\b(cuenta\s*dni)\b/i, canonical: 'Cuenta DNI' },
-    { pattern: /\b(modo)\b/i, canonical: 'MODO' },
-    { pattern: /\b(personal\s*pay)\b/i, canonical: 'Personal Pay' },
-    { pattern: /\b(prex)\b/i, canonical: 'Prex' },
-    { pattern: /\b(belo)\b/i, canonical: 'Belo' }
-  ];
+  const aliasMap = ACCOUNT_ALIASES;
 
   let paymentMethod = null;
   let resolvedAccountId = null;
@@ -960,6 +980,297 @@ export async function handleInstallmentFlow(instInfo, token, chatId, extraHeader
   });
 }
 
+// ---------------- Transfer helpers (Internal account transfers) ----------------
+
+export function extractTransferInfo(text, accountsList = null) {
+  if (!text || typeof text !== 'string') return null;
+  const clean = text.trim();
+
+  // Transfer verbs check
+  const TRANSFER_VERB_REGEX = /(?<![a-záéíóúñ])(?:transfer[ií]|transfer[eé]|transferir|transferencia|pas[eé]|pasar|mov[eé]|mov[ií]|mover|mand[eé]|mandar|cargu[eé]|cargar)(?![a-záéíóúñ])/i;
+  if (!TRANSFER_VERB_REGEX.test(clean)) return null;
+
+  // Inflow / Received phrases check: if someone sent money to the user, it is an income, not internal transfer
+  if (/(?<![a-záéíóúñ])(?:recibid[ao]|me\s+(?:transfirieron|transfiri[oó]|pasaron|pas[oó]|enviaron|envi[oó]|mandaron|mand[oó])|nos\s+(?:transfirieron|pasaron|mandaron))(?![a-záéíóúñ])/i.test(clean)) {
+    return null;
+  }
+
+  // Extract amount
+  const parsedAmt = extractSpokenAmount(clean);
+  if (!parsedAmt || parsedAmt.amount <= 0) return null;
+  const { amount, matchedString } = parsedAmt;
+
+  // Load active accounts from DB if not passed
+  let accounts = accountsList;
+  if (!accounts) {
+    try {
+      accounts = db.prepare('SELECT id, name FROM accounts WHERE is_active = 1').all();
+    } catch (_) {
+      accounts = [];
+    }
+  }
+  if (!accounts || accounts.length === 0) return null;
+
+  // Strip amount from text for clearer account matching
+  const textNoAmount = clean.replace(matchedString, ' ');
+
+  // 1. Check two-account patterns: "de X a Y" or "a Y de X"
+  const reFromTo = /(?:de|desde)\s+([^,]+?)\s+(?:a|hacia|para)\s+([^,]+)/i;
+  const reToFrom = /(?:a|hacia|para)\s+([^,]+?)\s+(?:de|desde)\s+([^,]+)/i;
+
+  const mFromTo = textNoAmount.match(reFromTo);
+  if (mFromTo) {
+    const src = resolveAccountFromSnippet(mFromTo[1], accounts);
+    const dst = resolveAccountFromSnippet(mFromTo[2], accounts);
+    if (src && dst) {
+      if (src.id === dst.id) {
+        return { status: 'same_account', amount, sourceAccount: src, targetAccount: dst };
+      }
+      return { status: 'complete', amount, sourceAccount: src, targetAccount: dst };
+    }
+    // If source is a user account, but target was explicitly specified and is NOT a user account (e.g., 'a Juan', 'al plomero'),
+    // this is a payment/expense to a 3rd party, NOT an internal transfer. Return null to let parseTextMessage handle it.
+    if (src && !dst) return null;
+    return null;
+  }
+
+  const mToFrom = textNoAmount.match(reToFrom);
+  if (mToFrom) {
+    const dst = resolveAccountFromSnippet(mToFrom[1], accounts);
+    const src = resolveAccountFromSnippet(mToFrom[2], accounts);
+    if (src && dst) {
+      if (src.id === dst.id) {
+        return { status: 'same_account', amount, sourceAccount: src, targetAccount: dst };
+      }
+      return { status: 'complete', amount, sourceAccount: src, targetAccount: dst };
+    }
+    if (src && !dst) return null;
+    return null;
+  }
+
+  // 2. Check single-account target pattern: "a <cuenta>"
+  const reTo = /(?:a|hacia|para)\s+([^,]+)/i;
+  const mTo = textNoAmount.match(reTo);
+  if (mTo) {
+    const dst = resolveAccountFromSnippet(mTo[1], accounts);
+    if (dst) {
+      return { status: 'missing_source', amount, targetAccount: dst };
+    }
+  }
+
+  // 3. Check single-account source pattern: "de/desde <cuenta>"
+  const reFrom = /(?:de|desde)\s+([^,]+)/i;
+  const mFrom = textNoAmount.match(reFrom);
+  if (mFrom) {
+    const src = resolveAccountFromSnippet(mFrom[1], accounts);
+    if (src) {
+      return { status: 'missing_target', amount, sourceAccount: src };
+    }
+  }
+
+  return null;
+}
+
+export function insertTransfer(data) {
+  const source = db.prepare('SELECT id, name FROM accounts WHERE id = ?').get(data.source_account_id);
+  const target = db.prepare('SELECT id, name FROM accounts WHERE id = ?').get(data.target_account_id);
+  if (!source || !target) {
+    throw new Error('La cuenta de origen o destino no existe.');
+  }
+  if (source.id === target.id) {
+    throw new Error('La cuenta de origen y destino deben ser distintas.');
+  }
+
+  const currency = data.currency || 'ARS';
+  const amount = roundMoney(Number(data.amount), currency);
+  const date = data.date || new Date().toISOString().slice(0, 10);
+  const notes = data.notes ? String(data.notes).trim() : null;
+
+  const transferId = withTransaction(() => {
+    const info = db.prepare(`
+      INSERT INTO account_transfers (source_account_id, target_account_id, currency, amount_debited, amount_credited, date, notes)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(source.id, target.id, currency, amount, amount, date, notes);
+    const id = Number(info.lastInsertRowid);
+
+    insertMovement({
+      account_id: source.id,
+      currency,
+      amount: -amount,
+      kind: 'transfer_out',
+      ref_type: 'transfer',
+      ref_id: id,
+      date,
+      notes: `Transferencia a ${target.name}`
+    });
+
+    insertMovement({
+      account_id: target.id,
+      currency,
+      amount,
+      kind: 'transfer_in',
+      ref_type: 'transfer',
+      ref_id: id,
+      date,
+      notes: `Transferencia desde ${source.name}`
+    });
+
+    return id;
+  });
+
+  return getTransferById(transferId);
+}
+
+export function getTransferById(id) {
+  try {
+    return db.prepare(`
+      SELECT t.*, s.name AS source_account_name, d.name AS target_account_name
+      FROM account_transfers t
+      JOIN accounts s ON s.id = t.source_account_id
+      JOIN accounts d ON d.id = t.target_account_id
+      WHERE t.id = ?
+    `).get(id) || null;
+  } catch (err) {
+    console.error(`Error obteniendo transferencia #${id}:`, err);
+    return null;
+  }
+}
+
+export function deleteTransferById(id) {
+  const transfer = getTransferById(id);
+  if (!transfer) return null;
+  try {
+    withTransaction(() => {
+      deleteMovementsFor('transfer', id);
+      db.prepare('DELETE FROM account_transfers WHERE id = ?').run(id);
+    });
+    return transfer;
+  } catch (err) {
+    console.error(`Error eliminando transferencia #${id}:`, err);
+    return null;
+  }
+}
+
+export function canUndoTransfer(transfer, referenceDate = new Date()) {
+  if (!transfer || !transfer.created_at) return false;
+  return isWithinOneHour(transfer.created_at, referenceDate);
+}
+
+export function formatTransferReceipt(transfer, extraNote = '') {
+  let text = '';
+  if (extraNote) text += `${extraNote}\n\n`;
+  text += `🔄 *Transferencia interna registrada*\n\n`;
+  text += `📤 *Origen:* ${transfer.source_account_name} (-${formatMoney(transfer.amount_debited)})\n`;
+  text += `📥 *Destino:* ${transfer.target_account_name} (+${formatMoney(transfer.amount_credited)})\n`;
+  text += `💵 *Monto:* ${formatMoney(transfer.amount_credited)}\n`;
+  text += `📅 *Fecha:* ${transfer.date}`;
+  if (transfer.notes) {
+    text += `\n📝 *Nota:* _${transfer.notes}_`;
+  }
+  return text;
+}
+
+export function buildTransferInlineKeyboard(transferId) {
+  return {
+    inline_keyboard: [
+      [
+        { text: '🗑️ Deshacer', callback_data: `tf_del:${transferId}` }
+      ]
+    ]
+  };
+}
+
+export function buildTransferPromptKeyboard(tempId, type, accounts, excludedId = null) {
+  const keyboard = [];
+  let row = [];
+  const validAccounts = accounts.filter(a => a.id !== excludedId);
+  for (const acc of validAccounts) {
+    row.push({
+      text: acc.name,
+      callback_data: `tf_${type}:${tempId}:${acc.id}`
+    });
+    if (row.length === 2) {
+      keyboard.push(row);
+      row = [];
+    }
+  }
+  if (row.length > 0) keyboard.push(row);
+  keyboard.push([{ text: '❌ Cancelar', callback_data: `tf_cancel:${tempId}` }]);
+  return { inline_keyboard: keyboard };
+}
+
+export const pendingTransfers = new Map();
+
+async function handleTransferFlow(transferInfo, token, chatId, messageDateInfo, extraHeader = '') {
+  if (transferInfo.status === 'same_account') {
+    await sendTelegramMessage(token, chatId, '⚠️ *La cuenta de origen y destino deben ser distintas.*');
+    return;
+  }
+
+  if (transferInfo.status === 'complete') {
+    const transfer = insertTransfer({
+      source_account_id: transferInfo.sourceAccount.id,
+      target_account_id: transferInfo.targetAccount.id,
+      amount: transferInfo.amount,
+      currency: 'ARS',
+      date: messageDateInfo?.date || new Date().toISOString().slice(0, 10),
+      notes: transferInfo.notes || null
+    });
+
+    const reply = formatTransferReceipt(transfer, extraHeader);
+    await sendTelegramMessage(token, chatId, reply, {
+      reply_markup: buildTransferInlineKeyboard(transfer.id)
+    });
+    return;
+  }
+
+  let accounts = [];
+  try {
+    accounts = db.prepare('SELECT id, name FROM accounts WHERE is_active = 1').all();
+  } catch (_) {}
+
+  if (!accounts || accounts.length < 2) {
+    await sendTelegramMessage(token, chatId, '⚠️ *Se necesitan al menos dos cuentas activas para transferir fondos.*');
+    return;
+  }
+
+  const tempId = `ptf_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  pendingTransfers.set(tempId, {
+    amount: transferInfo.amount,
+    source_account_id: transferInfo.sourceAccount?.id || null,
+    source_account_name: transferInfo.sourceAccount?.name || null,
+    target_account_id: transferInfo.targetAccount?.id || null,
+    target_account_name: transferInfo.targetAccount?.name || null,
+    notes: transferInfo.notes || null,
+    date: messageDateInfo?.date || new Date().toISOString().slice(0, 10),
+    extraHeader,
+    createdAt: Date.now()
+  });
+
+  // Clean old pending transfers (>15 min)
+  for (const [k, v] of pendingTransfers.entries()) {
+    if (Date.now() - v.createdAt > 15 * 60 * 1000) {
+      pendingTransfers.delete(k);
+    }
+  }
+
+  if (transferInfo.status === 'missing_source') {
+    const keyboard = buildTransferPromptKeyboard(tempId, 'src', accounts, transferInfo.targetAccount.id);
+    let promptText = extraHeader ? `${extraHeader}\n\n` : '';
+    promptText += `🔄 *Transferencia de ${formatMoney(transferInfo.amount)} hacia ${transferInfo.targetAccount.name}*\n\n¿Desde qué cuenta enviaste el dinero?`;
+    await sendTelegramMessage(token, chatId, promptText, { reply_markup: keyboard });
+    return;
+  }
+
+  if (transferInfo.status === 'missing_target') {
+    const keyboard = buildTransferPromptKeyboard(tempId, 'dst', accounts, transferInfo.sourceAccount.id);
+    let promptText = extraHeader ? `${extraHeader}\n\n` : '';
+    promptText += `🔄 *Transferencia de ${formatMoney(transferInfo.amount)} desde ${transferInfo.sourceAccount.name}*\n\n¿Hacia qué cuenta transferiste el dinero?`;
+    await sendTelegramMessage(token, chatId, promptText, { reply_markup: keyboard });
+    return;
+  }
+}
+
 // Extract local date (YYYY-MM-DD) and time (HH:MM) from Telegram epoch timestamp (seconds)
 export function parseTelegramTimestamp(unixSeconds) {
   if (!unixSeconds || typeof unixSeconds !== 'number') {
@@ -1136,17 +1447,17 @@ async function handleTelegramMessage(message, token, authorizedChatId) {
   if (text.startsWith('/start') || text.startsWith('/ayuda') || text.startsWith('/help')) {
     const welcomeText = `👋 *¡Hola! Soy tu asistente de FinanzasApp.*
 
-Podes registrar gastos, compras en cuotas o ingresos al instante desde tu celular:
+Podes registrar gastos, compras en cuotas, ingresos o transferencias entre cuentas al instante desde tu celular:
 
 💬 *Ejemplos de texto:*
 • \`Coto 35000 debito\`
 • \`Zapatillas 120 mil en 6 cuotas con Visa\`
-• \`Heladera 800k cuotas\` _(te pregunta cuántas cuotas con botones)_
+• \`Transferí 50 mil de Ualá a Supervielle\` _(transferencia propia)_
 • \`Almuerzo 8500 comida\`
 • \`+ 150000 cobro freelance\` o \`Maria Feria me pagó 10000 efectivo\` _(ingreso)_
 
 🎙️ *Notas de voz:*
-Mandame un audio diciendo tu gasto, ingreso o compra (ej: _"Me transfirieron 25 mil"_, _"Cargué 8 mil en la YPF con Ualá"_ o _"Compré una tele en 12 cuotas de 60 mil con Santander"_) y lo proceso con Whisper.
+Mandame un audio diciendo tu gasto, ingreso, compra o transferencia (ej: _"Pasé 20 lucas de Mercado Pago a Galicia"_, _"Cargué 8 mil en la YPF con Ualá"_) y lo proceso con Whisper.
 
 📸 *Comprobantes y Tickets:*
 Enviame una foto de un ticket de compra o una captura de Mercado Pago y la extraigo con IA.
@@ -1154,7 +1465,7 @@ Enviame una foto de un ticket de compra o una captura de Mercado Pago y la extra
 📊 *Consultas rapidas:*
 • /resumen - Ver ingresos, gastos y balance de este mes
 • /movimientos - Ver los últimos 10 movimientos registrados
-• /deshacer - Cancelar el último movimiento o plan de cuotas
+• /deshacer - Cancelar el último movimiento, cuota o transferencia
 • /ayuda - Mostrar este mensaje de asistencia`;
 
     await sendTelegramMessage(token, chatId, welcomeText);
@@ -1222,14 +1533,49 @@ Enviame una foto de un ticket de compra o una captura de Mercado Pago y la extra
   if (text.startsWith('/deshacer') || text.startsWith('/cancelar')) {
     const lastTx = db.prepare('SELECT id, description, amount, type, created_at FROM transactions ORDER BY id DESC LIMIT 1').get();
     const lastInst = db.prepare('SELECT id, description, total_amount, installment_amount, total_installments, created_at FROM installments ORDER BY id DESC LIMIT 1').get();
+    let lastTransfer = null;
+    try {
+      lastTransfer = db.prepare(`
+        SELECT t.id, t.created_at, t.amount_debited, s.name AS source_account_name, d.name AS target_account_name
+        FROM account_transfers t
+        JOIN accounts s ON s.id = t.source_account_id
+        JOIN accounts d ON d.id = t.target_account_id
+        ORDER BY t.id DESC LIMIT 1
+      `).get();
+    } catch (_) {}
 
-    if (!lastTx && !lastInst) {
+    if (!lastTx && !lastInst && !lastTransfer) {
       await sendTelegramMessage(token, chatId, 'ℹ️ *No hay registros recientes para deshacer.*');
       return;
     }
 
     const txTime = parseCreatedAtMs(lastTx?.created_at);
     const instTime = parseCreatedAtMs(lastInst?.created_at);
+    const tfTime = parseCreatedAtMs(lastTransfer?.created_at);
+
+    // Check if the transfer was registered most recently
+    if (lastTransfer && tfTime >= txTime && tfTime >= instTime) {
+      if (!canUndoTransfer(lastTransfer)) {
+        await sendTelegramMessage(
+          token,
+          chatId,
+          '⏱️ *No se puede deshacer:* solo podés cancelar transferencias registradas en la última hora.'
+        );
+        return;
+      }
+
+      const deleted = deleteTransferById(lastTransfer.id);
+      if (deleted) {
+        await sendTelegramMessage(
+          token,
+          chatId,
+          `🗑️ *Se deshizo la última transferencia:*\n~${deleted.source_account_name} ➔ ${deleted.target_account_name} (${formatMoney(deleted.amount_debited)})~`
+        );
+      } else {
+        await sendTelegramMessage(token, chatId, '⚠️ *No se pudo deshacer la última transferencia.*');
+      }
+      return;
+    }
 
     // Check if the installment plan was registered more recently
     if (lastInst && instTime >= txTime) {
@@ -1384,7 +1730,14 @@ Enviame una foto de un ticket de compra o una captura de Mercado Pago y la extra
         return;
       }
 
-      // 2. Otherwise process as standard transaction
+      // 2. Check if the voice note is an internal transfer
+      const tfInfoAudio = extractTransferInfo(rawTranscript);
+      if (tfInfoAudio) {
+        await handleTransferFlow(tfInfoAudio, token, chatId, messageDateInfo, extraHeader);
+        return;
+      }
+
+      // 3. Otherwise process as standard transaction
       const parsed = parseTextMessage(rawTranscript);
       if (!parsed) {
         await sendTelegramMessage(
@@ -1422,7 +1775,14 @@ Enviame una foto de un ticket de compra o una captura de Mercado Pago y la extra
       return;
     }
 
-    // 2. Otherwise process as standard transaction
+    // 2. Check if the text message is an internal transfer
+    const tfInfo = extractTransferInfo(text);
+    if (tfInfo) {
+      await handleTransferFlow(tfInfo, token, chatId, messageDateInfo);
+      return;
+    }
+
+    // 3. Otherwise process as standard transaction
     const parsed = parseTextMessage(text);
     if (!parsed) {
       await sendTelegramMessage(
@@ -1614,6 +1974,121 @@ export async function handleTelegramCallbackQuery(callbackQuery, token, authoriz
       await answerTelegramCallbackQuery(token, queryId, 'Plan eliminado.');
       if (messageId) {
         const deletedText = `🗑️ *Plan de cuotas eliminado:* ~${deleted.description} (${deleted.total_installments} cuotas de ${formatMoney(deleted.installment_amount)})~`;
+        await editTelegramMessageText(token, chatId, messageId, deletedText);
+      }
+    } else {
+      await answerTelegramCallbackQuery(token, queryId, 'Error al eliminar.', true);
+    }
+    return;
+  }
+
+  // Transfer select source: tf_src:<tempId>:<accId>
+  if (data.startsWith('tf_src:')) {
+    const [, tempId, accIdStr] = data.split(':');
+    const accId = Number(accIdStr);
+    const pending = pendingTransfers.get(tempId);
+    if (!pending) {
+      await answerTelegramCallbackQuery(token, queryId, 'La operación expiró o ya fue completada.');
+      if (messageId) {
+        await editTelegramMessageText(token, chatId, messageId, 'ℹ️ _Esta operación ya no está disponible._');
+      }
+      return;
+    }
+
+    pendingTransfers.delete(tempId);
+    const transfer = insertTransfer({
+      source_account_id: accId,
+      target_account_id: pending.target_account_id,
+      amount: pending.amount,
+      currency: 'ARS',
+      date: pending.date,
+      notes: pending.notes
+    });
+
+    await answerTelegramCallbackQuery(token, queryId, 'Transferencia registrada.');
+    const reply = formatTransferReceipt(transfer, pending.extraHeader);
+    if (messageId) {
+      await editTelegramMessageText(token, chatId, messageId, reply, {
+        reply_markup: buildTransferInlineKeyboard(transfer.id)
+      });
+    } else {
+      await sendTelegramMessage(token, chatId, reply, {
+        reply_markup: buildTransferInlineKeyboard(transfer.id)
+      });
+    }
+    return;
+  }
+
+  // Transfer select target: tf_dst:<tempId>:<accId>
+  if (data.startsWith('tf_dst:')) {
+    const [, tempId, accIdStr] = data.split(':');
+    const accId = Number(accIdStr);
+    const pending = pendingTransfers.get(tempId);
+    if (!pending) {
+      await answerTelegramCallbackQuery(token, queryId, 'La operación expiró o ya fue completada.');
+      if (messageId) {
+        await editTelegramMessageText(token, chatId, messageId, 'ℹ️ _Esta operación ya no está disponible._');
+      }
+      return;
+    }
+
+    pendingTransfers.delete(tempId);
+    const transfer = insertTransfer({
+      source_account_id: pending.source_account_id,
+      target_account_id: accId,
+      amount: pending.amount,
+      currency: 'ARS',
+      date: pending.date,
+      notes: pending.notes
+    });
+
+    await answerTelegramCallbackQuery(token, queryId, 'Transferencia registrada.');
+    const reply = formatTransferReceipt(transfer, pending.extraHeader);
+    if (messageId) {
+      await editTelegramMessageText(token, chatId, messageId, reply, {
+        reply_markup: buildTransferInlineKeyboard(transfer.id)
+      });
+    } else {
+      await sendTelegramMessage(token, chatId, reply, {
+        reply_markup: buildTransferInlineKeyboard(transfer.id)
+      });
+    }
+    return;
+  }
+
+  // Transfer cancel: tf_cancel:<tempId>
+  if (data.startsWith('tf_cancel:')) {
+    const [, tempId] = data.split(':');
+    pendingTransfers.delete(tempId);
+    await answerTelegramCallbackQuery(token, queryId, 'Operación cancelada.');
+    if (messageId) {
+      await editTelegramMessageText(token, chatId, messageId, '❌ _Transferencia cancelada._');
+    }
+    return;
+  }
+
+  // Transfer delete / undo: tf_del:<transferId>
+  if (data.startsWith('tf_del:')) {
+    const transferId = Number(data.split(':')[1]);
+    const transfer = getTransferById(transferId);
+    if (!transfer) {
+      await answerTelegramCallbackQuery(token, queryId, 'La transferencia ya no existe.');
+      if (messageId) {
+        await editTelegramMessageText(token, chatId, messageId, 'ℹ️ _Esta transferencia ya fue eliminada._');
+      }
+      return;
+    }
+
+    if (!canUndoTransfer(transfer)) {
+      await answerTelegramCallbackQuery(token, queryId, 'Solo podés deshacer transferencias registradas en la última hora.', true);
+      return;
+    }
+
+    const deleted = deleteTransferById(transferId);
+    if (deleted) {
+      await answerTelegramCallbackQuery(token, queryId, 'Transferencia eliminada.');
+      if (messageId) {
+        const deletedText = `🗑️ *Transferencia eliminada:* ~${deleted.source_account_name} ➔ ${deleted.target_account_name} (${formatMoney(deleted.amount_debited)})~`;
         await editTelegramMessageText(token, chatId, messageId, deletedText);
       }
     } else {

@@ -26,6 +26,16 @@ import {
   buildInstallmentInlineKeyboard,
   buildInstallmentPromptKeyboard,
   pendingInstallments,
+  extractTransferInfo,
+  resolveAccountFromSnippet,
+  insertTransfer,
+  getTransferById,
+  deleteTransferById,
+  canUndoTransfer,
+  formatTransferReceipt,
+  buildTransferInlineKeyboard,
+  buildTransferPromptKeyboard,
+  pendingTransfers,
   handleTelegramCallbackQuery
 } from './telegramBot.js';
 
@@ -801,6 +811,242 @@ test('TelegramBot: handleTelegramCallbackQuery handles inst_pick, inst_cancel an
     globalThis.fetch = originalFetch;
     if (createdInstId) {
       db.prepare('DELETE FROM installments WHERE id = ?').run(createdInstId);
+    }
+  }
+});
+
+test('TelegramBot: extractTransferInfo parses full transfers, partial transfers and excludes 3rd-party expenses', () => {
+  // 1. Both accounts identified
+  const full1 = extractTransferInfo('Transferí 50 mil de Ualá a Supervielle');
+  assert.ok(full1);
+  assert.strictEqual(full1.status, 'complete');
+  assert.strictEqual(full1.amount, 50000);
+  assert.strictEqual(full1.sourceAccount.name, 'Ualá');
+  assert.strictEqual(full1.targetAccount.name, 'Supervielle');
+
+  const full2 = extractTransferInfo('Pasé 20 lucas desde Mercado Pago hacia Supervielle');
+  assert.ok(full2);
+  assert.strictEqual(full2.status, 'complete');
+  assert.strictEqual(full2.amount, 20000);
+  assert.strictEqual(full2.sourceAccount.name, 'Mercado Pago');
+  assert.strictEqual(full2.targetAccount.name, 'Supervielle');
+
+  const full3 = extractTransferInfo('Mové 15000 a Supervielle de Ualá');
+  assert.ok(full3);
+  assert.strictEqual(full3.status, 'complete');
+  assert.strictEqual(full3.amount, 15000);
+  assert.strictEqual(full3.sourceAccount.name, 'Ualá');
+  assert.strictEqual(full3.targetAccount.name, 'Supervielle');
+
+  // 2. Partial transfers
+  const missingSrc = extractTransferInfo('Transferí 50 mil a Supervielle');
+  assert.ok(missingSrc);
+  assert.strictEqual(missingSrc.status, 'missing_source');
+  assert.strictEqual(missingSrc.amount, 50000);
+  assert.strictEqual(missingSrc.targetAccount.name, 'Supervielle');
+
+  const missingDst = extractTransferInfo('Pasé 30 lucas de Ualá');
+  assert.ok(missingDst);
+  assert.strictEqual(missingDst.status, 'missing_target');
+  assert.strictEqual(missingDst.amount, 30000);
+  assert.strictEqual(missingDst.sourceAccount.name, 'Ualá');
+
+  // 3. Exclusions & edge cases
+  const sameAcc = extractTransferInfo('Transferí 50 mil de Ualá a Ualá');
+  assert.ok(sameAcc);
+  assert.strictEqual(sameAcc.status, 'same_account');
+
+  // Destination is 3rd party -> regular expense, not internal transfer
+  assert.strictEqual(extractTransferInfo('Transferí 15000 al plomero'), null);
+  assert.strictEqual(extractTransferInfo('Transferí 10000 de Ualá a Pedro'), null);
+
+  // Incoming transfer -> regular income
+  assert.strictEqual(extractTransferInfo('Me transfirieron 50 mil'), null);
+
+  // Non-transfer regular transactions
+  assert.strictEqual(extractTransferInfo('Coto 35000 debito'), null);
+  assert.strictEqual(extractTransferInfo('Almuerzo 8000 efectivo'), null);
+});
+
+test('TelegramBot: insertTransfer, getTransferById, deleteTransferById and canUndoTransfer lifecycle', () => {
+  let transferId = null;
+  try {
+    const created = insertTransfer({
+      source_account_id: 3, // Ualá
+      target_account_id: 4, // Supervielle
+      amount: 12500,
+      currency: 'ARS',
+      date: '2026-10-12',
+      notes: 'Transferencia test unitario'
+    });
+
+    assert.ok(created);
+    assert.ok(created.id > 0);
+    transferId = created.id;
+    assert.strictEqual(created.source_account_name, 'Ualá');
+    assert.strictEqual(created.target_account_name, 'Supervielle');
+    assert.strictEqual(created.amount_debited, 12500);
+    assert.strictEqual(created.amount_credited, 12500);
+    assert.strictEqual(created.notes, 'Transferencia test unitario');
+
+    // Verify movements created in ledger
+    const movements = db.prepare('SELECT * FROM account_movements WHERE ref_type = ? AND ref_id = ?').all('transfer', transferId);
+    assert.strictEqual(movements.length, 2);
+    const outMv = movements.find(m => m.kind === 'transfer_out');
+    const inMv = movements.find(m => m.kind === 'transfer_in');
+    assert.ok(outMv);
+    assert.strictEqual(outMv.account_id, 3);
+    assert.strictEqual(outMv.amount, -12500);
+    assert.ok(inMv);
+    assert.strictEqual(inMv.account_id, 4);
+    assert.strictEqual(inMv.amount, 12500);
+
+    // Verify getTransferById
+    const fetched = getTransferById(transferId);
+    assert.ok(fetched);
+    assert.strictEqual(fetched.id, transferId);
+    assert.strictEqual(fetched.source_account_name, 'Ualá');
+
+    // Verify canUndoTransfer
+    assert.strictEqual(canUndoTransfer(fetched), true);
+    const twoHoursAgo = new Date(Date.now() + 2 * 60 * 60 * 1000);
+    assert.strictEqual(canUndoTransfer(fetched, twoHoursAgo), false);
+
+    // Verify deleteTransferById
+    const deleted = deleteTransferById(transferId);
+    assert.ok(deleted);
+    assert.strictEqual(deleted.id, transferId);
+
+    // Verify cleaned up from database
+    const afterTransfers = db.prepare('SELECT * FROM account_transfers WHERE id = ?').get(transferId);
+    assert.strictEqual(afterTransfers, undefined);
+    const afterMovements = db.prepare('SELECT * FROM account_movements WHERE ref_type = ? AND ref_id = ?').all('transfer', transferId);
+    assert.strictEqual(afterMovements.length, 0);
+    transferId = null;
+  } finally {
+    if (transferId) {
+      db.prepare('DELETE FROM account_movements WHERE ref_type = ? AND ref_id = ?').run('transfer', transferId);
+      db.prepare('DELETE FROM account_transfers WHERE id = ?').run(transferId);
+    }
+  }
+});
+
+test('TelegramBot: transfer UI helpers (formatTransferReceipt, keyboards)', () => {
+  const sampleTransfer = {
+    id: 99,
+    source_account_name: 'Ualá',
+    target_account_name: 'Supervielle',
+    amount_debited: 25000,
+    amount_credited: 25000,
+    date: '2026-10-12',
+    notes: 'Reserva para gasto fijo'
+  };
+
+  const receipt = formatTransferReceipt(sampleTransfer, '🎙️ *Audio:* _"Pasé 25k"_');
+  assert.ok(receipt.includes('Transferencia interna registrada'));
+  assert.ok(receipt.includes('Ualá (-$'));
+  assert.ok(receipt.includes('Supervielle (+$'));
+  assert.ok(receipt.includes('Reserva para gasto fijo'));
+  assert.ok(receipt.includes('🎙️ *Audio:* _"Pasé 25k"_'));
+
+  const keyboard = buildTransferInlineKeyboard(99);
+  assert.ok(keyboard.inline_keyboard);
+  assert.strictEqual(keyboard.inline_keyboard[0][0].callback_data, 'tf_del:99');
+
+  const accounts = [
+    { id: 1, name: 'Efectivo' },
+    { id: 2, name: 'Mercado Pago' },
+    { id: 3, name: 'Ualá' }
+  ];
+  const promptKb = buildTransferPromptKeyboard('test_temp_123', 'src', accounts, 3);
+  assert.ok(promptKb.inline_keyboard);
+  // Account 3 should be excluded
+  const flattened = promptKb.inline_keyboard.flat();
+  assert.strictEqual(flattened.some(btn => btn.callback_data === 'tf_src:test_temp_123:3'), false);
+  assert.strictEqual(flattened.some(btn => btn.callback_data === 'tf_src:test_temp_123:1'), true);
+  assert.strictEqual(flattened.some(btn => btn.callback_data === 'tf_cancel:test_temp_123'), true);
+});
+
+test('TelegramBot: handleTelegramCallbackQuery handles tf_src, tf_dst, tf_cancel and tf_del', async () => {
+  const originalFetch = globalThis.fetch;
+  let createdTfId = null;
+
+  try {
+    globalThis.fetch = async () => ({
+      ok: true,
+      json: async () => ({ ok: true, result: {} })
+    });
+
+    // 1. tf_src flow: pending transfer missing source
+    const tempIdSrc = 'test_tf_src_' + Date.now();
+    pendingTransfers.set(tempIdSrc, {
+      amount: 18000,
+      source_account_id: null,
+      target_account_id: 4, // Supervielle
+      date: '2026-10-12',
+      notes: 'Test pick source',
+      createdAt: Date.now()
+    });
+
+    await handleTelegramCallbackQuery(
+      {
+        id: 'query_tf_1',
+        from: { id: 12345 },
+        data: `tf_src:${tempIdSrc}:3`, // picked Ualá (id 3)
+        message: { chat: { id: 12345 }, message_id: 201 }
+      },
+      'fake_token',
+      '12345'
+    );
+
+    assert.strictEqual(pendingTransfers.has(tempIdSrc), false);
+    const inserted1 = db.prepare('SELECT * FROM account_transfers WHERE amount_credited = 18000 AND notes = ? ORDER BY id DESC LIMIT 1').get('Test pick source');
+    assert.ok(inserted1);
+    assert.strictEqual(inserted1.source_account_id, 3);
+    assert.strictEqual(inserted1.target_account_id, 4);
+    createdTfId = inserted1.id;
+
+    // 2. tf_cancel flow
+    const tempIdCancel = 'test_tf_cancel_' + Date.now();
+    pendingTransfers.set(tempIdCancel, {
+      amount: 5000,
+      source_account_id: 3,
+      target_account_id: null,
+      createdAt: Date.now()
+    });
+
+    await handleTelegramCallbackQuery(
+      {
+        id: 'query_tf_2',
+        from: { id: 12345 },
+        data: `tf_cancel:${tempIdCancel}`,
+        message: { chat: { id: 12345 }, message_id: 202 }
+      },
+      'fake_token',
+      '12345'
+    );
+    assert.strictEqual(pendingTransfers.has(tempIdCancel), false);
+
+    // 3. tf_del flow: delete the transfer created in step 1
+    await handleTelegramCallbackQuery(
+      {
+        id: 'query_tf_3',
+        from: { id: 12345 },
+        data: `tf_del:${createdTfId}`,
+        message: { chat: { id: 12345 }, message_id: 203 }
+      },
+      'fake_token',
+      '12345'
+    );
+
+    const afterDel = getTransferById(createdTfId);
+    assert.strictEqual(afterDel, null);
+    createdTfId = null;
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (createdTfId) {
+      db.prepare('DELETE FROM account_movements WHERE ref_type = ? AND ref_id = ?').run('transfer', createdTfId);
+      db.prepare('DELETE FROM account_transfers WHERE id = ?').run(createdTfId);
     }
   }
 });
