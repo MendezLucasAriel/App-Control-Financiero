@@ -79,8 +79,10 @@ router.get('/', (req, res) => {
         }
       }
 
+      const effectiveCurrency = version.currency || item.currency || 'ARS';
       regularResult.push({
         ...item,
+        currency: effectiveCurrency,
         is_installment: false,
         current_amount: version.amount,
         payment_method: effectivePaymentMethod,
@@ -165,7 +167,8 @@ router.get('/', (req, res) => {
         is_overdue: isOverdue,
         days_overdue: daysOverdue,
         paid_at: payment ? payment.paid_at : null,
-        payment_transaction_id: payment ? payment.transaction_id : null
+        payment_transaction_id: payment ? payment.transaction_id : null,
+        currency: 'ARS'
       };
     });
 
@@ -200,18 +203,19 @@ router.get('/:id/history', (req, res) => {
 // POST /api/fixed-expenses (create new)
 router.post('/', (req, res) => {
   try {
-    const { name, category_id, subdivision_id, amount, effective_from, due_day, notes, payment_method, account_id } = req.body;
+    const { name, category_id, subdivision_id, amount, effective_from, due_day, notes, payment_method, account_id, currency } = req.body;
     if (!name || amount === undefined) {
       return res.status(400).json({ success: false, message: 'Nombre y monto son requeridos.' });
     }
 
+    const curr = currency === 'USD' ? 'USD' : 'ARS';
     const startMonth = effective_from || new Date().toISOString().slice(0, 7);
 
     const stmt = db.prepare(`
-      INSERT INTO fixed_expenses (name, category_id, subdivision_id, due_day, notes, is_active)
-      VALUES (?, ?, ?, ?, ?, 1)
+      INSERT INTO fixed_expenses (name, category_id, subdivision_id, due_day, notes, is_active, currency)
+      VALUES (?, ?, ?, ?, ?, 1, ?)
     `);
-    const info = stmt.run(name.trim(), category_id || null, subdivision_id || null, due_day || 10, notes || null);
+    const info = stmt.run(name.trim(), category_id || null, subdivision_id || null, due_day || 10, notes || null, curr);
     const fixedExpenseId = info.lastInsertRowid;
 
     const pm = payment_method ? String(payment_method).trim() : 'Mercado Pago';
@@ -220,12 +224,12 @@ router.post('/', (req, res) => {
 
     // Create initial version
     db.prepare(`
-      INSERT INTO fixed_expense_versions (fixed_expense_id, amount, effective_from, effective_to, payment_method, account_id)
-      VALUES (?, ?, ?, NULL, ?, ?)
-    `).run(fixedExpenseId, Number(amount), startMonth, pm, targetAccId);
+      INSERT INTO fixed_expense_versions (fixed_expense_id, amount, effective_from, effective_to, payment_method, account_id, currency)
+      VALUES (?, ?, ?, NULL, ?, ?, ?)
+    `).run(fixedExpenseId, Number(amount), startMonth, pm, targetAccId, curr);
 
     const created = db.prepare('SELECT * FROM fixed_expenses WHERE id = ?').get(fixedExpenseId);
-    res.json({ success: true, data: { ...created, initial_amount: Number(amount), payment_method: pm, account_id: targetAccId } });
+    res.json({ success: true, data: { ...created, initial_amount: Number(amount), payment_method: pm, account_id: targetAccId, currency: curr } });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
@@ -235,7 +239,7 @@ router.post('/', (req, res) => {
 router.put('/:id/update-amount', (req, res) => {
   try {
     const { id } = req.params;
-    const { new_amount, effective_from, payment_method, account_id } = req.body;
+    const { new_amount, effective_from, payment_method, account_id, currency } = req.body;
 
     if (!effective_from) {
       return res.status(400).json({
@@ -244,10 +248,10 @@ router.put('/:id/update-amount', (req, res) => {
       });
     }
 
-    if (new_amount === undefined && payment_method === undefined) {
+    if (new_amount === undefined && payment_method === undefined && currency === undefined) {
       return res.status(400).json({
         success: false,
-        message: 'Debe ingresar al menos un nuevo monto o un nuevo medio de pago.'
+        message: 'Debe ingresar al menos un nuevo monto, medio de pago o moneda.'
       });
     }
 
@@ -274,6 +278,8 @@ router.put('/:id/update-amount', (req, res) => {
       ? String(payment_method).trim()
       : (currentVersion?.payment_method || 'Mercado Pago');
 
+    const finalCurrency = currency === 'USD' ? 'USD' : (currency === 'ARS' ? 'ARS' : (currentVersion?.currency || 'ARS'));
+
     const resolved = resolveTransactionAccount(account_id !== undefined ? account_id : currentVersion?.account_id, finalPm);
     const finalAccId = resolved.error ? (currentVersion?.account_id || null) : resolved.accountId;
 
@@ -297,9 +303,9 @@ router.put('/:id/update-amount', (req, res) => {
     if (exactMatch) {
       db.prepare(`
         UPDATE fixed_expense_versions
-        SET amount = ?, payment_method = ?, account_id = ?
+        SET amount = ?, payment_method = ?, account_id = ?, currency = ?
         WHERE id = ?
-      `).run(finalAmount, finalPm, finalAccId, exactMatch.id);
+      `).run(finalAmount, finalPm, finalAccId, finalCurrency, exactMatch.id);
     } else {
       // Find if there is a next version starting after effective_from
       const nextVersion = db.prepare(`
@@ -312,14 +318,16 @@ router.put('/:id/update-amount', (req, res) => {
 
       // Insert new version
       db.prepare(`
-        INSERT INTO fixed_expense_versions (fixed_expense_id, amount, effective_from, effective_to, payment_method, account_id)
-        VALUES (?, ?, ?, ?, ?, ?)
-      `).run(id, finalAmount, effective_from, effectiveTo, finalPm, finalAccId);
+        INSERT INTO fixed_expense_versions (fixed_expense_id, amount, effective_from, effective_to, payment_method, account_id, currency)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(id, finalAmount, effective_from, effectiveTo, finalPm, finalAccId, finalCurrency);
     }
+
+    db.prepare('UPDATE fixed_expenses SET currency = ? WHERE id = ?').run(finalCurrency, id);
 
     res.json({
       success: true,
-      message: `Gasto fijo actualizado a $${finalAmount} (${finalPm}) con vigencia a partir de ${effective_from}. Los meses anteriores se conservan sin modificaciones.`
+      message: `Gasto fijo actualizado a ${finalCurrency === 'USD' ? 'US$' : '$'}${finalAmount} (${finalPm}) con vigencia a partir de ${effective_from}. Los meses anteriores se conservan sin modificaciones.`
     });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
@@ -335,7 +343,7 @@ router.put('/:id', (req, res) => {
       return res.status(404).json({ success: false, message: 'Gasto fijo no encontrado.' });
     }
 
-    const { name, category_id, subdivision_id, due_day, notes, is_active } = req.body;
+    const { name, category_id, subdivision_id, due_day, notes, is_active, currency } = req.body;
 
     const updates = [];
     const params = [];
@@ -363,6 +371,12 @@ router.put('/:id', (req, res) => {
     if (is_active !== undefined) {
       updates.push('is_active = ?');
       params.push(is_active ? 1 : 0);
+    }
+    if (currency !== undefined) {
+      const c = currency === 'USD' ? 'USD' : 'ARS';
+      updates.push('currency = ?');
+      params.push(c);
+      db.prepare(`UPDATE fixed_expense_versions SET currency = ? WHERE fixed_expense_id = ? AND effective_to IS NULL`).run(c, id);
     }
 
     if (updates.length > 0) {
@@ -432,13 +446,15 @@ router.post('/:id/payment', (req, res) => {
           return res.status(400).json({ success: false, message: resolved.error });
         }
 
+        const expenseCurrency = version?.currency || fixedExp.currency || 'ARS';
+
         // Automatically create transaction in transactions table
         const txInfo = db.prepare(`
           INSERT INTO transactions (
             type, amount, date, time, category_id, subdivision_id,
             description, payment_method, is_microexpense, fixed_expense_id,
-            account_id
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+            account_id, currency
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
         `).run(
           'gasto',
           amount,
@@ -449,7 +465,8 @@ router.post('/:id/payment', (req, res) => {
           `Pago de gasto fijo: ${fixedExp.name} (${month})`,
           pm,
           id,
-          resolved.accountId
+          resolved.accountId,
+          expenseCurrency
         );
         transactionId = txInfo.lastInsertRowid;
       } else if (existing) {
