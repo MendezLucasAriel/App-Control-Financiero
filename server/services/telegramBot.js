@@ -12,11 +12,15 @@ import { transcribeAudio } from './whisperService.js';
 import { notifyTransactionChange } from './eventBus.js';
 import { startReminderScheduler, stopReminderScheduler } from './reminderScheduler.js';
 
-function formatMoney(amount) {
+function formatMoney(amount, currency = 'ARS') {
   try {
+    if (currency === 'USD') {
+      const formatted = new Intl.NumberFormat('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(amount || 0);
+      return `US$ ${formatted}`;
+    }
     return new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS', minimumFractionDigits: 2 }).format(amount || 0);
   } catch {
-    return `$${Number(amount || 0).toLocaleString('es-AR')}`;
+    return currency === 'USD' ? `US$ ${Number(amount || 0).toLocaleString('es-AR')}` : `$${Number(amount || 0).toLocaleString('es-AR')}`;
   }
 }
 
@@ -1398,6 +1402,7 @@ export function deleteTransactionById(txId) {
 // Build standard receipt text
 export function formatTransactionReceipt(tx, extraNote = '') {
   const isInc = tx.type === 'ingreso';
+  const currency = tx.currency || 'ARS';
   const catDisplay = tx.category_name
     ? (tx.subdivision_name ? `${tx.category_name} ➔ ${tx.subdivision_name}` : tx.category_name)
     : 'Sin categoría';
@@ -1407,7 +1412,7 @@ export function formatTransactionReceipt(tx, extraNote = '') {
   if (extraNote) text += `${extraNote}\n\n`;
   text += `✅ *Movimiento guardado exitosamente*\n\n`;
   text += `📝 *Concepto:* ${tx.description}\n`;
-  text += `💵 *Monto:* ${isInc ? '+' : '-'}${formatMoney(tx.amount)}\n`;
+  text += `💵 *Monto:* ${isInc ? '+' : '-'}${formatMoney(tx.amount, currency)}\n`;
   text += `🏷️ *Tipo:* ${isInc ? 'Ingreso' : 'Gasto'}\n`;
   text += `📁 *Categoría:* ${catDisplay}\n`;
   text += `💳 *Medio:* ${methodDisplay}\n`;
@@ -1474,21 +1479,39 @@ Enviame una foto de un ticket de compra o una captura de Mercado Pago y la extra
 
   if (text.startsWith('/resumen') || text.startsWith('/saldo')) {
     const currentMonth = new Date().toISOString().slice(0, 7);
-    const incRow = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso' AND strftime('%Y-%m', date) = ?").get(currentMonth);
-    const expRow = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto' AND strftime('%Y-%m', date) = ?").get(currentMonth);
-    const countRow = db.prepare("SELECT COUNT(*) as count FROM transactions WHERE strftime('%Y-%m', date) = ?").get(currentMonth);
+    const incRowArs = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso' AND strftime('%Y-%m', date) = ? AND COALESCE(currency, 'ARS') = 'ARS'").get(currentMonth);
+    const expRowArs = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto' AND strftime('%Y-%m', date) = ? AND COALESCE(currency, 'ARS') = 'ARS'").get(currentMonth);
+    const countRowArs = db.prepare("SELECT COUNT(*) as count FROM transactions WHERE strftime('%Y-%m', date) = ? AND COALESCE(currency, 'ARS') = 'ARS'").get(currentMonth);
 
-    const inc = incRow?.total || 0;
-    const exp = expRow?.total || 0;
-    const balance = inc - exp;
+    const incArs = incRowArs?.total || 0;
+    const expArs = expRowArs?.total || 0;
+    const balanceArs = incArs - expArs;
 
-    const summaryText = `📊 *Resumen de ${currentMonth}*
+    let summaryText = `📊 *Resumen de ${currentMonth}*
 
-🟢 *Ingresos:* ${formatMoney(inc)}
-🔴 *Gastos:* ${formatMoney(exp)}
-⚖️ *Balance Neto:* ${balance >= 0 ? '🟢 ' : '🔴 '}${formatMoney(balance)}
+🟢 *Ingresos:* ${formatMoney(incArs, 'ARS')}
+🔴 *Gastos:* ${formatMoney(expArs, 'ARS')}
+⚖️ *Balance Neto:* ${balanceArs >= 0 ? '🟢 ' : '🔴 '}${formatMoney(balanceArs, 'ARS')}
 
-📝 *Movimientos registrados:* ${countRow?.count || 0}`;
+📝 *Movimientos registrados:* ${countRowArs?.count || 0}`;
+
+    // USD summary block if USD movements exist
+    const incRowUsd = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso' AND strftime('%Y-%m', date) = ? AND currency = 'USD'").get(currentMonth);
+    const expRowUsd = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto' AND strftime('%Y-%m', date) = ? AND currency = 'USD'").get(currentMonth);
+    const countRowUsd = db.prepare("SELECT COUNT(*) as count FROM transactions WHERE strftime('%Y-%m', date) = ? AND currency = 'USD'").get(currentMonth);
+
+    const incUsd = incRowUsd?.total || 0;
+    const expUsd = expRowUsd?.total || 0;
+    const countUsd = countRowUsd?.count || 0;
+
+    if (countUsd > 0 || incUsd > 0 || expUsd > 0) {
+      const balanceUsd = incUsd - expUsd;
+      summaryText += `\n\n💵 *Movimientos en USD:*
+🟢 *Ingresos:* ${formatMoney(incUsd, 'USD')}
+🔴 *Gastos:* ${formatMoney(expUsd, 'USD')}
+⚖️ *Balance Neto:* ${balanceUsd >= 0 ? '🟢 ' : '🔴 '}${formatMoney(balanceUsd, 'USD')}
+📝 *Movimientos:* ${countUsd}`;
+    }
 
     await sendTelegramMessage(token, chatId, summaryText);
     return;
@@ -1497,7 +1520,7 @@ Enviame una foto de un ticket de compra o una captura de Mercado Pago y la extra
   // Handle /movimientos or /ultimos command
   if (text.startsWith('/movimientos') || text.startsWith('/ultimos') || text.startsWith('/historial')) {
     const rows = db.prepare(`
-      SELECT t.id, t.date, t.description, t.amount, t.type, t.payment_method,
+      SELECT t.id, t.date, t.description, t.amount, t.type, t.payment_method, t.currency,
              c.name as category_name, s.name as subdivision_name
       FROM transactions t
       LEFT JOIN categories c ON t.category_id = c.id
@@ -1521,7 +1544,7 @@ Enviame una foto de un ticket de compra o una captura de Mercado Pago y la extra
         ? (r.subdivision_name ? `${r.category_name} ➔ ${r.subdivision_name}` : r.category_name)
         : 'Sin categoría';
 
-      msg += `${i + 1}. ${icon} *${sign}${formatMoney(r.amount)}* | ${r.description}\n`;
+      msg += `${i + 1}. ${icon} *${sign}${formatMoney(r.amount, r.currency || 'ARS')}* | ${r.description}\n`;
       msg += `   └ _${cat}_ • ${r.payment_method || 'General'} • \`${r.date}\`\n\n`;
     }
 

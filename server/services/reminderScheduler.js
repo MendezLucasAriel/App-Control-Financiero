@@ -4,12 +4,16 @@ import { getTelegramSettings, sendTelegramMessage } from './telegramBot.js';
 
 export const REMINDER_THRESHOLDS = [7, 3, 1, 0];
 
-// Format Argentine Peso currency
-export function formatMoney(amount) {
+// Format Argentine Peso or US Dollar currency
+export function formatMoney(amount, currency = 'ARS') {
   try {
+    if (currency === 'USD') {
+      const formatted = new Intl.NumberFormat('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(amount || 0);
+      return `US$ ${formatted}`;
+    }
     return new Intl.NumberFormat('es-AR', { style: 'currency', currency: 'ARS', minimumFractionDigits: 2 }).format(amount || 0);
   } catch {
-    return `$${Number(amount || 0).toLocaleString('es-AR')}`;
+    return currency === 'USD' ? `US$ ${Number(amount || 0).toLocaleString('es-AR')}` : `$${Number(amount || 0).toLocaleString('es-AR')}`;
   }
 }
 
@@ -57,7 +61,7 @@ export function getPendingRemindersForMonth(dbInstance, targetMonth, referenceDa
 
   // 1. Fixed Expenses active for targetMonth
   const fixedExpenses = dbInstance.prepare(`
-    SELECT fe.id, fe.name, fe.due_day
+    SELECT fe.id, fe.name, fe.due_day, fe.currency
     FROM fixed_expenses fe
     WHERE fe.is_active = 1
   `).all();
@@ -65,7 +69,7 @@ export function getPendingRemindersForMonth(dbInstance, targetMonth, referenceDa
   for (const item of fixedExpenses) {
     // Check version applicable to targetMonth
     const version = dbInstance.prepare(`
-      SELECT amount, payment_method
+      SELECT amount, payment_method, currency
       FROM fixed_expense_versions
       WHERE fixed_expense_id = ?
         AND effective_from <= ?
@@ -105,6 +109,7 @@ export function getPendingRemindersForMonth(dbInstance, targetMonth, referenceDa
           month: targetMonth,
           name: item.name,
           amount: Number(version.amount),
+          currency: version.currency || item.currency || 'ARS',
           payment_method: version.payment_method || 'Mercado Pago',
           due_date: dueDate,
           diff_days: diffDays,
@@ -224,7 +229,7 @@ export function formatConsolidatedReminderMessage(items) {
     for (const item of groupItems) {
       const typeLabel = item.reminder_type === 'fixed_expense' ? 'Gasto fijo' : 'Cuota';
       text += `• *${item.name}* [_${typeLabel}_]\n`;
-      text += `   └ Monto: *${formatMoney(item.amount)}* • ${item.payment_method}\n`;
+      text += `   └ Monto: *${formatMoney(item.amount, item.currency || 'ARS')}* • ${item.payment_method}\n`;
     }
     text += '\n';
   }
