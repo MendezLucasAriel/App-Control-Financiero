@@ -27,7 +27,8 @@ import {
   fetchCreditCards
 } from '../services/api';
 import AccountSelect from './investments/AccountSelect';
-import { formatCurrency, formatMonthName, getTodayLocalDate, getCurrentLocalTime } from '../utils/format';
+import { SegmentedControl } from './investments/ui';
+import { formatCurrency, formatMoney, formatMonthName, getTodayLocalDate, getCurrentLocalTime } from '../utils/format';
 
 export default function FixedExpensesView({ currentMonth, categories, refreshKey, onRefreshNeeded }) {
   const [fixedExpenses, setFixedExpenses] = useState([]);
@@ -42,6 +43,7 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
   // Edit Modal state (general info + versioned amount & payment method)
   const [selectedExpenseForEdit, setSelectedExpenseForEdit] = useState(null);
   const [editName, setEditName] = useState('');
+  const [editCurrency, setEditCurrency] = useState('ARS');
   const [editAmount, setEditAmount] = useState('');
   const [editDueDay, setEditDueDay] = useState(10);
   const [editCategoryId, setEditCategoryId] = useState('');
@@ -60,6 +62,7 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
   // New Fixed Expense Modal state
   const [isNewModalOpen, setIsNewModalOpen] = useState(false);
   const [newName, setNewName] = useState('');
+  const [newCurrency, setNewCurrency] = useState('ARS');
   const [newInitialAmount, setNewInitialAmount] = useState('');
   const [newDueDay, setNewDueDay] = useState(10);
   const [newCategoryId, setNewCategoryId] = useState('');
@@ -155,6 +158,7 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
   const handleOpenEditModal = (item) => {
     setSelectedExpenseForEdit(item);
     setEditName(item.name || '');
+    setEditCurrency(item.currency || 'ARS');
     setEditAmount(String(item.current_amount || ''));
     setEditDueDay(item.due_day || 10);
     setEditCategoryId(item.category_id ? String(item.category_id) : '');
@@ -186,6 +190,7 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
       // 1. Update general info
       const generalRes = await updateFixedExpense(selectedExpenseForEdit.id, {
         name: editName.trim(),
+        currency: editCurrency,
         category_id: editCategoryId ? Number(editCategoryId) : null,
         subdivision_id: editSubdivisionId ? Number(editSubdivisionId) : null,
         due_day: Number(editDueDay),
@@ -196,6 +201,7 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
       // 2. Update versioned amount & payment method
       const versionRes = await updateFixedExpenseAmount(selectedExpenseForEdit.id, {
         new_amount: Number(editAmount),
+        currency: editCurrency,
         payment_method: editPaymentMethod.trim() || 'Mercado Pago',
         account_id: editAccountId ? Number(editAccountId) : null,
         effective_from: editEffectiveFrom
@@ -237,6 +243,7 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
     try {
       const res = await createFixedExpense({
         name: newName.trim(),
+        currency: newCurrency,
         amount: Number(newInitialAmount),
         effective_from: currentMonth,
         due_day: Number(newDueDay),
@@ -251,6 +258,7 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
 
       setIsNewModalOpen(false);
       setNewName('');
+      setNewCurrency('ARS');
       setNewInitialAmount('');
       setNewNotes('');
       setNewPaymentMethod('Mercado Pago');
@@ -276,14 +284,35 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
     }
   };
 
-  const totalFixed = fixedExpenses.reduce((acc, item) => acc + (Number(item.current_amount) || 0), 0);
-  const totalPaid = fixedExpenses
-    .filter(item => item.payment_status === 'paid')
+  const totalFixedArs = fixedExpenses
+    .filter(i => (i.currency || 'ARS') === 'ARS')
     .reduce((acc, item) => acc + (Number(item.current_amount) || 0), 0);
+  const totalFixedUsd = fixedExpenses
+    .filter(i => i.currency === 'USD')
+    .reduce((acc, item) => acc + (Number(item.current_amount) || 0), 0);
+
+  const totalPaidArs = fixedExpenses
+    .filter(item => item.payment_status === 'paid' && (item.currency || 'ARS') === 'ARS')
+    .reduce((acc, item) => acc + (Number(item.current_amount) || 0), 0);
+  const totalPaidUsd = fixedExpenses
+    .filter(item => item.payment_status === 'paid' && item.currency === 'USD')
+    .reduce((acc, item) => acc + (Number(item.current_amount) || 0), 0);
+
   const overdueItems = fixedExpenses.filter(item => item.payment_status === 'overdue');
-  const totalOverdue = overdueItems.reduce((acc, item) => acc + (Number(item.current_amount) || 0), 0);
+  const totalOverdueArs = overdueItems
+    .filter(i => (i.currency || 'ARS') === 'ARS')
+    .reduce((acc, item) => acc + (Number(item.current_amount) || 0), 0);
+  const totalOverdueUsd = overdueItems
+    .filter(i => i.currency === 'USD')
+    .reduce((acc, item) => acc + (Number(item.current_amount) || 0), 0);
+
   const pendingItems = fixedExpenses.filter(item => item.payment_status === 'pending');
-  const totalPending = pendingItems.reduce((acc, item) => acc + (Number(item.current_amount) || 0), 0);
+  const totalPendingArs = pendingItems
+    .filter(i => (i.currency || 'ARS') === 'ARS')
+    .reduce((acc, item) => acc + (Number(item.current_amount) || 0), 0);
+  const totalPendingUsd = pendingItems
+    .filter(i => i.currency === 'USD')
+    .reduce((acc, item) => acc + (Number(item.current_amount) || 0), 0);
 
   const expenseCategories = categories.filter(c => c.type === 'gasto');
   const selectedNewCat = expenseCategories.find(c => String(c.id) === String(newCategoryId));
@@ -319,13 +348,27 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="p-4 rounded-xl bg-slate-900/80 border border-slate-800 shadow-md">
           <p className="text-xs text-slate-400 font-medium">Total Fijos Mes</p>
-          <p className="text-xl font-bold text-white mt-1">{formatCurrency(totalFixed)}</p>
+          <div className="flex items-baseline gap-2 flex-wrap mt-1">
+            <span className="text-xl font-bold text-white">{formatMoney(totalFixedArs, 'ARS')}</span>
+            {totalFixedUsd > 0 && (
+              <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                +{formatMoney(totalFixedUsd, 'USD')}
+              </span>
+            )}
+          </div>
           <p className="text-[11px] text-slate-500 mt-0.5">{fixedExpenses.length} servicios y obligaciones</p>
         </div>
 
         <div className="p-4 rounded-xl bg-emerald-950/20 border border-emerald-800/40 shadow-md">
           <p className="text-xs text-emerald-400 font-medium">Ya Pagados</p>
-          <p className="text-xl font-bold text-emerald-300 mt-1">{formatCurrency(totalPaid)}</p>
+          <div className="flex items-baseline gap-2 flex-wrap mt-1">
+            <span className="text-xl font-bold text-emerald-300">{formatMoney(totalPaidArs, 'ARS')}</span>
+            {totalPaidUsd > 0 && (
+              <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                +{formatMoney(totalPaidUsd, 'USD')}
+              </span>
+            )}
+          </div>
           <p className="text-[11px] text-emerald-500/80 mt-0.5">
             {fixedExpenses.filter(i => i.payment_status === 'paid').length} de {fixedExpenses.length} abonados
           </p>
@@ -333,7 +376,14 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
 
         <div className="p-4 rounded-xl bg-amber-950/20 border border-amber-800/40 shadow-md">
           <p className="text-xs text-amber-400 font-medium">Pendientes (A vencer)</p>
-          <p className="text-xl font-bold text-amber-300 mt-1">{formatCurrency(totalPending)}</p>
+          <div className="flex items-baseline gap-2 flex-wrap mt-1">
+            <span className="text-xl font-bold text-amber-300">{formatMoney(totalPendingArs, 'ARS')}</span>
+            {totalPendingUsd > 0 && (
+              <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                +{formatMoney(totalPendingUsd, 'USD')}
+              </span>
+            )}
+          </div>
           <p className="text-[11px] text-amber-500/80 mt-0.5">
             {pendingItems.length} obligaciones a término
           </p>
@@ -354,9 +404,16 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
               </span>
             )}
           </div>
-          <p className={`text-xl font-bold mt-1 ${overdueItems.length > 0 ? 'text-rose-300' : 'text-slate-400'}`}>
-            {formatCurrency(totalOverdue)}
-          </p>
+          <div className="flex items-baseline gap-2 flex-wrap mt-1">
+            <span className={`text-xl font-bold ${overdueItems.length > 0 ? 'text-rose-300' : 'text-slate-400'}`}>
+              {formatMoney(totalOverdueArs, 'ARS')}
+            </span>
+            {totalOverdueUsd > 0 && (
+              <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-rose-500/10 text-rose-400 border border-rose-500/20">
+                +{formatMoney(totalOverdueUsd, 'USD')}
+              </span>
+            )}
+          </div>
           <p className={`text-[11px] mt-0.5 ${overdueItems.length > 0 ? 'text-rose-400 font-semibold' : 'text-slate-500'}`}>
             {overdueItems.length > 0 ? `${overdueItems.length} vencida${overdueItems.length > 1 ? 's' : ''} sin abonar` : 'Al día, sin vencimientos impagos'}
           </p>
@@ -505,6 +562,12 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
                           {item.name}
                         </span>
 
+                        {item.currency === 'USD' && (
+                          <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                            US$
+                          </span>
+                        )}
+
                         {item.is_installment && (
                           <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-500/20 text-purple-300 border border-purple-500/40 flex items-center gap-1">
                             <CreditCard className="w-3 h-3" /> {item.installment_info}
@@ -570,7 +633,7 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
                   <div className="flex items-center justify-between sm:justify-end gap-3 pl-11 sm:pl-0">
                     <div className="text-right">
                       <p className="text-base font-bold text-white">
-                        {formatCurrency(item.current_amount)}
+                        {formatMoney(item.current_amount, item.currency || 'ARS')}
                       </p>
                       <p className="text-[10px] text-slate-400">
                         {item.is_installment ? 'cuota del mes' : `para ${formatMonthName(currentMonth)}`}
@@ -737,13 +800,29 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
                   El monto y medio de pago se aplicarán a partir del mes seleccionado. Los meses anteriores se mantendrán intactos con sus valores históricos.
                 </p>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
                     <label className="block text-xs font-semibold text-slate-300 mb-1">
-                      Monto Vigente ($) *
+                      Moneda
+                    </label>
+                    <SegmentedControl
+                      options={[
+                        { value: 'ARS', label: 'ARS ($)' },
+                        { value: 'USD', label: 'USD (US$)' }
+                      ]}
+                      value={editCurrency}
+                      onChange={setEditCurrency}
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">
+                      Monto Vigente ({editCurrency === 'USD' ? 'US$' : '$'}) *
                     </label>
                     <div className="relative">
-                      <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400 font-bold">$</span>
+                      <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400 font-bold">
+                        {editCurrency === 'USD' ? 'US$' : '$'}
+                      </span>
                       <input
                         type="number"
                         step="0.01"
@@ -751,7 +830,7 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
                         value={editAmount}
                         onChange={(e) => setEditAmount(e.target.value)}
                         placeholder="0.00"
-                        className="w-full pl-8 pr-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white font-bold text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                        className={`w-full ${editCurrency === 'USD' ? 'pl-11' : 'pl-8'} pr-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white font-bold text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500`}
                       />
                     </div>
                   </div>
@@ -868,11 +947,16 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
                         }`}
                       >
                         <div className="flex items-center justify-between">
-                          <div>
+                          <div className="flex items-center flex-wrap gap-1.5">
                             <span className="text-base font-bold text-white">
-                              {formatCurrency(ver.amount)}
+                              {formatMoney(ver.amount, ver.currency || selectedExpenseForHistory.currency || 'ARS')}
                             </span>
-                            <span className="ml-2 text-xs text-indigo-300 font-medium">
+                            {(ver.currency || selectedExpenseForHistory.currency) === 'USD' && (
+                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                                US$
+                              </span>
+                            )}
+                            <span className="text-xs text-indigo-300 font-medium">
                               • {ver.payment_method || 'Mercado Pago'}
                             </span>
                           </div>
@@ -939,20 +1023,39 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Monto Inicial ($) *
+                    Moneda
                   </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    required
-                    value={newInitialAmount}
-                    onChange={(e) => setNewInitialAmount(e.target.value)}
-                    placeholder="0.00"
-                    className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white font-bold text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  <SegmentedControl
+                    options={[
+                      { value: 'ARS', label: 'ARS ($)' },
+                      { value: 'USD', label: 'USD (US$)' }
+                    ]}
+                    value={newCurrency}
+                    onChange={setNewCurrency}
                   />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-300 mb-1">
+                    Monto Inicial ({newCurrency === 'USD' ? 'US$' : '$'}) *
+                  </label>
+                  <div className="relative">
+                    <span className="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400 font-bold">
+                      {newCurrency === 'USD' ? 'US$' : '$'}
+                    </span>
+                    <input
+                      type="number"
+                      step="0.01"
+                      required
+                      value={newInitialAmount}
+                      onChange={(e) => setNewInitialAmount(e.target.value)}
+                      placeholder="0.00"
+                      className={`w-full ${newCurrency === 'USD' ? 'pl-11' : 'pl-8'} pr-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white font-bold text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500`}
+                    />
+                  </div>
                 </div>
 
                 <div>

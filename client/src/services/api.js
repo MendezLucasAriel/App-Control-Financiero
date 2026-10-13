@@ -1,7 +1,7 @@
 const API_BASE = '/api';
 
-export async function fetchAnalytics(month) {
-  const res = await fetch(`${API_BASE}/analytics/monthly?month=${month}`);
+export async function fetchAnalytics(month, currency = 'ARS') {
+  const res = await fetch(`${API_BASE}/analytics/monthly?month=${month}&currency=${currency}`);
   return res.json();
 }
 
@@ -220,6 +220,7 @@ export async function fetchWhisperDiagnostics() {
 export async function fetchCapitalProjection(params = {}) {
   const searchParams = new URLSearchParams();
   if (params.month) searchParams.append('month', params.month);
+  if (params.currency) searchParams.append('currency', params.currency);
   if (params.months_ahead) searchParams.append('months_ahead', params.months_ahead);
   if (params.mode) searchParams.append('mode', params.mode);
   if (params.base_income !== undefined && params.base_income !== null && params.base_income !== '') {
@@ -238,6 +239,7 @@ export async function fetchCapitalProjection(params = {}) {
 export async function fetchCategoryDistribution(params = {}) {
   const searchParams = new URLSearchParams();
   if (params.type) searchParams.append('type', params.type);
+  if (params.currency) searchParams.append('currency', params.currency);
   if (params.period) searchParams.append('period', params.period);
   if (params.month) searchParams.append('month', params.month);
   if (params.from) searchParams.append('from', params.from);
