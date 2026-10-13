@@ -3,7 +3,7 @@
 > **⚠️ PROTOCOLO OBLIGATORIO DE MANTENIMIENTO PARA LA IA (Antigravity):**
 > Este documento es la fuente de verdad arquitectónica del proyecto. Cada vez que desarrollemos o modifiquemos una funcionalidad, agreguemos endpoints, creemos componentes o alteremos el esquema de base de datos, **la IA DEBE actualizar este archivo** para mantener sincronizado el mapa de navegación rápido y evitar inspecciones de carpetas innecesarias o pérdida de contexto entre sesiones.
 >
-> *Última actualización: 2026-10-10*
+> *Última actualización: 2026-10-13*
 
 ---
 
@@ -87,15 +87,15 @@ Control-Financiero-AntiGravity/
         ├── index.css / App.css     # Estilos globales y temas oscuros
         ├── components/             # Componentes de vistas, tarjetas y modales
         │   ├── Header.jsx          # Barra de navegación superior, selector de mes y accesos rápidos
-        │   ├── DashboardView.jsx   # Vista principal con KPIs, franja de patrimonio neto, gráficos y accesos directos
+        │   ├── DashboardView.jsx   # Vista principal bimonetaria con KPIs (conmutador ARS/USD e indicador contraparte simultáneo en esquina), franja de patrimonio neto y gráficos
         │   ├── TransactionsView.jsx# Vista de movimientos con filtros avanzados, búsqueda, comprobantes y badge de cuenta
-        │   ├── FixedExpensesView.jsx # Vista de gastos fijos con versionado temporal de montos y medios de pago, pago a 1 clic, override mensual y modal integral de edición
+        │   ├── FixedExpensesView.jsx # Vista de gastos fijos bimonetaria (ARS/USD) con versionado temporal de montos y medios de pago, pago a 1 clic y override mensual
         │   ├── InstallmentsView.jsx # Vista de compras en cuotas con barras de progreso y cálculo de meses
         │   ├── CreditCardsView.jsx # Vista de tarjetas de crédito con tarjetero visual, ciclos y resúmenes
-        │   ├── CategoryAnalyticsView.jsx # Vista dedicada de Distribución & Porcentajes (Sunburst / Pie)
+        │   ├── CategoryAnalyticsView.jsx # Vista dedicada de Distribución & Porcentajes con selector bimonetario ARS/USD y aislamiento estricto (Sunburst / Pie)
         │   ├── CategoriesManager.jsx # Gestión de categorías y creación de subdivisiones
         │   ├── AntExpenseRadar.jsx # Tarjeta de análisis y proyección de gastos hormiga
-        │   ├── CapitalProjectionCard.jsx # Control de Capital (3 modos: Dinero Restante, Sueldo Fijos, Ahorro Real con Gastos Teóricos 3M) + Calculadora de Meta de Ahorro
+        │   ├── CapitalProjectionCard.jsx # Control de Capital multimoneda (3 modos: Dinero Restante, Sueldo Fijos, Ahorro Real con Gastos Teóricos 3M) + Calculadora de Meta de Ahorro
         │   ├── SmartUploadModal.jsx # Modal para subir/pegar imágenes y escanear comprobantes con IA (con selector opcional de cuenta)
         │   ├── QuickExpenseModal.jsx # Modal de carga manual rápida para gastos normales u hormiga (con selector opcional de cuenta)
         │   ├── CreditCardModal.jsx # Modal de creación y edición de tarjetas de crédito
@@ -144,8 +144,8 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 | :--- | :--- | :--- |
 | `categories` | `id`, `name`, `type` ('ingreso'\|'gasto'), `icon`, `color`, `is_default` | Categorías de primer nivel. |
 | `subdivisions` | `id`, `category_id`, `name`, `is_default` | Subcategorías jerárquicas asociadas a una categoría padre (`FK: category_id -> categories.id ON DELETE CASCADE`). |
-| `fixed_expenses` | `id`, `name`, `category_id`, `subdivision_id`, `due_day`, `notes`, `is_active`, `created_at` | Registro maestro del gasto fijo recurrente mensual. |
-| `fixed_expense_versions` | `id`, `fixed_expense_id`, `amount`, `effective_from` (YYYY-MM), `effective_to` (YYYY-MM\|NULL), `payment_method`, `account_id` | **Histórico de importes y medios de pago**: Permite predeterminar el medio de pago/cuenta y versionar aumentos o cambios de medio de pago a partir de un mes sin alterar meses pasados (`FK: account_id -> accounts.id ON DELETE SET NULL`). |
+| `fixed_expenses` | `id`, `name`, `currency` ('ARS'\|'USD'), `category_id`, `subdivision_id`, `due_day`, `notes`, `is_active`, `created_at` | Registro maestro del gasto fijo recurrente mensual. Soporte multi-moneda (ARS/USD). |
+| `fixed_expense_versions` | `id`, `fixed_expense_id`, `amount`, `currency` ('ARS'\|'USD'), `effective_from` (YYYY-MM), `effective_to` (YYYY-MM\|NULL), `payment_method`, `account_id` | **Histórico de importes, monedas y medios de pago**: Permite predeterminar la divisa, medio de pago/cuenta y versionar aumentos o cambios de condiciones a partir de un mes sin alterar meses pasados (`FK: account_id -> accounts.id ON DELETE SET NULL`). |
 | `fixed_expense_payments` | `id`, `fixed_expense_id`, `month` (YYYY-MM), `status` ('pending'\|'paid'), `paid_at`, `transaction_id` | Control de estado de pago mes a mes por cada gasto fijo (`UNIQUE(fixed_expense_id, month)`). |
 | `installments` | `id`, `description`, `total_amount`, `installment_amount`, `total_installments`, `start_month`, `end_month`, `due_day`, `card_or_entity`, `category_id`, `subdivision_id`, `is_active` | Planes de compras en cuotas (tarjetas o préstamos) categorizadas automáticamente en "Pago de obligaciones". |
 | `installment_payments` | `id`, `installment_id`, `month`, `installment_number`, `status` ('pending'\|'paid'), `paid_at`, `transaction_id` | Seguimiento mensual de cada cuota individual (`UNIQUE(installment_id, month)`). |
@@ -199,12 +199,12 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 - `DELETE /api/categories/subdivisions/:id`: Elimina una subdivisión.
 
 ### C. Gastos Fijos (`server/routes/fixedExpenses.js`)
-- `GET /api/fixed-expenses?month=YYYY-MM`: Obtiene los gastos fijos activos y calcula el monto exacto y medio de pago vigente para el mes indicado, junto con su estado de pago (`paid`, `pending` o `overdue` si superó su `due_day` sin abonar). **Principio de Doble Verdad Histórica**: Para meses pagados, devuelve el `payment_method` y `account_id` reales de la transacción contable vinculada; para meses pendientes, devuelve la versión temporal activa. Excluye automáticamente obligaciones si su vigencia de creación (`effective_from`) es posterior al mes consultado. Para cuotas activas, sincroniza el `due_day` con la tarjeta de crédito vinculada (`credit_cards`), preservando el `due_day` histórico en meses pasados.
-- `POST /api/fixed-expenses`: Registra un nuevo gasto fijo, recibe `payment_method` y `account_id` opcionales, y crea su primera versión histórica.
+- `GET /api/fixed-expenses?month=YYYY-MM`: Obtiene los gastos fijos activos y calcula el monto exacto, divisa (`currency`) y medio de pago vigente para el mes indicado, junto con su estado de pago (`paid`, `pending` o `overdue` si superó su `due_day` sin abonar). **Principio de Doble Verdad Histórica**: Para meses pagados, devuelve el `payment_method` y `account_id` reales de la transacción contable vinculada; para meses pendientes, devuelve la versión temporal activa. Excluye automáticamente obligaciones si su vigencia de creación (`effective_from`) es posterior al mes consultado. Para cuotas activas, sincroniza el `due_day` con la tarjeta de crédito vinculada (`credit_cards`), preservando el `due_day` histórico en meses pasados.
+- `POST /api/fixed-expenses`: Registra un nuevo gasto fijo, recibe `currency` ('ARS'|'USD', default 'ARS'), `payment_method` y `account_id` opcionales, y crea su primera versión histórica.
 - `PUT /api/fixed-expenses/:id`: Actualiza datos generales del gasto fijo (`name`, `category_id`, `subdivision_id`, `due_day`, `notes`, `is_active`).
-- `PUT /api/fixed-expenses/:id/update-amount`: Registra un cambio de condiciones con vigencia temporal (`new_amount`, `payment_method`, `account_id`, `effective_from`), cerrando la versión anterior (`effective_to`) y preservando intactos los meses pasados.
-- `POST /api/fixed-expenses/:id/payment`: Marca o desmarca un gasto fijo como pagado en un mes específico. Soporta override de medio de pago puntual para ese mes (`payment_method`, `account_id`) y fecha/hora personalizada (`date`, `time`, con fallback a fecha y hora local de Argentina), generando automáticamente la transacción contable imputada a la cuenta correspondiente e impactando en el balance de Patrimonio & Inversiones.
-- `GET /api/fixed-expenses/:id/history`: Historial completo de aumentos, cambios de medio de pago y versiones del gasto fijo.
+- `PUT /api/fixed-expenses/:id/update-amount`: Registra un cambio de condiciones con vigencia temporal (`new_amount`, `currency`, `payment_method`, `account_id`, `effective_from`), cerrando la versión anterior (`effective_to`) y preservando intactos los meses pasados.
+- `POST /api/fixed-expenses/:id/payment`: Marca o desmarca un gasto fijo como pagado en un mes específico. Soporta override de medio de pago puntual para ese mes (`payment_method`, `account_id`) y fecha/hora personalizada (`date`, `time`, con fallback a fecha y hora local de Argentina), generando automáticamente la transacción contable imputada con la divisa (`currency`) correspondiente e impactando en el saldo de la cuenta vinculada en Patrimonio & Inversiones.
+- `GET /api/fixed-expenses/:id/history`: Historial completo de aumentos, cambios de moneda, medios de pago y versiones del gasto fijo.
 - `DELETE /api/fixed-expenses/:id`: Desactiva o borra el gasto fijo.
 
 ### D. Cuotas / Installments (`server/routes/installments.js`)
@@ -215,17 +215,17 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 - `DELETE /api/installments/:id`: Elimina un plan de cuotas.
 
 ### E. Analítica e Inteligencia Financiera (`server/routes/analytics.js`)
-- `GET /api/analytics/monthly?month=YYYY-MM`: Resumen integral del mes: ingresos totales, gastos variables, gastos fijos devengados, pagos de cuotas, tasa de ahorro, gastos hormiga y balance neto.
+- `GET /api/analytics/monthly?month=YYYY-MM&currency=ARS|USD`: Resumen integral bimonetario del mes filtrado estrictamente por `currency`: ingresos totales, gastos variables, gastos fijos devengados, pagos de cuotas (ARS), tasa de ahorro, gastos hormiga y balance neto. Devuelve además `counterpart_summary` con las métricas de la divisa contraparte en la misma respuesta para alimentar el indicador secundario del Dashboard.
 - `GET /api/analytics/projection`: **Proyección de capital y ahorro**:
-  - Parámetros: `month` (YYYY-MM), `months_ahead` (1 a 24), `mode` ('runway' | 'with_salary' | 'realistic'), `base_income`, `variable_expense`.
+  - Parámetros: `month` (YYYY-MM), `currency` ('ARS' | 'USD'), `months_ahead` (1 a 24), `mode` ('runway' | 'with_salary' | 'realistic'), `base_income`, `variable_expense`.
   - Modos de simulación:
     1. `'runway'`: Dinero real restante restando compromisos futuros (fijos + cuotas).
     2. `'with_salary'`: Suma sueldo mensual y resta compromisos de fijos y cuotas.
-    3. `'realistic'`: **Ahorro Real**: Suma sueldo mensual y resta compromisos + **Gastos Teóricos Variables** (calculados automáticamente como el promedio de los últimos 3 meses de gastos no fijos).
+    3. `'realistic'`: **Ahorro Real**: Suma sueldo mensual y resta compromisos + **Gastos Teóricos Variables** (calculados automáticamente como el promedio de los últimos 3 meses de gastos no fijos en la moneda activa).
   - Devuelve: `current_balance`, `base_income`, `theoretical_variable_expense`, `avg_variable_3m`, `avg_variable_6m`, `recent_variable_history` y array mensual `projections`.
 - `GET /api/analytics/distribution`: **Distribución y porcentajes jerárquicos**:
-  - Parámetros: `type` ('gasto'\|'ingreso'), `period` ('month'\|'3m'\|'6m'\|'12m'\|'all'), `month`.
-  - Devuelve: Árbol de categorías con totales, `% global`, desglose de subcategorías con `% global` y `% padre` (cuánto representa dentro de su categoría), Ranking Top 10 de subcategorías y evolución histórica mensual.
+  - Parámetros: `type` ('gasto'\|'ingreso'), `period` ('month'\|'3m'\|'6m'\|'12m'\|'all'), `month`, `currency` ('ARS' | 'USD').
+  - Devuelve: Árbol de categorías con totales, `% global`, desglose de subcategorías con `% global` y `% padre` (cuánto representa dentro de su categoría), Ranking Top 10 de subcategorías y evolución histórica mensual calculados de forma 100% aislada sobre la divisa seleccionada.
 
 ### F. Escaneo con IA (`server/routes/ai.js`)
 - `POST /api/ai/parse`: Procesa un archivo de imagen subido (`multipart/form-data`) con Gemini Vision.
