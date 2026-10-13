@@ -26,7 +26,7 @@ import {
   CartesianGrid
 } from 'recharts';
 import { fetchCategoryDistribution } from '../services/api';
-import { formatCurrency } from '../utils/format';
+import { formatMoney } from '../utils/format';
 
 const PERIOD_OPTIONS = [
   { id: 'current', label: 'Mes Actual' },
@@ -45,8 +45,11 @@ const PALETTE = [
 export default function CategoryAnalyticsView({ currentMonth, refreshKey }) {
   const [type, setType] = useState('gasto'); // 'gasto' | 'ingreso'
   const [period, setPeriod] = useState('3m');
+  const [currency, setCurrency] = useState('ARS'); // 'ARS' | 'USD'
   const [chartMode, setChartMode] = useState('pie_drilldown'); // 'pie_drilldown' | 'sunburst'
   
+  const formatCurrency = (val) => formatMoney(val, currency);
+
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState(null);
   const [selectedCategory, setSelectedCategory] = useState(null);
@@ -62,7 +65,8 @@ export default function CategoryAnalyticsView({ currentMonth, refreshKey }) {
         const res = await fetchCategoryDistribution({
           type,
           period,
-          month: currentMonth
+          month: currentMonth,
+          currency
         });
         if (isMounted && res.success) {
           setData(res.data);
@@ -82,7 +86,7 @@ export default function CategoryAnalyticsView({ currentMonth, refreshKey }) {
     loadDistribution();
     return () => { isMounted = false; };
     // eslint-disable-next-line react/exhaustive-deps -- adding selectedCategory would refetch on every drill-down click
-  }, [type, period, currentMonth, refreshKey]);
+  }, [type, period, currency, currentMonth, refreshKey]);
 
   const categories = useMemo(() => data?.categories || [], [data]);
   const topSubdivisions = data?.top_subdivisions || [];
@@ -185,8 +189,34 @@ export default function CategoryAnalyticsView({ currentMonth, refreshKey }) {
             </div>
           </div>
 
-          {/* Type Switcher (Gastos vs Ingresos) & Period Selector */}
+          {/* Currency Switcher, Type Switcher & Period Selector */}
           <div className="flex flex-wrap items-center gap-3">
+            {/* Currency Selector [ ARS | USD ] */}
+            <div className="flex items-center bg-slate-950/80 p-1 rounded-xl border border-slate-800 text-xs font-bold">
+              <button
+                type="button"
+                onClick={() => { setCurrency('ARS'); setSelectedCategory(null); }}
+                className={`px-3 py-1.5 rounded-lg transition-all ${
+                  currency === 'ARS'
+                    ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                ARS
+              </button>
+              <button
+                type="button"
+                onClick={() => { setCurrency('USD'); setSelectedCategory(null); }}
+                className={`px-3 py-1.5 rounded-lg transition-all ${
+                  currency === 'USD'
+                    ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/30'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                USD
+              </button>
+            </div>
+
             {/* Gastos / Ingresos Toggle */}
             <div className="flex items-center bg-slate-950/80 p-1 rounded-xl border border-slate-800 text-xs font-bold">
               <button
@@ -400,7 +430,7 @@ export default function CategoryAnalyticsView({ currentMonth, refreshKey }) {
               <ResponsiveContainer width="100%" height="100%">
                 <PieChart>
                   <Tooltip
-                    content={<CustomTooltip selectedCategory={selectedCategory} chartMode={chartMode} />}
+                    content={<CustomTooltip selectedCategory={selectedCategory} chartMode={chartMode} currency={currency} />}
                     wrapperStyle={{ zIndex: 100, pointerEvents: 'none' }}
                   />
 
@@ -765,10 +795,10 @@ export default function CategoryAnalyticsView({ currentMonth, refreshKey }) {
                 <YAxis
                   stroke="#64748b"
                   tick={{ fontSize: 10 }}
-                  tickFormatter={(val) => `$${val >= 1000 ? `${Math.round(val / 1000)}k` : val}`}
+                  tickFormatter={(val) => currency === 'USD' ? `US$${val >= 1000 ? `${Math.round(val / 1000)}k` : val}` : `$${val >= 1000 ? `${Math.round(val / 1000)}k` : val}`}
                 />
                 <Tooltip
-                  formatter={(val) => [formatCurrency(val), 'Total']}
+                  formatter={(val) => [formatMoney(val, currency), 'Total']}
                   labelFormatter={(l) => `Mes: ${l}`}
                   contentStyle={{ backgroundColor: '#090d16', borderColor: '#334155', borderRadius: '12px', fontSize: '12px' }}
                 />
@@ -787,7 +817,7 @@ export default function CategoryAnalyticsView({ currentMonth, refreshKey }) {
 }
 
 // Custom Tooltip component for Recharts Pie
-function CustomTooltip({ active, payload, selectedCategory }) {
+function CustomTooltip({ active, payload, selectedCategory, currency = 'ARS' }) {
   if (!active || !payload || !payload.length) return null;
   const item = payload[0].payload;
 
@@ -800,7 +830,7 @@ function CustomTooltip({ active, payload, selectedCategory }) {
 
       <div className="pt-1 border-t border-slate-800 space-y-1">
         <p className="text-slate-300">
-          Monto: <span className="font-black text-white">{formatCurrency(item.total)}</span>
+          Monto: <span className="font-black text-white">{formatMoney(item.total, currency)}</span>
         </p>
 
         {selectedCategory ? (
