@@ -102,3 +102,111 @@ test('Analytics: paying an installment does not duplicate it as a variable expen
     if (instId) db.prepare('DELETE FROM installments WHERE id = ?').run(instId);
   }
 });
+
+test('Analytics: monthly endpoint strictly isolates ARS and USD, returning counterpart_summary', async () => {
+  const TEST_MONTH = '2099-06';
+  let arsTxId = null;
+  let usdTxId = null;
+  let usdFeId = null;
+  let usdVersionId = null;
+
+  try {
+    // 1. Insert ARS expense: $10,000
+    const arsTx = db.prepare(`
+      INSERT INTO transactions (type, amount, currency, date, description, is_microexpense)
+      VALUES ('gasto', 10000, 'ARS', ?, 'Gasto en Pesos Test', 0)
+    `).run(`${TEST_MONTH}-02`);
+    arsTxId = Number(arsTx.lastInsertRowid);
+
+    // 2. Insert USD expense: US$ 25
+    const usdTx = db.prepare(`
+      INSERT INTO transactions (type, amount, currency, date, description, is_microexpense)
+      VALUES ('gasto', 25, 'USD', ?, 'Gasto en Dolares Test', 0)
+    `).run(`${TEST_MONTH}-03`);
+    usdTxId = Number(usdTx.lastInsertRowid);
+
+    // 3. Insert USD fixed expense: US$ 15
+    const fe = db.prepare(`
+      INSERT INTO fixed_expenses (name, currency, is_active)
+      VALUES ('ChatGPT Plus USD', 'USD', 1)
+    `).run();
+    usdFeId = Number(fe.lastInsertRowid);
+
+    const fev = db.prepare(`
+      INSERT INTO fixed_expense_versions (fixed_expense_id, amount, currency, effective_from)
+      VALUES (?, 15, 'USD', ?)
+    `).run(usdFeId, TEST_MONTH);
+    usdVersionId = Number(fev.lastInsertRowid);
+
+    // Query ARS monthly analytics
+    const resArs = await fetch(`${baseUrl}/monthly?month=${TEST_MONTH}&currency=ARS`);
+    const jsonArs = await resArs.json();
+    assert.equal(jsonArs.success, true);
+    assert.equal(jsonArs.data.currency, 'ARS');
+
+    // ARS summary should only have the 10,000 ARS expense (plus any preexisting DB fixtures if any)
+    assert.equal(jsonArs.data.summary.total_variable_expenses >= 10000, true);
+    // Counterpart summary in ARS response must reflect the USD numbers!
+    assert.equal(jsonArs.data.counterpart_summary.currency, 'USD');
+    assert.equal(jsonArs.data.counterpart_summary.total_variable_expenses >= 25, true);
+    assert.equal(jsonArs.data.counterpart_summary.regular_fixed_expenses >= 15, true);
+
+    // Query USD monthly analytics
+    const resUsd = await fetch(`${baseUrl}/monthly?month=${TEST_MONTH}&currency=USD`);
+    const jsonUsd = await resUsd.json();
+    assert.equal(jsonUsd.success, true);
+    assert.equal(jsonUsd.data.currency, 'USD');
+
+    // In USD summary:
+    assert.equal(jsonUsd.data.summary.total_variable_expenses, 25);
+    assert.equal(jsonUsd.data.summary.regular_fixed_expenses, 15);
+    assert.equal(jsonUsd.data.summary.installment_fixed_expenses, 0, 'Installments are 0 for USD');
+    assert.equal(jsonUsd.data.summary.total_expenses, 40);
+
+    // In USD counterpart_summary:
+    assert.equal(jsonUsd.data.counterpart_summary.currency, 'ARS');
+    assert.equal(jsonUsd.data.counterpart_summary.total_variable_expenses >= 10000, true);
+
+  } finally {
+    if (arsTxId) db.prepare('DELETE FROM transactions WHERE id = ?').run(arsTxId);
+    if (usdTxId) db.prepare('DELETE FROM transactions WHERE id = ?').run(usdTxId);
+    if (usdVersionId) db.prepare('DELETE FROM fixed_expense_versions WHERE id = ?').run(usdVersionId);
+    if (usdFeId) db.prepare('DELETE FROM fixed_expenses WHERE id = ?').run(usdFeId);
+  }
+});
+
+test('Analytics: distribution endpoint strictly isolates ARS and USD', async () => {
+  const TEST_MONTH = '2099-06';
+  let arsTxId = null;
+  let usdTxId = null;
+
+  try {
+    const arsTx = db.prepare(`
+      INSERT INTO transactions (type, amount, currency, date, description, is_microexpense)
+      VALUES ('gasto', 75000, 'ARS', ?, 'Gasto Pesos Dist Test', 0)
+    `).run(`${TEST_MONTH}-10`);
+    arsTxId = Number(arsTx.lastInsertRowid);
+
+    const usdTx = db.prepare(`
+      INSERT INTO transactions (type, amount, currency, date, description, is_microexpense)
+      VALUES ('gasto', 120, 'USD', ?, 'Gasto Dolares Dist Test', 0)
+    `).run(`${TEST_MONTH}-11`);
+    usdTxId = Number(usdTx.lastInsertRowid);
+
+    const resArs = await fetch(`${baseUrl}/distribution?month=${TEST_MONTH}&period=current&currency=ARS`);
+    const jsonArs = await resArs.json();
+    assert.equal(jsonArs.success, true);
+    assert.equal(jsonArs.data.currency, 'ARS');
+    assert.equal(jsonArs.data.total_amount >= 75000, true);
+
+    const resUsd = await fetch(`${baseUrl}/distribution?month=${TEST_MONTH}&period=current&currency=USD`);
+    const jsonUsd = await resUsd.json();
+    assert.equal(jsonUsd.success, true);
+    assert.equal(jsonUsd.data.currency, 'USD');
+    assert.equal(jsonUsd.data.total_amount, 120);
+
+  } finally {
+    if (arsTxId) db.prepare('DELETE FROM transactions WHERE id = ?').run(arsTxId);
+    if (usdTxId) db.prepare('DELETE FROM transactions WHERE id = ?').run(usdTxId);
+  }
+});

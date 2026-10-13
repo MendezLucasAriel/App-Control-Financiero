@@ -11,126 +11,161 @@ const NON_VARIABLE_EXPENSE_FILTER = `
   AND id NOT IN (SELECT transaction_id FROM fixed_expense_payments WHERE transaction_id IS NOT NULL)
 `;
 
-// GET /api/analytics/monthly?month=YYYY-MM
-router.get('/monthly', (req, res) => {
-  try {
-    const month = req.query.month || new Date().toISOString().slice(0, 7);
+// Helper function to get commitments for any month and currency
+function getMonthCommitments(targetMonth, targetCurrency) {
+  const activeFEs = db.prepare('SELECT id, currency FROM fixed_expenses WHERE is_active = 1').all();
+  let fTotal = 0;
+  for (const fe of activeFEs) {
+    const v = db.prepare(`
+      SELECT amount, currency FROM fixed_expense_versions
+      WHERE fixed_expense_id = ? AND effective_from <= ? AND (effective_to IS NULL OR effective_to >= ?)
+      ORDER BY effective_from DESC LIMIT 1
+    `).get(fe.id, targetMonth, targetMonth);
+    if (v && Number(v.amount) > 0) {
+      const expCurrency = v.currency || fe.currency || 'ARS';
+      if (expCurrency === targetCurrency) {
+        fTotal += Number(v.amount);
+      }
+    }
+  }
+  let instTotal = 0;
+  if (targetCurrency === 'ARS') {
+    const inst = db.prepare(`
+      SELECT COALESCE(SUM(installment_amount), 0) as total
+      FROM installments WHERE is_active = 1 AND start_month <= ? AND end_month >= ?
+    `).get(targetMonth, targetMonth);
+    instTotal = inst ? Number(inst.total) : 0;
+  }
+  return fTotal + instTotal;
+}
 
-    // 1. Transactions of the month
-    const transactions = db.prepare(`
-      SELECT t.*, c.name as category_name, c.color as category_color, s.name as subdivision_name,
-             (SELECT ip.id FROM installment_payments ip WHERE ip.transaction_id = t.id LIMIT 1) as installment_payment_id,
-             (SELECT fep.id FROM fixed_expense_payments fep WHERE fep.transaction_id = t.id LIMIT 1) as fixed_expense_payment_id
-      FROM transactions t
-      LEFT JOIN categories c ON t.category_id = c.id
-      LEFT JOIN subdivisions s ON t.subdivision_id = s.id
-      WHERE strftime('%Y-%m', t.date) = ?
-    `).all(month);
+// Computes monthly analytics data for a specific currency
+function computeMonthlyData(month, targetCurrency, includeDetails = true) {
+  const todayDate = new Date().toISOString().slice(0, 10);
+  const todayMonth = todayDate.slice(0, 7);
+  const todayDay = parseInt(todayDate.slice(8, 10), 10);
 
-    let totalIncome = 0;
-    let totalVariableExpenses = 0;
-    let totalMicroExpenses = 0;
-    let microExpensesCount = 0;
+  // 1. Transactions of the month for targetCurrency
+  const transactions = db.prepare(`
+    SELECT t.*, c.name as category_name, c.color as category_color, s.name as subdivision_name,
+           (SELECT ip.id FROM installment_payments ip WHERE ip.transaction_id = t.id LIMIT 1) as installment_payment_id,
+           (SELECT fep.id FROM fixed_expense_payments fep WHERE fep.transaction_id = t.id LIMIT 1) as fixed_expense_payment_id
+    FROM transactions t
+    LEFT JOIN categories c ON t.category_id = c.id
+    LEFT JOIN subdivisions s ON t.subdivision_id = s.id
+    WHERE strftime('%Y-%m', t.date) = ? AND COALESCE(t.currency, 'ARS') = ?
+  `).all(month, targetCurrency);
 
-    const incomeByCategoryMap = {};
-    const incomeBySubdivisionMap = {};
-    const expensesByCategoryMap = {};
-    const expensesBySubdivisionMap = {};
-    const microExpensesBySubdivisionMap = {};
+  let totalIncome = 0;
+  let totalVariableExpenses = 0;
+  let totalMicroExpenses = 0;
+  let microExpensesCount = 0;
 
-    for (const tx of transactions) {
-      const amount = Number(tx.amount);
-      if (tx.type === 'ingreso') {
-        totalIncome += amount;
+  const incomeByCategoryMap = {};
+  const incomeBySubdivisionMap = {};
+  const expensesByCategoryMap = {};
+  const expensesBySubdivisionMap = {};
+  const microExpensesBySubdivisionMap = {};
+
+  for (const tx of transactions) {
+    const amount = Number(tx.amount);
+    if (tx.type === 'ingreso') {
+      totalIncome += amount;
+      if (includeDetails) {
         const catName = tx.category_name || 'Otros Ingresos';
         incomeByCategoryMap[catName] = (incomeByCategoryMap[catName] || 0) + amount;
-
         const subName = tx.subdivision_name || 'Sin subdivisión';
         incomeBySubdivisionMap[subName] = (incomeBySubdivisionMap[subName] || 0) + amount;
-      } else {
-        // Expense
-        if (tx.is_microexpense) {
-          totalMicroExpenses += amount;
-          microExpensesCount++;
+      }
+    } else {
+      // Expense
+      if (tx.is_microexpense) {
+        totalMicroExpenses += amount;
+        microExpensesCount++;
+        if (includeDetails) {
           const subName = tx.subdivision_name || tx.description || 'Gasto Hormiga';
           microExpensesBySubdivisionMap[subName] = (microExpensesBySubdivisionMap[subName] || 0) + amount;
-        } else if (!tx.fixed_expense_id && !tx.installment_payment_id && !tx.fixed_expense_payment_id) {
-          totalVariableExpenses += amount;
         }
+      } else if (!tx.fixed_expense_id && !tx.installment_payment_id && !tx.fixed_expense_payment_id) {
+        totalVariableExpenses += amount;
+      }
 
+      if (includeDetails) {
         const catName = tx.category_name || 'Otros Gastos';
         expensesByCategoryMap[catName] = (expensesByCategoryMap[catName] || 0) + amount;
-
         const subName = tx.subdivision_name || 'Sin subdivisión';
         expensesBySubdivisionMap[subName] = (expensesBySubdivisionMap[subName] || 0) + amount;
       }
     }
+  }
 
-    // 2. Fixed Expenses for this month based on historical versions
-    const activeFixedExpenses = db.prepare(`
-      SELECT fe.id, fe.name, fe.category_id, fe.subdivision_id, fe.due_day
-      FROM fixed_expenses fe
-      WHERE fe.is_active = 1
-    `).all();
+  // 2. Fixed Expenses for this month based on historical versions matching targetCurrency
+  const activeFixedExpenses = db.prepare(`
+    SELECT fe.id, fe.name, fe.category_id, fe.subdivision_id, fe.due_day, fe.currency
+    FROM fixed_expenses fe
+    WHERE fe.is_active = 1
+  `).all();
 
-    const todayDate = new Date().toISOString().slice(0, 10);
-    const todayMonth = todayDate.slice(0, 7);
-    const todayDay = parseInt(todayDate.slice(8, 10), 10);
+  let regularFixedTotal = 0;
+  let paidFixedExpenses = 0;
+  let overdueFixedExpensesCount = 0;
+  let overdueFixedExpensesAmount = 0;
+  const fixedExpensesList = [];
 
-    let regularFixedTotal = 0;
-    let paidFixedExpenses = 0;
-    let overdueFixedExpensesCount = 0;
-    let overdueFixedExpensesAmount = 0;
-    const fixedExpensesList = [];
+  for (const fe of activeFixedExpenses) {
+    const version = db.prepare(`
+      SELECT amount, currency FROM fixed_expense_versions
+      WHERE fixed_expense_id = ?
+        AND effective_from <= ?
+        AND (effective_to IS NULL OR effective_to >= ?)
+      ORDER BY effective_from DESC
+      LIMIT 1
+    `).get(fe.id, month, month);
 
-    for (const fe of activeFixedExpenses) {
-      const version = db.prepare(`
-        SELECT amount FROM fixed_expense_versions
-        WHERE fixed_expense_id = ?
-          AND effective_from <= ?
-          AND (effective_to IS NULL OR effective_to >= ?)
-        ORDER BY effective_from DESC
-        LIMIT 1
-      `).get(fe.id, month, month);
+    if (!version || Number(version.amount) <= 0) {
+      continue;
+    }
 
-      // If no active version for this month, this expense did NOT exist yet in this month!
-      if (!version || Number(version.amount) <= 0) {
-        continue;
-      }
+    const expCurrency = version.currency || fe.currency || 'ARS';
+    if (expCurrency !== targetCurrency) {
+      continue;
+    }
 
-      const amount = Number(version.amount);
-      regularFixedTotal += amount;
+    const amount = Number(version.amount);
+    regularFixedTotal += amount;
 
-      const payment = db.prepare(`
-        SELECT status, paid_at FROM fixed_expense_payments
-        WHERE fixed_expense_id = ? AND month = ?
-      `).get(fe.id, month);
+    const payment = db.prepare(`
+      SELECT status, paid_at FROM fixed_expense_payments
+      WHERE fixed_expense_id = ? AND month = ?
+    `).get(fe.id, month);
 
-      const isPaid = Boolean(payment && payment.status === 'paid');
-      let isOverdue = false;
-      let daysOverdue = 0;
+    const isPaid = Boolean(payment && payment.status === 'paid');
+    let isOverdue = false;
+    let daysOverdue = 0;
 
-      if (isPaid) {
-        paidFixedExpenses += amount;
-      } else {
-        if (month < todayMonth) {
+    if (isPaid) {
+      paidFixedExpenses += amount;
+    } else {
+      if (month < todayMonth) {
+        isOverdue = true;
+        overdueFixedExpensesCount++;
+        overdueFixedExpensesAmount += amount;
+      } else if (month === todayMonth) {
+        if (todayDay > (fe.due_day || 10)) {
           isOverdue = true;
+          daysOverdue = todayDay - (fe.due_day || 10);
           overdueFixedExpensesCount++;
           overdueFixedExpensesAmount += amount;
-        } else if (month === todayMonth) {
-          if (todayDay > (fe.due_day || 10)) {
-            isOverdue = true;
-            daysOverdue = todayDay - (fe.due_day || 10);
-            overdueFixedExpensesCount++;
-            overdueFixedExpensesAmount += amount;
-          }
         }
       }
+    }
 
+    if (includeDetails) {
       fixedExpensesList.push({
         id: fe.id,
         name: fe.name,
         amount,
+        currency: expCurrency,
         due_day: fe.due_day || 10,
         is_paid: isPaid,
         is_overdue: isOverdue,
@@ -138,8 +173,11 @@ router.get('/monthly', (req, res) => {
         paid_at: payment ? payment.paid_at : null
       });
     }
+  }
 
-    // Active installments for this month
+  // Active installments for this month (only in ARS)
+  let installmentFixedTotal = 0;
+  if (targetCurrency === 'ARS') {
     const activeInstallments = db.prepare(`
       SELECT * FROM installments
       WHERE is_active = 1
@@ -147,7 +185,6 @@ router.get('/monthly', (req, res) => {
         AND end_month >= ?
     `).all(month, month);
 
-    let installmentFixedTotal = 0;
     for (const inst of activeInstallments) {
       const instAmount = Number(inst.installment_amount);
       installmentFixedTotal += instAmount;
@@ -178,63 +215,170 @@ router.get('/monthly', (req, res) => {
         }
       }
 
-      fixedExpensesList.push({
-        id: `inst-${inst.id}`,
-        name: `${inst.description} (${inst.card_or_entity})`,
-        amount: instAmount,
-        due_day: inst.due_day || 10,
-        is_paid: isPaid,
-        is_overdue: isOverdue,
-        days_overdue: daysOverdue,
-        paid_at: instPayment ? instPayment.paid_at : null,
-        is_installment: true
-      });
+      if (includeDetails) {
+        fixedExpensesList.push({
+          id: `inst-${inst.id}`,
+          name: `${inst.description} (${inst.card_or_entity})`,
+          amount: instAmount,
+          currency: 'ARS',
+          due_day: inst.due_day || 10,
+          is_paid: isPaid,
+          is_overdue: isOverdue,
+          days_overdue: daysOverdue,
+          paid_at: instPayment ? instPayment.paid_at : null,
+          is_installment: true
+        });
+      }
+    }
+  }
+
+  const totalFixedExpenses = regularFixedTotal + installmentFixedTotal;
+  const pendingFixedExpenses = Math.max(0, totalFixedExpenses - paidFixedExpenses);
+  const totalExpenses = totalFixedExpenses + totalVariableExpenses + totalMicroExpenses;
+  const netBalance = totalIncome - totalExpenses;
+
+  // Days in current month for daily average
+  const [year, m] = month.split('-').map(Number);
+  const daysInMonth = new Date(year, m, 0).getDate();
+  const currentDay = month === new Date().toISOString().slice(0, 7) ? new Date().getDate() : daysInMonth;
+  const daysElapsed = Math.max(1, currentDay);
+  const dailyAverageMicro = totalMicroExpenses / daysElapsed;
+  const projectedMicro = dailyAverageMicro * daysInMonth;
+
+  // Pending commitments for today's month
+  let pendingTodayMonth = 0;
+  if (month === todayMonth) {
+    pendingTodayMonth = pendingFixedExpenses;
+  } else {
+    for (const fe of activeFixedExpenses) {
+      const v = db.prepare(`
+        SELECT amount, currency FROM fixed_expense_versions
+        WHERE fixed_expense_id = ? AND effective_from <= ? AND (effective_to IS NULL OR effective_to >= ?)
+        ORDER BY effective_from DESC LIMIT 1
+      `).get(fe.id, todayMonth, todayMonth);
+      if (v && Number(v.amount) > 0) {
+        const expCurrency = v.currency || fe.currency || 'ARS';
+        if (expCurrency === targetCurrency) {
+          const p = db.prepare('SELECT status FROM fixed_expense_payments WHERE fixed_expense_id = ? AND month = ?').get(fe.id, todayMonth);
+          if (!p || p.status !== 'paid') pendingTodayMonth += Number(v.amount);
+        }
+      }
+    }
+    if (targetCurrency === 'ARS') {
+      const todayInsts = db.prepare('SELECT id, installment_amount FROM installments WHERE is_active = 1 AND start_month <= ? AND end_month >= ?').all(todayMonth, todayMonth);
+      for (const inst of todayInsts) {
+        const ip = db.prepare('SELECT status FROM installment_payments WHERE installment_id = ? AND month = ?').get(inst.id, todayMonth);
+        if (!ip || ip.status !== 'paid') pendingTodayMonth += Number(inst.installment_amount);
+      }
+    }
+  }
+
+  // Real balance as of today for targetCurrency
+  const incUpToToday = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso' AND date <= ? AND COALESCE(currency, 'ARS') = ?").get(todayDate, targetCurrency);
+  const expUpToToday = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto' AND date <= ? AND COALESCE(currency, 'ARS') = ?").get(todayDate, targetCurrency);
+  const initKey = targetCurrency === 'USD' ? 'initial_balance_usd' : 'initial_balance';
+  const initialBalanceRow = db.prepare("SELECT value FROM settings WHERE key = ?").get(initKey);
+  const initialBalance = initialBalanceRow ? parseFloat(initialBalanceRow.value) || 0 : 0;
+  const currentBalance = initialBalance + Number(incUpToToday.total) - Number(expUpToToday.total);
+
+  // Booked transactions remaining in the current month
+  const bookedRemainingIncTodayMonth = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso' AND date > ? AND strftime('%Y-%m', date) = ? AND COALESCE(currency, 'ARS') = ?").get(todayDate, todayMonth, targetCurrency);
+  const bookedRemainingExpTodayMonth = db.prepare(`SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto' AND ${NON_VARIABLE_EXPENSE_FILTER} AND date > ? AND strftime('%Y-%m', date) = ? AND COALESCE(currency, 'ARS') = ?`).get(todayDate, todayMonth, targetCurrency);
+  const todayMonthEndBalance = currentBalance - pendingTodayMonth + Number(bookedRemainingIncTodayMonth.total) - Number(bookedRemainingExpTodayMonth.total);
+
+  let projectedMonthBalance = currentBalance;
+  if (month === todayMonth) {
+    projectedMonthBalance = todayMonthEndBalance;
+  } else if (month < todayMonth) {
+    const incPast = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso' AND strftime('%Y-%m', date) <= ? AND COALESCE(currency, 'ARS') = ?").get(month, targetCurrency);
+    const expPast = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto' AND strftime('%Y-%m', date) <= ? AND COALESCE(currency, 'ARS') = ?").get(month, targetCurrency);
+    projectedMonthBalance = initialBalance + Number(incPast.total) - Number(expPast.total);
+  } else {
+    let running = todayMonthEndBalance;
+    let curr = addMonths(todayMonth, 1);
+    while (curr <= month) {
+      const comm = getMonthCommitments(curr, targetCurrency);
+      const bookedInc = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso' AND strftime('%Y-%m', date) = ? AND COALESCE(currency, 'ARS') = ?").get(curr, targetCurrency);
+      const bookedExp = db.prepare(`SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto' AND ${NON_VARIABLE_EXPENSE_FILTER} AND strftime('%Y-%m', date) = ? AND COALESCE(currency, 'ARS') = ?`).get(curr, targetCurrency);
+      running = running - comm + Number(bookedInc.total) - Number(bookedExp.total);
+      curr = addMonths(curr, 1);
+    }
+    projectedMonthBalance = running;
+  }
+
+  // Next month balance for reference
+  const nextMonthStr = addMonths(todayMonth, 1);
+  const nextMonthCommitments = getMonthCommitments(nextMonthStr, targetCurrency);
+  const nextMonthBookedInc = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso' AND strftime('%Y-%m', date) = ? AND COALESCE(currency, 'ARS') = ?").get(nextMonthStr, targetCurrency);
+  const nextMonthBookedExp = db.prepare(`SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto' AND ${NON_VARIABLE_EXPENSE_FILTER} AND strftime('%Y-%m', date) = ? AND COALESCE(currency, 'ARS') = ?`).get(nextMonthStr, targetCurrency);
+  const projectedNextMonthBalance = todayMonthEndBalance - nextMonthCommitments + Number(nextMonthBookedInc.total) - Number(nextMonthBookedExp.total);
+
+  const summary = {
+    currency: targetCurrency,
+    current_balance: currentBalance,
+    projected_month_balance: projectedMonthBalance,
+    projected_next_month_balance: projectedNextMonthBalance,
+    today_balance: currentBalance,
+    pending_today_commitments: pendingTodayMonth,
+    is_current_month: month === todayMonth,
+    is_future_month: month > todayMonth,
+    is_past_month: month < todayMonth,
+    all_time_income: Number(incUpToToday.total),
+    all_time_expenses: Number(expUpToToday.total),
+    total_income: totalIncome,
+    total_expenses: totalExpenses,
+    net_balance: netBalance,
+    total_fixed_expenses: totalFixedExpenses,
+    regular_fixed_expenses: regularFixedTotal,
+    installment_fixed_expenses: installmentFixedTotal,
+    paid_fixed_expenses: paidFixedExpenses,
+    pending_fixed_expenses: pendingFixedExpenses,
+    overdue_fixed_expenses: overdueFixedExpensesCount,
+    overdue_fixed_expenses_amount: overdueFixedExpensesAmount,
+    total_variable_expenses: totalVariableExpenses,
+    total_micro_expenses: totalMicroExpenses,
+    savings_rate: totalIncome > 0 ? ((netBalance / totalIncome) * 100).toFixed(1) : 0
+  };
+
+  if (!includeDetails) {
+    return { summary };
+  }
+
+  // 3. Historical trend (last 6 months) for targetCurrency
+  const historyMonths = [];
+  for (let i = 5; i >= 0; i--) {
+    const d = new Date(year, m - 1 - i, 1);
+    const hMonth = d.toISOString().slice(0, 7);
+
+    const incRow = db.prepare(`
+      SELECT COALESCE(SUM(amount), 0) as total FROM transactions
+      WHERE type = 'ingreso' AND strftime('%Y-%m', date) = ? AND COALESCE(currency, 'ARS') = ?
+    `).get(hMonth, targetCurrency);
+
+    const varExpRow = db.prepare(`
+      SELECT COALESCE(SUM(amount), 0) as total FROM transactions
+      WHERE type = 'gasto' AND ${NON_VARIABLE_EXPENSE_FILTER} AND strftime('%Y-%m', date) = ? AND COALESCE(currency, 'ARS') = ?
+    `).get(hMonth, targetCurrency);
+
+    let fixedTotalH = 0;
+    for (const fe of activeFixedExpenses) {
+      const v = db.prepare(`
+        SELECT amount, currency FROM fixed_expense_versions
+        WHERE fixed_expense_id = ?
+          AND effective_from <= ?
+          AND (effective_to IS NULL OR effective_to >= ?)
+        ORDER BY effective_from DESC
+        LIMIT 1
+      `).get(fe.id, hMonth, hMonth);
+      if (v && Number(v.amount) > 0) {
+        const expCurrency = v.currency || fe.currency || 'ARS';
+        if (expCurrency === targetCurrency) {
+          fixedTotalH += Number(v.amount);
+        }
+      }
     }
 
-    const totalFixedExpenses = regularFixedTotal + installmentFixedTotal;
-    const pendingFixedExpenses = Math.max(0, totalFixedExpenses - paidFixedExpenses);
-    const totalExpenses = totalFixedExpenses + totalVariableExpenses + totalMicroExpenses;
-    const netBalance = totalIncome - totalExpenses;
-
-    // Days in current month for daily average
-    const [year, m] = month.split('-').map(Number);
-    const daysInMonth = new Date(year, m, 0).getDate();
-    const currentDay = month === new Date().toISOString().slice(0, 7) ? new Date().getDate() : daysInMonth;
-    const daysElapsed = Math.max(1, currentDay);
-    const dailyAverageMicro = totalMicroExpenses / daysElapsed;
-    const projectedMicro = dailyAverageMicro * daysInMonth;
-
-    // 3. Historical trend (last 6 months)
-    const historyMonths = [];
-    for (let i = 5; i >= 0; i--) {
-      const d = new Date(year, m - 1 - i, 1);
-      const hMonth = d.toISOString().slice(0, 7);
-      
-      const incRow = db.prepare(`
-        SELECT COALESCE(SUM(amount), 0) as total FROM transactions
-        WHERE type = 'ingreso' AND strftime('%Y-%m', date) = ?
-      `).get(hMonth);
-
-      const varExpRow = db.prepare(`
-        SELECT COALESCE(SUM(amount), 0) as total FROM transactions
-        WHERE type = 'gasto' AND ${NON_VARIABLE_EXPENSE_FILTER} AND strftime('%Y-%m', date) = ?
-      `).get(hMonth);
-
-      // Compute regular fixed expenses for that past month using versions
-      let fixedTotalH = 0;
-      for (const fe of activeFixedExpenses) {
-        const v = db.prepare(`
-          SELECT amount FROM fixed_expense_versions
-          WHERE fixed_expense_id = ?
-            AND effective_from <= ?
-            AND (effective_to IS NULL OR effective_to >= ?)
-          ORDER BY effective_from DESC
-          LIMIT 1
-        `).get(fe.id, hMonth, hMonth);
-        if (v) fixedTotalH += Number(v.amount);
-      }
-
-      // Add installments that were active in that past month
+    if (targetCurrency === 'ARS') {
       const pastInstallments = db.prepare(`
         SELECT COALESCE(SUM(installment_amount), 0) as total
         FROM installments
@@ -243,148 +387,60 @@ router.get('/monthly', (req, res) => {
       if (pastInstallments) {
         fixedTotalH += Number(pastInstallments.total);
       }
-
-      const hTotalExpenses = Number(varExpRow.total) + fixedTotalH;
-      historyMonths.push({
-        month: hMonth,
-        label: d.toLocaleDateString('es-ES', { month: 'short', year: '2-digit' }),
-        income: Number(incRow.total),
-        expenses: hTotalExpenses,
-        net: Number(incRow.total) - hTotalExpenses
-      });
     }
 
-      // Helper function to get commitments for any month
-      const getMonthCommitments = (targetMonth) => {
-        const activeFEs = db.prepare('SELECT id FROM fixed_expenses WHERE is_active = 1').all();
-        let fTotal = 0;
-        for (const fe of activeFEs) {
-          const v = db.prepare(`
-            SELECT amount FROM fixed_expense_versions
-            WHERE fixed_expense_id = ? AND effective_from <= ? AND (effective_to IS NULL OR effective_to >= ?)
-            ORDER BY effective_from DESC LIMIT 1
-          `).get(fe.id, targetMonth, targetMonth);
-          if (v && Number(v.amount) > 0) fTotal += Number(v.amount);
-        }
-        const inst = db.prepare(`
-          SELECT COALESCE(SUM(installment_amount), 0) as total
-          FROM installments WHERE is_active = 1 AND start_month <= ? AND end_month >= ?
-        `).get(targetMonth, targetMonth);
-        return fTotal + (inst ? Number(inst.total) : 0);
-      };
+    const hTotalExpenses = Number(varExpRow.total) + fixedTotalH;
+    historyMonths.push({
+      month: hMonth,
+      label: d.toLocaleDateString('es-ES', { month: 'short', year: '2-digit' }),
+      income: Number(incRow.total),
+      expenses: hTotalExpenses,
+      net: Number(incRow.total) - hTotalExpenses
+    });
+  }
 
-      // Pending commitments for today's month
-      let pendingTodayMonth = 0;
-      if (month === todayMonth) {
-        pendingTodayMonth = pendingFixedExpenses;
-      } else {
-        const todayFEs = db.prepare('SELECT id FROM fixed_expenses WHERE is_active = 1').all();
-        for (const fe of todayFEs) {
-          const v = db.prepare(`
-            SELECT amount FROM fixed_expense_versions
-            WHERE fixed_expense_id = ? AND effective_from <= ? AND (effective_to IS NULL OR effective_to >= ?)
-            ORDER BY effective_from DESC LIMIT 1
-          `).get(fe.id, todayMonth, todayMonth);
-          if (v && Number(v.amount) > 0) {
-            const p = db.prepare('SELECT status FROM fixed_expense_payments WHERE fixed_expense_id = ? AND month = ?').get(fe.id, todayMonth);
-            if (!p || p.status !== 'paid') pendingTodayMonth += Number(v.amount);
-          }
-        }
-        const todayInsts = db.prepare('SELECT id, installment_amount FROM installments WHERE is_active = 1 AND start_month <= ? AND end_month >= ?').all(todayMonth, todayMonth);
-        for (const inst of todayInsts) {
-          const ip = db.prepare('SELECT status FROM installment_payments WHERE installment_id = ? AND month = ?').get(inst.id, todayMonth);
-          if (!ip || ip.status !== 'paid') pendingTodayMonth += Number(inst.installment_amount);
-        }
-      }
+  return {
+    summary,
+    ant_metrics: {
+      total: totalMicroExpenses,
+      count: microExpensesCount,
+      daily_average: Math.round(dailyAverageMicro),
+      projected_monthly: Math.round(projectedMicro),
+      percentage_of_expenses: totalExpenses > 0 ? ((totalMicroExpenses / totalExpenses) * 100).toFixed(1) : 0,
+      breakdown: Object.entries(microExpensesBySubdivisionMap).map(([name, value]) => ({ name, value }))
+    },
+    breakdowns: {
+      income_by_category: Object.entries(incomeByCategoryMap).map(([name, value]) => ({ name, value })),
+      income_by_subdivision: Object.entries(incomeBySubdivisionMap).map(([name, value]) => ({ name, value })),
+      expenses_by_category: Object.entries(expensesByCategoryMap).map(([name, value]) => ({ name, value })),
+      expenses_by_subdivision: Object.entries(expensesBySubdivisionMap).map(([name, value]) => ({ name, value }))
+    },
+    fixed_expenses_status: fixedExpensesList,
+    history: historyMonths
+  };
+}
 
-      // Real balance as of today (only transactions up to todayDate, ignoring future scheduled transactions)
-      const incUpToToday = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso' AND date <= ?").get(todayDate);
-      const expUpToToday = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto' AND date <= ?").get(todayDate);
-      const initialBalanceRow = db.prepare("SELECT value FROM settings WHERE key = 'initial_balance'").get();
-      const initialBalance = initialBalanceRow ? parseFloat(initialBalanceRow.value) || 0 : 0;
-      const currentBalance = initialBalance + Number(incUpToToday.total) - Number(expUpToToday.total);
+// GET /api/analytics/monthly?month=YYYY-MM&currency=ARS|USD
+router.get('/monthly', (req, res) => {
+  try {
+    const month = req.query.month || new Date().toISOString().slice(0, 7);
+    const currency = req.query.currency === 'USD' ? 'USD' : 'ARS';
+    const counterpartCurrency = currency === 'USD' ? 'ARS' : 'USD';
 
-      // Booked transactions remaining in the current month (after todayDate, but within todayMonth)
-      const bookedRemainingIncTodayMonth = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso' AND date > ? AND strftime('%Y-%m', date) = ?").get(todayDate, todayMonth);
-      const bookedRemainingExpTodayMonth = db.prepare(`SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto' AND ${NON_VARIABLE_EXPENSE_FILTER} AND date > ? AND strftime('%Y-%m', date) = ?`).get(todayDate, todayMonth);
-      const todayMonthEndBalance = currentBalance - pendingTodayMonth + Number(bookedRemainingIncTodayMonth.total) - Number(bookedRemainingExpTodayMonth.total);
+    const mainData = computeMonthlyData(month, currency, true);
+    const counterpartData = computeMonthlyData(month, counterpartCurrency, false);
 
-      // Money user should have for this month:
-      // - If todayMonth: money at the end of the month (todayMonthEndBalance)
-      // - If future month: start from todayMonthEndBalance and progress month by month (deducting commitments, adding booked incomes, deducting booked variable expenses)
-      // - If past month: real historical balance up to the end of that month
-      let projectedMonthBalance = currentBalance;
-      if (month === todayMonth) {
-        projectedMonthBalance = todayMonthEndBalance;
-      } else if (month < todayMonth) {
-        const incPast = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso' AND strftime('%Y-%m', date) <= ?").get(month);
-        const expPast = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto' AND strftime('%Y-%m', date) <= ?").get(month);
-        projectedMonthBalance = initialBalance + Number(incPast.total) - Number(expPast.total);
-      } else {
-        let running = todayMonthEndBalance;
-        let curr = addMonths(todayMonth, 1);
-        while (curr <= month) {
-          const comm = getMonthCommitments(curr);
-          const bookedInc = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso' AND strftime('%Y-%m', date) = ?").get(curr);
-          const bookedExp = db.prepare(`SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto' AND ${NON_VARIABLE_EXPENSE_FILTER} AND strftime('%Y-%m', date) = ?`).get(curr);
-          running = running - comm + Number(bookedInc.total) - Number(bookedExp.total);
-          curr = addMonths(curr, 1);
-        }
-        projectedMonthBalance = running;
-      }
-
-      // Next month balance for reference
-      const nextMonthStr = addMonths(todayMonth, 1);
-      const nextMonthCommitments = getMonthCommitments(nextMonthStr);
-      const nextMonthBookedInc = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso' AND strftime('%Y-%m', date) = ?").get(nextMonthStr);
-      const nextMonthBookedExp = db.prepare(`SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto' AND ${NON_VARIABLE_EXPENSE_FILTER} AND strftime('%Y-%m', date) = ?`).get(nextMonthStr);
-      const projectedNextMonthBalance = todayMonthEndBalance - nextMonthCommitments + Number(nextMonthBookedInc.total) - Number(nextMonthBookedExp.total);
-
-      res.json({
-        success: true,
-        data: {
-          month,
-          summary: {
-            current_balance: currentBalance,
-            projected_month_balance: projectedMonthBalance,
-            projected_next_month_balance: projectedNextMonthBalance,
-            today_balance: currentBalance,
-            pending_today_commitments: pendingTodayMonth,
-            is_current_month: month === todayMonth,
-            is_future_month: month > todayMonth,
-            is_past_month: month < todayMonth,
-            all_time_income: Number(incUpToToday.total),
-            all_time_expenses: Number(expUpToToday.total),
-            total_income: totalIncome,
-            total_expenses: totalExpenses,
-            net_balance: netBalance,
-            total_fixed_expenses: totalFixedExpenses,
-            regular_fixed_expenses: regularFixedTotal,
-            installment_fixed_expenses: installmentFixedTotal,
-            paid_fixed_expenses: paidFixedExpenses,
-            pending_fixed_expenses: pendingFixedExpenses,
-            overdue_fixed_expenses: overdueFixedExpensesCount,
-            overdue_fixed_expenses_amount: overdueFixedExpensesAmount,
-            total_variable_expenses: totalVariableExpenses,
-            total_micro_expenses: totalMicroExpenses,
-            savings_rate: totalIncome > 0 ? ((netBalance / totalIncome) * 100).toFixed(1) : 0
-          },
-        ant_metrics: {
-          total: totalMicroExpenses,
-          count: microExpensesCount,
-          daily_average: Math.round(dailyAverageMicro),
-          projected_monthly: Math.round(projectedMicro),
-          percentage_of_expenses: totalExpenses > 0 ? ((totalMicroExpenses / totalExpenses) * 100).toFixed(1) : 0,
-          breakdown: Object.entries(microExpensesBySubdivisionMap).map(([name, value]) => ({ name, value }))
-        },
-        breakdowns: {
-          income_by_category: Object.entries(incomeByCategoryMap).map(([name, value]) => ({ name, value })),
-          income_by_subdivision: Object.entries(incomeBySubdivisionMap).map(([name, value]) => ({ name, value })),
-          expenses_by_category: Object.entries(expensesByCategoryMap).map(([name, value]) => ({ name, value })),
-          expenses_by_subdivision: Object.entries(expensesBySubdivisionMap).map(([name, value]) => ({ name, value }))
-        },
-        fixed_expenses_status: fixedExpensesList,
-        history: historyMonths
+    res.json({
+      success: true,
+      data: {
+        month,
+        currency,
+        summary: mainData.summary,
+        counterpart_summary: counterpartData.summary,
+        ant_metrics: mainData.ant_metrics,
+        breakdowns: mainData.breakdowns,
+        fixed_expenses_status: mainData.fixed_expenses_status,
+        history: mainData.history
       }
     });
   } catch (err) {
@@ -392,11 +448,12 @@ router.get('/monthly', (req, res) => {
   }
 });
 
-// GET /api/analytics/projection?month=YYYY-MM&months_ahead=6&base_income=500000&mode=realistic&variable_expense=400000
+// GET /api/analytics/projection?month=YYYY-MM&months_ahead=6&base_income=500000&mode=realistic&variable_expense=400000&currency=ARS|USD
 router.get('/projection', (req, res) => {
   try {
     const startMonth = req.query.month || new Date().toISOString().slice(0, 7);
     const monthsAhead = Math.min(Math.max(parseInt(req.query.months_ahead, 10) || 6, 1), 24);
+    const currency = req.query.currency === 'USD' ? 'USD' : 'ARS';
 
     // Determine projection mode: 'runway', 'with_salary', or 'realistic'
     let mode = req.query.mode;
@@ -415,11 +472,12 @@ router.get('/projection', (req, res) => {
     const todayMonth = todayDate.slice(0, 7);
 
     // 1. Calculate real current balance (income up to today - expenses up to today + initial_balance)
-    const incomeRow = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso' AND date <= ?").get(todayDate);
-    const expenseRow = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto' AND date <= ?").get(todayDate);
-    const initialBalanceRow = db.prepare("SELECT value FROM settings WHERE key = 'initial_balance'").get();
-    const savedBaseIncomeRow = db.prepare("SELECT value FROM settings WHERE key = 'projected_base_income'").get();
-    const savedVariableExpenseRow = db.prepare("SELECT value FROM settings WHERE key = 'projected_variable_expense'").get();
+    const incomeRow = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso' AND date <= ? AND COALESCE(currency, 'ARS') = ?").get(todayDate, currency);
+    const expenseRow = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto' AND date <= ? AND COALESCE(currency, 'ARS') = ?").get(todayDate, currency);
+    const initKey = currency === 'USD' ? 'initial_balance_usd' : 'initial_balance';
+    const initialBalanceRow = db.prepare("SELECT value FROM settings WHERE key = ?").get(initKey);
+    const savedBaseIncomeRow = db.prepare("SELECT value FROM settings WHERE key = ?").get(currency === 'USD' ? 'projected_base_income_usd' : 'projected_base_income');
+    const savedVariableExpenseRow = db.prepare("SELECT value FROM settings WHERE key = ?").get(currency === 'USD' ? 'projected_variable_expense_usd' : 'projected_variable_expense');
 
     const initialBalance = initialBalanceRow ? parseFloat(initialBalanceRow.value) || 0 : 0;
     const totalIncomeAllTime = Number(incomeRow.total);
@@ -438,7 +496,8 @@ router.get('/projection', (req, res) => {
           LEFT JOIN categories c ON t.category_id = c.id
           WHERE t.type = 'ingreso' AND strftime('%Y-%m', t.date) = ?
             AND (c.name LIKE '%Sueldo%' OR t.description LIKE '%Sueldo%')
-        `).get(startMonth);
+            AND COALESCE(t.currency, 'ARS') = ?
+        `).get(startMonth, currency);
 
         if (salaryTx && Number(salaryTx.total) > 0) {
           baseIncome = Number(salaryTx.total);
@@ -447,8 +506,9 @@ router.get('/projection', (req, res) => {
             SELECT COALESCE(SUM(amount), 0) as total
             FROM transactions
             WHERE type = 'ingreso' AND strftime('%Y-%m', date) = ?
-          `).get(startMonth);
-          baseIncome = Number(curMonthInc.total) > 0 ? Number(curMonthInc.total) : 500000;
+              AND COALESCE(currency, 'ARS') = ?
+          `).get(startMonth, currency);
+          baseIncome = Number(curMonthInc.total) > 0 ? Number(curMonthInc.total) : (currency === 'USD' ? 500 : 500000);
         }
       }
     }
@@ -463,7 +523,8 @@ router.get('/projection', (req, res) => {
       const varExp = db.prepare(`
         SELECT COALESCE(SUM(amount), 0) as total FROM transactions
         WHERE type = 'gasto' AND ${NON_VARIABLE_EXPENSE_FILTER} AND strftime('%Y-%m', date) = ?
-      `).get(hM);
+          AND COALESCE(currency, 'ARS') = ?
+      `).get(hM, currency);
       const val = Number(varExp.total);
       if (val > 0) {
         countVar3m++;
@@ -481,7 +542,8 @@ router.get('/projection', (req, res) => {
       const varExp = db.prepare(`
         SELECT COALESCE(SUM(amount), 0) as total FROM transactions
         WHERE type = 'gasto' AND ${NON_VARIABLE_EXPENSE_FILTER} AND strftime('%Y-%m', date) = ?
-      `).get(hM);
+          AND COALESCE(currency, 'ARS') = ?
+      `).get(hM, currency);
       const val = Number(varExp.total);
       if (val > 0) {
         countVar6m++;
@@ -503,7 +565,7 @@ router.get('/projection', (req, res) => {
 
     // 4. Pending commitments for current/start month
     const activeFixedExpenses = db.prepare(`
-      SELECT fe.id, fe.name, fe.category_id, fe.subdivision_id
+      SELECT fe.id, fe.name, fe.category_id, fe.subdivision_id, fe.currency
       FROM fixed_expenses fe
       WHERE fe.is_active = 1
     `).all();
@@ -511,20 +573,22 @@ router.get('/projection', (req, res) => {
     let pendingStartMonth = 0;
     for (const fe of activeFixedExpenses) {
       const version = db.prepare(`
-        SELECT amount FROM fixed_expense_versions
+        SELECT amount, currency FROM fixed_expense_versions
         WHERE fixed_expense_id = ? AND effective_from <= ? AND (effective_to IS NULL OR effective_to >= ?)
         ORDER BY effective_from DESC LIMIT 1
       `).get(fe.id, startMonth, startMonth);
       if (version && Number(version.amount) > 0) {
+        const expCurrency = version.currency || fe.currency || 'ARS';
+        if (expCurrency !== currency) continue;
         const payment = db.prepare(`SELECT status FROM fixed_expense_payments WHERE fixed_expense_id = ? AND month = ?`).get(fe.id, startMonth);
         if (!payment || payment.status !== 'paid') {
           pendingStartMonth += Number(version.amount);
         }
       }
     }
-    const startInst = db.prepare(`
+    const startInst = currency === 'ARS' ? db.prepare(`
       SELECT id, installment_amount FROM installments WHERE is_active = 1 AND start_month <= ? AND end_month >= ?
-    `).all(startMonth, startMonth);
+    `).all(startMonth, startMonth) : [];
     for (const inst of startInst) {
       const ip = db.prepare(`SELECT status FROM installment_payments WHERE installment_id = ? AND month = ?`).get(inst.id, startMonth);
       if (!ip || ip.status !== 'paid') {
@@ -534,12 +598,12 @@ router.get('/projection', (req, res) => {
 
     let endOfStartMonthBalance = currentBalance - pendingStartMonth;
     if (startMonth === todayMonth) {
-      const bookedRemainingInc = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso' AND date > ? AND strftime('%Y-%m', date) = ?").get(todayDate, startMonth);
-      const bookedRemainingExp = db.prepare(`SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto' AND ${NON_VARIABLE_EXPENSE_FILTER} AND date > ? AND strftime('%Y-%m', date) = ?`).get(todayDate, startMonth);
+      const bookedRemainingInc = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso' AND date > ? AND strftime('%Y-%m', date) = ? AND COALESCE(currency, 'ARS') = ?").get(todayDate, startMonth, currency);
+      const bookedRemainingExp = db.prepare(`SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto' AND ${NON_VARIABLE_EXPENSE_FILTER} AND date > ? AND strftime('%Y-%m', date) = ? AND COALESCE(currency, 'ARS') = ?`).get(todayDate, startMonth, currency);
       endOfStartMonthBalance = currentBalance - pendingStartMonth + Number(bookedRemainingInc.total) - Number(bookedRemainingExp.total);
     } else if (startMonth < todayMonth) {
-      const incPast = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso' AND strftime('%Y-%m', date) <= ?").get(startMonth);
-      const expPast = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto' AND strftime('%Y-%m', date) <= ?").get(startMonth);
+      const incPast = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso' AND strftime('%Y-%m', date) <= ? AND COALESCE(currency, 'ARS') = ?").get(startMonth, currency);
+      const expPast = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto' AND strftime('%Y-%m', date) <= ? AND COALESCE(currency, 'ARS') = ?").get(startMonth, currency);
       endOfStartMonthBalance = initialBalance + Number(incPast.total) - Number(expPast.total);
     }
 
@@ -557,7 +621,7 @@ router.get('/projection', (req, res) => {
       const fixedItems = [];
       for (const fe of activeFixedExpenses) {
         const version = db.prepare(`
-          SELECT amount FROM fixed_expense_versions
+          SELECT amount, currency FROM fixed_expense_versions
           WHERE fixed_expense_id = ?
             AND effective_from <= ?
             AND (effective_to IS NULL OR effective_to >= ?)
@@ -566,19 +630,21 @@ router.get('/projection', (req, res) => {
         `).get(fe.id, targetMonth, targetMonth);
 
         if (version && Number(version.amount) > 0) {
+          const expCurrency = version.currency || fe.currency || 'ARS';
+          if (expCurrency !== currency) continue;
           const amt = Number(version.amount);
           fixedTotal += amt;
-          fixedItems.push({ id: fe.id, name: fe.name, amount: amt });
+          fixedItems.push({ id: fe.id, name: fe.name, amount: amt, currency: expCurrency });
         }
       }
 
-      // Installments active for targetMonth
-      const activeInstallments = db.prepare(`
+      // Installments active for targetMonth (only ARS)
+      const activeInstallments = currency === 'ARS' ? db.prepare(`
         SELECT * FROM installments
         WHERE is_active = 1
           AND start_month <= ?
           AND end_month >= ?
-      `).all(targetMonth, targetMonth);
+      `).all(targetMonth, targetMonth) : [];
 
       let installmentsTotal = 0;
       const installmentItems = [];
@@ -615,8 +681,8 @@ router.get('/projection', (req, res) => {
           runningAccumulated += monthlyDelta;
         } else {
           // Pure runway (no salary, counting any booked income and deducting booked variable expenses)
-          const booked = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso' AND strftime('%Y-%m', date) = ?").get(targetMonth);
-          const bookedExp = db.prepare(`SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto' AND ${NON_VARIABLE_EXPENSE_FILTER} AND strftime('%Y-%m', date) = ?`).get(targetMonth);
+          const booked = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso' AND strftime('%Y-%m', date) = ? AND COALESCE(currency, 'ARS') = ?").get(targetMonth, currency);
+          const bookedExp = db.prepare(`SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto' AND ${NON_VARIABLE_EXPENSE_FILTER} AND strftime('%Y-%m', date) = ? AND COALESCE(currency, 'ARS') = ?`).get(targetMonth, currency);
           monthlyDelta = -totalCommitments + Number(booked.total) - Number(bookedExp.total);
           runningAccumulated += monthlyDelta;
         }
@@ -645,6 +711,7 @@ router.get('/projection', (req, res) => {
     res.json({
       success: true,
       data: {
+        currency,
         mode,
         current_balance: currentBalance,
         total_income_all_time: totalIncomeAllTime,
@@ -667,12 +734,13 @@ router.get('/projection', (req, res) => {
   }
 });
 
-// GET /api/analytics/distribution?type=gasto&period=3m&from=YYYY-MM&to=YYYY-MM&month=YYYY-MM
+// GET /api/analytics/distribution?type=gasto&period=3m&from=YYYY-MM&to=YYYY-MM&month=YYYY-MM&currency=ARS|USD
 router.get('/distribution', (req, res) => {
   try {
     const type = req.query.type === 'ingreso' ? 'ingreso' : 'gasto';
     const period = req.query.period || '3m';
     const baseMonth = req.query.month || new Date().toISOString().slice(0, 7);
+    const currency = req.query.currency === 'USD' ? 'USD' : 'ARS';
 
     let startMonth = null;
     let endMonth = null;
@@ -702,7 +770,7 @@ router.get('/distribution', (req, res) => {
       periodLabel = 'Histórico Completo';
     }
 
-    // 1. Fetch transactions within range
+    // 1. Fetch transactions within range for currency
     let sql = `
       SELECT t.*, 
              c.id as cat_id, c.name as category_name, c.color as category_color, c.icon as category_icon,
@@ -710,9 +778,9 @@ router.get('/distribution', (req, res) => {
       FROM transactions t
       LEFT JOIN categories c ON t.category_id = c.id
       LEFT JOIN subdivisions s ON t.subdivision_id = s.id
-      WHERE t.type = ?
+      WHERE t.type = ? AND COALESCE(t.currency, 'ARS') = ?
     `;
-    const params = [type];
+    const params = [type, currency];
 
     if (startMonth && endMonth) {
       sql += ` AND strftime('%Y-%m', t.date) >= ? AND strftime('%Y-%m', t.date) <= ?`;
@@ -888,6 +956,7 @@ router.get('/distribution', (req, res) => {
     res.json({
       success: true,
       data: {
+        currency,
         type,
         period,
         period_label: periodLabel,
