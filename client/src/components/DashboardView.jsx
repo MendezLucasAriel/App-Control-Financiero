@@ -28,7 +28,7 @@ import {
 import AntExpenseRadar from './AntExpenseRadar';
 import CapitalProjectionCard from './CapitalProjectionCard';
 import NetWorthStrip from './investments/NetWorthStrip';
-import { formatCurrency, formatMonthName } from '../utils/format';
+import { formatMoney, formatMonthName } from '../utils/format';
 
 const COLORS = [
   '#6366f1', '#10b981', '#f59e0b', '#ef4444', 
@@ -39,13 +39,16 @@ const COLORS = [
 export default function DashboardView({ 
   analytics, 
   currentMonth, 
+  currency = 'ARS',
+  onCurrencyChange,
   refreshKey,
   onOpenAntExpense,
   onNavigateToTab 
 }) {
   if (!analytics) return null;
 
-  const { summary = {}, ant_metrics = {}, breakdowns = {}, history = [] } = analytics;
+  const { summary = {}, counterpart_summary: counterpart = {}, ant_metrics = {}, breakdowns = {}, history = [] } = analytics;
+  const otherCurrency = currency === 'USD' ? 'ARS' : 'USD';
 
   const netBalance = summary.net_balance || 0;
   const isPositiveBalance = netBalance >= 0;
@@ -58,6 +61,37 @@ export default function DashboardView({
 
   return (
     <div className="space-y-6">
+      {/* Discreet Currency Selector Toolbar */}
+      <div className="flex items-center justify-between pb-1">
+        <span className="text-xs text-slate-400">
+          Vista en <strong className="text-slate-200">{currency === 'USD' ? 'Dólares (USD)' : 'Pesos Argentinos (ARS)'}</strong>
+        </span>
+        <div className="flex items-center gap-1.5 bg-slate-900/90 p-1 rounded-xl border border-slate-800 text-xs">
+          <button
+            type="button"
+            onClick={() => onCurrencyChange && onCurrencyChange('ARS')}
+            className={`px-3 py-1 rounded-lg font-bold transition-all ${
+              currency === 'ARS'
+                ? 'bg-indigo-600 text-white shadow-sm'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            ARS
+          </button>
+          <button
+            type="button"
+            onClick={() => onCurrencyChange && onCurrencyChange('USD')}
+            className={`px-3 py-1 rounded-lg font-bold transition-all ${
+              currency === 'USD'
+                ? 'bg-emerald-600 text-white shadow-sm'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            USD
+          </button>
+        </div>
+      </div>
+
       {/* Hero Financial Summary Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
         {/* 1. Dinero para el mes que viene / Dinero que deberías tener */}
@@ -76,15 +110,20 @@ export default function DashboardView({
           </div>
 
           <div className="my-2">
-            <p className={`text-2xl font-black tracking-tight ${
-              (summary.projected_month_balance || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'
-            }`}>
-              {formatCurrency(summary.projected_month_balance !== undefined ? summary.projected_month_balance : currentBalance)}
-            </p>
+            <div className="flex items-baseline justify-between gap-1 flex-wrap">
+              <p className={`text-2xl font-black tracking-tight ${
+                (summary.projected_month_balance || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'
+              }`}>
+                {formatMoney(summary.projected_month_balance !== undefined ? summary.projected_month_balance : currentBalance, currency)}
+              </p>
+              <span className="text-[11px] font-mono font-medium text-slate-400 bg-slate-950/60 px-1.5 py-0.5 rounded border border-slate-800/80" title={`Saldo en ${otherCurrency}`}>
+                {formatMoney(counterpart.projected_month_balance !== undefined ? counterpart.projected_month_balance : (counterpart.current_balance || 0), otherCurrency)}
+              </span>
+            </div>
             <p className="text-[11px] text-slate-300 mt-1">
               {summary.is_current_month ? (
                 <>
-                  Hoy: <span className="font-semibold text-white">{formatCurrency(currentBalance)}</span> − fijos: <span className="text-amber-300 font-semibold">{formatCurrency(summary.pending_fixed_expenses)}</span>
+                  Hoy: <span className="font-semibold text-white">{formatMoney(currentBalance, currency)}</span> − fijos: <span className="text-amber-300 font-semibold">{formatMoney(summary.pending_fixed_expenses, currency)}</span>
                 </>
               ) : summary.is_future_month ? (
                 <span>Descontando fijos y cuotas asumidas</span>
@@ -113,9 +152,14 @@ export default function DashboardView({
           </div>
 
           <div className="my-2">
-            <p className="text-2xl font-black text-emerald-400 tracking-tight">
-              {formatCurrency(summary.total_income)}
-            </p>
+            <div className="flex items-baseline justify-between gap-1 flex-wrap">
+              <p className="text-2xl font-black text-emerald-400 tracking-tight">
+                {formatMoney(summary.total_income, currency)}
+              </p>
+              <span className="text-[11px] font-mono font-medium text-slate-400 bg-slate-950/60 px-1.5 py-0.5 rounded border border-slate-800/80" title={`Ingresos en ${otherCurrency}`}>
+                {formatMoney(counterpart.total_income || 0, otherCurrency)}
+              </span>
+            </div>
             <p className="text-[11px] text-slate-400 mt-1">
               {formatMonthName(currentMonth)}
             </p>
@@ -142,13 +186,18 @@ export default function DashboardView({
           </div>
 
           <div className="my-2">
-            <p className="text-2xl font-black text-red-400 tracking-tight">
-              {formatCurrency(summary.total_expenses)}
-            </p>
-            <div className="flex items-center gap-2 mt-1 text-[11px] text-slate-400">
-              <span>Fijos: {formatCurrency(summary.total_fixed_expenses)}</span>
+            <div className="flex items-baseline justify-between gap-1 flex-wrap">
+              <p className="text-2xl font-black text-red-400 tracking-tight">
+                {formatMoney(summary.total_expenses, currency)}
+              </p>
+              <span className="text-[11px] font-mono font-medium text-slate-400 bg-slate-950/60 px-1.5 py-0.5 rounded border border-slate-800/80" title={`Gastos en ${otherCurrency}`}>
+                {formatMoney(counterpart.total_expenses || 0, otherCurrency)}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 mt-1 text-[11px] text-slate-400 flex-wrap">
+              <span>Fijos: {formatMoney(summary.total_fixed_expenses, currency)}</span>
               <span>•</span>
-              <span>Var: {formatCurrency(summary.total_variable_expenses)}</span>
+              <span>Var: {formatMoney(summary.total_variable_expenses, currency)}</span>
             </div>
           </div>
 
@@ -177,11 +226,16 @@ export default function DashboardView({
           </div>
 
           <div className="my-2">
-            <p className={`text-2xl font-black tracking-tight ${
-              isPositiveBalance ? 'text-white' : 'text-orange-400'
-            }`}>
-              {isPositiveBalance ? '+' : ''}{formatCurrency(netBalance)}
-            </p>
+            <div className="flex items-baseline justify-between gap-1 flex-wrap">
+              <p className={`text-2xl font-black tracking-tight ${
+                isPositiveBalance ? 'text-white' : 'text-orange-400'
+              }`}>
+                {isPositiveBalance ? '+' : ''}{formatMoney(netBalance, currency)}
+              </p>
+              <span className="text-[11px] font-mono font-medium text-slate-400 bg-slate-950/60 px-1.5 py-0.5 rounded border border-slate-800/80" title={`Saldo neto en ${otherCurrency}`}>
+                {((counterpart.net_balance || 0) >= 0 ? '+' : '')}{formatMoney(counterpart.net_balance || 0, otherCurrency)}
+              </span>
+            </div>
             <div className="flex items-center gap-1.5 mt-1">
               <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
                 isPositiveBalance 
@@ -215,13 +269,18 @@ export default function DashboardView({
           </div>
 
           <div className="my-2">
-            <p className="text-2xl font-black text-slate-100 tracking-tight">
-              {formatCurrency(summary.total_fixed_expenses)}
-            </p>
+            <div className="flex items-baseline justify-between gap-1 flex-wrap">
+              <p className="text-2xl font-black text-slate-100 tracking-tight">
+                {formatMoney(summary.total_fixed_expenses, currency)}
+              </p>
+              <span className="text-[11px] font-mono font-medium text-slate-400 bg-slate-950/60 px-1.5 py-0.5 rounded border border-slate-800/80" title={`Fijos en ${otherCurrency}`}>
+                {formatMoney(counterpart.total_fixed_expenses || 0, otherCurrency)}
+              </span>
+            </div>
             <div className="flex items-center gap-2 mt-1 text-[11px] flex-wrap">
-              <span className="text-emerald-400 font-semibold">Pagados: {formatCurrency(summary.paid_fixed_expenses)}</span>
+              <span className="text-emerald-400 font-semibold">Pagados: {formatMoney(summary.paid_fixed_expenses, currency)}</span>
               <span className="text-slate-500">•</span>
-              <span className="text-amber-400 font-semibold">Pend: {formatCurrency(summary.pending_fixed_expenses)}</span>
+              <span className="text-amber-400 font-semibold">Pend: {formatMoney(summary.pending_fixed_expenses, currency)}</span>
               {summary.overdue_fixed_expenses > 0 && (
                 <>
                   <span className="text-slate-500">•</span>
@@ -256,12 +315,13 @@ export default function DashboardView({
       {/* Proyección Histórica y Balance a Futuro */}
       <CapitalProjectionCard 
         currentMonth={currentMonth} 
+        currency={currency}
         onNavigateToTab={onNavigateToTab} 
         refreshKey={refreshKey}
       />
 
       {/* Radar de Gastos Hormiga */}
-      <AntExpenseRadar antMetrics={ant_metrics} onOpenAntModal={onOpenAntExpense} />
+      <AntExpenseRadar antMetrics={ant_metrics} currency={currency} onOpenAntModal={onOpenAntExpense} />
 
       {/* Charts Section */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -299,7 +359,7 @@ export default function DashboardView({
                       ))}
                     </Pie>
                     <Tooltip 
-                      formatter={(val) => formatCurrency(val)} 
+                      formatter={(val) => formatMoney(val, currency)} 
                       contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', borderRadius: '12px', fontSize: '12px' }}
                     />
                   </PieChart>
@@ -320,7 +380,7 @@ export default function DashboardView({
                         <span className="text-slate-300 truncate max-w-[120px]">{item.name}</span>
                       </div>
                       <div className="text-right">
-                        <span className="font-bold text-white">{formatCurrency(item.value)}</span>
+                        <span className="font-bold text-white">{formatMoney(item.value, currency)}</span>
                         <span className="text-[10px] text-slate-500 ml-1">({pct}%)</span>
                       </div>
                     </div>
@@ -350,10 +410,15 @@ export default function DashboardView({
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={incomeBarData} layout="vertical" margin={{ top: 5, right: 30, left: 40, bottom: 5 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                  <XAxis type="number" tickFormatter={(val) => `$${val / 1000}k`} stroke="#64748b" fontSize={11} />
+                  <XAxis 
+                    type="number" 
+                    tickFormatter={(val) => currency === 'USD' ? `US$${val >= 1000 ? `${(val / 1000).toFixed(0)}k` : val}` : `$${val >= 1000 ? `${(val / 1000).toFixed(0)}k` : val}`} 
+                    stroke="#64748b" 
+                    fontSize={11} 
+                  />
                   <YAxis type="category" dataKey="name" stroke="#94a3b8" fontSize={11} width={100} />
                   <Tooltip 
-                    formatter={(val) => formatCurrency(val)} 
+                    formatter={(val) => formatMoney(val, currency)} 
                     contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', borderRadius: '12px', fontSize: '12px' }}
                   />
                   <Bar dataKey="value" fill="#10b981" radius={[0, 8, 8, 0]} />
@@ -390,9 +455,13 @@ export default function DashboardView({
                 </defs>
                 <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
                 <XAxis dataKey="label" stroke="#64748b" fontSize={11} />
-                <YAxis tickFormatter={(val) => `$${val / 1000}k`} stroke="#64748b" fontSize={11} />
+                <YAxis 
+                  tickFormatter={(val) => currency === 'USD' ? `US$${val >= 1000 ? `${(val / 1000).toFixed(0)}k` : val}` : `$${val >= 1000 ? `${(val / 1000).toFixed(0)}k` : val}`} 
+                  stroke="#64748b" 
+                  fontSize={11} 
+                />
                 <Tooltip 
-                  formatter={(val) => formatCurrency(val)}
+                  formatter={(val) => formatMoney(val, currency)}
                   contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', borderRadius: '12px', fontSize: '12px' }}
                 />
                 <Legend wrapperStyle={{ fontSize: '12px', paddingTop: '8px' }} />

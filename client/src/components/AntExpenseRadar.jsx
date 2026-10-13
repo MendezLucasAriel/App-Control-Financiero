@@ -1,8 +1,8 @@
 import React from 'react';
 import { Coffee, Plus } from 'lucide-react';
-import { formatCurrency } from '../utils/format';
+import { formatMoney } from '../utils/format';
 
-export default function AntExpenseRadar({ antMetrics, onOpenAntModal }) {
+export default function AntExpenseRadar({ antMetrics, currency = 'ARS', onOpenAntModal }) {
   if (!antMetrics) return null;
 
   const { total = 0, count = 0, daily_average = 0, projected_monthly = 0, percentage_of_expenses = 0, breakdown = [] } = antMetrics;
@@ -44,19 +44,19 @@ export default function AntExpenseRadar({ antMetrics, onOpenAntModal }) {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 py-4">
         <div className="p-3.5 rounded-xl bg-slate-800/50 border border-slate-700/60">
           <p className="text-[11px] font-semibold text-slate-400">Total Gastado este Mes</p>
-          <p className="text-xl font-bold text-amber-300 mt-1">{formatCurrency(total)}</p>
+          <p className="text-xl font-bold text-amber-300 mt-1">{formatMoney(total, currency)}</p>
           <p className="text-[10px] text-slate-400 mt-0.5">{count} micro-compras registradas</p>
         </div>
 
         <div className="p-3.5 rounded-xl bg-slate-800/50 border border-slate-700/60">
           <p className="text-[11px] font-semibold text-slate-400">Gasto Promedio Diario</p>
-          <p className="text-xl font-bold text-white mt-1">{formatCurrency(daily_average)}/día</p>
+          <p className="text-xl font-bold text-white mt-1">{formatMoney(daily_average, currency)}/día</p>
           <p className="text-[10px] text-slate-400 mt-0.5">en compras al paso</p>
         </div>
 
         <div className="p-3.5 rounded-xl bg-slate-800/50 border border-slate-700/60">
           <p className="text-[11px] font-semibold text-slate-400">Proyección a Fin de Mes</p>
-          <p className="text-xl font-bold text-orange-400 mt-1">{formatCurrency(projected_monthly)}</p>
+          <p className="text-xl font-bold text-orange-400 mt-1">{formatMoney(projected_monthly, currency)}</p>
           <p className="text-[10px] text-slate-400 mt-0.5">si mantienes el ritmo actual</p>
         </div>
 
@@ -80,7 +80,7 @@ export default function AntExpenseRadar({ antMetrics, onOpenAntModal }) {
                 className="px-3 py-1.5 rounded-xl bg-slate-800/80 border border-slate-700 text-xs flex items-center gap-2"
               >
                 <span className="text-slate-300 font-medium">{item.name}</span>
-                <span className="font-bold text-amber-400">{formatCurrency(item.value)}</span>
+                <span className="font-bold text-amber-400">{formatMoney(item.value, currency)}</span>
               </div>
             ))}
           </div>

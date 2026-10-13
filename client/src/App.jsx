@@ -15,6 +15,7 @@ import { fetchAnalytics, fetchCategories } from './services/api';
 
 export default function App() {
   const [currentMonth, setCurrentMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [dashboardCurrency, setDashboardCurrency] = useState('ARS');
   const [activeTab, setActiveTab] = useState('dashboard');
   
   const [analytics, setAnalytics] = useState(null);
@@ -28,11 +29,11 @@ export default function App() {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
 
-  const loadData = async (targetMonth = currentMonth) => {
+  const loadData = async (targetMonth = currentMonth, currency = dashboardCurrency) => {
     setLoading(true);
     try {
       const [analyticsRes, categoriesRes] = await Promise.all([
-        fetchAnalytics(targetMonth),
+        fetchAnalytics(targetMonth, currency),
         fetchCategories()
       ]);
 
@@ -49,16 +50,21 @@ export default function App() {
     }
   };
 
-  // Data fetch on month change: setState inside loadData is intended (see docs/lint-cleanup-report.md)
+  // Data fetch on month or currency change: setState inside loadData is intended (see docs/lint-cleanup-report.md)
   useEffect(() => {
     // eslint-disable-next-line react/set-state-in-effect
-    loadData(currentMonth);
-  }, [currentMonth]);
+    loadData(currentMonth, dashboardCurrency);
+  }, [currentMonth, dashboardCurrency]);
 
   const currentMonthRef = useRef(currentMonth);
   useEffect(() => {
     currentMonthRef.current = currentMonth;
   }, [currentMonth]);
+
+  const dashboardCurrencyRef = useRef(dashboardCurrency);
+  useEffect(() => {
+    dashboardCurrencyRef.current = dashboardCurrency;
+  }, [dashboardCurrency]);
 
   // Server-Sent Events (SSE) listener for real-time remote updates (Telegram bot, etc.)
   useEffect(() => {
@@ -70,8 +76,8 @@ export default function App() {
         if (payload?.type === 'transaction_change') {
           // Increment refreshKey to trigger child tabs reload (Transactions, Distribution, Investments, etc.)
           setRefreshKey((prev) => prev + 1);
-          // Reload global analytics for currently active month
-          loadData(currentMonthRef.current);
+          // Reload global analytics for currently active month and currency
+          loadData(currentMonthRef.current, dashboardCurrencyRef.current);
         }
       } catch (err) {
         console.error('Error parsing SSE event:', err);
@@ -92,7 +98,7 @@ export default function App() {
         return;
       }
     }
-    loadData(currentMonth);
+    loadData(currentMonth, dashboardCurrency);
   };
 
   const pendingFixedCount = analytics?.summary?.pending_fixed_expenses > 0
@@ -125,6 +131,8 @@ export default function App() {
           <DashboardView
             analytics={analytics}
             currentMonth={currentMonth}
+            currency={dashboardCurrency}
+            onCurrencyChange={setDashboardCurrency}
             refreshKey={refreshKey}
             onOpenSmartUpload={() => setIsSmartUploadOpen(true)}
             onOpenQuickExpense={() => {

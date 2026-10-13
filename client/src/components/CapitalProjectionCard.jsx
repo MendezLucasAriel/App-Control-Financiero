@@ -23,9 +23,10 @@ import {
   CartesianGrid 
 } from 'recharts';
 import { fetchCapitalProjection, saveSettings } from '../services/api';
-import { formatCurrency } from '../utils/format';
+import { formatMoney } from '../utils/format';
 
-export default function CapitalProjectionCard({ currentMonth, onNavigateToTab, refreshKey }) {
+export default function CapitalProjectionCard({ currentMonth, currency = 'ARS', onNavigateToTab, refreshKey }) {
+  const formatCurrency = (val) => formatMoney(val, currency);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [horizon, setHorizon] = useState(6); // 3, 6, 12 months
@@ -56,6 +57,7 @@ export default function CapitalProjectionCard({ currentMonth, onNavigateToTab, r
     try {
       const params = {
         month: currentMonth,
+        currency,
         months_ahead: horizon,
         mode: customMode
       };
@@ -87,7 +89,7 @@ export default function CapitalProjectionCard({ currentMonth, onNavigateToTab, r
     // eslint-disable-next-line react/set-state-in-effect -- data fetch on month, horizon or refresh change
     loadProjection(null, null, projectionMode);
     // eslint-disable-next-line react/exhaustive-deps -- reload only on month, horizon or refresh; input fields and mode are read at call time
-  }, [currentMonth, horizon, refreshKey]);
+  }, [currentMonth, currency, horizon, refreshKey]);
 
   const handleModeChange = (newMode) => {
     setProjectionMode(newMode);
@@ -602,7 +604,7 @@ export default function CapitalProjectionCard({ currentMonth, onNavigateToTab, r
           </div>
 
           <div className="flex items-center gap-2">
-            <span className="text-xs font-semibold text-slate-300 whitespace-nowrap">Meta ($):</span>
+            <span className="text-xs font-semibold text-slate-300 whitespace-nowrap">Meta ({currency === 'USD' ? 'US$' : '$'}):</span>
             <input
               type="number"
               value={targetGoalInput}
@@ -753,7 +755,7 @@ export default function CapitalProjectionCard({ currentMonth, onNavigateToTab, r
                 stroke="#64748b" 
                 fontSize={10} 
                 tickLine={false}
-                tickFormatter={(val) => `$${(val / 1000).toFixed(0)}k`} 
+                tickFormatter={(val) => currency === 'USD' ? `US$${(val / 1000).toFixed(0)}k` : `$${(val / 1000).toFixed(0)}k`} 
               />
               <Tooltip
                 contentStyle={{
