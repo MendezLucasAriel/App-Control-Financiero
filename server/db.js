@@ -333,6 +333,12 @@ export function initDatabase() {
   addColumnIfMissing('fixed_expense_versions', 'account_id', 'INTEGER REFERENCES accounts(id) ON DELETE SET NULL');
   db.exec("UPDATE fixed_expense_versions SET payment_method = 'Mercado Pago' WHERE payment_method IS NULL;");
 
+  // --- Fixed expenses currency support ---
+  addColumnIfMissing('fixed_expenses', 'currency', "TEXT NOT NULL DEFAULT 'ARS'");
+  addColumnIfMissing('fixed_expense_versions', 'currency', "TEXT NOT NULL DEFAULT 'ARS'");
+  db.exec("UPDATE fixed_expenses SET currency = 'ARS' WHERE currency IS NULL;");
+  db.exec("UPDATE fixed_expense_versions SET currency = 'ARS' WHERE currency IS NULL;");
+
   // --- Telegram due reminders tracking ---
   db.exec(`
     CREATE TABLE IF NOT EXISTS due_reminders (

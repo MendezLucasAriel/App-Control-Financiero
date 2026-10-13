@@ -258,22 +258,22 @@ router.post('/restore', (req, res) => {
       // 3. Fixed Expenses
       if (fixed_expenses.length > 0) {
         const stmtFE = db.prepare(`
-          INSERT INTO fixed_expenses (id, name, category_id, subdivision_id, due_day, notes, is_active, created_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          INSERT INTO fixed_expenses (id, name, category_id, subdivision_id, due_day, notes, is_active, created_at, currency)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         `);
         for (const fe of fixed_expenses) {
-          stmtFE.run(fe.id, fe.name, fe.category_id ?? null, fe.subdivision_id ?? null, fe.due_day ?? 10, fe.notes ?? null, fe.is_active ?? 1, fe.created_at ?? new Date().toISOString());
+          stmtFE.run(fe.id, fe.name, fe.category_id ?? null, fe.subdivision_id ?? null, fe.due_day ?? 10, fe.notes ?? null, fe.is_active ?? 1, fe.created_at ?? new Date().toISOString(), fe.currency ?? 'ARS');
         }
       }
 
       // 4. Fixed Expense Versions
       if (fixed_expense_versions.length > 0) {
         const stmtFEV = db.prepare(`
-          INSERT INTO fixed_expense_versions (id, fixed_expense_id, amount, effective_from, effective_to, created_at)
-          VALUES (?, ?, ?, ?, ?, ?)
+          INSERT INTO fixed_expense_versions (id, fixed_expense_id, amount, effective_from, effective_to, created_at, payment_method, account_id, currency)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         `);
         for (const fev of fixed_expense_versions) {
-          stmtFEV.run(fev.id, fev.fixed_expense_id, fev.amount, fev.effective_from, fev.effective_to ?? null, fev.created_at ?? new Date().toISOString());
+          stmtFEV.run(fev.id, fev.fixed_expense_id, fev.amount, fev.effective_from, fev.effective_to ?? null, fev.created_at ?? new Date().toISOString(), fev.payment_method ?? 'Mercado Pago', fev.account_id ?? null, fev.currency ?? 'ARS');
         }
       }
 
