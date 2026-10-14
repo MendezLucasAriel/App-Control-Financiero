@@ -132,7 +132,8 @@ Control-Financiero-AntiGravity/
         ├── services/
         │   └── api.js              # Cliente HTTP centralizado con llamadas a todos los endpoints (incluye activos, trades, rentas, estrategias y vinculación de medios de pago)
         └── utils/
-            └── format.js           # Formateadores de moneda (formatCurrency, formatMoney), cantidades (formatQuantity), porcentajes (formatPct) y normalización decimal (normalizeDecimalInput)
+            ├── format.js           # Formateadores de moneda (formatCurrency, formatMoney), cantidades (formatQuantity), porcentajes (formatPct) y normalización decimal (normalizeDecimalInput)
+            └── viewModes.js        # Configuración de modos de vista (Simple, Estándar, Pro, Personalizado) y resolución de pestañas visibles en la barra superior
 ```
 
 ---
