@@ -82,3 +82,56 @@ export function negativeBalanceWarnings(account, currencies) {
   }
   return warnings;
 }
+
+// Liquid balance consolidated across active liquid accounts ('cash', 'bank', 'wallet')
+// as of date 'until', with shielding for unassigned (orphan) transactions and legacy fallback.
+export function getLiquidBalance(targetCurrency = 'ARS', until = todayISO(), {
+  accountTypes = ['cash', 'bank', 'wallet']
+} = {}) {
+  const placeholders = accountTypes.map(() => '?').join(', ');
+  const activeAccounts = db.prepare(`
+    SELECT id, type FROM accounts
+    WHERE is_active = 1 AND type IN (${placeholders})
+  `).all(...accountTypes);
+
+  // If there are NO active accounts in the entire system, fallback to legacy initial_balance + transactions
+  if (activeAccounts.length === 0) {
+    const totalAccounts = db.prepare('SELECT COUNT(*) as count FROM accounts WHERE is_active = 1').get();
+    if (totalAccounts.count === 0) {
+      const initKey = targetCurrency === 'USD' ? 'initial_balance_usd' : 'initial_balance';
+      const initRow = db.prepare('SELECT value FROM settings WHERE key = ?').get(initKey);
+      const initialBalance = initRow ? parseFloat(initRow.value) || 0 : 0;
+      const inc = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso' AND date <= ? AND COALESCE(currency, 'ARS') = ?").get(until, targetCurrency);
+      const exp = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto' AND date <= ? AND COALESCE(currency, 'ARS') = ?").get(until, targetCurrency);
+      return roundMoney(initialBalance + Number(inc.total) - Number(exp.total), targetCurrency);
+    }
+  }
+
+  // 1. Sum balances of active liquid accounts as of 'until'
+  const balancesMap = getAllBalances(until);
+  let liquidTotal = 0;
+  for (const acc of activeAccounts) {
+    const b = balancesMap[acc.id];
+    if (b && b[targetCurrency] !== undefined) {
+      liquidTotal += b[targetCurrency];
+    }
+  }
+
+  // 2. Shield: incorporate orphan transactions (account_id IS NULL) up to 'until'
+  const orphanInc = db.prepare(`
+    SELECT COALESCE(SUM(amount), 0) as total
+    FROM transactions
+    WHERE account_id IS NULL AND type = 'ingreso' AND date <= ? AND COALESCE(currency, 'ARS') = ?
+  `).get(until, targetCurrency);
+
+  const orphanExp = db.prepare(`
+    SELECT COALESCE(SUM(amount), 0) as total
+    FROM transactions
+    WHERE account_id IS NULL AND type = 'gasto' AND date <= ? AND COALESCE(currency, 'ARS') = ?
+  `).get(until, targetCurrency);
+
+  liquidTotal += (Number(orphanInc.total) - Number(orphanExp.total));
+
+  return roundMoney(liquidTotal, targetCurrency);
+}
+
