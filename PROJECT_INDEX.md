@@ -39,8 +39,8 @@ Control-Financiero-AntiGravity/
 │   │   ├── fixedExpenses.test.js   # Tests unitarios de versionado temporal de medios de pago, estabilidad histórica y override mensual
 │   │   ├── installments.js         # Compras en cuotas (tarjetas), progreso y vencimientos
 │   │   ├── installments.test.js    # Tests unitarios de inicialización y categorización automática de cuotas
-│   │   ├── analytics.js            # Resumen mensual, proyecciones y distribución jerárquica (excluye pagos de cuotas y fijos de variables)
-│   │   ├── analytics.test.js       # Tests unitarios de invariancia de gastos variables al pagar cuotas y compromisos mensuales
+│   │   ├── analytics.js            # Resumen mensual, proyecciones y distribución jerárquica (saldo integrado con libro mayor de cuentas líquidas y blindaje de transacciones huérfanas)
+│   │   ├── analytics.test.js       # Tests unitarios de invariancia de gastos variables, integración de saldo líquido con cuentas y FX, y aislamiento de transacciones huérfanas
 │   │   ├── ai.js                   # Extracción de comprobantes mediante Google Gemini Vision
 │   │   ├── settings.js             # Parámetros del sistema, exportación y restauración de backup JSON
 │   │   ├── accounts.js             # CRUD de cuentas, movimientos (ledger), transferencias, FX y patrimonio
@@ -70,7 +70,7 @@ Control-Financiero-AntiGravity/
 │       ├── dates.js                # Funciones auxiliares de cálculo y formateo de fechas
 │       ├── decimal.js              # Aritmética decimal exacta con big.js (hasta 12 decimales)
 │       ├── decimal.test.js         # Tests unitarios de utilidades decimales
-│       ├── ledger.js               # Motor de ledger contable: inserción de movimientos, saldos y alertas de liquidez
+│       ├── ledger.js               # Motor de ledger contable: inserción de movimientos, saldos, getLiquidBalance consolidado y alertas de liquidez
 │       ├── obligationsCategory.js  # Utilitario para garantizar y obtener la categoría "Pago de obligaciones" y subdivisiones dinámicas por tarjeta
 │       ├── paymentMethods.js       # Clasificación y resolución de medios de pago hacia cuentas
 │       ├── paymentMethods.test.js  # Tests unitarios de clasificación de medios de pago
@@ -215,7 +215,7 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 - `DELETE /api/installments/:id`: Elimina un plan de cuotas.
 
 ### E. Analítica e Inteligencia Financiera (`server/routes/analytics.js`)
-- `GET /api/analytics/monthly?month=YYYY-MM&currency=ARS|USD`: Resumen integral bimonetario del mes filtrado estrictamente por `currency`: ingresos totales, gastos variables, gastos fijos devengados, pagos de cuotas (ARS), tasa de ahorro, gastos hormiga y balance neto. Devuelve además `counterpart_summary` con las métricas de la divisa contraparte en la misma respuesta para alimentar el indicador secundario del Dashboard.
+- `GET /api/analytics/monthly?month=YYYY-MM&currency=ARS|USD`: Resumen integral bimonetario del mes filtrado estrictamente por `currency`: ingresos totales, gastos variables, gastos fijos devengados, pagos de cuotas (ARS), tasa de ahorro, gastos hormiga y balance neto. Los saldos actuales y proyectados (`current_balance`, `todayMonthEndBalance`, `projected_month_balance`) se calculan a través de `getLiquidBalance`, sumando las cuentas líquidas activas (`cash`, `bank`, `wallet`) del ledger más el blindaje de transacciones huérfanas sin cuenta (`account_id IS NULL`), con fallback automático a `initial_balance`. Devuelve además `counterpart_summary` con las métricas de la divisa contraparte en la misma respuesta para alimentar el indicador secundario del Dashboard.
 - `GET /api/analytics/projection`: **Proyección de capital y ahorro**:
   - Parámetros: `month` (YYYY-MM), `currency` ('ARS' | 'USD'), `months_ahead` (1 a 24), `mode` ('runway' | 'with_salary' | 'realistic'), `base_income`, `variable_expense`.
   - Modos de simulación:
