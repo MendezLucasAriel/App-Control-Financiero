@@ -1763,10 +1763,20 @@ export function buildFixedExpensesListMessage(pendingList, currentMonth) {
   };
 }
 
+// Check if a document is a supported receipt (PDF or image)
+export function isReceiptDocument(doc) {
+  if (!doc) return false;
+  const mime = (doc.mime_type || '').toLowerCase();
+  const name = (doc.file_name || '').toLowerCase();
+  const isPdf = mime === 'application/pdf' || name.endsWith('.pdf');
+  const isImage = mime.startsWith('image/') || /\.(png|jpe?g|webp)$/i.test(name);
+  return isPdf || isImage;
+}
+
 // Process a single Telegram update message
-async function handleTelegramMessage(message, token, authorizedChatId) {
+export async function handleTelegramMessage(message, token, authorizedChatId) {
   const chatId = String(message.chat?.id || message.from?.id || '');
-  const text = message.text ? message.text.trim() : '';
+  const text = (message.text || message.caption || '').trim();
   const messageDateInfo = parseTelegramTimestamp(message.date);
 
   // Security whitelist check
@@ -1796,7 +1806,7 @@ Podes registrar gastos, compras en cuotas, ingresos o transferencias entre cuent
 Mandame un audio diciendo tu gasto, ingreso, compra o transferencia (ej: _"Pasé 20 lucas de Mercado Pago a Galicia"_, _"Cargué 8 mil en la YPF con Ualá"_) y lo proceso con Whisper.
 
 📸 *Comprobantes y Tickets:*
-Enviame una foto de un ticket de compra o una captura de Mercado Pago y la extraigo con IA.
+Enviame una foto de un ticket, captura de pantalla o documento PDF y lo extraigo con IA.
 
 📊 *Consultas rápidas:*
 • /cuentas - Saldos y disponibilidad por cuenta y moneda
@@ -2066,6 +2076,77 @@ Enviame una foto de un ticket de compra o una captura de Mercado Pago y la extra
     } catch (err) {
       console.error('Error procesando foto de Telegram:', err);
       await sendTelegramMessage(token, chatId, `⚠️ *No se pudo procesar la imagen:* ${err.message}`);
+      return;
+    }
+  }
+
+  // Handle Documents (PDF / Receipts sent as uncompressed files)
+  if (message.document) {
+    const doc = message.document;
+    if (isReceiptDocument(doc)) {
+      await sendTelegramMessage(token, chatId, '🔍 _Analizando comprobante con IA, aguarda un momento..._');
+      try {
+        const fileRes = await callTelegram(token, 'getFile', { file_id: doc.file_id });
+
+        if (!fileRes.ok || !fileRes.result?.file_path) {
+          throw new Error('No se pudo descargar el archivo desde Telegram.');
+        }
+
+        const fileUrl = `https://api.telegram.org/file/bot${token}/${fileRes.result.file_path}`;
+        const docFetch = await fetch(fileUrl);
+        const arrayBuffer = await docFetch.arrayBuffer();
+        const buffer = Buffer.from(arrayBuffer);
+
+        if (!fs.existsSync(uploadsDir)) {
+          fs.mkdirSync(uploadsDir, { recursive: true });
+        }
+
+        const docMime = (doc.mime_type || '').toLowerCase();
+        const docName = (doc.file_name || '').toLowerCase();
+        const isPdf = docMime === 'application/pdf' || docName.endsWith('.pdf');
+        const ext = isPdf ? '.pdf' : (path.extname(doc.file_name || '') || '.jpg');
+        const filename = `comprobante-tg-${Date.now()}${ext}`;
+        const filePath = path.join(uploadsDir, filename);
+        fs.writeFileSync(filePath, buffer);
+
+        // Parse with Gemini
+        const effectiveMime = isPdf ? 'application/pdf' : (docMime || 'image/jpeg');
+        const aiResult = await parseReceiptWithGemini({
+          imageBuffer: buffer,
+          mimeType: effectiveMime
+        });
+
+        const extracted = aiResult.extracted || {};
+        const fallbackDesc = doc.file_name ? `Comprobante ${doc.file_name}` : 'Comprobante Telegram';
+        const tx = insertTransaction({
+          type: extracted.type || 'gasto',
+          amount: extracted.amount || 0,
+          date: extracted.date || messageDateInfo.date,
+          time: extracted.time || messageDateInfo.time,
+          description: extracted.description || message.caption || fallbackDesc,
+          payment_method: extracted.payment_method || 'Mercado Pago',
+          category_id: extracted.category_id || null,
+          subdivision_id: extracted.subdivision_id || null,
+          is_microexpense: extracted.is_microexpense ? 1 : 0,
+          receipt_url: `/uploads/${filename}`
+        });
+
+        const successMsg = formatTransactionReceipt(tx);
+        await sendTelegramMessage(token, chatId, successMsg, {
+          reply_markup: buildTransactionInlineKeyboard(tx.id)
+        });
+        return;
+      } catch (err) {
+        console.error('Error procesando documento de Telegram:', err);
+        await sendTelegramMessage(token, chatId, `⚠️ *No se pudo procesar el comprobante:* ${err.message}`);
+        return;
+      }
+    } else {
+      await sendTelegramMessage(
+        token,
+        chatId,
+        '⚠️ *Formato de archivo no soportado.*\n\nPodés enviar fotos (JPG, PNG) o documentos en formato PDF de tus comprobantes.'
+      );
       return;
     }
   }

@@ -42,7 +42,9 @@ import {
   formatHormigaMessage,
   getPendingFixedExpenses,
   buildFixedExpensesListMessage,
-  syncTelegramBotCommands
+  syncTelegramBotCommands,
+  isReceiptDocument,
+  handleTelegramMessage
 } from './telegramBot.js';
 
 test('TelegramBot: getTelegramBotStatus returns expected shape', () => {
@@ -1319,6 +1321,62 @@ test('TelegramBot: syncTelegramBotCommands registers all commands with Telegram 
     assert.ok(commandNames.includes('movimientos'));
     assert.ok(commandNames.includes('deshacer'));
     assert.ok(commandNames.includes('ayuda'));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('TelegramBot: isReceiptDocument correctly detects PDF and image documents', () => {
+  // Valid PDFs
+  assert.strictEqual(isReceiptDocument({ mime_type: 'application/pdf', file_name: 'factura.pdf' }), true);
+  assert.strictEqual(isReceiptDocument({ mime_type: 'application/pdf' }), true);
+  assert.strictEqual(isReceiptDocument({ file_name: 'COMPROBANTE_PAGO.PDF' }), true);
+
+  // Valid Images as documents
+  assert.strictEqual(isReceiptDocument({ mime_type: 'image/jpeg', file_name: 'ticket.jpg' }), true);
+  assert.strictEqual(isReceiptDocument({ mime_type: 'image/png' }), true);
+  assert.strictEqual(isReceiptDocument({ file_name: 'recibo.webp' }), true);
+  assert.strictEqual(isReceiptDocument({ file_name: 'foto.PNG' }), true);
+
+  // Invalid / unsupported documents
+  assert.strictEqual(isReceiptDocument(null), false);
+  assert.strictEqual(isReceiptDocument(undefined), false);
+  assert.strictEqual(isReceiptDocument({}), false);
+  assert.strictEqual(isReceiptDocument({ mime_type: 'application/zip', file_name: 'archivo.zip' }), false);
+  assert.strictEqual(isReceiptDocument({ mime_type: 'text/plain', file_name: 'notas.txt' }), false);
+  assert.strictEqual(isReceiptDocument({ file_name: 'documento.docx' }), false);
+});
+
+test('TelegramBot: handleTelegramMessage rejects unsupported document types with friendly message', async () => {
+  const originalFetch = globalThis.fetch;
+  let sentMessage = null;
+
+  globalThis.fetch = async (url, opts) => {
+    if (url.includes('sendMessage')) {
+      sentMessage = JSON.parse(opts.body);
+    }
+    return {
+      ok: true,
+      json: async () => ({ ok: true, result: { message_id: 123 } })
+    };
+  };
+
+  try {
+    const fakeMessage = {
+      message_id: 999,
+      date: Math.floor(Date.now() / 1000),
+      chat: { id: 123456 },
+      document: {
+        file_id: 'doc_invalid_1',
+        file_name: 'planilla.xlsx',
+        mime_type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      }
+    };
+
+    await handleTelegramMessage(fakeMessage, 'fake_token', '123456');
+    assert.ok(sentMessage);
+    assert.strictEqual(sentMessage.chat_id, '123456');
+    assert.ok(sentMessage.text.includes('Formato de archivo no soportado'));
   } finally {
     globalThis.fetch = originalFetch;
   }

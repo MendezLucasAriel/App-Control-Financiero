@@ -44,9 +44,9 @@ export async function parseReceiptWithGemini({ imageBuffer, mimeType, customApiK
 
   const base64Data = imageBuffer.toString('base64');
 
-  const systemPrompt = `Eres un asistente experto en contabilidad y análisis de comprobantes, facturas, tickets de compra y capturas de pantalla de billeteras virtuales (Mercado Pago, Ualá, Lemon Cash, Modo, Naranja X, Personal Pay, Brubank, Home Banking Galicia, Santander, BBVA, etc.) de Argentina y Latinoamérica.
+  const systemPrompt = `Eres un asistente experto en contabilidad y análisis de comprobantes, facturas, tickets de compra, documentos PDF y capturas de pantalla de billeteras virtuales (Mercado Pago, Ualá, Lemon Cash, Modo, Naranja X, Personal Pay, Brubank, Home Banking Galicia, Santander, BBVA, etc.) de Argentina y Latinoamérica.
 
-Tu tarea es analizar la imagen provista y extraer de forma exacta y estructurada la siguiente información en formato JSON:
+Tu tarea es analizar el comprobante provisto (imagen o archivo PDF) y extraer de forma exacta y estructurada la siguiente información en formato JSON:
 1. type: "gasto" si el usuario pagó, transfirió dinero a un tercero, o compró algo. "ingreso" si recibió una transferencia, cobró un sueldo o le enviaron dinero (por ejemplo, en Mercado Pago "Te transfirieron", "Cobro recibido", "Ingreso de dinero").
 2. amount: El monto total como número flotante (ej: 14500.50). Quita símbolos de moneda ($), comas de miles y convierte comas decimales a puntos.
 3. currency: Moneda detectada ("ARS", "USD", etc. Por defecto "ARS").
@@ -92,12 +92,17 @@ Devuelve ÚNICAMENTE el objeto JSON sin bloques de markdown extra si es posible,
 
     // 1. Primary: Use the Interactions API with gemini-3.6-flash (or configured model)
     try {
-      console.log(`Analyzing image with Gemini Interactions API (${modelName})...`);
+      console.log(`Analyzing receipt with Gemini Interactions API (${modelName})...`);
+      const isPdf = mimeType === 'application/pdf';
+      const inputContent = isPdf
+        ? { type: 'document', data: base64Data, mime_type: 'application/pdf' }
+        : { type: 'image', data: base64Data, mime_type: mimeType || 'image/jpeg' };
+
       const response = await ai.interactions.create({
         model: modelName,
         input: [
           { type: 'text', text: systemPrompt },
-          { type: 'image', data: base64Data, mime_type: mimeType || 'image/jpeg' }
+          inputContent
         ]
       });
       rawText = response.output_text || (Array.isArray(response.outputs) ? response.outputs.map(o => o.text || '').join('\n') : '');
