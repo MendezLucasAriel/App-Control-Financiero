@@ -146,6 +146,25 @@ export async function testTelegramToken(token) {
   }
 }
 
+// Sync command menu with Telegram Bot API
+export async function syncTelegramBotCommands(token) {
+  try {
+    const commands = [
+      { command: 'cuentas', description: 'Saldos y disponibilidad por cuenta y moneda' },
+      { command: 'tarjetas', description: 'Estado de tarjetas, cierres y consumos' },
+      { command: 'hormiga', description: 'Control de microgastos del mes' },
+      { command: 'fijos', description: 'Ver y pagar gastos fijos pendientes' },
+      { command: 'resumen', description: 'Ver ingresos, gastos y balance del mes' },
+      { command: 'movimientos', description: 'Ver los últimos 10 movimientos' },
+      { command: 'deshacer', description: 'Cancelar el último registro' },
+      { command: 'ayuda', description: 'Mostrar ayuda y ejemplos de uso' }
+    ];
+    await callTelegram(token, 'setMyCommands', { commands });
+  } catch (err) {
+    console.warn('[TelegramBot] No se pudieron sincronizar los comandos en Telegram:', err.message);
+  }
+}
+
 function escapeRegex(s) {
   return String(s || '').replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
 }
@@ -3003,6 +3022,9 @@ export async function startTelegramBot() {
     lastError = null;
     isRunning = true;
     activeAbortController = new AbortController();
+
+    // Sync autocomplete commands with Telegram Bot API
+    syncTelegramBotCommands(token).catch(() => {});
 
     // Run in background without blocking caller, tracking promise
     activeLoopPromise = pollingLoop(token, chatId, activeAbortController.signal)

@@ -41,7 +41,8 @@ import {
   formatTarjetasMessage,
   formatHormigaMessage,
   getPendingFixedExpenses,
-  buildFixedExpensesListMessage
+  buildFixedExpensesListMessage,
+  syncTelegramBotCommands
 } from './telegramBot.js';
 
 test('TelegramBot: getTelegramBotStatus returns expected shape', () => {
@@ -1288,6 +1289,38 @@ test('TelegramBot: handleTelegramCallbackQuery handles fe_list, fe_pay, fe_menu 
       db.prepare('DELETE FROM fixed_expense_versions WHERE fixed_expense_id = ?').run(feId);
       db.prepare('DELETE FROM fixed_expenses WHERE id = ?').run(feId);
     }
+  }
+});
+
+test('TelegramBot: syncTelegramBotCommands registers all commands with Telegram API', async () => {
+  const originalFetch = globalThis.fetch;
+  let sentBody = null;
+
+  globalThis.fetch = async (url, opts) => {
+    if (url.includes('setMyCommands')) {
+      sentBody = JSON.parse(opts.body);
+    }
+    return {
+      ok: true,
+      json: async () => ({ ok: true, result: true })
+    };
+  };
+
+  try {
+    await syncTelegramBotCommands('fake_token_test');
+    assert.ok(sentBody);
+    assert.ok(Array.isArray(sentBody.commands));
+    const commandNames = sentBody.commands.map(c => c.command);
+    assert.ok(commandNames.includes('cuentas'));
+    assert.ok(commandNames.includes('tarjetas'));
+    assert.ok(commandNames.includes('hormiga'));
+    assert.ok(commandNames.includes('fijos'));
+    assert.ok(commandNames.includes('resumen'));
+    assert.ok(commandNames.includes('movimientos'));
+    assert.ok(commandNames.includes('deshacer'));
+    assert.ok(commandNames.includes('ayuda'));
+  } finally {
+    globalThis.fetch = originalFetch;
   }
 });
 
