@@ -101,7 +101,7 @@ Control-Financiero-AntiGravity/
         │   ├── QuickExpenseModal.jsx # Modal de carga manual rápida para gastos normales u hormiga (con selector opcional de cuenta)
         │   ├── CreditCardModal.jsx # Modal de creación y edición de tarjetas de crédito
         │   ├── ImportModal.jsx     # Modal guiado paso a paso para importación de extractos bancarios CSV
-        │   ├── SettingsModal.jsx   # Modal de ajustes (API key, moneda, backup JSON y restore)
+        │   ├── SettingsView.jsx    # Vista completa de configuración con grupos temáticos en menú lateral y guardado global
         │   └── investments/        # Módulo de Patrimonio & Inversiones (cuentas, operaciones, FX, portafolio, estrategias)
         │       ├── labels.js       # Constantes, tipos de cuenta, cotizaciones, tipos de activos, rentas, clases de asignación y etiquetas de UI
         │       ├── ui.jsx          # Primitivas de UI: ModalShell, Field, WarningBox, ErrorBox, SegmentedControl
