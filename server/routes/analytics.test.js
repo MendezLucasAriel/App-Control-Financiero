@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
 import { db, initDatabase } from '../db.js';
+import { getLiquidBalance } from '../utils/ledger.js';
 import analyticsRouter from './analytics.js';
 
 initDatabase();
@@ -210,3 +211,93 @@ test('Analytics: distribution endpoint strictly isolates ARS and USD', async () 
     if (usdTxId) db.prepare('DELETE FROM transactions WHERE id = ?').run(usdTxId);
   }
 });
+
+test('Analytics: getLiquidBalance reflects FX conversion on Dashboard without contaminating expenses', async () => {
+  const TEST_MONTH = '2099-07';
+  let accountId = null;
+  let convId = null;
+  let movSellId = null;
+  let movBuyId = null;
+
+  try {
+    // 1. Create a test liquid account
+    const acc = db.prepare(`
+      INSERT INTO accounts (name, type, is_active)
+      VALUES ('Cuenta Test FX', 'bank', 1)
+    `).run();
+    accountId = Number(acc.lastInsertRowid);
+
+    // Initial balances before conversion
+    const initialArs = getLiquidBalance('ARS', `${TEST_MONTH}-28`);
+    const initialUsd = getLiquidBalance('USD', `${TEST_MONTH}-28`);
+
+    // 2. Perform FX conversion: sell 30,000 ARS to buy 20 USD
+    const conv = db.prepare(`
+      INSERT INTO currency_conversions (
+        account_id, from_currency, from_amount, to_currency, to_amount, fee, fee_currency, rate_ars_per_usd, date
+      ) VALUES (?, 'ARS', 30000, 'USD', 20, 0, 'ARS', 1500, ?)
+    `).run(accountId, `${TEST_MONTH}-15`);
+    convId = Number(conv.lastInsertRowid);
+
+    // Record ledger movements
+    const movSell = db.prepare(`
+      INSERT INTO account_movements (account_id, currency, amount, kind, ref_type, ref_id, date)
+      VALUES (?, 'ARS', -30000, 'fx_out', 'conversion', ?, ?)
+    `).run(accountId, convId, `${TEST_MONTH}-15`);
+    movSellId = Number(movSell.lastInsertRowid);
+
+    const movBuy = db.prepare(`
+      INSERT INTO account_movements (account_id, currency, amount, kind, ref_type, ref_id, date)
+      VALUES (?, 'USD', 20, 'fx_in', 'conversion', ?, ?)
+    `).run(accountId, convId, `${TEST_MONTH}-15`);
+    movBuyId = Number(movBuy.lastInsertRowid);
+
+    // Check liquid balances
+    const afterArs = getLiquidBalance('ARS', `${TEST_MONTH}-28`);
+    const afterUsd = getLiquidBalance('USD', `${TEST_MONTH}-28`);
+    assert.equal(afterArs, initialArs - 30000, 'ARS liquid balance should drop by exactly 30000');
+    assert.equal(afterUsd, initialUsd + 20, 'USD liquid balance should increase by exactly 20');
+
+    // Query monthly analytics
+    const resArs = await fetch(`${baseUrl}/monthly?month=${TEST_MONTH}&currency=ARS`);
+    const jsonArs = await resArs.json();
+    assert.equal(jsonArs.success, true);
+    // FX conversion must NOT be counted as a variable expense
+    assert.equal(jsonArs.data.summary.total_variable_expenses, 0);
+
+    const resUsd = await fetch(`${baseUrl}/monthly?month=${TEST_MONTH}&currency=USD`);
+    const jsonUsd = await resUsd.json();
+    assert.equal(jsonUsd.success, true);
+    // FX conversion must NOT be counted as an income
+    assert.equal(jsonUsd.data.summary.total_income, 0);
+
+  } finally {
+    if (movBuyId) db.prepare('DELETE FROM account_movements WHERE id = ?').run(movBuyId);
+    if (movSellId) db.prepare('DELETE FROM account_movements WHERE id = ?').run(movSellId);
+    if (convId) db.prepare('DELETE FROM currency_conversions WHERE id = ?').run(convId);
+    if (accountId) db.prepare('DELETE FROM accounts WHERE id = ?').run(accountId);
+  }
+});
+
+test('Analytics: getLiquidBalance shields against orphan transactions without account_id', async () => {
+  const TEST_MONTH = '2099-08';
+  let orphanTxId = null;
+
+  try {
+    const beforeBalance = getLiquidBalance('ARS', `${TEST_MONTH}-28`);
+
+    // Insert an orphan expense (account_id IS NULL)
+    const orphanTx = db.prepare(`
+      INSERT INTO transactions (type, amount, currency, date, description, is_microexpense, account_id)
+      VALUES ('gasto', 1500, 'ARS', ?, 'Gasto Huerfano Test', 0, NULL)
+    `).run(`${TEST_MONTH}-10`);
+    orphanTxId = Number(orphanTx.lastInsertRowid);
+
+    const afterBalance = getLiquidBalance('ARS', `${TEST_MONTH}-28`);
+    assert.equal(afterBalance, beforeBalance - 1500, 'Orphan expense must deduct from liquid balance');
+
+  } finally {
+    if (orphanTxId) db.prepare('DELETE FROM transactions WHERE id = ?').run(orphanTxId);
+  }
+});
+

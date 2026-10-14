@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { db } from '../db.js';
 import { addMonths } from '../utils/dates.js';
+import { getLiquidBalance } from '../utils/ledger.js';
 
 const router = Router();
 
@@ -279,7 +280,7 @@ function computeMonthlyData(month, targetCurrency, includeDetails = true) {
   const initKey = targetCurrency === 'USD' ? 'initial_balance_usd' : 'initial_balance';
   const initialBalanceRow = db.prepare("SELECT value FROM settings WHERE key = ?").get(initKey);
   const initialBalance = initialBalanceRow ? parseFloat(initialBalanceRow.value) || 0 : 0;
-  const currentBalance = initialBalance + Number(incUpToToday.total) - Number(expUpToToday.total);
+  const currentBalance = getLiquidBalance(targetCurrency, todayDate);
 
   // Booked transactions remaining in the current month
   const bookedRemainingIncTodayMonth = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso' AND date > ? AND strftime('%Y-%m', date) = ? AND COALESCE(currency, 'ARS') = ?").get(todayDate, todayMonth, targetCurrency);
@@ -290,9 +291,10 @@ function computeMonthlyData(month, targetCurrency, includeDetails = true) {
   if (month === todayMonth) {
     projectedMonthBalance = todayMonthEndBalance;
   } else if (month < todayMonth) {
-    const incPast = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso' AND strftime('%Y-%m', date) <= ? AND COALESCE(currency, 'ARS') = ?").get(month, targetCurrency);
-    const expPast = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto' AND strftime('%Y-%m', date) <= ? AND COALESCE(currency, 'ARS') = ?").get(month, targetCurrency);
-    projectedMonthBalance = initialBalance + Number(incPast.total) - Number(expPast.total);
+    const [pYear, pM] = month.split('-').map(Number);
+    const lastDay = new Date(pYear, pM, 0).getDate();
+    const lastDateOfPastMonth = `${month}-${String(lastDay).padStart(2, '0')}`;
+    projectedMonthBalance = getLiquidBalance(targetCurrency, lastDateOfPastMonth);
   } else {
     let running = todayMonthEndBalance;
     let curr = addMonths(todayMonth, 1);
@@ -482,7 +484,7 @@ router.get('/projection', (req, res) => {
     const initialBalance = initialBalanceRow ? parseFloat(initialBalanceRow.value) || 0 : 0;
     const totalIncomeAllTime = Number(incomeRow.total);
     const totalExpensesAllTime = Number(expenseRow.total);
-    const currentBalance = initialBalance + totalIncomeAllTime - totalExpensesAllTime;
+    const currentBalance = getLiquidBalance(currency, todayDate);
 
     // 2. Determine base income (for simulation modes)
     let baseIncome = req.query.base_income ? parseFloat(req.query.base_income) : null;
@@ -602,9 +604,10 @@ router.get('/projection', (req, res) => {
       const bookedRemainingExp = db.prepare(`SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto' AND ${NON_VARIABLE_EXPENSE_FILTER} AND date > ? AND strftime('%Y-%m', date) = ? AND COALESCE(currency, 'ARS') = ?`).get(todayDate, startMonth, currency);
       endOfStartMonthBalance = currentBalance - pendingStartMonth + Number(bookedRemainingInc.total) - Number(bookedRemainingExp.total);
     } else if (startMonth < todayMonth) {
-      const incPast = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso' AND strftime('%Y-%m', date) <= ? AND COALESCE(currency, 'ARS') = ?").get(startMonth, currency);
-      const expPast = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto' AND strftime('%Y-%m', date) <= ? AND COALESCE(currency, 'ARS') = ?").get(startMonth, currency);
-      endOfStartMonthBalance = initialBalance + Number(incPast.total) - Number(expPast.total);
+      const [sYear, sM] = startMonth.split('-').map(Number);
+      const sLastDay = new Date(sYear, sM, 0).getDate();
+      const lastDateOfStartMonth = `${startMonth}-${String(sLastDay).padStart(2, '0')}`;
+      endOfStartMonthBalance = getLiquidBalance(currency, lastDateOfStartMonth);
     }
 
     const projections = [];
