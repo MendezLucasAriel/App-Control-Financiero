@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import Header from './components/Header';
 import DashboardView from './components/DashboardView';
 import TransactionsView from './components/TransactionsView';
+import AccountsView from './components/AccountsView';
 import FixedExpensesView from './components/FixedExpensesView';
 import InstallmentsView from './components/InstallmentsView';
 import CreditCardsView from './components/CreditCardsView';
@@ -158,6 +159,13 @@ export default function App() {
               setIsQuickExpenseOpen(true);
             }}
             onOpenSmartUpload={() => setIsSmartUploadOpen(true)}
+          />
+        )}
+
+        {activeTab === 'accounts' && (
+          <AccountsView
+            refreshKey={refreshKey}
+            onRefreshNeeded={handleRefreshNeeded}
           />
         )}
 

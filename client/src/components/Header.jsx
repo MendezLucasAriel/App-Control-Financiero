@@ -164,6 +164,18 @@ export default function Header({
             </button>
 
             <button
+              onClick={() => onTabChange('accounts')}
+              className={`flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition whitespace-nowrap ${
+                activeTab === 'accounts'
+                  ? 'bg-indigo-600 text-white shadow-sm'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+              }`}
+            >
+              <Landmark className="w-3.5 h-3.5 text-indigo-300" />
+              <span>Cuentas</span>
+            </button>
+
+            <button
               onClick={() => onTabChange('distribution')}
               title="Distribución & Porcentajes"
               className={`flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition whitespace-nowrap ${
