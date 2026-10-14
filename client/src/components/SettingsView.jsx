@@ -414,8 +414,8 @@ export default function SettingsView({ onSettingsUpdated }) {
                   </span>
                 </div>
 
-                <div className="p-3 bg-slate-900/90 rounded-xl border border-slate-800/80 overflow-x-auto shadow-inner">
-                  <div className="flex items-center gap-2 min-w-max">
+                <div className="p-3.5 bg-slate-900/90 rounded-xl border border-slate-800/80 shadow-inner">
+                  <div className="flex flex-wrap items-center justify-center gap-2 max-w-5xl mx-auto">
                     {ALL_NAV_TABS.map((t) => {
                       const isVisible = customTabs.includes(t.id);
                       if (!isVisible) return null;
@@ -434,7 +434,7 @@ export default function SettingsView({ onSettingsUpdated }) {
                       return (
                         <div
                           key={t.id}
-                          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 text-slate-200 border border-slate-700/60 shadow-sm"
+                          className="flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 text-slate-200 border border-slate-700/60 shadow-sm whitespace-nowrap"
                         >
                           <TabIcon className={`w-3.5 h-3.5 ${iconColor}`} />
                           <span>{t.label}</span>
@@ -442,8 +442,8 @@ export default function SettingsView({ onSettingsUpdated }) {
                       );
                     })}
 
-                    <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800/50 text-slate-400 border border-slate-700/40">
-                      <Settings className="w-3.5 h-3.5" />
+                    <div className="flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium bg-indigo-600/30 text-indigo-200 border border-indigo-500/40 whitespace-nowrap">
+                      <Settings className="w-3.5 h-3.5 text-indigo-300" />
                       <span>Configuración</span>
                     </div>
                   </div>
