@@ -11,7 +11,7 @@ import CategoryAnalyticsView from './components/CategoryAnalyticsView';
 import CategoriesManager from './components/CategoriesManager';
 import SmartUploadModal from './components/SmartUploadModal';
 import QuickExpenseModal from './components/QuickExpenseModal';
-import SettingsModal from './components/SettingsModal';
+import SettingsView from './components/SettingsView';
 import { fetchAnalytics, fetchCategories, fetchSettings } from './services/api';
 import { resolveVisibleTabs } from './utils/viewModes';
 
@@ -30,7 +30,6 @@ export default function App() {
   const [isSmartUploadOpen, setIsSmartUploadOpen] = useState(false);
   const [isQuickExpenseOpen, setIsQuickExpenseOpen] = useState(false);
   const [quickExpenseMode, setQuickExpenseMode] = useState('gasto');
-  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
 
   const loadData = async (targetMonth = currentMonth, currency = dashboardCurrency) => {
@@ -232,16 +231,9 @@ export default function App() {
         )}
 
         {activeTab === 'settings' && (
-          <div className="max-w-2xl mx-auto py-4">
-            <div className="p-6 rounded-2xl bg-slate-900 border border-slate-800 shadow-xl">
-              <h2 className="text-xl font-bold text-white mb-4">Configuración de Cuenta y Datos</h2>
-              <SettingsModal
-                isOpen={true}
-                onClose={() => setActiveTab('dashboard')}
-                onSettingsUpdated={handleRefreshNeeded}
-              />
-            </div>
-          </div>
+          <SettingsView
+            onSettingsUpdated={handleRefreshNeeded}
+          />
         )}
       </main>
 
@@ -266,14 +258,6 @@ export default function App() {
         onTransactionSaved={handleRefreshNeeded}
         onRefreshCategories={loadData}
       />
-
-      {isSettingsOpen && (
-        <SettingsModal
-          isOpen={isSettingsOpen}
-          onClose={() => setIsSettingsOpen(false)}
-          onSettingsUpdated={handleRefreshNeeded}
-        />
-      )}
     </div>
   );
 }
