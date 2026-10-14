@@ -97,7 +97,7 @@
 - Una branch por fase, con el nombre exacto de la tabla de `00_FLUJO_DE_TRABAJO.md`, creada desde `main` actualizado.
 - **Un commit por tarea** con el mensaje exacto del plan (`feat(inv-fX): Tn …`). El último siempre es `docs(inv-fX): actualizar PROJECT_INDEX`.
 - `git add` con **rutas explícitas** (nunca `git add -A` ni `git add .`). Antes de cada commit, verificá con `git status` que solo tocaste archivos permitidos.
-- **No hagas push, merge, rebase ni force sin el consentimiento tácito o explícito del usuario (particularmente el tuyo).** Si el usuario te lo solicita expresamente, podés ejecutar el merge o push correspondiente. Nunca uses `--force` destructivo ni `--no-verify`. Por defecto, el push y el PR los hacen los humanos.
+- **No hagas push, merge, rebase ni force sin el consentimiento tácito o explícito del usuario.** Si el usuario te lo solicita expresamente, podés ejecutar el merge o push correspondiente. Nunca uses `--force` destructivo ni `--no-verify`. Por defecto, el push y el PR los hacen los humanos.
 - Nunca commitees `data/*.db`, `uploads/*`, `.env`, `node_modules/` ni backups.
 
 ## 10. Verificación obligatoria antes de reportar
