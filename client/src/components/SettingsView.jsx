@@ -13,7 +13,15 @@ import {
   Sliders,
   Send,
   Mic,
-  Database
+  Database,
+  LayoutDashboard,
+  Receipt,
+  Landmark,
+  PieChart,
+  Pin,
+  CreditCard,
+  Tags,
+  Eye
 } from 'lucide-react';
 import { 
   fetchSettings, 
@@ -392,6 +400,54 @@ export default function SettingsView({ onSettingsUpdated }) {
                 <p className="text-xs text-slate-400 mt-1">
                   Elegí un perfil rápido para despejar la barra de navegación o seleccioná individualmente las pestañas que usás a diario.
                 </p>
+              </div>
+
+              {/* Vista Previa en Vivo de la Barra de Navegación */}
+              <div className="p-4 rounded-xl bg-slate-950/80 border border-indigo-500/30 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-indigo-300 flex items-center gap-1.5">
+                    <Eye className="w-4 h-4 text-indigo-400" />
+                    Vista Previa en Vivo (Barra Superior)
+                  </span>
+                  <span className="text-[10px] text-slate-400 bg-slate-900 px-2 py-0.5 rounded-full border border-slate-800">
+                    {customTabs.length} pestañas activas
+                  </span>
+                </div>
+
+                <div className="p-3 bg-slate-900/90 rounded-xl border border-slate-800/80 overflow-x-auto shadow-inner">
+                  <div className="flex items-center gap-2 min-w-max">
+                    {ALL_NAV_TABS.map((t) => {
+                      const isVisible = customTabs.includes(t.id);
+                      if (!isVisible) return null;
+
+                      let TabIcon = LayoutDashboard;
+                      let iconColor = 'text-slate-300';
+                      if (t.id === 'transactions') { TabIcon = Receipt; }
+                      else if (t.id === 'accounts') { TabIcon = Landmark; iconColor = 'text-indigo-300'; }
+                      else if (t.id === 'distribution') { TabIcon = PieChart; iconColor = 'text-indigo-300'; }
+                      else if (t.id === 'fixed-expenses') { TabIcon = Pin; }
+                      else if (t.id === 'installments') { TabIcon = CreditCard; iconColor = 'text-purple-300'; }
+                      else if (t.id === 'credit-cards') { TabIcon = CreditCard; iconColor = 'text-indigo-300'; }
+                      else if (t.id === 'investments') { TabIcon = Landmark; iconColor = 'text-emerald-300'; }
+                      else if (t.id === 'categories') { TabIcon = Tags; }
+
+                      return (
+                        <div
+                          key={t.id}
+                          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800 text-slate-200 border border-slate-700/60 shadow-sm"
+                        >
+                          <TabIcon className={`w-3.5 h-3.5 ${iconColor}`} />
+                          <span>{t.label}</span>
+                        </div>
+                      );
+                    })}
+
+                    <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-slate-800/50 text-slate-400 border border-slate-700/40">
+                      <Settings className="w-3.5 h-3.5" />
+                      <span>Configuración</span>
+                    </div>
+                  </div>
+                </div>
               </div>
 
               {/* Perfiles Rápidos */}
