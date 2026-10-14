@@ -3,10 +3,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { db, withTransaction } from '../db.js';
 import { resolveTransactionAccount } from '../utils/paymentMethods.js';
-import { addMonths } from '../utils/dates.js';
-import { insertMovement, deleteMovementsFor } from '../utils/ledger.js';
+import { addMonths, getLocalDate, getLocalTime } from '../utils/dates.js';
+import { insertMovement, deleteMovementsFor, getAllBalances } from '../utils/ledger.js';
 import { roundMoney } from '../utils/decimal.js';
 import { getOrCreateObligationsCategory } from '../utils/obligationsCategory.js';
+import { getCardBillingPeriod } from '../routes/creditCards.js';
 import { parseReceiptWithGemini } from './geminiParser.js';
 import { transcribeAudio } from './whisperService.js';
 import { notifyTransactionChange } from './eventBus.js';
@@ -1432,6 +1433,317 @@ export function buildTransactionInlineKeyboard(txId) {
   };
 }
 
+// Build formatted accounts liquidity message
+export function formatCuentasMessage(dbInstance = db, targetDate = getLocalDate()) {
+  const accounts = dbInstance.prepare(`
+    SELECT id, name, type
+    FROM accounts
+    WHERE is_active = 1
+    ORDER BY name ASC
+  `).all();
+
+  if (!accounts || accounts.length === 0) {
+    return 'ℹ️ *No tenés cuentas registradas todavía.*\nPodés agregarlas desde la pestaña *Cuentas* en la app web.';
+  }
+
+  const allBalances = getAllBalances(targetDate);
+
+  const icons = {
+    bank: '🏦',
+    wallet: '📱',
+    cash: '💵',
+    broker: '📈',
+    exchange: '🪙',
+    crypto: '🪙',
+    other: '💳'
+  };
+
+  let totalArs = 0;
+  let totalUsd = 0;
+  let totalUsdt = 0;
+
+  const arsLines = [];
+  const usdLines = [];
+  const usdtLines = [];
+
+  for (const acc of accounts) {
+    const b = allBalances[acc.id] || { ARS: 0, USD: 0, USDT: 0 };
+    const icon = icons[acc.type] || '💳';
+
+    // ARS balance: include if non-zero, or if no USD/USDT balances
+    if (b.ARS !== 0 || (b.USD === 0 && b.USDT === 0)) {
+      totalArs += b.ARS;
+      arsLines.push(`• ${icon} *${acc.name}:* ${formatMoney(b.ARS, 'ARS')}`);
+    }
+
+    // USD balance
+    if (b.USD !== 0) {
+      totalUsd += b.USD;
+      usdLines.push(`• ${icon} *${acc.name}:* ${formatMoney(b.USD, 'USD')}`);
+    }
+
+    // USDT balance
+    if (b.USDT !== 0) {
+      totalUsdt += b.USDT;
+      usdtLines.push(`• ${icon} *${acc.name}:* ${b.USDT.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 6 })} USDT`);
+    }
+  }
+
+  let text = '💼 *Saldos y Disponibilidad por Cuenta*\n\n';
+
+  if (arsLines.length > 0) {
+    text += '🇦🇷 *Pesos Argentinos (ARS)*\n';
+    text += arsLines.join('\n') + '\n';
+    text += `👉 *Total disponible ARS:* *${formatMoney(totalArs, 'ARS')}*\n\n`;
+  }
+
+  if (usdLines.length > 0) {
+    text += '🇺🇸 *Dólares (USD)*\n';
+    text += usdLines.join('\n') + '\n';
+    text += `👉 *Total disponible USD:* *${formatMoney(totalUsd, 'USD')}*\n\n`;
+  }
+
+  if (usdtLines.length > 0) {
+    text += '🪙 *Cripto / Stablecoins (USDT)*\n';
+    text += usdtLines.join('\n') + '\n';
+    text += `👉 *Total disponible USDT:* *${totalUsdt.toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 6 })} USDT*\n\n`;
+  }
+
+  text += `📅 _Fecha de corte: ${targetDate}_`;
+  return text.trim();
+}
+
+// Build formatted credit cards billing cycle message
+export function formatTarjetasMessage(dbInstance = db, currentMonth = new Date().toISOString().slice(0, 7), referenceDate = new Date()) {
+  const cards = dbInstance.prepare(`
+    SELECT * FROM credit_cards
+    WHERE is_active = 1
+    ORDER BY name ASC
+  `).all();
+
+  if (!cards || cards.length === 0) {
+    return 'ℹ️ *No tenés tarjetas de crédito registradas.*\nPodés agregarlas desde la sección *Tarjetas* en la app web.';
+  }
+
+  const todayStr = getLocalDate(referenceDate);
+
+  const formatShortDate = (dateStr) => {
+    if (!dateStr) return '';
+    const [, mm, dd] = dateStr.split('-');
+    return `${dd}/${mm}`;
+  };
+
+  let text = `💳 *Estado de Tarjetas de Crédito* (${currentMonth})\n\n`;
+
+  for (const card of cards) {
+    const cycle = getCardBillingPeriod(currentMonth, card.closing_day, card.due_day);
+
+    const diffClosing = Math.round((new Date(cycle.closingDate + 'T00:00:00Z') - new Date(todayStr + 'T00:00:00Z')) / 86400000);
+    const diffDue = Math.round((new Date(cycle.dueDate + 'T00:00:00Z') - new Date(todayStr + 'T00:00:00Z')) / 86400000);
+
+    let statusText = '';
+    if (todayStr <= cycle.closingDate) {
+      statusText = `🟢 Abierta (cierra en ${diffClosing} ${diffClosing === 1 ? 'día' : 'días'} - ${formatShortDate(cycle.closingDate)})`;
+    } else if (todayStr <= cycle.dueDate) {
+      statusText = `🟡 Cerrada (vence en ${diffDue} ${diffDue === 1 ? 'día' : 'días'} - ${formatShortDate(cycle.dueDate)})`;
+    } else {
+      statusText = `🔴 Vencida (venció el ${formatShortDate(cycle.dueDate)})`;
+    }
+
+    const installments = dbInstance.prepare(`
+      SELECT i.installment_amount
+      FROM installments i
+      WHERE i.is_active = 1
+        AND LOWER(TRIM(i.card_or_entity)) = LOWER(TRIM(?))
+        AND i.start_month <= ?
+        AND i.end_month >= ?
+    `).all(card.name, currentMonth, currentMonth);
+
+    let installmentsTotal = 0;
+    for (const inst of installments) {
+      installmentsTotal += Number(inst.installment_amount || 0);
+    }
+
+    const oneTimeRow = dbInstance.prepare(`
+      SELECT COUNT(*) as count, COALESCE(SUM(amount), 0) as total
+      FROM transactions
+      WHERE type = 'gasto'
+        AND LOWER(TRIM(payment_method)) = LOWER(TRIM(?))
+        AND date >= ? AND date <= ?
+        AND id NOT IN (SELECT transaction_id FROM installment_payments WHERE transaction_id IS NOT NULL)
+        AND id NOT IN (SELECT transaction_id FROM fixed_expense_payments WHERE transaction_id IS NOT NULL)
+    `).get(card.name, cycle.periodFrom, cycle.periodTo);
+
+    const oneTimeTotal = oneTimeRow?.total || 0;
+    const oneTimeCount = oneTimeRow?.count || 0;
+    const statementTotal = installmentsTotal + oneTimeTotal;
+
+    text += `💳 *${card.name}*\n`;
+    text += `• Estado: ${statusText}\n`;
+    text += `• Vencimiento: 📅 ${formatShortDate(cycle.dueDate)} (${diffDue >= 0 ? `en ${diffDue} ${diffDue === 1 ? 'día' : 'días'}` : 'vencido'})\n`;
+    text += `• Cuotas del mes: ${formatMoney(installmentsTotal)} (${installments.length} ${installments.length === 1 ? 'cuota' : 'cuotas'})\n`;
+    text += `• Consumos puntuales: ${formatMoney(oneTimeTotal)} (${oneTimeCount} ${oneTimeCount === 1 ? 'consumo' : 'consumos'})\n`;
+    text += `👉 *Total a pagar/acumulado:* *${formatMoney(statementTotal)}*\n\n`;
+  }
+
+  text += `💡 _Para registrar una compra en cuotas decime por ejemplo: "Zapatillas 120 mil en 6 cuotas con ${cards[0].name}"_`;
+  return text.trim();
+}
+
+// Build formatted ant / microexpense analysis message
+export function formatHormigaMessage(dbInstance = db, currentMonth = new Date().toISOString().slice(0, 7), referenceDate = new Date()) {
+  const row = dbInstance.prepare(`
+    SELECT COUNT(*) as count, COALESCE(SUM(amount), 0) as total
+    FROM transactions
+    WHERE type = 'gasto'
+      AND is_microexpense = 1
+      AND strftime('%Y-%m', date) = ?
+      AND COALESCE(currency, 'ARS') = 'ARS'
+  `).get(currentMonth);
+
+  const microTotal = row?.total || 0;
+  const count = row?.count || 0;
+
+  if (count === 0) {
+    return `🐜 *Control de Gastos Hormiga* (${currentMonth})\n\n🎉 *¡Excelente!* No registraste ningún gasto hormiga en lo que va del mes. ¡Seguí así cuidando tus pequeños consumos!`;
+  }
+
+  const totalExpRow = dbInstance.prepare(`
+    SELECT COALESCE(SUM(amount), 0) as total
+    FROM transactions
+    WHERE type = 'gasto'
+      AND strftime('%Y-%m', date) = ?
+      AND COALESCE(currency, 'ARS') = 'ARS'
+  `).get(currentMonth);
+
+  const totalExp = totalExpRow?.total || 0;
+  const impactPct = totalExp > 0 ? ((microTotal / totalExp) * 100).toFixed(1) : '100';
+
+  const todayStr = getLocalDate(referenceDate);
+  const currentDay = Math.max(1, parseInt(todayStr.slice(8, 10), 10));
+  const dailyAvg = microTotal / currentDay;
+
+  const topCategories = dbInstance.prepare(`
+    SELECT COALESCE(s.name, c.name, t.description) as concept,
+           COUNT(*) as cnt,
+           SUM(t.amount) as sum_amount
+    FROM transactions t
+    LEFT JOIN categories c ON t.category_id = c.id
+    LEFT JOIN subdivisions s ON t.subdivision_id = s.id
+    WHERE t.type = 'gasto'
+      AND t.is_microexpense = 1
+      AND strftime('%Y-%m', t.date) = ?
+      AND COALESCE(t.currency, 'ARS') = 'ARS'
+    GROUP BY concept
+    ORDER BY sum_amount DESC
+    LIMIT 3
+  `).all(currentMonth);
+
+  let text = `🐜 *Control de Gastos Hormiga* (${currentMonth})\n\n`;
+  text += `💸 *Total acumulado:* *${formatMoney(microTotal)}* (${count} ${count === 1 ? 'gasto' : 'gastos'})\n`;
+  text += `📊 *Impacto:* Representa el *${impactPct}%* de tus gastos del mes.\n`;
+  text += `📅 *Promedio diario:* *${formatMoney(dailyAvg)}* / día\n\n`;
+
+  if (topCategories && topCategories.length > 0) {
+    text += `🔍 *Principales fugas del mes:*\n`;
+    for (let i = 0; i < topCategories.length; i++) {
+      const tc = topCategories[i];
+      text += `${i + 1}. *${tc.concept}:* ${formatMoney(tc.sum_amount)} (${tc.cnt} ${tc.cnt === 1 ? 'vez' : 'veces'})\n`;
+    }
+    text += '\n';
+  }
+
+  text += `💡 _Tip: Controlar los cafés al paso, snacks y compras impulsivas es la forma más rápida de liberar liquidez para tus ahorros e inversiones._`;
+  return text.trim();
+}
+
+// Query pending fixed expenses for a given month
+export function getPendingFixedExpenses(dbInstance = db, currentMonth = new Date().toISOString().slice(0, 7)) {
+  const fixedExpenses = dbInstance.prepare(`
+    SELECT fe.id, fe.name, fe.due_day, fe.category_id, fe.subdivision_id, fe.currency
+    FROM fixed_expenses fe
+    WHERE fe.is_active = 1
+    ORDER BY fe.due_day ASC, fe.name ASC
+  `).all();
+
+  const pending = [];
+  for (const fe of fixedExpenses) {
+    const version = dbInstance.prepare(`
+      SELECT amount, payment_method, account_id, currency
+      FROM fixed_expense_versions
+      WHERE fixed_expense_id = ?
+        AND effective_from <= ?
+        AND (effective_to IS NULL OR effective_to >= ?)
+      ORDER BY effective_from DESC
+      LIMIT 1
+    `).get(fe.id, currentMonth, currentMonth);
+
+    if (!version || Number(version.amount) <= 0) continue;
+
+    const payment = dbInstance.prepare(`
+      SELECT status FROM fixed_expense_payments
+      WHERE fixed_expense_id = ? AND month = ?
+    `).get(fe.id, currentMonth);
+
+    if (payment && payment.status === 'paid') continue;
+
+    pending.push({
+      id: fe.id,
+      name: fe.name,
+      due_day: fe.due_day,
+      category_id: fe.category_id,
+      subdivision_id: fe.subdivision_id,
+      amount: Number(version.amount),
+      currency: version.currency || fe.currency || 'ARS',
+      payment_method: version.payment_method || 'Mercado Pago',
+      account_id: version.account_id || null
+    });
+  }
+
+  return pending;
+}
+
+// Build fixed expenses list and interactive inline keyboard
+export function buildFixedExpensesListMessage(pendingList, currentMonth) {
+  if (!pendingList || pendingList.length === 0) {
+    return {
+      text: `🎉 *¡Felicitaciones!* Todos tus gastos fijos de este mes (${currentMonth}) están al día.`,
+      reply_markup: null
+    };
+  }
+
+  let text = `📌 *Gastos Fijos Pendientes* (${currentMonth})\n\n`;
+  for (const item of pendingList) {
+    text += `• *${item.name}:* ${formatMoney(item.amount, item.currency)} | Vence día ${item.due_day} | Medio: ${item.payment_method}\n`;
+  }
+  text += `\n_Tocá en un gasto para registrar su pago en 2 pasos:_`;
+
+  if (pendingList.length === 1) {
+    const item = pendingList[0];
+    return {
+      text: `${text}\n\n¿Cómo querés registrar el pago de *${item.name}* (${formatMoney(item.amount, item.currency)})?`,
+      reply_markup: {
+        inline_keyboard: [
+          [{ text: `✅ Pagar con ${item.payment_method}`, callback_data: `fe_exec:${item.id}:${currentMonth}:default` }],
+          [{ text: '🔄 Otro medio de pago', callback_data: `fe_menu:${item.id}:${currentMonth}` }]
+        ]
+      }
+    };
+  }
+
+  const keyboard = [];
+  for (const item of pendingList) {
+    keyboard.push([
+      { text: `💳 Pagar ${item.name} (${formatMoney(item.amount, item.currency)})`, callback_data: `fe_pay:${item.id}:${currentMonth}` }
+    ]);
+  }
+
+  return {
+    text,
+    reply_markup: { inline_keyboard: keyboard }
+  };
+}
+
 // Process a single Telegram update message
 async function handleTelegramMessage(message, token, authorizedChatId) {
   const chatId = String(message.chat?.id || message.from?.id || '');
@@ -1467,7 +1779,11 @@ Mandame un audio diciendo tu gasto, ingreso, compra o transferencia (ej: _"Pasé
 📸 *Comprobantes y Tickets:*
 Enviame una foto de un ticket de compra o una captura de Mercado Pago y la extraigo con IA.
 
-📊 *Consultas rapidas:*
+📊 *Consultas rápidas:*
+• /cuentas - Saldos y disponibilidad por cuenta y moneda
+• /tarjetas - Estado de tarjetas de crédito, cierres y consumos
+• /hormiga - Control de microgastos y fugas de dinero del mes
+• /fijos - Ver y pagar gastos fijos pendientes con 2 toques
 • /resumen - Ver ingresos, gastos y balance de este mes
 • /movimientos - Ver los últimos 10 movimientos registrados
 • /deshacer - Cancelar el último movimiento, cuota o transferencia
@@ -1477,7 +1793,37 @@ Enviame una foto de un ticket de compra o una captura de Mercado Pago y la extra
     return;
   }
 
-  if (text.startsWith('/resumen') || text.startsWith('/saldo')) {
+  // Handle /cuentas or /saldos command
+  if (text.startsWith('/cuentas') || text.startsWith('/saldos')) {
+    const msg = formatCuentasMessage(db);
+    await sendTelegramMessage(token, chatId, msg);
+    return;
+  }
+
+  // Handle /tarjetas command
+  if (text.startsWith('/tarjetas')) {
+    const msg = formatTarjetasMessage(db);
+    await sendTelegramMessage(token, chatId, msg);
+    return;
+  }
+
+  // Handle /hormiga or /microgastos command
+  if (text.startsWith('/hormiga') || text.startsWith('/microgastos')) {
+    const msg = formatHormigaMessage(db);
+    await sendTelegramMessage(token, chatId, msg);
+    return;
+  }
+
+  // Handle /fijos or /gastosfijos command
+  if (text.startsWith('/fijos') || text.startsWith('/gastosfijos')) {
+    const currentMonth = new Date().toISOString().slice(0, 7);
+    const pending = getPendingFixedExpenses(db, currentMonth);
+    const { text: msgText, reply_markup } = buildFixedExpensesListMessage(pending, currentMonth);
+    await sendTelegramMessage(token, chatId, msgText, reply_markup ? { reply_markup } : {});
+    return;
+  }
+
+  if (text.startsWith('/resumen') || text.startsWith('/balance')) {
     const currentMonth = new Date().toISOString().slice(0, 7);
     const incRowArs = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'ingreso' AND strftime('%Y-%m', date) = ? AND COALESCE(currency, 'ARS') = 'ARS'").get(currentMonth);
     const expRowArs = db.prepare("SELECT COALESCE(SUM(amount), 0) as total FROM transactions WHERE type = 'gasto' AND strftime('%Y-%m', date) = ? AND COALESCE(currency, 'ARS') = 'ARS'").get(currentMonth);
@@ -1913,6 +2259,210 @@ export async function handleTelegramCallbackQuery(callbackQuery, token, authoriz
   // Security whitelist check
   if (authorizedChatId && fromId !== authorizedChatId && chatId !== authorizedChatId) {
     await answerTelegramCallbackQuery(token, queryId, '⛔ No autorizado');
+    return;
+  }
+
+  // Fixed Expenses List: fe_list:<month>
+  if (data.startsWith('fe_list:')) {
+    const [, month] = data.split(':');
+    const targetMonth = month || new Date().toISOString().slice(0, 7);
+    const pending = getPendingFixedExpenses(db, targetMonth);
+    const { text: msgText, reply_markup } = buildFixedExpensesListMessage(pending, targetMonth);
+    await answerTelegramCallbackQuery(token, queryId);
+    if (messageId) {
+      await editTelegramMessageText(token, chatId, messageId, msgText, reply_markup ? { reply_markup } : {});
+    }
+    return;
+  }
+
+  // Fixed Expenses Pay Prompt: fe_pay:<feId>:<month>
+  if (data.startsWith('fe_pay:')) {
+    const [, feIdStr, month] = data.split(':');
+    const feId = Number(feIdStr);
+    const targetMonth = month || new Date().toISOString().slice(0, 7);
+    const fe = db.prepare('SELECT id, name, currency FROM fixed_expenses WHERE id = ?').get(feId);
+    const version = db.prepare(`
+      SELECT amount, payment_method, currency
+      FROM fixed_expense_versions
+      WHERE fixed_expense_id = ?
+        AND effective_from <= ?
+        AND (effective_to IS NULL OR effective_to >= ?)
+      ORDER BY effective_from DESC
+      LIMIT 1
+    `).get(feId, targetMonth, targetMonth);
+
+    if (!fe || !version || Number(version.amount) <= 0) {
+      await answerTelegramCallbackQuery(token, queryId, 'Este gasto fijo no está disponible.', true);
+      return;
+    }
+
+    const payment = db.prepare('SELECT status FROM fixed_expense_payments WHERE fixed_expense_id = ? AND month = ?').get(feId, targetMonth);
+    if (payment && payment.status === 'paid') {
+      await answerTelegramCallbackQuery(token, queryId, 'Este gasto fijo ya está pagado.', true);
+      const pending = getPendingFixedExpenses(db, targetMonth);
+      const { text: msgText, reply_markup } = buildFixedExpensesListMessage(pending, targetMonth);
+      if (messageId) {
+        await editTelegramMessageText(token, chatId, messageId, msgText, reply_markup ? { reply_markup } : {});
+      }
+      return;
+    }
+
+    await answerTelegramCallbackQuery(token, queryId);
+    const defaultMethod = version.payment_method || 'Mercado Pago';
+    const amount = Number(version.amount);
+    const currency = version.currency || fe.currency || 'ARS';
+    const promptText = `💳 *Pagar Gasto Fijo: ${fe.name}*\n\n💵 *Monto:* ${formatMoney(amount, currency)}\n📅 *Mes:* ${targetMonth}\n\n¿Con qué medio querés registrar el pago?`;
+
+    const keyboard = {
+      inline_keyboard: [
+        [{ text: `✅ Pagar con ${defaultMethod}`, callback_data: `fe_exec:${feId}:${targetMonth}:default` }],
+        [{ text: '🔄 Otro medio de pago', callback_data: `fe_menu:${feId}:${targetMonth}` }],
+        [{ text: '⬅️ Volver a la lista', callback_data: `fe_list:${targetMonth}` }]
+      ]
+    };
+
+    if (messageId) {
+      await editTelegramMessageText(token, chatId, messageId, promptText, { reply_markup: keyboard });
+    }
+    return;
+  }
+
+  // Fixed Expenses Select Alternative Account: fe_menu:<feId>:<month>
+  if (data.startsWith('fe_menu:')) {
+    const [, feIdStr, month] = data.split(':');
+    const feId = Number(feIdStr);
+    const targetMonth = month || new Date().toISOString().slice(0, 7);
+    const fe = db.prepare('SELECT name FROM fixed_expenses WHERE id = ?').get(feId);
+    const accounts = db.prepare('SELECT id, name, type FROM accounts WHERE is_active = 1 ORDER BY name ASC').all();
+
+    await answerTelegramCallbackQuery(token, queryId);
+    const icons = { bank: '🏦', wallet: '📱', cash: '💵', broker: '📈', crypto: '🪙', other: '💳' };
+    const keyboard = [];
+    for (const acc of accounts) {
+      const icon = icons[acc.type] || '💳';
+      keyboard.push([
+        { text: `${icon} ${acc.name}`, callback_data: `fe_exec:${feId}:${targetMonth}:${acc.id}` }
+      ]);
+    }
+    keyboard.push([{ text: '⬅️ Volver', callback_data: `fe_pay:${feId}:${targetMonth}` }]);
+
+    if (messageId) {
+      await editTelegramMessageText(token, chatId, messageId, `💳 *Seleccioná el medio de pago para ${fe?.name || 'gasto fijo'}:*`, {
+        reply_markup: { inline_keyboard: keyboard }
+      });
+    }
+    return;
+  }
+
+  // Fixed Expenses Execute Payment: fe_exec:<feId>:<month>:<choice>
+  if (data.startsWith('fe_exec:')) {
+    const [, feIdStr, month, choice] = data.split(':');
+    const feId = Number(feIdStr);
+    const targetMonth = month || new Date().toISOString().slice(0, 7);
+
+    // Double check if already paid
+    const existing = db.prepare('SELECT id, status FROM fixed_expense_payments WHERE fixed_expense_id = ? AND month = ?').get(feId, targetMonth);
+    if (existing && existing.status === 'paid') {
+      await answerTelegramCallbackQuery(token, queryId, 'Este gasto ya fue registrado como pagado.', true);
+      const pending = getPendingFixedExpenses(db, targetMonth);
+      const { text: msgText, reply_markup } = buildFixedExpensesListMessage(pending, targetMonth);
+      if (messageId) {
+        await editTelegramMessageText(token, chatId, messageId, msgText, reply_markup ? { reply_markup } : {});
+      }
+      return;
+    }
+
+    let createdTx = null;
+
+    withTransaction(() => {
+      const fe = db.prepare('SELECT * FROM fixed_expenses WHERE id = ?').get(feId);
+      if (!fe) return;
+
+      const version = db.prepare(`
+        SELECT * FROM fixed_expense_versions
+        WHERE fixed_expense_id = ?
+          AND effective_from <= ?
+          AND (effective_to IS NULL OR effective_to >= ?)
+        ORDER BY effective_from DESC
+        LIMIT 1
+      `).get(feId, targetMonth, targetMonth);
+      if (!version) return;
+
+      const finalAmount = Number(version.amount);
+      const finalCurrency = version.currency || fe.currency || 'ARS';
+      let finalPm = version.payment_method || 'Mercado Pago';
+      let targetAccId = version.account_id || null;
+
+      if (choice && choice !== 'default') {
+        const acc = db.prepare('SELECT id, name FROM accounts WHERE id = ?').get(Number(choice));
+        if (acc) {
+          finalPm = acc.name;
+          targetAccId = acc.id;
+        }
+      }
+
+      const resolved = resolveTransactionAccount(targetAccId, finalPm);
+      const todayDate = getLocalDate();
+      const todayTime = getLocalTime();
+      const nowIso = new Date().toISOString();
+
+      const info = db.prepare(`
+        INSERT INTO transactions (
+          type, amount, date, time, category_id, subdivision_id,
+          description, payment_method, is_microexpense, fixed_expense_id,
+          account_id, currency
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
+      `).run(
+        'gasto',
+        finalAmount,
+        todayDate,
+        todayTime,
+        fe.category_id || null,
+        fe.subdivision_id || null,
+        `Pago de gasto fijo: ${fe.name} (${targetMonth})`,
+        finalPm,
+        fe.id,
+        resolved.accountId || null,
+        finalCurrency
+      );
+
+      const txId = Number(info.lastInsertRowid);
+
+      if (existing) {
+        db.prepare(`
+          UPDATE fixed_expense_payments
+          SET status = 'paid', paid_at = ?, transaction_id = ?
+          WHERE id = ?
+        `).run(nowIso, txId, existing.id);
+      } else {
+        db.prepare(`
+          INSERT INTO fixed_expense_payments (fixed_expense_id, month, status, paid_at, transaction_id)
+          VALUES (?, ?, 'paid', ?, ?)
+        `).run(fe.id, targetMonth, nowIso, txId);
+      }
+
+      createdTx = getTransactionById(txId);
+    });
+
+    if (createdTx) {
+      notifyTransactionChange({ action: 'create', transaction: createdTx });
+      await answerTelegramCallbackQuery(token, queryId, '¡Pago registrado exitosamente!');
+      if (messageId) {
+        const receipt = `✅ *Pago de gasto fijo registrado*\n\n📝 *Concepto:* ${createdTx.description}\n💵 *Monto:* ${formatMoney(createdTx.amount, createdTx.currency || 'ARS')}\n💳 *Medio:* ${createdTx.payment_method}\n📅 *Fecha:* ${createdTx.date}`;
+        await editTelegramMessageText(token, chatId, messageId, receipt, {
+          reply_markup: {
+            inline_keyboard: [
+              [
+                { text: '🗑️ Deshacer pago', callback_data: `tx_del:${createdTx.id}` },
+                { text: '📋 Ver pendientes', callback_data: `fe_list:${targetMonth}` }
+              ]
+            ]
+          }
+        });
+      }
+    } else {
+      await answerTelegramCallbackQuery(token, queryId, 'No se pudo procesar el pago.', true);
+    }
     return;
   }
 

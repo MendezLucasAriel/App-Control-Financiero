@@ -36,7 +36,12 @@ import {
   buildTransferInlineKeyboard,
   buildTransferPromptKeyboard,
   pendingTransfers,
-  handleTelegramCallbackQuery
+  handleTelegramCallbackQuery,
+  formatCuentasMessage,
+  formatTarjetasMessage,
+  formatHormigaMessage,
+  getPendingFixedExpenses,
+  buildFixedExpensesListMessage
 } from './telegramBot.js';
 
 test('TelegramBot: getTelegramBotStatus returns expected shape', () => {
@@ -1047,6 +1052,241 @@ test('TelegramBot: handleTelegramCallbackQuery handles tf_src, tf_dst, tf_cancel
     if (createdTfId) {
       db.prepare('DELETE FROM account_movements WHERE ref_type = ? AND ref_id = ?').run('transfer', createdTfId);
       db.prepare('DELETE FROM account_transfers WHERE id = ?').run(createdTfId);
+    }
+  }
+});
+
+test('TelegramBot: formatCuentasMessage formats balances and currencies cleanly', () => {
+  // Test with real db
+  const msg = formatCuentasMessage(db);
+  assert.ok(typeof msg === 'string');
+  assert.ok(msg.includes('Saldos y Disponibilidad por Cuenta'));
+  assert.ok(msg.includes('Pesos Argentinos (ARS)'));
+  assert.ok(msg.includes('Total disponible ARS'));
+
+  // Test empty db behavior
+  const mockDb = {
+    prepare: () => ({ all: () => [] })
+  };
+  const emptyMsg = formatCuentasMessage(mockDb);
+  assert.ok(emptyMsg.includes('No tenés cuentas registradas todavía'));
+});
+
+test('TelegramBot: formatTarjetasMessage formats credit card billing cycles and periods', () => {
+  const msg = formatTarjetasMessage(db, '2026-10', new Date('2026-10-14T12:00:00Z'));
+  assert.ok(typeof msg === 'string');
+  assert.ok(msg.includes('Estado de Tarjetas de Crédito'));
+  const cards = db.prepare('SELECT COUNT(*) as count FROM credit_cards WHERE is_active = 1').get();
+  if (cards.count > 0) {
+    assert.ok(msg.includes('Total a pagar/acumulado'));
+    assert.ok(msg.includes('Vencimiento:'));
+  }
+
+  // Test empty cards
+  const mockDb = {
+    prepare: () => ({ all: () => [] })
+  };
+  const emptyMsg = formatTarjetasMessage(mockDb);
+  assert.ok(emptyMsg.includes('No tenés tarjetas de crédito registradas'));
+});
+
+test('TelegramBot: formatHormigaMessage analyzes ant microexpenses and breakdown', () => {
+  // 1. With 0 microexpenses
+  const msgEmpty = formatHormigaMessage(db, '2020-01', new Date('2020-01-10T12:00:00Z'));
+  assert.ok(msgEmpty.includes('No registraste ningún gasto hormiga'));
+
+  // 2. Insert temporary microexpense to test breakdown
+  const TEST_MONTH = '2026-10';
+  let txId = null;
+  try {
+    const info = db.prepare(`
+      INSERT INTO transactions (type, amount, date, time, description, payment_method, is_microexpense, currency)
+      VALUES ('gasto', 3500, '2026-10-14', '10:00', 'Cafecito test', 'Efectivo', 1, 'ARS')
+    `).run();
+    txId = Number(info.lastInsertRowid);
+
+    const msgWithData = formatHormigaMessage(db, TEST_MONTH, new Date('2026-10-14T12:00:00Z'));
+    assert.ok(msgWithData.includes('Control de Gastos Hormiga'));
+    assert.ok(msgWithData.includes('Total acumulado:'));
+    assert.ok(msgWithData.includes('Promedio diario:'));
+    assert.ok(msgWithData.includes('Cafecito test'));
+  } finally {
+    if (txId) {
+      db.prepare('DELETE FROM transactions WHERE id = ?').run(txId);
+    }
+  }
+});
+
+test('TelegramBot: getPendingFixedExpenses and buildFixedExpensesListMessage', () => {
+  const TEST_MONTH = '2026-10';
+  let feId = null;
+  try {
+    const info = db.prepare(`
+      INSERT INTO fixed_expenses (name, due_day, is_active, currency)
+      VALUES ('Servicio Test Copilot', 15, 1, 'ARS')
+    `).run();
+    feId = Number(info.lastInsertRowid);
+
+    db.prepare(`
+      INSERT INTO fixed_expense_versions (fixed_expense_id, amount, effective_from, payment_method, currency)
+      VALUES (?, 12500, '2026-10', 'Mercado Pago', 'ARS')
+    `).run(feId);
+
+    const pending = getPendingFixedExpenses(db, TEST_MONTH);
+    const found = pending.find(p => p.id === feId);
+    assert.ok(found, 'Created test fixed expense should appear in pending');
+    assert.strictEqual(found.name, 'Servicio Test Copilot');
+    assert.strictEqual(found.amount, 12500);
+
+    const listMsg = buildFixedExpensesListMessage(pending, TEST_MONTH);
+    assert.ok(listMsg.text.includes('Gastos Fijos Pendientes'));
+    assert.ok(listMsg.text.includes('Servicio Test Copilot'));
+    assert.ok(listMsg.reply_markup);
+
+    // Empty list message
+    const emptyMsg = buildFixedExpensesListMessage([], TEST_MONTH);
+    assert.ok(emptyMsg.text.includes('están al día'));
+    assert.strictEqual(emptyMsg.reply_markup, null);
+  } finally {
+    if (feId) {
+      db.prepare('DELETE FROM fixed_expense_versions WHERE fixed_expense_id = ?').run(feId);
+      db.prepare('DELETE FROM fixed_expenses WHERE id = ?').run(feId);
+    }
+  }
+});
+
+test('TelegramBot: handleTelegramCallbackQuery handles fe_list, fe_pay, fe_menu and fe_exec payment flow', async () => {
+  const TEST_MONTH = '2026-10';
+  let feId = null;
+  let createdTxId = null;
+  const originalFetch = globalThis.fetch;
+  let lastEditCall = null;
+
+  globalThis.fetch = async (url, opts) => {
+    const body = opts?.body ? JSON.parse(opts.body) : {};
+    if (url.includes('editMessageText')) {
+      lastEditCall = body;
+    }
+    return {
+      ok: true,
+      json: async () => ({ ok: true, result: { message_id: 301, ...body } })
+    };
+  };
+
+  try {
+    const info = db.prepare(`
+      INSERT INTO fixed_expenses (name, due_day, is_active, currency)
+      VALUES ('Internet Fibertel Test', 18, 1, 'ARS')
+    `).run();
+    feId = Number(info.lastInsertRowid);
+
+    db.prepare(`
+      INSERT INTO fixed_expense_versions (fixed_expense_id, amount, effective_from, payment_method, currency)
+      VALUES (?, 19500, '2026-10', 'Mercado Pago', 'ARS')
+    `).run(feId);
+
+    // 1. fe_list callback
+    await handleTelegramCallbackQuery(
+      {
+        id: 'query_fe_1',
+        from: { id: 12345 },
+        data: `fe_list:${TEST_MONTH}`,
+        message: { chat: { id: 12345 }, message_id: 301 }
+      },
+      'fake_token',
+      '12345'
+    );
+    assert.ok(lastEditCall);
+    assert.ok(lastEditCall.text.includes('Gastos Fijos Pendientes'));
+
+    // 2. fe_pay callback (prompts payment method options)
+    lastEditCall = null;
+    await handleTelegramCallbackQuery(
+      {
+        id: 'query_fe_2',
+        from: { id: 12345 },
+        data: `fe_pay:${feId}:${TEST_MONTH}`,
+        message: { chat: { id: 12345 }, message_id: 301 }
+      },
+      'fake_token',
+      '12345'
+    );
+    assert.ok(lastEditCall);
+    assert.ok(lastEditCall.text.includes('Pagar Gasto Fijo: Internet Fibertel Test'));
+    const payButtons = lastEditCall.reply_markup.inline_keyboard.flat();
+    assert.ok(payButtons.some(b => b.text.includes('Pagar con Mercado Pago')));
+    assert.ok(payButtons.some(b => b.text.includes('Otro medio de pago')));
+
+    // 3. fe_menu callback (alternative accounts)
+    lastEditCall = null;
+    await handleTelegramCallbackQuery(
+      {
+        id: 'query_fe_3',
+        from: { id: 12345 },
+        data: `fe_menu:${feId}:${TEST_MONTH}`,
+        message: { chat: { id: 12345 }, message_id: 301 }
+      },
+      'fake_token',
+      '12345'
+    );
+    assert.ok(lastEditCall);
+    assert.ok(lastEditCall.text.includes('Seleccioná el medio de pago'));
+
+    // 4. fe_exec callback (execute payment)
+    lastEditCall = null;
+    await handleTelegramCallbackQuery(
+      {
+        id: 'query_fe_4',
+        from: { id: 12345 },
+        data: `fe_exec:${feId}:${TEST_MONTH}:default`,
+        message: { chat: { id: 12345 }, message_id: 301 }
+      },
+      'fake_token',
+      '12345'
+    );
+    assert.ok(lastEditCall);
+    assert.ok(lastEditCall.text.includes('Pago de gasto fijo registrado'));
+
+    // Verify DB state
+    const payment = db.prepare('SELECT * FROM fixed_expense_payments WHERE fixed_expense_id = ? AND month = ?').get(feId, TEST_MONTH);
+    assert.ok(payment);
+    assert.strictEqual(payment.status, 'paid');
+    assert.ok(payment.transaction_id);
+    createdTxId = payment.transaction_id;
+
+    const tx = db.prepare('SELECT * FROM transactions WHERE id = ?').get(createdTxId);
+    assert.ok(tx);
+    assert.strictEqual(tx.amount, 19500);
+    assert.strictEqual(tx.payment_method, 'Mercado Pago');
+
+    // 5. Test undoing payment via tx_del
+    lastEditCall = null;
+    await handleTelegramCallbackQuery(
+      {
+        id: 'query_fe_5',
+        from: { id: 12345 },
+        data: `tx_del:${createdTxId}`,
+        message: { chat: { id: 12345 }, message_id: 301 }
+      },
+      'fake_token',
+      '12345'
+    );
+    assert.ok(lastEditCall);
+    assert.ok(lastEditCall.text.includes('Movimiento eliminado'));
+
+    const paymentAfterUndo = db.prepare('SELECT * FROM fixed_expense_payments WHERE fixed_expense_id = ? AND month = ?').get(feId, TEST_MONTH);
+    assert.strictEqual(paymentAfterUndo.status, 'pending');
+    assert.strictEqual(paymentAfterUndo.transaction_id, null);
+    createdTxId = null;
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (createdTxId) {
+      db.prepare('DELETE FROM transactions WHERE id = ?').run(createdTxId);
+    }
+    if (feId) {
+      db.prepare('DELETE FROM fixed_expense_payments WHERE fixed_expense_id = ?').run(feId);
+      db.prepare('DELETE FROM fixed_expense_versions WHERE fixed_expense_id = ?').run(feId);
+      db.prepare('DELETE FROM fixed_expenses WHERE id = ?').run(feId);
     }
   }
 });

@@ -1,5 +1,5 @@
 import { db, withTransaction } from '../db.js';
-import { getLocalDate, addMonths, getMonthDifference } from '../utils/dates.js';
+import { getLocalDate, getLocalTime, addMonths, getMonthDifference } from '../utils/dates.js';
 import { getTelegramSettings, sendTelegramMessage } from './telegramBot.js';
 
 export const REMINDER_THRESHOLDS = [7, 3, 1, 0];
@@ -297,6 +297,201 @@ export async function checkAndSendReminders(dbInstance = db, options = {}) {
   };
 }
 
+// Check and send weekly Sunday summary (20:00 - 21:00 ART)
+export async function checkAndSendWeeklySummary(dbInstance = db, options = {}) {
+  const { token, chatId, enabled } = getTelegramSettings();
+  if (!enabled || !token || !chatId) {
+    return { sent: false, reason: 'bot_not_configured' };
+  }
+
+  const refDate = options.referenceDate || new Date();
+  const todayStr = getLocalDate(refDate);
+
+  // Check if today is Sunday (day 0 in local ART)
+  const [y, m, d] = todayStr.split('-').map(Number);
+  const localDayOfWeek = new Date(Date.UTC(y, m - 1, d, 12, 0, 0)).getUTCDay();
+  if (!options.force && localDayOfWeek !== 0) {
+    return { sent: false, reason: 'not_sunday' };
+  }
+
+  // Check courtesy hour (20:00 - 21:00 ART) unless forced
+  const timeStr = getLocalTime(refDate);
+  const [hour] = timeStr.split(':').map(Number);
+  if (!options.force && (hour < 20 || hour >= 21)) {
+    return { sent: false, reason: 'outside_weekly_hours' };
+  }
+
+  // Deduplication check via settings
+  const lastSent = dbInstance.prepare("SELECT value FROM settings WHERE key = 'weekly_summary_last_sent'").get();
+  if (!options.force && lastSent?.value === todayStr) {
+    return { sent: false, reason: 'already_sent_today' };
+  }
+
+  // Calculate past 7 days (Monday through Sunday)
+  const weekStartDateObj = new Date(Date.UTC(y, m - 1, d - 6, 12, 0, 0));
+  const weekStartStr = weekStartDateObj.toISOString().slice(0, 10);
+
+  // Sum expenses in this 7-day window
+  const expRow = dbInstance.prepare(`
+    SELECT COALESCE(SUM(amount), 0) as total, COUNT(*) as count
+    FROM transactions
+    WHERE type = 'gasto'
+      AND date >= ? AND date <= ?
+      AND COALESCE(currency, 'ARS') = 'ARS'
+  `).get(weekStartStr, todayStr);
+
+  const weekTotal = expRow?.total || 0;
+  const count = expRow?.count || 0;
+
+  // Top 3 categories
+  const topCategories = dbInstance.prepare(`
+    SELECT COALESCE(c.name, 'Varios') as category, COALESCE(SUM(t.amount), 0) as total
+    FROM transactions t
+    LEFT JOIN categories c ON t.category_id = c.id
+    WHERE t.type = 'gasto'
+      AND t.date >= ? AND t.date <= ?
+      AND COALESCE(t.currency, 'ARS') = 'ARS'
+    GROUP BY category
+    ORDER BY total DESC
+    LIMIT 3
+  `).all(weekStartStr, todayStr);
+
+  // Upcoming due dates in next 7 days
+  const upcomingReminders = findPendingDueReminders(dbInstance, refDate);
+
+  const [, sM, sD] = weekStartStr.split('-');
+  const [, eM, eD] = todayStr.split('-');
+  let msg = `📊 *Resumen Semanal de Finanzas* (${sD}/${sM} al ${eD}/${eM})\n\n`;
+  msg += `💸 *Total gastado en la semana:* *${formatMoney(weekTotal, 'ARS')}* (${count} ${count === 1 ? 'movimiento' : 'movimientos'})\n\n`;
+
+  if (topCategories && topCategories.length > 0) {
+    msg += `📁 *Principales categorías:*\n`;
+    for (let i = 0; i < topCategories.length; i++) {
+      const tc = topCategories[i];
+      msg += `${i + 1}. *${tc.category}:* ${formatMoney(tc.total, 'ARS')}\n`;
+    }
+    msg += '\n';
+  }
+
+  if (upcomingReminders && upcomingReminders.length > 0) {
+    msg += `📅 *Vencimientos de la próxima semana:*\n`;
+    for (const r of upcomingReminders.slice(0, 4)) {
+      const [, rM, rD] = r.due_date.split('-');
+      msg += `• *${r.name}:* ${formatMoney(r.amount, r.currency || 'ARS')} (vence ${rD}/${rM})\n`;
+    }
+    msg += '\n';
+  }
+
+  msg += `✨ _¡Que comiences una excelente semana!_`;
+
+  let sendResult = null;
+  if (!options.dryRun) {
+    sendResult = await sendTelegramMessage(token, chatId, msg);
+    dbInstance.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('weekly_summary_last_sent', ?)").run(todayStr);
+  }
+
+  return {
+    sent: true,
+    weekTotal,
+    count,
+    messageText: msg,
+    telegramResult: sendResult
+  };
+}
+
+// Check and send monthly budget pace alert
+export async function checkAndSendBudgetAlert(dbInstance = db, options = {}) {
+  const { token, chatId, enabled } = getTelegramSettings();
+  if (!enabled || !token || !chatId) {
+    return { sent: false, reason: 'bot_not_configured' };
+  }
+
+  const refDate = options.referenceDate || new Date();
+  const todayStr = getLocalDate(refDate);
+  const currentMonth = todayStr.slice(0, 7);
+  const todayDay = parseInt(todayStr.slice(8, 10), 10);
+
+  // Only evaluate past day 15
+  if (!options.force && todayDay < 15) {
+    return { sent: false, reason: 'before_day_15' };
+  }
+
+  // Deduplication check: once per month
+  const alertKey = `budget_alert_sent_${currentMonth}`;
+  const alreadySent = dbInstance.prepare('SELECT value FROM settings WHERE key = ?').get(alertKey);
+  if (!options.force && alreadySent) {
+    return { sent: false, reason: 'already_sent_this_month' };
+  }
+
+  // Calculate current month's expenses
+  const currentExpRow = dbInstance.prepare(`
+    SELECT COALESCE(SUM(amount), 0) as total
+    FROM transactions
+    WHERE type = 'gasto'
+      AND strftime('%Y-%m', date) = ?
+      AND COALESCE(currency, 'ARS') = 'ARS'
+  `).get(currentMonth);
+
+  const currentExp = currentExpRow?.total || 0;
+  if (currentExp <= 0) {
+    return { sent: false, reason: 'no_expenses' };
+  }
+
+  // Calculate average of previous 2 months
+  const prevMonth1 = addMonths(currentMonth, -1);
+  const prevMonth2 = addMonths(currentMonth, -2);
+  const prevExpRow = dbInstance.prepare(`
+    SELECT COALESCE(SUM(amount), 0) as total, COUNT(DISTINCT strftime('%Y-%m', date)) as months_count
+    FROM transactions
+    WHERE type = 'gasto'
+      AND strftime('%Y-%m', date) IN (?, ?)
+      AND COALESCE(currency, 'ARS') = 'ARS'
+  `).get(prevMonth1, prevMonth2);
+
+  const monthsCount = prevExpRow?.months_count || 0;
+  if (monthsCount === 0) {
+    return { sent: false, reason: 'insufficient_history' };
+  }
+
+  const avgMonthlyExp = prevExpRow.total / monthsCount;
+  if (avgMonthlyExp <= 0) {
+    return { sent: false, reason: 'no_historical_baseline' };
+  }
+
+  const paceRatio = currentExp / avgMonthlyExp;
+
+  // Threshold: if past day 15 and already spent >= 75% of average monthly expenses
+  if (!options.force && paceRatio < 0.75) {
+    return { sent: false, reason: 'pace_below_threshold' };
+  }
+
+  const [y, m] = currentMonth.split('-').map(Number);
+  const daysInMonth = new Date(y, m, 0).getDate();
+  const remainingDays = daysInMonth - todayDay;
+  const pctDisplay = Math.round(paceRatio * 100);
+
+  let msg = `⚠️ *Alerta de Ritmo de Gastos* (${currentMonth})\n\n`;
+  msg += `A día ${todayDay}, tus gastos en pesos acumulan *${formatMoney(currentExp, 'ARS')}*.\n`;
+  msg += `📈 Ya consumiste el *${pctDisplay}%* de tu gasto promedio mensual (${formatMoney(avgMonthlyExp, 'ARS')}).\n\n`;
+  msg += `⏳ Te quedan *${remainingDays} días* para finalizar el mes.\n`;
+  msg += `💡 _Sugerencia: Podés revisar tus gastos hormiga con /hormiga o moderar consumos discrecionales para cerrar el mes con saldo positivo._`;
+
+  let sendResult = null;
+  if (!options.dryRun) {
+    sendResult = await sendTelegramMessage(token, chatId, msg);
+    dbInstance.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, datetime("now"))').run(alertKey);
+  }
+
+  return {
+    sent: true,
+    currentExp,
+    avgMonthlyExp,
+    paceRatio,
+    messageText: msg,
+    telegramResult: sendResult
+  };
+}
+
 let activeIntervalTimer = null;
 
 // Start periodic scheduler
@@ -309,11 +504,23 @@ export function startReminderScheduler(dbInstance = db, intervalMs = 15 * 60 * 1
   checkAndSendReminders(dbInstance).catch((err) => {
     console.error('[ReminderScheduler] Error en chequeo inicial:', err);
   });
+  checkAndSendWeeklySummary(dbInstance).catch((err) => {
+    console.error('[ReminderScheduler] Error en resumen semanal inicial:', err);
+  });
+  checkAndSendBudgetAlert(dbInstance).catch((err) => {
+    console.error('[ReminderScheduler] Error en alerta de presupuesto inicial:', err);
+  });
 
   // Periodic interval
   activeIntervalTimer = setInterval(() => {
     checkAndSendReminders(dbInstance).catch((err) => {
       console.error('[ReminderScheduler] Error en chequeo periódico:', err);
+    });
+    checkAndSendWeeklySummary(dbInstance).catch((err) => {
+      console.error('[ReminderScheduler] Error en resumen semanal periódico:', err);
+    });
+    checkAndSendBudgetAlert(dbInstance).catch((err) => {
+      console.error('[ReminderScheduler] Error en alerta de presupuesto periódica:', err);
     });
   }, intervalMs);
 

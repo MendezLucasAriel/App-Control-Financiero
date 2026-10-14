@@ -10,6 +10,8 @@ import {
   findPendingDueReminders,
   recordSentReminders,
   checkAndSendReminders,
+  checkAndSendWeeklySummary,
+  checkAndSendBudgetAlert,
   startReminderScheduler,
   stopReminderScheduler
 } from './reminderScheduler.js';
@@ -422,5 +424,65 @@ test('ReminderScheduler: startReminderScheduler and stopReminderScheduler lifecy
 
   const stopped = stopReminderScheduler();
   assert.equal(stopped.running, false);
+});
+
+test('ReminderScheduler: checkAndSendWeeklySummary enforces Sunday and hours, and sends recap', async () => {
+  // 1. Non-Sunday rejection (e.g. Wednesday 2026-10-14)
+  const wednesday = new Date('2026-10-14T20:30:00Z');
+  const resWed = await checkAndSendWeeklySummary(db, { referenceDate: wednesday, force: false });
+  assert.equal(resWed.sent, false);
+  assert.equal(resWed.reason, 'not_sunday');
+
+  // 2. Sunday outside hours (e.g. Sunday 10:00 ART)
+  const sundayMorning = new Date('2026-10-18T13:00:00Z'); // 10:00 ART
+  const resMorning = await checkAndSendWeeklySummary(db, { referenceDate: sundayMorning, force: false });
+  assert.equal(resMorning.sent, false);
+  assert.equal(resMorning.reason, 'outside_weekly_hours');
+
+  // 3. Sunday inside hours with force / dryRun
+  const sundayEvening = new Date('2026-10-18T23:30:00Z'); // 20:30 ART
+  const resSuccess = await checkAndSendWeeklySummary(db, {
+    referenceDate: sundayEvening,
+    force: true,
+    dryRun: true
+  });
+  assert.equal(resSuccess.sent, true);
+  assert.ok(resSuccess.messageText.includes('Resumen Semanal de Finanzas'));
+  assert.ok(resSuccess.messageText.includes('Total gastado en la semana:'));
+});
+
+test('ReminderScheduler: checkAndSendBudgetAlert enforces day 15 threshold and sends warning when pace is high', async () => {
+  // 1. Day before 15 (e.g. day 10)
+  const day10 = new Date('2026-10-10T15:00:00Z');
+  const resEarly = await checkAndSendBudgetAlert(db, { referenceDate: day10, force: false });
+  assert.equal(resEarly.sent, false);
+  assert.equal(resEarly.reason, 'before_day_15');
+
+  // 2. Day 18 with history setup to trigger pace >= 75%
+  let txIds = [];
+
+  try {
+    // History baseline: 50,000 per month
+    const t1 = db.prepare(`INSERT INTO transactions (type, amount, date, time, description, currency) VALUES ('gasto', 50000, '2026-09-10', '12:00', 'Test Hist 1', 'ARS')`).run();
+    const t2 = db.prepare(`INSERT INTO transactions (type, amount, date, time, description, currency) VALUES ('gasto', 50000, '2026-08-10', '12:00', 'Test Hist 2', 'ARS')`).run();
+    // Current month expense: 45,000 (90% of baseline)
+    const t3 = db.prepare(`INSERT INTO transactions (type, amount, date, time, description, currency) VALUES ('gasto', 45000, '2026-10-12', '12:00', 'Test Curr', 'ARS')`).run();
+    txIds = [Number(t1.lastInsertRowid), Number(t2.lastInsertRowid), Number(t3.lastInsertRowid)];
+
+    const resAlert = await checkAndSendBudgetAlert(db, {
+      referenceDate: new Date('2026-10-18T15:00:00Z'),
+      force: true,
+      dryRun: true
+    });
+
+    assert.equal(resAlert.sent, true);
+    assert.ok(resAlert.messageText.includes('Alerta de Ritmo de Gastos'));
+    assert.ok(resAlert.messageText.includes('Ya consumiste el'));
+    assert.ok(resAlert.paceRatio >= 0.75);
+  } finally {
+    for (const id of txIds) {
+      db.prepare('DELETE FROM transactions WHERE id = ?').run(id);
+    }
+  }
 });
 
