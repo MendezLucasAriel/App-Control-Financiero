@@ -12,12 +12,15 @@ import CategoriesManager from './components/CategoriesManager';
 import SmartUploadModal from './components/SmartUploadModal';
 import QuickExpenseModal from './components/QuickExpenseModal';
 import SettingsModal from './components/SettingsModal';
-import { fetchAnalytics, fetchCategories } from './services/api';
+import { fetchAnalytics, fetchCategories, fetchSettings } from './services/api';
+import { resolveVisibleTabs } from './utils/viewModes';
 
 export default function App() {
   const [currentMonth, setCurrentMonth] = useState(() => new Date().toISOString().slice(0, 7));
   const [dashboardCurrency, setDashboardCurrency] = useState('ARS');
   const [activeTab, setActiveTab] = useState('dashboard');
+  const [viewProfile, setViewProfile] = useState('pro');
+  const [customTabs, setCustomTabs] = useState(null);
   
   const [analytics, setAnalytics] = useState(null);
   const [categories, setCategories] = useState([]);
@@ -33,9 +36,10 @@ export default function App() {
   const loadData = async (targetMonth = currentMonth, currency = dashboardCurrency) => {
     setLoading(true);
     try {
-      const [analyticsRes, categoriesRes] = await Promise.all([
+      const [analyticsRes, categoriesRes, settingsRes] = await Promise.all([
         fetchAnalytics(targetMonth, currency),
-        fetchCategories()
+        fetchCategories(),
+        fetchSettings().catch(() => ({ success: false }))
       ]);
 
       if (analyticsRes.success) {
@@ -43,6 +47,14 @@ export default function App() {
       }
       if (categoriesRes.success) {
         setCategories(categoriesRes.data || []);
+      }
+      if (settingsRes?.success && settingsRes?.data) {
+        if (settingsRes.data.ui_view_profile) {
+          setViewProfile(settingsRes.data.ui_view_profile);
+        }
+        if (settingsRes.data.ui_custom_tabs) {
+          setCustomTabs(settingsRes.data.ui_custom_tabs);
+        }
       }
     } catch (err) {
       console.error('Error fetching data:', err);
@@ -106,6 +118,8 @@ export default function App() {
     ? (analytics?.fixed_expenses_status?.filter(f => !f.is_paid)?.length || 0)
     : 0;
 
+  const visibleTabs = resolveVisibleTabs(viewProfile, customTabs);
+
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col selection:bg-indigo-500 selection:text-white">
       {/* Top Header */}
@@ -124,6 +138,7 @@ export default function App() {
           setIsQuickExpenseOpen(true);
         }}
         fixedPendingCount={pendingFixedCount}
+        visibleTabs={visibleTabs}
       />
 
       {/* Main Container */}

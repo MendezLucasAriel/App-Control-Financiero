@@ -13,6 +13,7 @@ import {
   Loader2
 } from 'lucide-react';
 import { fetchSettings, saveSettings, restoreBackup, fetchTelegramBotStatus, testTelegramBotConnection, fetchWhisperDiagnostics } from '../services/api';
+import { VIEW_PROFILES, ALL_NAV_TABS } from '../utils/viewModes';
 
 export default function SettingsModal({ isOpen, onClose, onSettingsUpdated }) {
   const [apiKey, setApiKey] = useState('');
@@ -20,6 +21,8 @@ export default function SettingsModal({ isOpen, onClose, onSettingsUpdated }) {
   const [currencySymbol, setCurrencySymbol] = useState('$');
   const [currencyCode, setCurrencyCode] = useState('ARS');
   const [antThreshold, setAntThreshold] = useState('5000');
+  const [viewProfile, setViewProfile] = useState('pro');
+  const [customTabs, setCustomTabs] = useState(() => VIEW_PROFILES.pro.tabs);
   const [, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [successMsg, setSuccessMsg] = useState(null);
@@ -79,6 +82,17 @@ export default function SettingsModal({ isOpen, onClose, onSettingsUpdated }) {
         setWhisperThreads(res.data.whisper_threads || '4');
         setWhisperEnabled(res.data.whisper_enabled !== undefined ? res.data.whisper_enabled === '1' : true);
         setWhisperCustomPrompt(res.data.whisper_custom_prompt || '');
+        if (res.data.ui_view_profile) {
+          setViewProfile(res.data.ui_view_profile);
+        }
+        if (res.data.ui_custom_tabs) {
+          try {
+            const parsed = JSON.parse(res.data.ui_custom_tabs);
+            if (Array.isArray(parsed)) setCustomTabs(parsed);
+          } catch {
+            // ignore malformed custom tabs json
+          }
+        }
       }
 
       if (botRes?.success && botRes?.data) {
@@ -169,7 +183,9 @@ export default function SettingsModal({ isOpen, onClose, onSettingsUpdated }) {
         whisper_custom_prompt: whisperCustomPrompt.trim(),
         currency_symbol: currencySymbol,
         currency_code: currencyCode,
-        ant_expense_threshold: antThreshold
+        ant_expense_threshold: antThreshold,
+        ui_view_profile: viewProfile,
+        ui_custom_tabs: JSON.stringify(customTabs)
       });
 
       if (!res.success) throw new Error(res.message);
@@ -310,6 +326,107 @@ export default function SettingsModal({ isOpen, onClose, onSettingsUpdated }) {
           )}
 
           <form onSubmit={handleSave} className="space-y-5">
+            {/* View Mode & Tab Customization Section */}
+            <div className="p-4 rounded-xl bg-slate-800/40 border border-slate-700/60 space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <span className="text-base">🖥️</span>
+                  <span className="text-xs font-bold text-white">Modo de Vista y Pestañas Visibles</span>
+                </div>
+                <span className="text-[10px] text-slate-400 bg-slate-800 px-2 py-0.5 rounded-full border border-slate-700">
+                  Reduce sobrecarga visual
+                </span>
+              </div>
+
+              <p className="text-[11px] text-slate-400 leading-relaxed">
+                Elegí un perfil rápido predefinido o personalizá individualmente qué pestañas querés tener a la vista en la barra superior.
+              </p>
+
+              {/* Profiles Pills */}
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 pt-1">
+                {Object.values(VIEW_PROFILES).map((prof) => (
+                  <button
+                    key={prof.id}
+                    type="button"
+                    onClick={() => {
+                      setViewProfile(prof.id);
+                      setCustomTabs([...prof.tabs]);
+                    }}
+                    className={`p-2.5 rounded-xl border text-left transition flex flex-col justify-between ${
+                      viewProfile === prof.id
+                        ? 'bg-indigo-600/20 border-indigo-500 text-white shadow-sm'
+                        : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700'
+                    }`}
+                  >
+                    <span className="text-xs font-bold flex items-center justify-between">
+                      {prof.label}
+                      {viewProfile === prof.id && <Check className="w-3.5 h-3.5 text-indigo-400" />}
+                    </span>
+                    <span className="text-[10px] text-slate-400 mt-1 line-clamp-2">
+                      {prof.description}
+                    </span>
+                  </button>
+                ))}
+
+                <button
+                  type="button"
+                  onClick={() => setViewProfile('custom')}
+                  className={`p-2.5 rounded-xl border text-left transition flex flex-col justify-between ${
+                    viewProfile === 'custom'
+                      ? 'bg-indigo-600/20 border-indigo-500 text-white shadow-sm'
+                      : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700'
+                  }`}
+                >
+                  <span className="text-xs font-bold flex items-center justify-between">
+                    Personalizado
+                    {viewProfile === 'custom' && <Check className="w-3.5 h-3.5 text-indigo-400" />}
+                  </span>
+                  <span className="text-[10px] text-slate-400 mt-1 line-clamp-2">
+                    Elegí manualmente las pestañas activas.
+                  </span>
+                </button>
+              </div>
+
+              {/* Granular tab switches */}
+              <div className="pt-2 border-t border-slate-800/80">
+                <span className="block text-[11px] font-semibold text-slate-300 mb-2">
+                  Pestañas visibles en la barra:
+                </span>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  {ALL_NAV_TABS.map((tab) => {
+                    const isChecked = customTabs.includes(tab.id);
+                    const isRequired = tab.required;
+                    return (
+                      <label
+                        key={tab.id}
+                        className={`flex items-center gap-2 p-2 rounded-lg text-xs font-medium border cursor-pointer transition select-none ${
+                          isChecked
+                            ? 'bg-slate-800/80 border-slate-700 text-slate-200'
+                            : 'bg-slate-900/40 border-slate-800/60 text-slate-500 hover:text-slate-400'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          disabled={isRequired}
+                          checked={isChecked}
+                          onChange={(e) => {
+                            setViewProfile('custom');
+                            if (e.target.checked) {
+                              setCustomTabs((prev) => [...prev, tab.id]);
+                            } else {
+                              setCustomTabs((prev) => prev.filter((id) => id !== tab.id));
+                            }
+                          }}
+                          className="rounded border-slate-700 text-indigo-600 focus:ring-0 bg-slate-900"
+                        />
+                        <span className="truncate">{tab.label}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
             {/* Gemini API Key Section */}
             <div className="p-4 rounded-xl bg-slate-800/40 border border-slate-700/60 space-y-3">
               <div className="flex items-center justify-between">
