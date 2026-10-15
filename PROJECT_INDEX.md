@@ -3,7 +3,7 @@
 > **⚠️ PROTOCOLO OBLIGATORIO DE MANTENIMIENTO PARA LA IA (Antigravity):**
 > Este documento es la fuente de verdad arquitectónica del proyecto. Cada vez que desarrollemos o modifiquemos una funcionalidad, agreguemos endpoints, creemos componentes o alteremos el esquema de base de datos, **la IA DEBE actualizar este archivo** para mantener sincronizado el mapa de navegación rápido y evitar inspecciones de carpetas innecesarias o pérdida de contexto entre sesiones.
 >
-> *Última actualización: 2026-10-13*
+> *Última actualización: 2026-10-14*
 
 ---
 
@@ -44,7 +44,8 @@ Control-Financiero-AntiGravity/
 │   │   ├── analytics.test.js       # Tests unitarios de invariancia de gastos variables, integración de saldo líquido con cuentas y FX, y aislamiento de transacciones huérfanas
 │   │   ├── ai.js                   # Extracción de comprobantes mediante Google Gemini Vision
 │   │   ├── settings.js             # Parámetros del sistema, exportación y restauración de backup JSON
-│   │   ├── accounts.js             # CRUD de cuentas, movimientos (ledger), transferencias, FX y patrimonio
+│   │   ├── accounts.js             # CRUD de cuentas, ordenamiento personalizado (display_order), movimientos (ledger), transferencias, FX y patrimonio
+│   │   ├── accounts.test.js        # Tests unitarios de ordenamiento masivo (display_order) y API de cuentas
 │   │   ├── investments.js          # Catálogo de activos, operaciones (trades), rentas (yields) y resumen de cartera
 │   │   ├── strategies.js           # CRUD de estrategias, asignaciones, comparación cartera real vs modelo, overlap y rebalanceo
 │   │   ├── creditCards.js          # CRUD de tarjetas de crédito, ciclos de facturación, consolidación de resúmenes y pagos
@@ -90,7 +91,7 @@ Control-Financiero-AntiGravity/
         │   ├── Header.jsx          # Barra de navegación superior, selector de mes y accesos rápidos
         │   ├── DashboardView.jsx   # Vista principal bimonetaria con KPIs (conmutador ARS/USD e indicador contraparte simultáneo en esquina), franja de patrimonio neto y gráficos
         │   ├── TransactionsView.jsx# Vista de movimientos con filtros avanzados, búsqueda, comprobantes y badge de cuenta
-        │   ├── AccountsView.jsx    # Hub integral de Cuentas, liquidez multimoneda (ARS/USD/USDT), operaciones (crear, transferir, convertir FX, ajustar, vincular medios de pago) e historial integrado
+        │   ├── AccountsView.jsx    # Hub integral de Cuentas, liquidez multimoneda (ARS/USD/USDT), operaciones (crear, transferir, convertir FX, ajustar, vincular medios de pago), modo de ordenamiento interactivo (drag-and-drop / flechas con actualización optimista) e historial integrado
         │   ├── AccountsHistory.jsx # Historial operativo de Cuentas con 3 pestañas (Conversiones FX con Dólar Promedio, Transferencias y Movimientos) y filtro por cuenta
         │   ├── FixedExpensesView.jsx # Vista de gastos fijos bimonetaria (ARS/USD) con versionado temporal de montos y medios de pago, pago a 1 clic y override mensual
         │   ├── InstallmentsView.jsx # Vista de compras en cuotas con barras de progreso y cálculo de meses
@@ -110,7 +111,7 @@ Control-Financiero-AntiGravity/
         │       ├── InvestmentsView.jsx # Vista contenedora con sub-pestañas (Patrimonio / Portafolio / Estrategias / Historial)
         │       ├── NetWorthPanel.jsx # Panel de patrimonio consolidado, subtotales, botonera de operaciones y grilla de cuentas
         │       ├── NetWorthStrip.jsx # Franja resumen de patrimonio neto en el Dashboard
-        │       ├── AccountCard.jsx # Tarjeta individual de cuenta con saldos multimoneda
+        │       ├── AccountCard.jsx # Tarjeta individual de cuenta con saldos multimoneda, modo de organización con manija de arrastre y flechas de desplazamiento
         │       ├── AccountSelect.jsx # Selector opcional de cuenta para modales de carga de movimientos
         │       ├── PortfolioView.jsx # Vista de portafolio con KPIs consolidados, filtros y tabla de posiciones
         │       ├── PositionRow.jsx # Fila individual de posición valuada con acciones y sub-tabla expandible de trades

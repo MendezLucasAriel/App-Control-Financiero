@@ -551,7 +551,7 @@ router.get('/net-worth', (req, res) => {
     const rate = getLatestRate(rateType);
     const usdtRate = getUsdtUsdRate();
 
-    const allAccounts = db.prepare('SELECT * FROM accounts ORDER BY type ASC, name ASC').all();
+    const allAccounts = db.prepare('SELECT * FROM accounts ORDER BY is_active DESC, display_order ASC, name ASC').all();
     const balancesMap = getAllBalances();
 
     const assetsByAccount = {};
@@ -817,10 +817,12 @@ router.post('/payment-methods/map', (req, res) => {
             }
           } else {
             const incPort = (cType === 'broker' || cType === 'exchange') ? 1 : 0;
+            const maxOrderRow = db.prepare('SELECT COALESCE(MAX(display_order), 0) AS max_order FROM accounts').get();
+            const nextOrder = (maxOrderRow?.max_order || 0) + 1;
             const info = db.prepare(`
-              INSERT INTO accounts (name, type, include_in_portfolio)
-              VALUES (?, ?, ?)
-            `).run(cName, cType, incPort);
+              INSERT INTO accounts (name, type, include_in_portfolio, display_order)
+              VALUES (?, ?, ?, ?)
+            `).run(cName, cType, incPort, nextOrder);
             targetAccountId = Number(info.lastInsertRowid);
             created_accounts.push({ id: targetAccountId, name: cName, type: cType });
           }
@@ -862,7 +864,7 @@ router.get('/', (req, res) => {
     const query = `
       SELECT * FROM accounts
       ${includeInactive ? '' : 'WHERE is_active = 1'}
-      ORDER BY is_active DESC, type ASC, name ASC
+      ORDER BY is_active DESC, display_order ASC, name ASC
     `;
     const rows = db.prepare(query).all();
     const balancesMap = getAllBalances();
@@ -919,10 +921,12 @@ router.post('/', (req, res) => {
     const cleanNotes = cleanText(notes);
 
     const accountId = withTransaction(() => {
+      const maxOrderRow = db.prepare('SELECT COALESCE(MAX(display_order), 0) AS max_order FROM accounts').get();
+      const nextOrder = (maxOrderRow?.max_order || 0) + 1;
       const info = db.prepare(`
-        INSERT INTO accounts (name, type, include_in_portfolio, color, is_active, notes)
-        VALUES (?, ?, ?, ?, 1, ?)
-      `).run(cleanName, type, incPort, validColor, cleanNotes);
+        INSERT INTO accounts (name, type, include_in_portfolio, color, is_active, notes, display_order)
+        VALUES (?, ?, ?, ?, 1, ?, ?)
+      `).run(cleanName, type, incPort, validColor, cleanNotes, nextOrder);
       const id = Number(info.lastInsertRowid);
 
       for (const ob of validOpeningBalances) {
@@ -991,6 +995,32 @@ router.post('/:id/adjustments', (req, res) => {
       data: accountWithBalances(account, { [account.id]: balances }),
       warnings: negativeBalanceWarnings(account, [currency])
     });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// PUT /api/accounts/reorder (reordenamiento masivo de cuentas)
+router.put('/reorder', (req, res) => {
+  try {
+    const { ordered_ids } = req.body;
+    if (!Array.isArray(ordered_ids) || ordered_ids.length === 0) {
+      return res.status(400).json({ success: false, error: 'ordered_ids debe ser un array no vacío.' });
+    }
+
+    const ids = ordered_ids.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0);
+    if (ids.length !== ordered_ids.length) {
+      return res.status(400).json({ success: false, error: 'Todos los IDs deben ser números enteros válidos.' });
+    }
+
+    withTransaction(() => {
+      const updateStmt = db.prepare('UPDATE accounts SET display_order = ? WHERE id = ?');
+      ids.forEach((id, index) => {
+        updateStmt.run(index + 1, id);
+      });
+    });
+
+    res.json({ success: true, message: 'Orden de cuentas actualizado.' });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }

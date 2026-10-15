@@ -163,6 +163,7 @@ export function initDatabase() {
       include_in_portfolio INTEGER NOT NULL DEFAULT 0,
       color TEXT DEFAULT '#6366f1',
       is_active INTEGER NOT NULL DEFAULT 1,
+      display_order INTEGER NOT NULL DEFAULT 0,
       notes TEXT,
       created_at TEXT DEFAULT (datetime('now'))
     );
@@ -352,6 +353,20 @@ export function initDatabase() {
     );
     CREATE INDEX IF NOT EXISTS idx_due_reminders_lookup ON due_reminders(reminder_type, ref_id, month, threshold_days);
   `);
+
+  // --- Accounts display order ---
+  addColumnIfMissing('accounts', 'display_order', 'INTEGER DEFAULT 0');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_accounts_display_order ON accounts(display_order);');
+
+  // Initialize display_order for existing accounts if none has an order > 0
+  const hasCustomOrder = db.prepare('SELECT COUNT(*) as count FROM accounts WHERE display_order > 0').get().count > 0;
+  const existingAccounts = db.prepare('SELECT id FROM accounts ORDER BY is_active DESC, type ASC, name ASC').all();
+  if (!hasCustomOrder && existingAccounts.length > 0) {
+    const updateOrderStmt = db.prepare('UPDATE accounts SET display_order = ? WHERE id = ?');
+    existingAccounts.forEach((acc, idx) => {
+      updateOrderStmt.run(idx + 1, acc.id);
+    });
+  }
 
   seedInitialData();
 }
