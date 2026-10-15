@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { db, withTransaction } from '../db.js';
 import { roundMoney } from '../utils/decimal.js';
 import { CURRENCIES, todayISO, isValidCurrency, isValidDate, parseMoney, parseBoolInt, cleanText } from '../utils/validation.js';
-import { insertMovement, deleteMovementsFor, getBalances, getAllBalances, negativeBalanceWarnings } from '../utils/ledger.js';
+import { insertMovement, deleteMovementsFor, getBalances, getAllBalances, negativeBalanceWarnings, mirrorIncomeExclusionSql } from '../utils/ledger.js';
 import { toBase, conversionRate, computeUsdAverage } from '../services/fx.js';
 import { RATE_TYPES, getUsdtUsdRate, resolveRateType, getLatestRate, getLatestRates, getAccount, getActiveAccount } from '../services/accountQueries.js';
 import { getAssetValuesByAccount } from '../services/assetValuation.js';
@@ -72,7 +72,7 @@ router.get('/movements', (req, res) => {
       FROM transactions t
       JOIN accounts a ON a.id = t.account_id
       WHERE t.account_id IS NOT NULL
-        AND t.id NOT IN (SELECT transaction_id FROM asset_yields WHERE transaction_id IS NOT NULL)
+        ${mirrorIncomeExclusionSql()}
     `;
     const txParams = [];
     if (account_id) {
