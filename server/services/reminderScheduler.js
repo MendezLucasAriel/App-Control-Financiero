@@ -479,7 +479,7 @@ export async function checkAndSendBudgetAlert(dbInstance = db, options = {}) {
   let sendResult = null;
   if (!options.dryRun) {
     sendResult = await sendTelegramMessage(token, chatId, msg);
-    dbInstance.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, datetime("now"))').run(alertKey);
+    dbInstance.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES (?, datetime('now'))").run(alertKey);
   }
 
   return {
