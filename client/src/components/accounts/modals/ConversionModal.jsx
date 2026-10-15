@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ModalShell, Field, inputClass, primaryButtonClass, secondaryButtonClass, ErrorBox, WarningBox } from '../ui';
+import { ModalShell, Field, inputClass, primaryButtonClass, secondaryButtonClass, ErrorBox, WarningBox } from '../../common/ui';
 import { CURRENCIES, todayISO } from '../labels';
 import { formatMoney, normalizeDecimalInput } from '../../../utils/format';
 import { createConversion } from '../../../services/api';

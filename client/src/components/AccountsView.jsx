@@ -2,13 +2,13 @@ import React, { useState, useEffect } from 'react';
 import { Loader2, Plus, ArrowRight, RotateCcw, Edit3, Tags, Landmark, Info, Layers, Check } from 'lucide-react';
 import { fetchNetWorth, fetchAccounts, reorderAccounts } from '../services/api';
 import { formatMoney } from '../utils/format';
-import { SegmentedControl, primaryButtonClass, secondaryButtonClass } from './investments/ui';
-import AccountCard from './investments/AccountCard';
-import AccountModal from './investments/modals/AccountModal';
-import AdjustmentModal from './investments/modals/AdjustmentModal';
-import TransferModal from './investments/modals/TransferModal';
-import ConversionModal from './investments/modals/ConversionModal';
-import PaymentMethodMappingModal from './investments/modals/PaymentMethodMappingModal';
+import { SegmentedControl, primaryButtonClass, secondaryButtonClass } from './common/ui';
+import AccountCard from './accounts/AccountCard';
+import AccountModal from './accounts/modals/AccountModal';
+import AdjustmentModal from './accounts/modals/AdjustmentModal';
+import TransferModal from './accounts/modals/TransferModal';
+import ConversionModal from './accounts/modals/ConversionModal';
+import PaymentMethodMappingModal from './accounts/modals/PaymentMethodMappingModal';
 import AccountsHistory from './AccountsHistory';
 
 export default function AccountsView({ refreshKey, onRefreshNeeded }) {

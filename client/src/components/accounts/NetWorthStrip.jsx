@@ -3,7 +3,7 @@ import { Landmark, ArrowRight } from 'lucide-react';
 import { fetchSettings, fetchNetWorth } from '../../services/api';
 import { formatMoney } from '../../utils/format';
 import { rateTypeLabel } from './labels';
-import { secondaryButtonClass } from './ui';
+import { secondaryButtonClass } from '../common/ui';
 
 export default function NetWorthStrip({ refreshKey, onNavigate }) {
   const [netWorth, setNetWorth] = useState(null);

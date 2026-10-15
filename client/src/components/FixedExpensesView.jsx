@@ -26,8 +26,8 @@ import {
   fetchAccounts,
   fetchCreditCards
 } from '../services/api';
-import AccountSelect from './investments/AccountSelect';
-import { SegmentedControl } from './investments/ui';
+import AccountSelect from './accounts/AccountSelect';
+import { SegmentedControl } from './common/ui';
 import { formatCurrency, formatMoney, formatMonthName, getTodayLocalDate, getCurrentLocalTime } from '../utils/format';
 
 export default function FixedExpensesView({ currentMonth, categories, refreshKey, onRefreshNeeded }) {

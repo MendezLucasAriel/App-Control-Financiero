@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { createTransaction, createSubdivision, fetchCreditCards } from '../services/api';
 import { getTodayLocalDate, getCurrentLocalTime } from '../utils/format';
-import AccountSelect from './investments/AccountSelect';
+import AccountSelect from './accounts/AccountSelect';
 
 export default function QuickExpenseModal({ 
   isOpen, 

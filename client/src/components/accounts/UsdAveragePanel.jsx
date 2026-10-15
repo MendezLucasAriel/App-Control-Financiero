@@ -11,7 +11,7 @@ import {
 import { fetchUsdStats } from '../../services/api';
 import { formatMoney, formatDate } from '../../utils/format';
 import { rateTypeLabel } from './labels';
-import { amountColor, WarningBox } from './ui';
+import { amountColor, WarningBox } from '../common/ui';
 
 export default function UsdAveragePanel({ rateType, reloadToken }) {
   const [stats, setStats] = useState(null);

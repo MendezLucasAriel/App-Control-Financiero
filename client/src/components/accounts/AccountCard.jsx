@@ -2,7 +2,7 @@ import React from 'react';
 import { Edit3, ChevronLeft, ChevronRight } from 'lucide-react';
 import { accountTypeIcon, accountTypeLabel, CURRENCIES } from './labels';
 import { formatMoney } from '../../utils/format';
-import { amountColor } from './ui';
+import { amountColor } from '../common/ui';
 
 export default function AccountCard({
   account,

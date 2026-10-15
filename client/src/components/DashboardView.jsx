@@ -27,7 +27,7 @@ import {
 } from 'recharts';
 import AntExpenseRadar from './AntExpenseRadar';
 import CapitalProjectionCard from './CapitalProjectionCard';
-import NetWorthStrip from './investments/NetWorthStrip';
+import NetWorthStrip from './accounts/NetWorthStrip';
 import { formatMoney, formatMonthName } from '../utils/format';
 
 const COLORS = [
