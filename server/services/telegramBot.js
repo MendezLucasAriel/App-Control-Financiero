@@ -169,6 +169,30 @@ function escapeRegex(s) {
   return String(s || '').replace(/[-\/\\^$*+?.()|[\]{}]/g, '\\$&');
 }
 
+export function normalizeDiacritics(str) {
+  return String(str || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+export function buildFlexibleDiacriticPattern(str) {
+  const norm = normalizeDiacritics(str);
+  let pat = '';
+  for (const ch of norm) {
+    if (ch === 'a') pat += '[aá]';
+    else if (ch === 'e') pat += '[eé]';
+    else if (ch === 'i') pat += '[ií]';
+    else if (ch === 'o') pat += '[oó]';
+    else if (ch === 'u') pat += '[uúü]';
+    else if (ch === 'n') pat += '[nñ]';
+    else if (/\s/.test(ch)) pat += '\\s+';
+    else pat += escapeRegex(ch);
+  }
+  return '(?<![a-záéíóúñ0-9])' + pat + '(?![a-záéíóúñ0-9])';
+}
+
 export const ACCOUNT_ALIASES = [
   { pattern: /(?<![a-záéíóúñ])(?:ual[aá])(?![a-záéíóúñ])/i, canonical: 'Ualá' },
   { pattern: /(?<![a-záéíóúñ])(?:mp|mercado\s*pago)(?![a-záéíóúñ])/i, canonical: 'Mercado Pago' },
@@ -636,55 +660,92 @@ export function parseInstallmentCount(str) {
   return null;
 }
 
-function cleanInstallmentDescription(desc) {
+export function cleanInstallmentDescription(desc) {
   return desc
-    .replace(/\b(pesos\s*argentinos|pesos|ars|\$)\b/gi, ' ')
-    .replace(/\b(tarjeta\s*de\s*cr[eé]dito|tarjeta|pago\s*en|pago\s*con|con\s*la|con|en|de|por)\b/gi, ' ')
+    .replace(/(?<![a-záéíóúñ0-9])(?:pesos\s*argentinos|pesos|ars|\$)(?![a-záéíóúñ0-9])/gi, ' ')
+    .replace(/(?<![a-záéíóúñ0-9])(?:tarjeta\s*de\s*cr[eé]dito|tarjeta|pago\s*en|pago\s*con|con\s*la|con|en|de|por)(?![a-záéíóúñ0-9])/gi, ' ')
+    .replace(/[,;:\s.-]+$/, '')
+    .replace(/^[,;:\s.-]+/, '')
     .replace(/\s+/g, ' ')
     .trim();
 }
 
-export function detectCreditCardOrEntity(text) {
-  const clean = text.toLowerCase();
+const GENERIC_CARD_WORDS = new Set([
+  'tarjeta', 'de', 'credito', 'debito', 'banco', 'bancos',
+  'visa', 'mastercard', 'master', 'amex', 'american', 'express', 'cabal'
+]);
 
-  // 1. Look up active credit cards in DB
+export function detectCreditCardOrEntity(text) {
+  if (!text || typeof text !== 'string') {
+    return { name: 'Tarjeta de Crédito', closing_day: null, due_day: 10, matchedPattern: null };
+  }
+  const clean = text.trim();
+
+  // 1. Look up active credit cards in DB (flexible diacritic full name match)
+  let cards = [];
   try {
-    const cards = db.prepare('SELECT name, closing_day, due_day FROM credit_cards WHERE is_active = 1').all();
+    cards = db.prepare(`
+      SELECT c.id, c.name, c.brand, c.closing_day, c.due_day,
+             (SELECT COUNT(*) FROM installments i WHERE LOWER(TRIM(i.card_or_entity)) = LOWER(TRIM(c.name))) as usage_count
+      FROM credit_cards c
+      WHERE c.is_active = 1
+      ORDER BY usage_count DESC, c.id ASC
+    `).all();
+
     for (const card of cards) {
-      const cardRegex = new RegExp('\\b' + escapeRegex(card.name) + '\\b', 'i');
+      const cardRegex = new RegExp(buildFlexibleDiacriticPattern(card.name), 'i');
       if (cardRegex.test(clean)) {
-        return { name: card.name, closing_day: card.closing_day, due_day: card.due_day, matchedPattern: cardRegex };
+        return {
+          name: card.name,
+          closing_day: card.closing_day,
+          due_day: card.due_day,
+          matchedPattern: cardRegex,
+          card_id: card.id
+        };
       }
     }
   } catch (_) {}
 
-  // 2. Common card brands and banking entity patterns in Argentina
+  // 2. Common card brands and banking entity patterns in Argentina (fallback when full DB card name not mentioned)
   const cardAliases = [
-    { pattern: /\b(visa)\b/i, name: 'Visa' },
-    { pattern: /\b(mastercard|master)\b/i, name: 'Mastercard' },
-    { pattern: /\b(amex|american\s*express)\b/i, name: 'American Express' },
-    { pattern: /\b(cabal)\b/i, name: 'Cabal' },
-    { pattern: /\b(naranja\s*x|naranja)\b/i, name: 'Naranja X' },
-    { pattern: /\b(galicia|banco\s*galicia)\b/i, name: 'Banco Galicia' },
-    { pattern: /\b(santander|banco\s*santander)\b/i, name: 'Banco Santander' },
-    { pattern: /\b(bbva|banco\s*bbva)\b/i, name: 'Banco BBVA' },
-    { pattern: /\b(macro|banco\s*macro)\b/i, name: 'Banco Macro' },
-    { pattern: /\b(naci[oó]n|banco\s*naci[oó]n)\b/i, name: 'Banco Nación' },
-    { pattern: /\b(provincia|banco\s*provincia)\b/i, name: 'Banco Provincia' },
-    { pattern: /\b(supervielle)\b/i, name: 'Supervielle' },
-    { pattern: /\b(brubank)\b/i, name: 'Brubank' },
-    { pattern: /\b(ual[aá])\b/i, name: 'Ualá' },
-    { pattern: /\b(mp|mercado\s*pago)\b/i, name: 'Mercado Pago' }
+    { pattern: /(?<![a-záéíóúñ0-9])(?:visa)(?![a-záéíóúñ0-9])/i, name: 'Visa' },
+    { pattern: /(?<![a-záéíóúñ0-9])(?:mastercard|master)(?![a-záéíóúñ0-9])/i, name: 'Mastercard' },
+    { pattern: /(?<![a-záéíóúñ0-9])(?:amex|american\s*express)(?![a-záéíóúñ0-9])/i, name: 'American Express' },
+    { pattern: /(?<![a-záéíóúñ0-9])(?:cabal)(?![a-záéíóúñ0-9])/i, name: 'Cabal' },
+    { pattern: /(?<![a-záéíóúñ0-9])(?:naranja\s*x|naranja)(?![a-záéíóúñ0-9])/i, name: 'Naranja X' },
+    { pattern: /(?<![a-záéíóúñ0-9])(?:galicia|banco\s*galicia)(?![a-záéíóúñ0-9])/i, name: 'Banco Galicia' },
+    { pattern: /(?<![a-záéíóúñ0-9])(?:santander|banco\s*santander)(?![a-záéíóúñ0-9])/i, name: 'Banco Santander' },
+    { pattern: /(?<![a-záéíóúñ0-9])(?:bbva|banco\s*bbva)(?![a-záéíóúñ0-9])/i, name: 'Banco BBVA' },
+    { pattern: /(?<![a-záéíóúñ0-9])(?:macro|banco\s*macro)(?![a-záéíóúñ0-9])/i, name: 'Banco Macro' },
+    { pattern: /(?<![a-záéíóúñ0-9])(?:naci[oó]n|banco\s*naci[oó]n)(?![a-záéíóúñ0-9])/i, name: 'Banco Nación' },
+    { pattern: /(?<![a-záéíóúñ0-9])(?:provincia|banco\s*provincia)(?![a-záéíóúñ0-9])/i, name: 'Banco Provincia' },
+    { pattern: /(?<![a-záéíóúñ0-9])(?:supervielle)(?![a-záéíóúñ0-9])/i, name: 'Supervielle' },
+    { pattern: /(?<![a-záéíóúñ0-9])(?:brubank)(?![a-záéíóúñ0-9])/i, name: 'Brubank' },
+    { pattern: /(?<![a-záéíóúñ0-9])(?:ual[aá])(?![a-záéíóúñ0-9])/i, name: 'Ualá' },
+    { pattern: /(?<![a-záéíóúñ0-9])(?:mp|mercado\s*pago)(?![a-záéíóúñ0-9])/i, name: 'Mercado Pago' }
   ];
 
   for (const item of cardAliases) {
     if (item.pattern.test(clean)) {
-      return { name: item.name, closing_day: null, due_day: 10, matchedPattern: item.pattern };
+      const matchedCard = cards.find(c => {
+        const normC = normalizeDiacritics(c.name);
+        const normItem = normalizeDiacritics(item.name);
+        return normC.includes(normItem) || normItem.includes(normC);
+      });
+      return {
+        name: item.name,
+        closing_day: matchedCard?.closing_day || null,
+        due_day: matchedCard?.due_day || 10,
+        matchedPattern: item.pattern,
+        card_id: matchedCard?.id || null
+      };
     }
   }
 
+  // 3. Fallback when no brand or bank is found
   return { name: 'Tarjeta de Crédito', closing_day: null, due_day: 10, matchedPattern: null };
 }
+
 
 export function extractInstallmentInfo(text) {
   if (!text || typeof text !== 'string') return null;
@@ -806,12 +867,12 @@ export function calculateInstallmentDates(cardName, totalInstallments = 1, refer
   let dueDay = 10;
 
   try {
-    const card = db.prepare(`
-      SELECT closing_day, due_day 
-      FROM credit_cards 
-      WHERE is_active = 1 AND (LOWER(TRIM(name)) = LOWER(TRIM(?)) OR ? LIKE '%' || LOWER(TRIM(name)) || '%')
-      LIMIT 1
-    `).get(cardName || '', (cardName || '').toLowerCase());
+    const cards = db.prepare('SELECT name, closing_day, due_day FROM credit_cards WHERE is_active = 1').all();
+    const normTarget = normalizeDiacritics(cardName);
+    const card = cards.find(c => {
+      const normC = normalizeDiacritics(c.name);
+      return normC === normTarget || normTarget.includes(normC) || normC.includes(normTarget);
+    });
 
     if (card) {
       closingDay = card.closing_day;
@@ -921,10 +982,44 @@ export function buildInstallmentInlineKeyboard(installmentId) {
   return {
     inline_keyboard: [
       [
-        { text: '🗑️ Deshacer', callback_data: `inst_del:${installmentId}` }
+        { text: '🗑️ Deshacer', callback_data: `inst_del:${installmentId}` },
+        { text: '💳 Cambiar Tarjeta', callback_data: `inst_card:${installmentId}` }
       ]
     ]
   };
+}
+
+export function buildInstallmentCardSelectorKeyboard(instId) {
+  const inst = getInstallmentById(instId);
+  const currentCard = normalizeDiacritics(inst?.card_or_entity);
+
+  let cards = [];
+  try {
+    cards = db.prepare('SELECT id, name FROM credit_cards WHERE is_active = 1 ORDER BY name ASC').all();
+  } catch (_) {}
+
+  const keyboard = [];
+  let row = [];
+
+  for (const c of cards) {
+    const isCurrent = normalizeDiacritics(c.name) === currentCard;
+    const label = isCurrent ? `✓ ${c.name}` : c.name;
+    row.push({ text: label, callback_data: `inst_setcard:${instId}:${c.id}` });
+    if (row.length === 2) {
+      keyboard.push(row);
+      row = [];
+    }
+  }
+  if (row.length > 0) keyboard.push(row);
+
+  keyboard.push([
+    { text: '➕ Otra Tarjeta', callback_data: `inst_newcard:${instId}` }
+  ]);
+  keyboard.push([
+    { text: '🔙 Volver al Recibo', callback_data: `inst_view:${instId}` }
+  ]);
+
+  return { inline_keyboard: keyboard };
 }
 
 export function buildInstallmentPromptKeyboard(tempId, totalAmount) {
@@ -950,6 +1045,7 @@ export function buildInstallmentPromptKeyboard(tempId, totalAmount) {
 }
 
 export const pendingInstallments = new Map();
+export const pendingCardInputs = new Map();
 
 export async function handleInstallmentFlow(instInfo, token, chatId, extraHeader = '') {
   if (instInfo.has_count && instInfo.total_installments > 0) {
@@ -2237,6 +2333,33 @@ Enviame una foto de un ticket, captura de pantalla o documento PDF y lo extraigo
 
   // Handle regular text message
   if (text) {
+    // 0. Check if user is responding to an explicit "new card" prompt for an installment
+    const pendingCard = pendingCardInputs.get(String(chatId));
+    if (pendingCard) {
+      pendingCardInputs.delete(String(chatId));
+      if (Date.now() <= pendingCard.expiresAt) {
+        const newCardName = text.trim();
+        const inst = getInstallmentById(pendingCard.instId);
+        if (inst && newCardName) {
+          const dates = calculateInstallmentDates(newCardName, inst.total_installments, new Date(inst.created_at || Date.now()));
+          const obligations = getOrCreateObligationsCategory(db, newCardName);
+
+          db.prepare(`
+            UPDATE installments
+            SET card_or_entity = ?, start_month = ?, end_month = ?, due_day = ?, category_id = ?, subdivision_id = ?
+            WHERE id = ?
+          `).run(newCardName, dates.startMonth, dates.endMonth, dates.dueDay, obligations.categoryId, obligations.subdivisionId, pendingCard.instId);
+
+          const updated = getInstallmentById(pendingCard.instId);
+          const reply = formatInstallmentReceipt(updated, `✅ *Tarjeta "${newCardName}" asignada exitosamente*`);
+          await sendTelegramMessage(token, chatId, reply, {
+            reply_markup: buildInstallmentInlineKeyboard(updated.id)
+          });
+          return;
+        }
+      }
+    }
+
     // 1. Check if the text message is an installment purchase
     const instInfo = extractInstallmentInfo(text);
     if (instInfo) {
@@ -2651,6 +2774,110 @@ export async function handleTelegramCallbackQuery(callbackQuery, token, authoriz
       }
     } else {
       await answerTelegramCallbackQuery(token, queryId, 'Error al eliminar.', true);
+    }
+    return;
+  }
+
+  // Installment Card Selector: inst_card:<instId>
+  if (data.startsWith('inst_card:')) {
+    const instId = Number(data.split(':')[1]);
+    const inst = getInstallmentById(instId);
+    if (!inst) {
+      await answerTelegramCallbackQuery(token, queryId, 'El plan de cuotas ya no existe.');
+      return;
+    }
+    await answerTelegramCallbackQuery(token, queryId);
+    if (messageId) {
+      const keyboard = buildInstallmentCardSelectorKeyboard(instId);
+      const text = `💳 *Seleccioná la tarjeta para:* _"${inst.description}"_\n\nTarjeta actual: *${inst.card_or_entity || 'Tarjeta de Crédito'}*`;
+      await editTelegramMessageText(token, chatId, messageId, text, {
+        reply_markup: keyboard
+      });
+    }
+    return;
+  }
+
+  // Installment View / Back to Receipt: inst_view:<instId>
+  if (data.startsWith('inst_view:')) {
+    const instId = Number(data.split(':')[1]);
+    const inst = getInstallmentById(instId);
+    if (!inst) {
+      await answerTelegramCallbackQuery(token, queryId, 'El plan de cuotas ya no existe.');
+      return;
+    }
+    pendingCardInputs.delete(String(chatId));
+    await answerTelegramCallbackQuery(token, queryId);
+    if (messageId) {
+      const receipt = formatInstallmentReceipt(inst);
+      await editTelegramMessageText(token, chatId, messageId, receipt, {
+        reply_markup: buildInstallmentInlineKeyboard(instId)
+      });
+    }
+    return;
+  }
+
+  // Installment Set Card: inst_setcard:<instId>:<cardId>
+  if (data.startsWith('inst_setcard:')) {
+    const [, instIdStr, cardIdStr] = data.split(':');
+    const instId = Number(instIdStr);
+    const cardId = Number(cardIdStr);
+
+    const inst = getInstallmentById(instId);
+    if (!inst) {
+      await answerTelegramCallbackQuery(token, queryId, 'El plan de cuotas ya no existe.');
+      return;
+    }
+
+    const card = db.prepare('SELECT id, name, closing_day, due_day FROM credit_cards WHERE id = ?').get(cardId);
+    if (!card) {
+      await answerTelegramCallbackQuery(token, queryId, 'La tarjeta seleccionada no existe.', true);
+      return;
+    }
+
+    const dates = calculateInstallmentDates(card.name, inst.total_installments, new Date(inst.created_at || Date.now()));
+    const obligations = getOrCreateObligationsCategory(db, card.name);
+
+    db.prepare(`
+      UPDATE installments
+      SET card_or_entity = ?, start_month = ?, end_month = ?, due_day = ?, category_id = ?, subdivision_id = ?
+      WHERE id = ?
+    `).run(card.name, dates.startMonth, dates.endMonth, dates.dueDay, obligations.categoryId, obligations.subdivisionId, instId);
+
+    const updated = getInstallmentById(instId);
+    await answerTelegramCallbackQuery(token, queryId, `Tarjeta cambiada a ${card.name}`);
+    if (messageId && updated) {
+      const receipt = formatInstallmentReceipt(updated, '✅ *Tarjeta actualizada exitosamente*');
+      await editTelegramMessageText(token, chatId, messageId, receipt, {
+        reply_markup: buildInstallmentInlineKeyboard(instId)
+      });
+    }
+    return;
+  }
+
+  // Installment Request New Card: inst_newcard:<instId>
+  if (data.startsWith('inst_newcard:')) {
+    const instId = Number(data.split(':')[1]);
+    const inst = getInstallmentById(instId);
+    if (!inst) {
+      await answerTelegramCallbackQuery(token, queryId, 'El plan de cuotas ya no existe.');
+      return;
+    }
+
+    pendingCardInputs.set(String(chatId), {
+      instId,
+      expiresAt: Date.now() + 5 * 60 * 1000
+    });
+
+    await answerTelegramCallbackQuery(token, queryId);
+    if (messageId) {
+      const prompt = `➕ *Nueva Tarjeta / Entidad*\n\nEscribí como respuesta a este mensaje el nombre de la nueva tarjeta (ej: _"Visa Galicia"_ o _"Naranja X"_).\n\n_Tenés 5 minutos para responder._`;
+      await editTelegramMessageText(token, chatId, messageId, prompt, {
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: '❌ Cancelar', callback_data: `inst_view:${instId}` }]
+          ]
+        }
+      });
     }
     return;
   }

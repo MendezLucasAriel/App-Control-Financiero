@@ -24,8 +24,12 @@ import {
   canUndoInstallment,
   formatInstallmentReceipt,
   buildInstallmentInlineKeyboard,
+  buildInstallmentCardSelectorKeyboard,
   buildInstallmentPromptKeyboard,
   pendingInstallments,
+  pendingCardInputs,
+  normalizeDiacritics,
+  buildFlexibleDiacriticPattern,
   extractTransferInfo,
   resolveAccountFromSnippet,
   insertTransfer,
@@ -822,6 +826,170 @@ test('TelegramBot: handleTelegramCallbackQuery handles inst_pick, inst_cancel an
     }
   }
 });
+
+test('TelegramBot: diacritic-insensitive card matching against DB with accented names (Ualá vs Uala)', () => {
+  let ualaCardId = null;
+  try {
+    const cardInfo = db.prepare(`
+      INSERT INTO credit_cards (name, brand, closing_day, due_day, is_active)
+      VALUES ('Mastercard Ualá', 'mastercard', 24, 9, 1)
+    `).run();
+    ualaCardId = Number(cardInfo.lastInsertRowid);
+
+    // Test unaccented query against accented DB card: "Mastercard Uala" -> "Mastercard Ualá"
+    const res1 = extractInstallmentInfo('Queso cremoso 2 cuotas 10000 pesos Mastercard Uala');
+    assert.ok(res1);
+    assert.strictEqual(res1.card_or_entity, 'Mastercard Ualá');
+    assert.strictEqual(res1.description, 'Queso cremoso');
+    assert.strictEqual(res1.total_installments, 2);
+    assert.strictEqual(res1.total_amount, 10000);
+    assert.strictEqual(res1.installment_amount, 5000);
+
+    // Test accented query: "Mastercard Ualá" -> "Mastercard Ualá"
+    const res2 = extractInstallmentInfo('Queso cremoso 2 cuotas 10000 pesos Mastercard Ualá');
+    assert.ok(res2);
+    assert.strictEqual(res2.card_or_entity, 'Mastercard Ualá');
+    assert.strictEqual(res2.description, 'Queso cremoso');
+
+    // Test calculateInstallmentDates matches diacritic-insensitively
+    const dates = calculateInstallmentDates('Mastercard Uala', 2, new Date('2026-10-10'));
+    assert.strictEqual(dates.dueDay, 9);
+  } finally {
+    if (ualaCardId) {
+      db.prepare('DELETE FROM credit_cards WHERE id = ?').run(ualaCardId);
+    }
+  }
+});
+
+test('TelegramBot: installment card selector keyboard and interactive switching callback flow', async () => {
+  const originalFetch = globalThis.fetch;
+  let sentMessages = [];
+  globalThis.fetch = async (url, options) => {
+    let body = {};
+    try {
+      body = options?.body ? JSON.parse(options.body) : {};
+    } catch (_) {}
+    sentMessages.push({ url, body });
+    return {
+      ok: true,
+      json: async () => ({ ok: true, result: { message_id: 999 } })
+    };
+  };
+
+  let card1Id = null;
+  let card2Id = null;
+  let instId = null;
+
+  try {
+    const c1 = db.prepare(`
+      INSERT INTO credit_cards (name, brand, closing_day, due_day, is_active)
+      VALUES ('Mastercard Ualá', 'mastercard', 24, 9, 1)
+    `).run();
+    card1Id = Number(c1.lastInsertRowid);
+
+    const c2 = db.prepare(`
+      INSERT INTO credit_cards (name, brand, closing_day, due_day, is_active)
+      VALUES ('Mastercard Supervielle', 'mastercard', 20, 13, 1)
+    `).run();
+    card2Id = Number(c2.lastInsertRowid);
+
+    // Create initial installment with card 1
+    const inst = insertInstallment({
+      description: 'Zapatillas Running',
+      total_amount: 60000,
+      installment_amount: 10000,
+      total_installments: 6,
+      start_month: '2026-11',
+      end_month: '2027-04',
+      due_day: 9,
+      card_or_entity: 'Mastercard Ualá'
+    });
+    instId = inst.id;
+
+    // 1. Verify buildInstallmentInlineKeyboard has both Deshacer and Cambiar Tarjeta
+    const inlineKb = buildInstallmentInlineKeyboard(instId);
+    assert.strictEqual(inlineKb.inline_keyboard[0][0].text, '🗑️ Deshacer');
+    assert.strictEqual(inlineKb.inline_keyboard[0][0].callback_data, `inst_del:${instId}`);
+    assert.strictEqual(inlineKb.inline_keyboard[0][1].text, '💳 Cambiar Tarjeta');
+    assert.strictEqual(inlineKb.inline_keyboard[0][1].callback_data, `inst_card:${instId}`);
+
+    // 2. Verify buildInstallmentCardSelectorKeyboard
+    const selectorKb = buildInstallmentCardSelectorKeyboard(instId);
+    const flatButtons = selectorKb.inline_keyboard.flat();
+    assert.ok(flatButtons.some((b) => b.callback_data === `inst_setcard:${instId}:${card1Id}`));
+    assert.ok(flatButtons.some((b) => b.callback_data === `inst_setcard:${instId}:${card2Id}`));
+    assert.ok(flatButtons.some((b) => b.callback_data === `inst_newcard:${instId}`));
+    assert.ok(flatButtons.some((b) => b.callback_data === `inst_view:${instId}`));
+
+    // 3. Callback: inst_card -> presents keyboard
+    await handleTelegramCallbackQuery(
+      {
+        id: 'cb_card',
+        from: { id: 12345 },
+        data: `inst_card:${instId}`,
+        message: { chat: { id: 12345 }, message_id: 501 }
+      },
+      'fake_token',
+      '12345'
+    );
+    const cardMsg = sentMessages.find((m) => m.url.includes('editMessageText') && m.body.text?.includes('Seleccioná la tarjeta'));
+    assert.ok(cardMsg);
+
+    // 4. Callback: inst_setcard -> switches to card 2 (Supervielle, due_day 13)
+    await handleTelegramCallbackQuery(
+      {
+        id: 'cb_set',
+        from: { id: 12345 },
+        data: `inst_setcard:${instId}:${card2Id}`,
+        message: { chat: { id: 12345 }, message_id: 501 }
+      },
+      'fake_token',
+      '12345'
+    );
+    const updated = getInstallmentById(instId);
+    assert.strictEqual(updated.card_or_entity, 'Mastercard Supervielle');
+    assert.strictEqual(updated.due_day, 13);
+
+    // 5. Callback: inst_newcard -> sets pending state and prompts
+    await handleTelegramCallbackQuery(
+      {
+        id: 'cb_new',
+        from: { id: 12345 },
+        data: `inst_newcard:${instId}`,
+        message: { chat: { id: 12345 }, message_id: 501 }
+      },
+      'fake_token',
+      '12345'
+    );
+    assert.ok(pendingCardInputs.has('12345'));
+    assert.strictEqual(pendingCardInputs.get('12345').instId, instId);
+
+    // 6. Callback: inst_view -> cancels pending state and returns to receipt
+    await handleTelegramCallbackQuery(
+      {
+        id: 'cb_view',
+        from: { id: 12345 },
+        data: `inst_view:${instId}`,
+        message: { chat: { id: 12345 }, message_id: 501 }
+      },
+      'fake_token',
+      '12345'
+    );
+    assert.strictEqual(pendingCardInputs.has('12345'), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (instId) {
+      db.prepare('DELETE FROM installments WHERE id = ?').run(instId);
+    }
+    if (card1Id) {
+      db.prepare('DELETE FROM credit_cards WHERE id = ?').run(card1Id);
+    }
+    if (card2Id) {
+      db.prepare('DELETE FROM credit_cards WHERE id = ?').run(card2Id);
+    }
+  }
+});
+
 
 test('TelegramBot: extractTransferInfo parses full transfers, partial transfers and excludes 3rd-party expenses', () => {
   // 1. Both accounts identified
