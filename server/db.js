@@ -19,7 +19,8 @@ if (!fs.existsSync(uploadsDir)) {
   fs.mkdirSync(uploadsDir, { recursive: true });
 }
 
-const dbPath = path.join(dataDir, 'finanzas.db');
+// FINANZAS_DB_PATH is only set by server/scripts/run-tests.js (throwaway test database).
+const dbPath = process.env.FINANZAS_DB_PATH || path.join(dataDir, 'finanzas.db');
 export const db = new DatabaseSync(dbPath);
 
 // Enable foreign keys
