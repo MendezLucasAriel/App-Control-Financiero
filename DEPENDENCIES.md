@@ -54,6 +54,18 @@ Ubicadas en el `package.json` raíz:
 
 ---
 
+## 🎙️ Dependencias de Inteligencia Artificial Local (Audio & Notas de Voz)
+
+Ubicadas en `C:\whisper`:
+
+| Componente | Ruta por Defecto | Tipo | Propósito en el Proyecto |
+| :--- | :---: | :---: | :--- |
+| **`FFmpeg`** | `winget install Gyan.FFmpeg` | Herramienta CLI / Sistema | Decodificación y conversión de notas de voz de Telegram (`.oga`/`.ogg`/`.opus`) a formato WAV compatible con Whisper. |
+| **`whisper.cpp`** | `C:\whisper\whisper-cli.exe` | Binario nativo (Vulkan x64 / CPU) | Motor de transcripción local acelerado por GPU para notas de voz de Telegram y audios. |
+| **Modelo `ggml-small.bin`** | `C:\whisper\models\ggml-small.bin` | Modelo IA (~465 MB) | Modelo ligero optimizado para transcripción precisa en español sin conexión a internet. |
+
+---
+
 ## 🎨 Dependencias del Frontend (`client/`)
 
 Ubicadas en `client/package.json`:
