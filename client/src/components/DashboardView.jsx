@@ -310,7 +310,7 @@ export default function DashboardView({
         </div>
       </div>
 
-      <NetWorthStrip refreshKey={refreshKey} onNavigate={() => onNavigateToTab('investments')} />
+      <NetWorthStrip refreshKey={refreshKey} onNavigate={() => onNavigateToTab('accounts')} />
 
       {/* Proyección Histórica y Balance a Futuro */}
       <CapitalProjectionCard 
