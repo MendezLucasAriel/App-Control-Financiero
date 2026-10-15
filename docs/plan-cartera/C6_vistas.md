@@ -5,7 +5,10 @@
 **Objetivo:** armar la vista principal de Cartera (borrador §1 y §4.6), hecha de cero con React y Tailwind, sin copiar el dashboard de referencia:
 1. **Resumen** (vista por defecto de la pestaña):
    - **4 tarjetas:** valor total, P&L no realizado, cash y cantidad de posiciones.
-   - **Tabla de posiciones**, una fila por activo: peso, valor, P&L, call propio (y el de la IA), valuación (PE fwd, PEG), calidad (ROIC, margen operativo, FCF yield), consenso de analistas, upside al precio objetivo y lectura propia. Cada fila se expande con el detalle por cuenta.
+   - **Tabla de posiciones**, una fila por activo:
+     - **% Total Cartera:** peso del activo sobre el valor consolidado de toda la cartera (con su valor de mercado en USD).
+     - **% Plataforma:** peso de la posición en relación a su broker/exchange específico (ej. 100% de Binance, o 50% de IBKR).
+     - Valor, P&L, call propio (y de la IA), valuación (PE fwd, PEG), calidad (ROIC, margen operativo, FCF yield), consenso de analistas, upside al precio objetivo y lectura propia. Cada fila se expande con el detalle por cuenta con su % en esa plataforma.
 2. **Watchlists** con **las mismas métricas** que la tabla de posiciones, para comparar directo (borrador §4.1b).
 
 Todo se calcula al pedirlo (nada de posiciones ni totales guardados). Los montos se consolidan en **USD o ARS** con la cotización de referencia (CCL por defecto, o Cripto) que ya usa Cuentas.
@@ -371,9 +374,9 @@ export async function fetchCarteraPortfolio(params = {}) {
   - Si un valor es `null` (falta cotización): "—".
 - **Filtros** de la tabla: select de clase ("Todas las clases" + `ASSET_CLASSES`) y de categoría ("Todas las categorías" + las categorías presentes en las filas).
 - **Tabla de posiciones** (tarjeta con `overflow-x-auto`):
-  - Columnas: (botón para expandir: `ChevronRight` / `ChevronDown`), "Activo" (`ticker` en negrita, `name` y `assetClassLabel(asset_class)` en `text-xs text-slate-500`, punto de color de la categoría si tiene), "Peso" (`formatPct(weight * 100, { signed: false, decimals: 1 })` más una barrita de ancho proporcional `bg-emerald-500/60 h-1 rounded`), "Valor" (`formatMoney(value_base, base)`; si `price_missing`, etiqueta "a costo" en ámbar), "P&L" (`formatMoney(unrealized_pnl_base, base)` con `amountColor` y `formatPct(unrealized_return * 100)` debajo), "Call" (`CallBadge`), `MarketMetricsHeader`/`MarketMetricsCells`, y "Lectura" (`my_thesis` cortado a 80 caracteres con "…", y el texto completo en `title`; "—" si no hay).
-  - **Orden:** clic en el encabezado de "Peso", "Valor", "P&L", "Upside", "PE fwd", "ROIC" o "FCF yield" ordena por esa columna (descendente; segundo clic, ascendente; los `null` siempre al final). Por defecto, "Peso" descendente. El encabezado activo muestra `ChevronDown` o `ChevronRight` (ascendente).
-  - **Fila expandida:** subtabla con las posiciones de `positions`: "Cuenta", "Cotización" (`ticker` · `currency`), "Cantidad" (`formatQuantity`), "PPP" (`formatMoney(avg_price, currency)`), "Costo", "Valor" y "P&L" en la moneda de la cotización (con `amountColor`), y "a costo" si `price_missing`.
+  - Columnas: (botón para expandir: `ChevronRight` / `ChevronDown`), "Activo" (`ticker` en negrita, `name` y `assetClassLabel(asset_class)` en `text-xs text-slate-500`, punto de color de la categoría si tiene), "% Total" (`formatPct(weight * 100, { signed: false, decimals: 1 })` más barrita de ancho proporcional `bg-emerald-500/60 h-1 rounded`), "% Plataforma" (en la fila agrupada muestra la plataforma o plataformas y en la subtabla expandida el peso relativo dentro de esa cuenta, ej. 100% en Binance o 50% en IBKR), "Valor" (`formatMoney(value_base, base)`; si `price_missing`, etiqueta "a costo" en ámbar), "P&L" (`formatMoney(unrealized_pnl_base, base)` con `amountColor` y `formatPct(unrealized_return * 100)` debajo), "Call" (`CallBadge`), `MarketMetricsHeader`/`MarketMetricsCells`, y "Lectura" (`my_thesis` cortado a 80 caracteres con "…", y el texto completo en `title`; "—" si no hay).
+  - **Orden:** clic en el encabezado de "% Total", "% Plataforma", "Valor", "P&L", "Upside", "PE fwd", "ROIC" o "FCF yield" ordena por esa columna (descendente; segundo clic, ascendente; los `null` siempre al final). Por defecto, "% Total" descendente. El encabezado activo muestra `ChevronDown` o `ChevronRight` (ascendente).
+  - **Fila expandida:** subtabla con las posiciones de `positions`: "Cuenta", "Cotización" (`ticker` · `currency`), "Cantidad" (`formatQuantity`), "PPP" (`formatMoney(avg_price, currency)`), "% en esta Cuenta" (`platform_weight`), "Costo", "Valor" y "P&L" en la moneda de la cotización (con `amountColor`), y "a costo" si `price_missing`.
   - **Vacío:** "Todavía no tenés posiciones. Cargalas en «Operaciones» o importalas de IBKR."
 - Debajo de la tabla, si alguna fila tiene `llm_suggestion`: `LLM_DISCLAIMER` en `text-[10px] text-slate-500`.
 

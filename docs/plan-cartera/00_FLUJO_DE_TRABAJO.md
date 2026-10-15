@@ -2,6 +2,7 @@
 
 > **Leé este archivo COMPLETO antes de cualquier fase.** Todas las fases (`C0` … `C8`) asumen que conocés estas reglas y el contrato técnico común (sección 5).
 > El diseño, la investigación de APIs y la justificación de cada decisión están en [`01_DECISIONES_Y_MODELO.md`](01_DECISIONES_Y_MODELO.md). Las ideas originales, en [`00_BORRADOR_IDEAS.md`](00_BORRADOR_IDEAS.md).
+> La especificación técnica del motor cuantitativo de valuación (DCF de 2 etapas, múltiplos P/E, valor intrínseco, margen de seguridad y zonas de compra) está en [`ESPECIFICACION_VALUACION_DCF.md`](ESPECIFICACION_VALUACION_DCF.md), aplicándose en las fases C2, C5 y C6.
 > Este directorio es la **especificación ejecutable**: si un archivo de fase y `01_DECISIONES_Y_MODELO.md` se contradicen, **manda el archivo de fase**. Si un archivo de fase contradice el código real, **no se corrige solo: se frena y se avisa**.
 > Los planes de `docs/plan-inversiones/` describen el módulo viejo: sirven como referencia de estilo y de código existente, pero **no se implementan**.
 
@@ -43,7 +44,7 @@ Ninguna: todas las decisiones del Paso 1 y del Paso 2 están cerradas. Si una fa
 
 ## 2. Branches y orden de ejecución
 
-Una branch por fase. **Secuenciales**: no se crea la siguiente hasta que la anterior esté mergeada en `main`. Los archivos de fase se escriben de a uno, con el OK del usuario entre cada uno.
+Una branch por fase. **Secuenciales**: se crean desde la branch de integración `feat/cartera_de_inversiones_v2` (que a su vez parte de `main`). No se crea la siguiente branch hasta que la anterior esté mergeada en `feat/cartera_de_inversiones_v2`. Una vez completadas y probadas todas las fases de Cartera, `feat/cartera_de_inversiones_v2` se mergea a `main`.
 
 | Orden | Archivo | Branch | Depende de | Tamaño | Estado del archivo |
 |:---:|---|---|---|:---:|---|
@@ -57,20 +58,24 @@ Una branch por fase. **Secuenciales**: no se crea la siguiente hasta que la ante
 | 8 | `C7_calendario.md` | `feat/cartera-c7-calendario` | C6 | M | Escrito |
 | 9 | `C8_limpieza.md` | `feat/cartera-c8-limpieza` | C7 | M | Escrito |
 
-**Archivos "calientes":** `App.jsx`, `Header.jsx`, `api.js`, `db.js`, `settings.js`, `index.js`, `package.json` y `PROJECT_INDEX.md` se tocan en varias fases. Si uno de ustedes trabaja en otra feature en paralelo, coordinen para no editarlos a la vez, o mergeen `main` en la branch antes de abrir el PR.
+**Archivos "calientes":** `App.jsx`, `Header.jsx`, `api.js`, `db.js`, `settings.js`, `index.js`, `package.json` y `PROJECT_INDEX.md` se tocan en varias fases. Si uno de ustedes trabaja en otra feature en paralelo, coordinen para no editarlos a la vez, o mergeen `feat/cartera_de_inversiones_v2` en la branch antes de abrir el PR.
 
 ---
 
 ## 3. Flujo por branch (checklist humano)
 
 ```text
-0. (UNA sola vez, antes de C0) Commitear en main la carpeta docs/plan-cartera/,
-   para que el agente la lea desde el repo. Resolver antes los cambios sin commitear
-   ajenos al plan (C0 toca package.json y db.js).
+0. (UNA sola vez, antes de C0)
+   Crear la branch de integración desde main:
+      git checkout main
+      git pull
+      git checkout -b feat/cartera_de_inversiones_v2
+   Commitear en ella la carpeta docs/plan-cartera/, para que los agentes la lean.
+   Resolver antes los cambios sin commitear ajenos al plan.
 
 Por cada fase:
-1. git checkout main
-   git pull
+1. git checkout feat/cartera_de_inversiones_v2
+   git pull (si aplica)
    git checkout -b <branch de la tabla>
 2. Backup de tu base local:  Copy-Item data\finanzas.db data\finanzas.pre-<fase>.db
    (desde C0, npm test ya no escribe en esta base; el backup protege las pruebas manuales)
@@ -85,9 +90,12 @@ Por cada fase:
       "Revisá el diff de esta branch contra docs/plan-cartera/<archivo>.md
        y marcá desvíos, faltantes y bugs."
 7. git push -u origin <branch>
-   Abrir PR a main con la plantilla de la sección 7.
+   Abrir PR hacia feat/cartera_de_inversiones_v2 con la plantilla de la sección 7.
 8. El OTRO integrante revisa el PR (no el que lo generó) y mergea con "Create a merge commit".
 9. Borrar la branch remota. Volver al paso 1 con la fase siguiente.
+
+Al finalizar la última fase (C8):
+10. Abrir el PR final de feat/cartera_de_inversiones_v2 hacia main con verificación completa.
 ```
 
 > ⚠️ **Base de datos local y DDL**: `CREATE TABLE IF NOT EXISTS` no modifica tablas ya creadas. Si **después de mergear** hay que corregir una tabla (columna, CHECK), **no se edita el `CREATE TABLE`**: se agrega una migración con `addColumnIfMissing` o se pide un plan específico. Cada uno de ustedes tiene su propia `data/finanzas.db`.
@@ -104,7 +112,7 @@ Antes de escribir código:
 2. Leé completo docs/plan-cartera/00_FLUJO_DE_TRABAJO.md (reglas + contrato común).
 3. Leé completo docs/plan-cartera/<ARCHIVO>.md (la fase a implementar).
 4. Leé los archivos listados en la sección "Contexto a leer" de esa fase.
-5. Confirmá que la fase anterior está en main (sección "Prerrequisitos" de la fase).
+5. Confirmá que la fase anterior está en feat/cartera_de_inversiones_v2 (sección "Prerrequisitos" de la fase).
    Si no está, detenete y avisame.
 
 Reglas:
@@ -172,7 +180,7 @@ Todo lo de `AGENTS.md` sigue valiendo. Esta sección agrega lo específico de Ca
 ```markdown
 ## Reporte final – <FASE>
 **Branch:** <nombre>
-**Commits:** (salida de `git log --oneline main..HEAD`)
+**Commits:** (salida de `git log --oneline feat/cartera_de_inversiones_v2..HEAD`)
 
 ### Tareas
 - [x] T1 …  (repetir por cada tarea)
@@ -184,7 +192,7 @@ Todo lo de `AGENTS.md` sigue valiendo. Esta sección agrega lo específico de Ca
 - Verificación manual: <qué casos corrí y resultado>
 
 ### Archivos tocados
-(salida de `git diff --stat main..HEAD`)
+(salida de `git diff --stat feat/cartera_de_inversiones_v2..HEAD`)
 
 ### Desvíos del plan
 <"Ninguno" o lista con el motivo de cada uno>
