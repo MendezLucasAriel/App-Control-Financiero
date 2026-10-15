@@ -7,12 +7,42 @@ import { db } from '../db.js';
 
 const execFileAsync = promisify(execFile);
 
+// Ensure WinGet links (e.g. Gyan.FFmpeg) are in PATH on Windows
+if (process.platform === 'win32' && process.env.LOCALAPPDATA) {
+  const wingetLinks = path.join(process.env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Links');
+  if (process.env.PATH && !process.env.PATH.includes(wingetLinks)) {
+    process.env.PATH = `${wingetLinks};${process.env.PATH}`;
+  }
+}
+
 // Default paths to check if none are saved in DB
-const DEFAULT_DND_DIR = 'C:\\Users\\teenc\\Documents\\antigravity\\DND Recorder';
-const DEFAULT_EXE = path.join(DEFAULT_DND_DIR, 'bin', 'vulkan', 'whisper-cli.exe');
-const DEFAULT_MODEL = fs.existsSync(path.join(DEFAULT_DND_DIR, 'bin', 'vulkan', 'models', 'ggml-medium.bin'))
-  ? path.join(DEFAULT_DND_DIR, 'bin', 'vulkan', 'models', 'ggml-medium.bin')
-  : path.join(DEFAULT_DND_DIR, 'bin', 'vulkan', 'models', 'ggml-small.bin');
+const WHISPER_CANDIDATE_DIRS = [
+  'C:\\whisper',
+  'C:\\whisper\\Release',
+  'C:\\whisper\\build\\bin\\Release',
+  'C:\\Users\\teenc\\Documents\\antigravity\\DND Recorder\\bin\\vulkan'
+];
+
+function findDefaultWhisperExe() {
+  for (const dir of WHISPER_CANDIDATE_DIRS) {
+    for (const exe of ['whisper-cli.exe', 'main.exe']) {
+      const candidate = path.join(dir, exe);
+      if (fs.existsSync(candidate)) return candidate;
+    }
+  }
+  return '';
+}
+
+function findDefaultWhisperModel() {
+  const modelNames = ['ggml-medium.bin', 'ggml-small.bin', 'ggml-base.bin', 'ggml-tiny.bin'];
+  for (const dir of WHISPER_CANDIDATE_DIRS) {
+    for (const name of modelNames) {
+      const candidate = path.join(dir, 'models', name);
+      if (fs.existsSync(candidate)) return candidate;
+    }
+  }
+  return '';
+}
 
 /**
  * Retrieves the current Whisper configuration from SQLite settings,
@@ -37,13 +67,13 @@ export function getWhisperConfig() {
     for (const r of rows) map[r.key] = r.value;
 
     let exePath = map.whisper_exe_path ? map.whisper_exe_path.trim() : '';
-    if (!exePath && fs.existsSync(DEFAULT_EXE)) {
-      exePath = DEFAULT_EXE;
+    if (!exePath || !exePath.toLowerCase().endsWith('.exe')) {
+      exePath = findDefaultWhisperExe();
     }
 
     let modelPath = map.whisper_model_path ? map.whisper_model_path.trim() : '';
-    if (!modelPath && fs.existsSync(DEFAULT_MODEL)) {
-      modelPath = DEFAULT_MODEL;
+    if (!modelPath || !modelPath.toLowerCase().endsWith('.bin')) {
+      modelPath = findDefaultWhisperModel();
     }
 
     const deviceId = map.whisper_device_id !== undefined ? String(map.whisper_device_id).trim() : '0';
@@ -63,8 +93,8 @@ export function getWhisperConfig() {
     };
   } catch (err) {
     return {
-      exePath: fs.existsSync(DEFAULT_EXE) ? DEFAULT_EXE : '',
-      modelPath: fs.existsSync(DEFAULT_MODEL) ? DEFAULT_MODEL : '',
+      exePath: findDefaultWhisperExe(),
+      modelPath: findDefaultWhisperModel(),
       deviceId: '0',
       backend: 'auto',
       threads: '4',
@@ -150,15 +180,70 @@ export function buildDynamicWhisperPrompt() {
 }
 
 /**
- * Check if ffmpeg is available in system PATH
+ * Finds the working ffmpeg binary in system PATH or standard install locations (e.g. WinGet)
  */
-export function checkFfmpeg() {
+export function getFfmpegBinary() {
+  // 1. Try 'ffmpeg' directly in PATH
   try {
     execFileSync('ffmpeg', ['-version'], { stdio: 'ignore' });
-    return true;
-  } catch {
-    return false;
+    return 'ffmpeg';
+  } catch {}
+
+  // 2. Check known Windows locations if running on Windows
+  if (process.platform === 'win32') {
+    const candidates = [];
+    if (process.env.LOCALAPPDATA) {
+      candidates.push(path.join(process.env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Links', 'ffmpeg.exe'));
+
+      // Check inside WinGet Packages directory
+      const packagesDir = path.join(process.env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Packages');
+      if (fs.existsSync(packagesDir)) {
+        try {
+          const entries = fs.readdirSync(packagesDir);
+          for (const entry of entries) {
+            if (entry.toLowerCase().includes('ffmpeg')) {
+              const fullEntry = path.join(packagesDir, entry);
+              candidates.push(path.join(fullEntry, 'bin', 'ffmpeg.exe'));
+              candidates.push(path.join(fullEntry, 'ffmpeg.exe'));
+              try {
+                const subEntries = fs.readdirSync(fullEntry);
+                for (const sub of subEntries) {
+                  candidates.push(path.join(fullEntry, sub, 'bin', 'ffmpeg.exe'));
+                }
+              } catch {}
+            }
+          }
+        } catch {}
+      }
+    }
+
+    if (process.env.ProgramFiles) {
+      candidates.push(path.join(process.env.ProgramFiles, 'ffmpeg', 'bin', 'ffmpeg.exe'));
+    }
+    if (process.env['ProgramFiles(x86)']) {
+      candidates.push(path.join(process.env['ProgramFiles(x86)'], 'ffmpeg', 'bin', 'ffmpeg.exe'));
+    }
+    candidates.push('C:\\ffmpeg\\bin\\ffmpeg.exe');
+    candidates.push('C:\\whisper\\ffmpeg.exe');
+
+    for (const cand of candidates) {
+      if (cand && fs.existsSync(cand)) {
+        try {
+          execFileSync(cand, ['-version'], { stdio: 'ignore' });
+          return cand;
+        } catch {}
+      }
+    }
   }
+
+  return null;
+}
+
+/**
+ * Check if ffmpeg is available
+ */
+export function checkFfmpeg() {
+  return Boolean(getFfmpegBinary());
 }
 
 /**
@@ -285,7 +370,8 @@ export async function transcribeAudio(inputFilePath, options = {}) {
     throw new Error(`No se encontró el archivo de modelo Whisper en: ${config.modelPath}`);
   }
 
-  if (!checkFfmpeg()) {
+  const ffmpegBin = getFfmpegBinary();
+  if (!ffmpegBin) {
     throw new Error('ffmpeg no está disponible en el sistema para convertir el formato de audio.');
   }
 
@@ -296,7 +382,7 @@ export async function transcribeAudio(inputFilePath, options = {}) {
 
   try {
     // 1. Convert audio to 16kHz mono WAV using ffmpeg
-    await execFileAsync('ffmpeg', [
+    await execFileAsync(ffmpegBin, [
       '-y',
       '-i', inputFilePath,
       '-ar', '16000',
