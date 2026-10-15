@@ -890,7 +890,13 @@ export default function SettingsView({ onSettingsUpdated }) {
                     <div className="flex justify-between">
                       <span>Conversor ffmpeg:</span>
                       <span className={whisperDiag.ffmpegAvailable ? 'text-emerald-400 font-semibold' : 'text-rose-400 font-semibold'}>
-                        {whisperDiag.ffmpegAvailable ? 'Instalado y disponible' : 'No encontrado en PATH'}
+                        {whisperDiag.ffmpegAvailable ? 'Instalado y disponible' : 'No encontrado'}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span>Ejecutable Whisper:</span>
+                      <span className={whisperDiag.exeExists ? 'text-emerald-400 font-semibold' : 'text-rose-400 font-semibold'}>
+                        {whisperDiag.exeExists ? 'Detectado' : 'No encontrado'}
                       </span>
                     </div>
                     <div className="flex justify-between">
