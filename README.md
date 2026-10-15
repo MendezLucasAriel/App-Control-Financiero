@@ -1,4 +1,4 @@
-# Control Financiero Inteligente 💰📊
+# Control Financiero Inteligente 💰 📊
 
 Una aplicación web completa, moderna y adaptable a dispositivos móviles para el seguimiento exhaustivo de gastos, ingresos, gastos fijos con versionado histórico mensual, control de compras en cuotas, radar de gastos hormiga, análisis jerárquico de distribución y extracción automática de comprobantes mediante Google Gemini Vision.
 
