@@ -81,7 +81,7 @@ test('Accounts reorder: PUT /api/accounts/reorder updates display_order and resp
     assert.equal(testAccounts[1].id, idA);
     assert.equal(testAccounts[2].id, idB);
 
-    // 4. Test validation of /reorder
+    // 4. Test validation of /reorder (boundary cases)
     const invalidRes1 = await fetch(`${baseUrl}/reorder`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -95,6 +95,30 @@ test('Accounts reorder: PUT /api/accounts/reorder updates display_order and resp
       body: JSON.stringify({ ordered_ids: ['abc', -1] })
     });
     assert.equal(invalidRes2.status, 400);
+
+    const invalidRes3 = await fetch(`${baseUrl}/reorder`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ordered_ids: [0, idA] })
+    });
+    assert.equal(invalidRes3.status, 400);
+
+    const invalidRes4 = await fetch(`${baseUrl}/reorder`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ordered_ids: [1.5, idA] })
+    });
+    assert.equal(invalidRes4.status, 400);
+
+    // 5. Verify GET /api/accounts/net-worth returns accounts in display_order
+    const netWorthRes = await fetch(`${baseUrl}/net-worth`);
+    const netWorthData = await netWorthRes.json();
+    assert.equal(netWorthData.success, true);
+    const nwTestAccounts = netWorthData.data.by_account.filter((a) => [idA, idB, idC].includes(a.id));
+    assert.equal(nwTestAccounts.length, 3);
+    assert.equal(nwTestAccounts[0].id, idC);
+    assert.equal(nwTestAccounts[1].id, idA);
+    assert.equal(nwTestAccounts[2].id, idB);
   } finally {
     // Cleanup
     if (idA) db.prepare('DELETE FROM accounts WHERE id = ?').run(idA);
