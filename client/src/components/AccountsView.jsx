@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Loader2, Plus, ArrowRight, Edit3, Landmark, Info } from 'lucide-react';
+import { Loader2, Plus, ArrowRight, RotateCcw, Edit3, Tags, Landmark, Info } from 'lucide-react';
 import { fetchNetWorth, fetchAccounts } from '../services/api';
 import { formatMoney } from '../utils/format';
 import { SegmentedControl, primaryButtonClass, secondaryButtonClass } from './investments/ui';
@@ -7,6 +7,9 @@ import AccountCard from './investments/AccountCard';
 import AccountModal from './investments/modals/AccountModal';
 import AdjustmentModal from './investments/modals/AdjustmentModal';
 import TransferModal from './investments/modals/TransferModal';
+import ConversionModal from './investments/modals/ConversionModal';
+import PaymentMethodMappingModal from './investments/modals/PaymentMethodMappingModal';
+import AccountsHistory from './AccountsHistory';
 
 export default function AccountsView({ refreshKey, onRefreshNeeded }) {
   const [base, setBase] = useState('ARS');
@@ -19,8 +22,10 @@ export default function AccountsView({ refreshKey, onRefreshNeeded }) {
   const [isAccountModalOpen, setIsAccountModalOpen] = useState(false);
   const [selectedAccountForEdit, setSelectedAccountForEdit] = useState(null);
   const [isTransferModalOpen, setIsTransferModalOpen] = useState(false);
+  const [isConversionModalOpen, setIsConversionModalOpen] = useState(false);
   const [isAdjustmentModalOpen, setIsAdjustmentModalOpen] = useState(false);
   const [defaultAdjustmentAccount, setDefaultAdjustmentAccount] = useState(null);
+  const [isPaymentMethodModalOpen, setIsPaymentMethodModalOpen] = useState(false);
 
   useEffect(() => {
     let isMounted = true;
@@ -108,24 +113,20 @@ export default function AccountsView({ refreshKey, onRefreshNeeded }) {
             {formatMoney(liquidity.USD || 0, 'USD')}
           </div>
           <p className="text-xs text-slate-500">
-            {(liquidity.USDT || 0) > 0
-              ? `Más ${formatMoney(liquidity.USDT, 'USDT')} en billeteras cripto`
-              : 'Saldo líquido en cuentas en USD'}
+            Saldo líquido en cuentas en USD
           </p>
         </div>
 
         <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-2 sm:col-span-2 lg:col-span-1">
-          <span className="text-xs font-medium text-slate-400">Total Consolidado ({base})</span>
-          <div className="text-2xl font-bold text-indigo-400">
-            {netWorth?.consolidated !== null && netWorth?.consolidated !== undefined
-              ? formatMoney(netWorth.consolidated, base)
-              : '—'}
+          <span className="text-xs font-medium text-slate-400">Disponible en Cripto (USDT)</span>
+          <div className="text-2xl font-bold text-cyan-400">
+            {formatMoney(liquidity.USDT || 0, 'USDT', { maxDecimals: 6 })}
           </div>
-          <p className="text-xs text-slate-500">Valuación total al tipo de cambio de referencia</p>
+          <p className="text-xs text-slate-500">Saldo líquido en billeteras / exchanges</p>
         </div>
       </div>
 
-      {/* Botonera de acciones esenciales */}
+      {/* Botonera de acciones completa */}
       <div className="flex flex-wrap gap-2">
         <button
           type="button"
@@ -146,7 +147,17 @@ export default function AccountsView({ refreshKey, onRefreshNeeded }) {
           className={secondaryButtonClass}
         >
           <ArrowRight className="w-4 h-4" />
-          <span>Transferir dinero</span>
+          <span>Transferir</span>
+        </button>
+
+        <button
+          type="button"
+          disabled={!canOperate}
+          onClick={() => setIsConversionModalOpen(true)}
+          className={secondaryButtonClass}
+        >
+          <RotateCcw className="w-4 h-4" />
+          <span>Convertir moneda</span>
         </button>
 
         <button
@@ -160,6 +171,15 @@ export default function AccountsView({ refreshKey, onRefreshNeeded }) {
         >
           <Edit3 className="w-4 h-4" />
           <span>Ajustar saldo</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setIsPaymentMethodModalOpen(true)}
+          className={secondaryButtonClass}
+        >
+          <Tags className="w-4 h-4" />
+          <span>Vincular medios de pago</span>
         </button>
       </div>
 
@@ -216,6 +236,12 @@ export default function AccountsView({ refreshKey, onRefreshNeeded }) {
         </div>
       )}
 
+      {/* Historial Operativo de Cuentas (FX, Transferencias y Movimientos) */}
+      <AccountsHistory
+        reloadToken={localToken + (refreshKey || 0)}
+        onChanged={handleSaved}
+      />
+
       {/* Modales */}
       {isAccountModalOpen && (
         <AccountModal
@@ -236,14 +262,29 @@ export default function AccountsView({ refreshKey, onRefreshNeeded }) {
         />
       )}
 
+      {isConversionModalOpen && (
+        <ConversionModal
+          accounts={accounts}
+          onClose={() => setIsConversionModalOpen(false)}
+          onSaved={handleSaved}
+        />
+      )}
+
       {isAdjustmentModalOpen && (
         <AdjustmentModal
           accounts={accounts}
-          defaultAccount={defaultAdjustmentAccount}
+          defaultAccountId={defaultAdjustmentAccount?.id}
           onClose={() => {
             setIsAdjustmentModalOpen(false);
             setDefaultAdjustmentAccount(null);
           }}
+          onSaved={handleSaved}
+        />
+      )}
+
+      {isPaymentMethodModalOpen && (
+        <PaymentMethodMappingModal
+          onClose={() => setIsPaymentMethodModalOpen(false)}
           onSaved={handleSaved}
         />
       )}
