@@ -90,7 +90,8 @@ Control-Financiero-AntiGravity/
         │   ├── Header.jsx          # Barra de navegación superior, selector de mes y accesos rápidos
         │   ├── DashboardView.jsx   # Vista principal bimonetaria con KPIs (conmutador ARS/USD e indicador contraparte simultáneo en esquina), franja de patrimonio neto y gráficos
         │   ├── TransactionsView.jsx# Vista de movimientos con filtros avanzados, búsqueda, comprobantes y badge de cuenta
-        │   ├── AccountsView.jsx    # Vista dedicada y simplificada de Cuentas y Saldos (bancos, billeteras, efectivo, transferencias y ajustes)
+        │   ├── AccountsView.jsx    # Hub integral de Cuentas, liquidez multimoneda (ARS/USD/USDT), operaciones (crear, transferir, convertir FX, ajustar, vincular medios de pago) e historial integrado
+        │   ├── AccountsHistory.jsx # Historial operativo de Cuentas con 3 pestañas (Conversiones FX con Dólar Promedio, Transferencias y Movimientos) y filtro por cuenta
         │   ├── FixedExpensesView.jsx # Vista de gastos fijos bimonetaria (ARS/USD) con versionado temporal de montos y medios de pago, pago a 1 clic y override mensual
         │   ├── InstallmentsView.jsx # Vista de compras en cuotas con barras de progreso y cálculo de meses
         │   ├── CreditCardsView.jsx # Vista de tarjetas de crédito con tarjetero visual, ciclos y resúmenes

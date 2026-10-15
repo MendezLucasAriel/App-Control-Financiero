@@ -1,52 +1,35 @@
-# Plan de Implementación: Pestaña Independiente de Cuentas (Modo Simplificado)
+# Plan y Especificación: Pestaña Integral de Cuentas (Full Hub)
 
-> **Objetivo:** Ofrecer una experiencia ágil y directa para usuarios no técnicos centrada en sus cuentas y saldos diarios, manteniendo a su vez la vista integrada dentro de Patrimonio & Inversiones.
+> **Objetivo:** Consolidar en la pestaña **"Cuentas"** toda la funcionalidad de gestión de liquidez diaria, medios de pago, conversiones cambiarias (FX) e historial operativo antes del eventual retiro del módulo de inversiones, manteniendo por ahora la pestaña *Patrimonio & Inversiones* intacta y sin romper dependencias.
 
 ---
 
-## 1. Decisiones Tomadas con el Usuario
+## 1. Decisiones de Diseño Tomadas
 1. **Navegación:**
-   - La nueva pestaña se llamará **"Cuentas"** y se ubicará en el menú principal entre **"Transacciones"** y **"Gastos Fijos"**.
-   - En **"Patrimonio & Inversiones"**, la primera subpestaña continuará existiendo y funcionando exactamente igual (vista completa con acceso a cotizaciones, portafolio y detalle avanzado).
-2. **Nivel de Funcionalidad para Cuentas:**
-   - Modo simplificado y accesible para el día a día:
-     - Tarjetas de cuentas agrupadas por tipo (Bancos, Billeteras, Efectivo, Brokers) con sus saldos en ARS/USD.
-     - Botón y modal de **Nueva Cuenta**.
-     - Botón y modal de **Transferencia** entre cuentas.
-     - Botón y modal de **Ajuste de Saldo**.
-     - Edición rápida de cuentas.
-     - Se omiten deliberadamente en la vista simplificada los botones de alta complejidad técnica que no corresponden al día a día (ej. reconfiguración técnica de cotizaciones FX manuales o mapeo avanzado de medios de pago).
+   * La pestaña **"Cuentas"** se ubica en el menú principal entre **"Transacciones"** y **"Gastos Fijos"**.
+   * En **"Patrimonio & Inversiones"**, la pestaña continúa existiendo y funcionando en paralelo.
+2. **Botonera Completa de 5 Acciones:**
+   * `+ Nueva cuenta` (`AccountModal`): Creación y edición de cuentas (Bancos, Billeteras, Efectivo, Brokers).
+   * `➔ Transferir` (`TransferModal`): Transferencias entre cuentas propias con soporte de comisiones.
+   * `⟲ Convertir moneda` (`ConversionModal`): Operaciones FX (compra/venta de USD o USDT entre cuentas).
+   * `✎ Ajustar saldo` (`AdjustmentModal`): Corrección manual de saldo para cualquier cuenta.
+   * `🏷 Vincular medios de pago` (`PaymentMethodMappingModal`): Asignación de cuenta débito para cada medio de pago.
+3. **Métricas de Liquidez Directa:**
+   * Saldos líquidos visibles en sus monedas originales: Disponible en Pesos (ARS), Disponible en Dólares (USD) y Disponible en Cripto (USDT).
+4. **Tarjetas de Cuentas:**
+   * Generadas mediante `AccountCard.jsx` con ícono, tipo, saldos desglosados, botón directo de `Ajustar` y clic para editar.
+5. **Historial Operativo en la Misma Pantalla (`AccountsHistory.jsx`):**
+   * Integrado al pie de la vista con filtro selector por cuenta y 3 pestañas:
+     * **Conversiones FX:** Tabla de compra/venta de divisas + Panel de **Dólar Promedio Ponderado** (`UsdAveragePanel.jsx`).
+     * **Transferencias:** Tabla de transferencias entre cuentas.
+     * **Movimientos:** Tabla de ajustes y movimientos de cuenta directos.
+   * Botón de anular/eliminar operación para cada registro.
 
 ---
 
-## 2. Archivos Afectados (Solo Frontend)
-- `client/src/components/AccountsView.jsx` *(Nuevo)*: Vista limpia y enfocada que consume los servicios de cuentas ya existentes.
-- `client/src/components/Header.jsx`:
-  - Agregar botón de navegación "Cuentas" con ícono `Landmark` o `Wallet` entre Transacciones y Gastos Fijos.
-- `client/src/App.jsx`:
-  - Registrar estado `activeTab === 'accounts'`.
-  - Importar y renderizar `<AccountsView />` con soporte de `refreshKey` y eventos en vivo (SSE).
-- `PROJECT_INDEX.md`:
-  - Actualizar el árbol de componentes frontend y el mapa de navegación.
-
----
-
-## 3. Plan de Tareas Paso a Paso
-
-### Tarea 1: Crear `AccountsView.jsx`
-- Reutilizar la lógica y modales de `NetWorthPanel.jsx` (`AccountCard`, `AccountModal`, `TransferModal`, `AdjustmentModal`).
-- Presentar un encabezado amigable con selector de moneda (ARS/USD), saldo líquido total, y accesos rápidos: **Transferir**, **Ajustar Saldo**, **Nueva Cuenta**.
-- Listado visual de cuentas activas y archivadas (con toggle para ver archivadas).
-
-### Tarea 2: Integrar navegación en `Header.jsx` y `App.jsx`
-- En `Header.jsx`: insertar el botón `Cuentas` inmediatamente después de `Transacciones`.
-- En `App.jsx`: agregar el caso en la vista principal (`activeTab === 'accounts'`), pasando props de refresco y sincronización.
-
-### Tarea 3: Verificación y Pruebas
-- Ejecutar `npm test` para asegurar que ningún test unitario se vea afectado.
-- Ejecutar `npm run build` para garantizar cero errores de transpilación/Vite.
-- Ejecutar `npm --prefix client run lint` para validar que cumple con las reglas de linter de React.
-- Verificación manual del funcionamiento de transferencias, creación y ajustes de saldo.
-
-### Tarea 4: Actualizar `PROJECT_INDEX.md`
-- Documentar la nueva pestaña y el componente en el índice de arquitectura.
+## 2. Archivos Involucrados
+* `client/src/components/AccountsView.jsx`: Vista contenedora principal.
+* `client/src/components/AccountsHistory.jsx`: Componente de historial con las 3 pestañas operativas y Dólar Promedio.
+* `client/src/components/investments/AccountCard.jsx`: Tarjeta visual de cuenta individual.
+* `client/src/components/investments/modals/*`: Modales de operación reutilizados (Opción A).
+* `PROJECT_INDEX.md`: Mapa arquitectónico sincronizado.
