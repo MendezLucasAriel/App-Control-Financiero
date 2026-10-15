@@ -83,9 +83,9 @@ Una aplicación web completa, moderna y adaptable a dispositivos móviles para e
 
 Si acabas de clonar o descargar este proyecto en una computadora nueva:
 
-1. Haz **doble clic** sobre el archivo `instalar_todo.bat`.
+1. Haz **doble clic** sobre el archivo `instalar_todo.bat` (o `instalar_dependencias.bat`).
 2. El instalador se encargará de todo en pantalla:
-   - ✅ Detecta automáticamente si tienes **Node.js 22+**. (Si no lo tienes, te ayuda a instalarlo).
+   - ✅ Detecta automáticamente si tienes **Node.js 22+**. (Si no lo tienes, te ayuda a instalarlo automáticamente con winget).
    - ✅ Descarga e instala todas las dependencias del backend y frontend.
    - ✅ Compila la aplicación web para producción (`client/dist`).
    - ✅ La base de datos local SQLite se inicializa automáticamente al arrancar.
@@ -99,7 +99,7 @@ Haz doble clic en el archivo:
 ```bash
 iniciar_app.bat
 ```
-Esto iniciará el servidor y abrirá automáticamente tu navegador en [http://localhost:3001](http://localhost:3001).
+Esto compilará automáticamente los últimos cambios del frontend (`npm run build`), iniciará el servidor backend y abrirá tu navegador en [http://localhost:3001](http://localhost:3001).
 
 ### Opción B (Desde la terminal):
 ```powershell

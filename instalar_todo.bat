@@ -27,11 +27,14 @@ if "%NODE_OK%"=="1" goto :node_ready
 echo [1/2] Node.js no detectado o su version es menor a 22.
 echo       Se requiere Node.js 22 o superior para el soporte de SQLite nativo.
 echo.
-echo       Intentando instalar Node.js 22 con winget...
+echo       Intentando instalar Node.js con winget...
 echo.
-winget install --id OpenJS.NodeJS -v ">=22.0.0" --accept-source-agreements --accept-package-agreements
+winget install --id OpenJS.NodeJS.LTS --accept-source-agreements --accept-package-agreements
+if errorlevel 1 (
+    winget install --id OpenJS.NodeJS --accept-source-agreements --accept-package-agreements
+)
 
-set "PATH=%ProgramFiles%\nodejs;%ProgramFiles(x86)%\nodejs;%LOCALAPPDATA%\Programs\node;%APPDATA%\npm;%PATH%"
+set "PATH=%ProgramFiles%\nodejs;%ProgramFiles(x86)%\nodejs;%LOCALAPPDATA%\Programs\node;%APPDATA%\npm;C:\Program Files\nodejs;%PATH%"
 
 where node >nul 2>&1
 if errorlevel 1 goto :node_fail
@@ -55,12 +58,17 @@ node -v
 echo.
 
 echo ========================================================
-echo   [2/2] Instalando dependencias y compilando frontend...
+echo   [2/2] Instalando dependencias...
 echo ========================================================
 echo       (Esto puede demorar un momento segun tu conexion)
 echo.
 
 call npm.cmd install
+if errorlevel 1 goto :npm_fail
+
+echo.
+echo Compilando frontend para produccion (npm run build)...
+call npm.cmd run build
 if errorlevel 1 goto :npm_fail
 
 echo.
