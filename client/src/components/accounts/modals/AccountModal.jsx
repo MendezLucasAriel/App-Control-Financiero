@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Trash2 } from 'lucide-react';
-import { ModalShell, Field, inputClass, primaryButtonClass, secondaryButtonClass, ErrorBox, WarningBox } from '../ui';
+import { ModalShell, Field, inputClass, primaryButtonClass, secondaryButtonClass, ErrorBox, WarningBox } from '../../common/ui';
 import { ACCOUNT_TYPES, todayISO } from '../labels';
 import { normalizeDecimalInput } from '../../../utils/format';
 import { createAccount, updateAccount, deleteAccount } from '../../../services/api';

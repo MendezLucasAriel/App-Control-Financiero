@@ -27,7 +27,7 @@ import {
 } from 'recharts';
 import AntExpenseRadar from './AntExpenseRadar';
 import CapitalProjectionCard from './CapitalProjectionCard';
-import NetWorthStrip from './investments/NetWorthStrip';
+import NetWorthStrip from './accounts/NetWorthStrip';
 import { formatMoney, formatMonthName } from '../utils/format';
 
 const COLORS = [
@@ -310,7 +310,7 @@ export default function DashboardView({
         </div>
       </div>
 
-      <NetWorthStrip refreshKey={refreshKey} onNavigate={() => onNavigateToTab('investments')} />
+      <NetWorthStrip refreshKey={refreshKey} onNavigate={() => onNavigateToTab('accounts')} />
 
       {/* Proyección Histórica y Balance a Futuro */}
       <CapitalProjectionCard 

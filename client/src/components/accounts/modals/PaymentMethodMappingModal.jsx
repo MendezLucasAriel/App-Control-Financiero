@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Loader2 } from 'lucide-react';
-import { ModalShell, inputClass, primaryButtonClass, secondaryButtonClass, ErrorBox } from '../ui';
+import { ModalShell, inputClass, primaryButtonClass, secondaryButtonClass, ErrorBox } from '../../common/ui';
 import { ACCOUNT_TYPES } from '../labels';
 import { fetchPaymentMethodMappings, fetchAccounts, savePaymentMethodMappings } from '../../../services/api';
 

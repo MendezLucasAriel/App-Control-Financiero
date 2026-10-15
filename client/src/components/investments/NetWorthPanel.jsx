@@ -4,13 +4,13 @@ import { fetchNetWorth, fetchAccounts } from '../../services/api';
 import { formatMoney, formatDate } from '../../utils/format';
 import { rateTypeLabel } from './labels';
 import { WarningBox, primaryButtonClass, secondaryButtonClass } from './ui';
-import AccountCard from './AccountCard';
-import AccountModal from './modals/AccountModal';
-import AdjustmentModal from './modals/AdjustmentModal';
-import TransferModal from './modals/TransferModal';
-import ConversionModal from './modals/ConversionModal';
-import FxRateModal from './modals/FxRateModal';
-import PaymentMethodMappingModal from './modals/PaymentMethodMappingModal';
+import AccountCard from '../accounts/AccountCard';
+import AccountModal from '../accounts/modals/AccountModal';
+import AdjustmentModal from '../accounts/modals/AdjustmentModal';
+import TransferModal from '../accounts/modals/TransferModal';
+import ConversionModal from '../accounts/modals/ConversionModal';
+import FxRateModal from '../accounts/modals/FxRateModal';
+import PaymentMethodMappingModal from '../accounts/modals/PaymentMethodMappingModal';
 
 export default function NetWorthPanel({ base, rateType, reloadToken, onChanged }) {
   const [netWorth, setNetWorth] = useState(null);

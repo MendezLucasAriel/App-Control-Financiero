@@ -2,19 +2,26 @@
 
 > Este archivo se carga automáticamente en cada sesión. Sus reglas valen **siempre**, aunque el usuario no las mencione.
 > Proyecto: App de control financiero personal. Backend Node 22 + Express + `node:sqlite`; frontend React 19 + Vite + Tailwind 4. Proyecto compartido entre dos personas.
+> Módulos en curso: **Cartera** (`docs/plan-cartera/`), que reemplaza a Patrimonio / Inversiones / Estrategias (`docs/plan-inversiones/`, módulo viejo, se borra en la fase C8).
 
 ---
 
 ## 1. Antes de escribir código (SIEMPRE)
 
 1. Leé `PROJECT_INDEX.md`: es el mapa de arquitectura. Después de cualquier cambio de estructura, endpoints, tablas o componentes, **actualizalo**.
-2. Si la tarea es del módulo **Patrimonio / Inversiones / Estrategias** (cuentas, transferencias, FX, activos, trades, rentas, estrategias o vinculación de medios de pago):
+2. Si la tarea es del módulo **Cartera** o del **desacople de Cuentas** (catálogo de activos, buscador, watchlists, precios, fundamentales, trades nuevos, importador IBKR, calls con LLM, calendario, limpieza del módulo viejo):
+   - Leé **completo** `docs/plan-cartera/00_FLUJO_DE_TRABAJO.md` (decisiones cerradas, branches, contrato técnico).
+   - Identificá la fase (`C0`, `C1`, …) y leé **completo** su archivo en `docs/plan-cartera/`.
+   - Leé los archivos de la sección "Contexto a leer" de esa fase y confirmá sus "Prerrequisitos". Si no se cumplen, **detenete y avisá**.
+   - Si un archivo de fase y `docs/plan-cartera/01_DECISIONES_Y_MODELO.md` se contradicen, **manda el archivo de fase**.
+   - Los planes de `docs/plan-inversiones/` describen el módulo viejo: **no se implementan** para Cartera.
+3. Si la tarea es del módulo **Patrimonio / Inversiones / Estrategias** (cuentas, transferencias, FX, activos, trades, rentas, estrategias o vinculación de medios de pago):
    - Leé **completo** `docs/plan-inversiones/00_FLUJO_DE_TRABAJO.md` (decisiones cerradas, branches, contrato técnico).
    - Identificá la fase (`F0`, `F1A`, …) y leé **completo** su archivo en `docs/plan-inversiones/`.
    - Leé los archivos de la sección "Contexto a leer" de esa fase.
    - Confirmá que la fase anterior ya está en `main`, revisando que existan sus archivos o tablas. Si no está, **detenete y avisá**.
    - Si `docs/plan-inversiones/` y `docs/00_Implementation_Plan_Opus.md` (diseño y justificación) se contradicen, **manda `docs/plan-inversiones/`**. Cualquier plan anterior de Antigravity está **superado**: no lo implementes.
-3. Revisá `git status` y la branch actual. Nunca trabajes directo sobre `main`.
+4. Revisá `git status` y la branch actual. Nunca trabajes directo sobre `main`.
 
 ## 2. Cuándo DETENERSE y preguntar (no improvisar)
 
@@ -45,9 +52,11 @@
 
 - `data/finanzas.db` es la base **real y personal** de cada integrante. Está en `.gitignore`: **nunca** la commitees, borres ni reemplaces.
 - Antes de pruebas manuales que escriben datos, hacé un backup: `Copy-Item data\finanzas.db data\finanzas.pre-<fase>.db`. Al terminar, ofrecé restaurarlo.
+- `npm test` corre sobre una **base temporal** (`server/scripts/run-tests.js` define `FINANZAS_DB_PATH`), nunca sobre `data/finanzas.db`. No corras los tests con `node --test` directo: usá siempre `npm test`. No uses `FINANZAS_DB_PATH` para otra cosa.
 - `CREATE TABLE IF NOT EXISTS` **no modifica** tablas ya existentes. Por eso:
   - **Nunca** edites el `CREATE TABLE` de una tabla que ya está en `main`. Los cambios de esquema se hacen con `addColumnIfMissing()` (en `server/db.js`) o con un plan nuevo.
   - Los `CHECK` no se pueden cambiar después: respetá exactamente los del plan.
+  - `account_movements` tiene `CHECK` cerrados: `currency` ∈ `ARS`/`USD`/`USDT`, `ref_type` ∈ `transfer`/`conversion`/`trade`/`yield` (o `NULL`) y una lista fija de `kind`. **No se pueden agregar valores nuevos.** Un módulo que escriba en el ledger usa los existentes, según lo que diga su plan.
 - **No agregues seeds** en `db.js` (ni cuentas ni activos demo). El patrón "si la tabla está vacía, insertar" haría reaparecer datos que el usuario borró.
 - `node:sqlite` (`DatabaseSync`) es **síncrono** y **no tiene** `db.transaction()`. Para escribir en más de una tabla, usá `withTransaction(() => { … })` de `db.js`. Adentro **no** uses `await` ni callbacks asíncronos.
 - `info.lastInsertRowid` puede venir como BigInt: convertilo con `Number(...)`.
@@ -56,17 +65,17 @@
 
 ## 6. Dinero, cantidades y cálculos
 
-- **Monedas**: solo `'ARS' | 'USD' | 'USDT'`.
+- **Monedas**: solo `'ARS' | 'USD' | 'USDT'` en cuentas, ledger y saldos. **Excepción Cartera**: las monedas de activos y listings se validan en código contra `CARTERA_CURRENCIES` (sin `CHECK` en la tabla); hoy la lista es la misma, y un trade en otra moneda se rechaza porque no puede escribir el ledger.
 - **Montos de dinero**: `REAL` / `number`, redondeados al guardar con `roundMoney(value, currency)` (ARS y USD a 2 decimales, USDT a 6).
 - **Cantidades de activos**: `TEXT` / **string** (`"0.000045123987"`, hasta 12 decimales). **Prohibido** `Number()` / `parseFloat()` / `+x` sobre cantidades en el backend. Usá `dec`, `normalizeQty`, `isValidQuantity` y `isZero` de `server/utils/decimal.js` (big.js). El frontend envía la cantidad **como string**.
-- **Saldos**: **nunca** se guardan. Son `SUM(account_movements.amount)` con `date <= hoy` (y desde F4A, más las transacciones vinculadas en ARS).
+- **Saldos**: **nunca** se guardan. Son `SUM(account_movements.amount)` con `date <= hoy`, más las transacciones vinculadas a la cuenta, cada una en su moneda (ARS o USD).
 - Cada operación (transferencia, conversión, trade, renta) escribe sus filas en `account_movements` con `ref_type` + `ref_id`. Para **borrar** una operación: `deleteMovementsFor(ref_type, id)` + borrar la fila, dentro de `withTransaction`.
 - **Posiciones, PPP, costo y PnL**: **nunca** se guardan. Se calculan con `replayPositions()` (orden: `date`, `id`). Después de insertar, editar o borrar un trade, validá la posición con el replay. Si tira `INSUFFICIENT_QUANTITY`, respondé 400 y dejá que el rollback revierta.
 - **Liquidez insuficiente**: **no bloquea**. Se guarda y se devuelve `warnings: [...]`. Vender más de lo que se tiene **sí** bloquea.
 - **Cotización de referencia**: solo `ccl` (default) o `cripto` para consolidar. USDT → USD con el setting `usdt_usd_rate` (default 1).
 - **Dólar promedio**: solo lo calculan las conversiones FX (compras suben la tenencia, ventas la bajan al promedio). Sueldos o gastos en USD no participan.
-- Los ingresos espejo de rentas (`asset_yields.transaction_id`) **se excluyen** de los saldos, para no contarlos dos veces.
-- Las transacciones (`transactions`) son **siempre ARS**. No agregues moneda por transacción.
+- Los ingresos espejo de rentas (`asset_yields.transaction_id`) **se excluyen** de los saldos, para no contarlos dos veces. La exclusión se arma con `mirrorIncomeExclusionSql()` de `server/utils/ledger.js` (no escribas el subquery a mano): si la tabla `asset_yields` no existe, no se excluye nada.
+- Las transacciones (`transactions`) tienen moneda `'ARS' | 'USD'` (columna `transactions.currency`, default `'ARS'`). No agregues `USDT` ni otras monedas a las transacciones.
 
 ## 7. Backend: convenciones
 
@@ -76,21 +85,28 @@
 - Rutas nuevas: clave **`error`** en los errores. **Excepción**: en `transactions.js`, `fixedExpenses.js` e `installments.js` usá **`message`**, porque el frontend existente lee `res.message`.
 - **Rutas literales antes que rutas con parámetro** (`/transfers` antes de `/:id`).
 - Validá con los helpers de `server/utils/validation.js` (`isValidDate`, `parseMoney`, `cleanText`, …). No reinventes validadores.
-- Lógica financiera **pura** en `server/services/portfolio.js` (sin `db`). Consultas en `server/services/portfolioQueries.js`. Ledger en `server/utils/ledger.js`.
+- Lógica de **Cuentas**: conversiones y dólar promedio en `server/services/fx.js` (pura); consultas de cuentas, settings y cotizaciones en `server/services/accountQueries.js`; ledger en `server/utils/ledger.js`. **Cuentas no importa nada de inversiones ni de Cartera**: el valor de las inversiones en el patrimonio llega por `server/services/assetValuation.js`.
+- Módulo viejo de inversiones: `server/services/portfolio.js` y `portfolioQueries.js` (re-exportan lo que se movió a `fx.js` y `accountQueries.js`; se limpian en C8).
+- Cuando una fase mueve funciones a otro archivo, el archivo viejo las **re-exporta** para no tocar consumidores ni tests, salvo que la fase diga otra cosa.
 - Comentarios de código en **inglés**. Mensajes al usuario en **castellano rioplatense**.
-- Única llamada saliente permitida: `dolarapi.com` (fase F4C, desde el backend y sin enviar datos). No agregues otras APIs externas.
+- Llamadas salientes permitidas, **solo desde el backend** y solo en la fase que las introduce:
+  - `dolarapi.com` (cotizaciones, sin enviar datos).
+  - `finnhub.io`, `www.alphavantage.co`, `api.openfigi.com` y, si el spike de C2 lo aprueba, `financialmodelingprep.com`: **solo** con ticker, ISIN o símbolo del proveedor como parámetro.
+  - `www.federalreserve.gov` (C7): solo lectura de la página pública del calendario FOMC.
+  - El proveedor de LLM que defina C5 (por defecto Gemini, ya configurado): solo ticker y métricas públicas del activo.
+  - Nunca se envían montos, cantidades, precios de compra, cuentas ni datos personales. Las keys van en `.env` y nunca se loguean ni se devuelven al frontend. No agregues otros destinos.
 
 ## 8. Frontend: convenciones
 
 - Componentes funcionales + hooks. **Sin librerías nuevas**, sin `localStorage` y sin librerías de estado global.
 - HTTP **solo** mediante funciones de `client/src/services/api.js` (estilo `fetch` + `res.json()`).
 - Formateo **solo** con `formatMoney`, `formatQuantity`, `formatPct` y `formatDate` de `client/src/utils/format.js`. **No modifiques** `formatCurrency`.
-- El módulo vive en `client/src/components/investments/`. Reutilizá `ui.jsx` (`ModalShell`, `Field`, `WarningBox`, `ErrorBox`, `SegmentedControl`, clases de botones e inputs) y `labels.js`.
+- Primitivas de UI en `client/src/components/common/ui.jsx` (`ModalShell`, `Field`, `WarningBox`, `ErrorBox`, `SegmentedControl`, clases de botones e inputs). Componentes, modales y etiquetas de Cuentas en `client/src/components/accounts/` (`labels.js`). Cartera vive en `client/src/components/cartera/`. El módulo viejo (`client/src/components/investments/`) solo se toca si la fase lo indica.
 - Tema oscuro del repo: tarjetas `bg-slate-900 border border-slate-800 rounded-2xl`; positivo `text-emerald-400`; negativo `text-rose-400`; avisos en ámbar.
 - **Íconos lucide permitidos** (ya existen en el repo): `AlertTriangle, ArrowDownLeft, ArrowRight, ArrowUpRight, BarChart3, Calculator, Check, ChevronDown, ChevronRight, DollarSign, Edit3, History, Info, Landmark, Layers, Loader2, Percent, PieChart, Plus, RotateCcw, Save, Tags, Target, Trash2, TrendingDown, TrendingUp, Wallet, X`. Otro ícono → preguntá.
 - Gráficos: `recharts`. Confirmaciones de borrado: `window.confirm(...)`.
 - Modales: si hay error, mostralo; si hay `warnings`, mostrá "Operación guardada con advertencias" + "Entendido"; si no, cerrar. Montos con `inputMode="decimal"`.
-- La pestaña del módulo es una **foto al día de hoy**: no depende del selector de mes del Header.
+- Las pestañas Cuentas y Cartera son una **foto al día de hoy**: no dependen del selector de mes del Header.
 
 ## 9. Git y entrega
 

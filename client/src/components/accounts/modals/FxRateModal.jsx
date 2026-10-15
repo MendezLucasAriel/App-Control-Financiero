@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Trash2 } from 'lucide-react';
-import { ModalShell, Field, inputClass, primaryButtonClass, secondaryButtonClass, ErrorBox, WarningBox } from '../ui';
+import { ModalShell, Field, inputClass, primaryButtonClass, secondaryButtonClass, ErrorBox, WarningBox } from '../../common/ui';
 import { RATE_TYPES, rateTypeLabel, todayISO } from '../labels';
 import { formatMoney, formatDate, normalizeDecimalInput } from '../../../utils/format';
 import { fetchFxRates, saveFxRate, deleteFxRate } from '../../../services/api';

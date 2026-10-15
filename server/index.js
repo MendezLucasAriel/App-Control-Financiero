@@ -20,6 +20,8 @@ import creditCardsRouter from './routes/creditCards.js';
 import importRouter from './routes/import.js';
 import eventsRouter from './routes/events.js';
 import { startTelegramBot } from './services/telegramBot.js';
+import { registerAssetValuationProvider } from './services/assetValuation.js';
+import { loadPositions } from './services/portfolioQueries.js';
 
 dotenv.config();
 
@@ -58,6 +60,10 @@ if (!fs.existsSync(uploadsDir)) {
   fs.mkdirSync(uploadsDir, { recursive: true });
 }
 app.use('/uploads', express.static(uploadsDir));
+
+// Legacy investments module reports its open positions to Accounts net-worth.
+// Cartera replaces this registration when it takes over positions (C3).
+registerAssetValuationProvider(() => loadPositions({ includeClosed: false }));
 
 // API Routes
 app.use('/api/categories', categoriesRouter);

@@ -3,7 +3,7 @@
 > **⚠️ PROTOCOLO OBLIGATORIO DE MANTENIMIENTO PARA LA IA (Antigravity):**
 > Este documento es la fuente de verdad arquitectónica del proyecto. Cada vez que desarrollemos o modifiquemos una funcionalidad, agreguemos endpoints, creemos componentes o alteremos el esquema de base de datos, **la IA DEBE actualizar este archivo** para mantener sincronizado el mapa de navegación rápido y evitar inspecciones de carpetas innecesarias o pérdida de contexto entre sesiones.
 >
-> *Última actualización: 2026-10-14*
+> *Última actualización: 2026-10-15*
 
 ---
 
@@ -30,6 +30,7 @@ Control-Financiero-AntiGravity/
 │   ├── index.js                    # Punto de entrada Express, middlewares, estáticos y health check
 │   ├── db.js                       # Configuración de SQLite (node:sqlite DatabaseSync), esquemas y semillas
 │   ├── scripts/
+│   │   ├── run-tests.js            # Runner de tests que ejecuta npm test sobre base SQLite temporal aislada
 │   │   ├── seed_dummy_data.js      # Generador de datos simulados realistas (400+ transacciones, 9 meses de historial)
 │   │   └── seed_dev_db.js          # Reseteo y siembra de datos de desarrollo realistas para Patrimonio, Inversiones y Estrategias
 │   ├── routes/                     # Controladores y endpoints REST
@@ -54,16 +55,22 @@ Control-Financiero-AntiGravity/
 │   │   ├── import.test.js          # Tests unitarios de endpoints de importación masiva
 │   │   └── events.js               # Endpoint SSE (Server-Sent Events) para sincronización en vivo del frontend
 │   ├── services/
+│   │   ├── accountQueries.js       # Consultas de cuentas, cotizaciones y settings (desacopladas de cartera)
+│   │   ├── accountQueries.test.js  # Tests unitarios de consultas de cuentas y cotizaciones
+│   │   ├── assetValuation.js       # Registro del proveedor de valuación de inversiones para el patrimonio
+│   │   ├── assetValuation.test.js  # Tests unitarios del registro y fallback del proveedor de valuación
 │   │   ├── eventBus.js             # Bus de eventos en memoria (EventEmitter nativo) para notificaciones en tiempo real
 │   │   ├── eventBus.test.js        # Tests unitarios del bus de eventos
+│   │   ├── fx.js                   # Conversiones de moneda y dólar promedio (lógica pura desacoplada)
+│   │   ├── fx.test.js              # Tests unitarios de conversiones FX y dólar promedio
 │   │   ├── geminiParser.js         # Integración y prompts con el SDK de Google Gemini
-│   │   ├── portfolio.js            # Lógica financiera pura: conversiones multimoneda, dólar promedio y consolidación
+│   │   ├── portfolio.js            # [Módulo viejo Inversiones] Lógica financiera de cartera; re-exporta funciones migradas a fx.js
 │   │   ├── portfolio.test.js       # Tests unitarios de cálculos FX y conversiones
-│   │   ├── portfolioQueries.js     # Consultas comunes, settings de patrimonio, cotizaciones y posiciones valuadas (loadPositions)
-│   │   ├── telegramBot.js          # Servicio de bot de Telegram: copiloto financiero con consultas rápidas (/cuentas con saldos y liquidez multimoneda, /tarjetas con ciclos, consumos y cierres, /hormiga con desglose de microgastos, /fijos con flujo interactivo en 2 toques para pagar con medio asignado u otra cuenta registrada y deshacer), long polling nativo, parseo heurístico con aprendizaje histórico, carga de compras en cuotas (texto/audio), transferencias entre cuentas (/transferir y lenguaje natural), OCR de comprobantes (fotos o documentos PDF) vía Gemini, notas de voz con Whisper, teclados inline interactivos ([Deshacer] / [Editar categoría con subcategorías y medios] / [Selección de cuotas]), comandos (/resumen, /movimientos, /deshacer) y persistencia con timestamp original de Telegram
-│   │   ├── telegramBot.test.js     # Tests unitarios de estado, test de token, parseo de texto, detección y cálculo de cuotas/fechas de ciclo, transferencias, comandos de consulta (/cuentas, /tarjetas, /hormiga, /fijos), detección de documentos PDF/imágenes, lifecycle, teclados inline, recibos y callbacks
+│   │   ├── portfolioQueries.js     # [Módulo viejo Inversiones] Posiciones valuadas (loadPositions); re-exporta funciones migradas a accountQueries.js
 │   │   ├── reminderScheduler.js    # Programador y monitor de alertas de vencimiento de gastos fijos y cuotas por Telegram (umbrales de 7d, 3d, 24h y día de vencimiento, consolidación de mensajes, ventana horaria 09:00-21:00 ART y deduplicación persistente en SQLite) junto con notificaciones proactivas: resumen semanal los domingos por la noche (gastos de la semana y próximos vencimientos) y alerta de ritmo de gasto presupuestario mensual a partir del día 15
 │   │   ├── reminderScheduler.test.js # Tests unitarios de cálculo de fechas, límites de mes, umbrales, ventana horaria, consolidación de avisos, resumen semanal dominical, alerta de ritmo de presupuesto y deduplicación
+│   │   ├── telegramBot.js          # Servicio de bot de Telegram: copiloto financiero con consultas rápidas (/cuentas con saldos y liquidez multimoneda, /tarjetas con ciclos, consumos y cierres, /hormiga con desglose de microgastos, /fijos con flujo interactivo en 2 toques para pagar con medio asignado u otra cuenta registrada y deshacer), long polling nativo, parseo heurístico con aprendizaje histórico, carga de compras en cuotas (texto/audio), transferencias entre cuentas (/transferir y lenguaje natural), OCR de comprobantes (fotos o documentos PDF) vía Gemini, notas de voz con Whisper, teclados inline interactivos ([Deshacer] / [Editar categoría con subcategorías y medios] / [Selección de cuotas]), comandos (/resumen, /movimientos, /deshacer) y persistencia con timestamp original de Telegram
+│   │   ├── telegramBot.test.js     # Tests unitarios de estado, test de token, parseo de texto, detección y cálculo de cuotas/fechas de ciclo, transferencias, comandos de consulta (/cuentas, /tarjetas, /hormiga, /fijos), detección de documentos PDF/imágenes, lifecycle, teclados inline, recibos y callbacks
 │   │   ├── whisperService.js       # Servicio modular de transcripción con Whisper.cpp (GPU Vulkan AMD/NVIDIA/Intel, fallback CPU con -ng, modelo medium.bin/small.bin, prompt de sesgo in-context dinámico, diagnóstico y ffmpeg)
 │   │   └── whisperService.test.js  # Tests unitarios de configuración, parsing de dispositivos Vulkan, diagnósticos de hardware y prompt dinámico
 │   └── utils/
@@ -72,7 +79,8 @@ Control-Financiero-AntiGravity/
 │       ├── dates.js                # Funciones auxiliares de cálculo y formateo de fechas
 │       ├── decimal.js              # Aritmética decimal exacta con big.js (hasta 12 decimales)
 │       ├── decimal.test.js         # Tests unitarios de utilidades decimales
-│       ├── ledger.js               # Motor de ledger contable: inserción de movimientos, saldos, getLiquidBalance consolidado y alertas de liquidez
+│       ├── ledger.js               # Motor de ledger contable: inserción de movimientos, saldos, getLiquidBalance consolidado, mirrorIncomeExclusionSql() tolerante y alertas de liquidez
+│       ├── ledger.test.js          # Tests unitarios de movimientos en ledger y exclusión condicional de rentas
 │       ├── obligationsCategory.js  # Utilitario para garantizar y obtener la categoría "Pago de obligaciones" y subdivisiones dinámicas por tarjeta
 │       ├── paymentMethods.js       # Clasificación y resolución de medios de pago hacia cuentas
 │       ├── paymentMethods.test.js  # Tests unitarios de clasificación de medios de pago
@@ -105,33 +113,38 @@ Control-Financiero-AntiGravity/
         │   ├── CreditCardModal.jsx # Modal de creación y edición de tarjetas de crédito
         │   ├── ImportModal.jsx     # Modal guiado paso a paso para importación de extractos bancarios CSV
         │   ├── SettingsView.jsx    # Vista completa de configuración con grupos temáticos en menú lateral y guardado global
-        │   └── investments/        # Módulo de Patrimonio & Inversiones (cuentas, operaciones, FX, portafolio, estrategias)
-        │       ├── labels.js       # Constantes, tipos de cuenta, cotizaciones, tipos de activos, rentas, clases de asignación y etiquetas de UI
-        │       ├── ui.jsx          # Primitivas de UI: ModalShell, Field, WarningBox, ErrorBox, SegmentedControl
+        │   ├── common/             # Primitivas comunes y componentes reutilizables
+        │   │   └── ui.jsx          # Primitivas comunes de UI (ModalShell, Field, WarningBox, ErrorBox, SegmentedControl, clases de botones e inputs)
+        │   ├── accounts/           # Componentes desacoplados del módulo de Cuentas
+        │   │   ├── labels.js       # Constantes y etiquetas de cuentas, tipos de cuenta, cotizaciones y monedas
+        │   │   ├── AccountCard.jsx # Tarjeta individual de cuenta con saldos multimoneda, manija de arrastre y flechas de orden
+        │   │   ├── AccountSelect.jsx # Selector opcional de cuenta para modales de carga de movimientos
+        │   │   ├── NetWorthStrip.jsx # Franja resumen de patrimonio neto en el Dashboard
+        │   │   ├── UsdAveragePanel.jsx # Panel y gráfico de costo y promedio ponderado del dólar
+        │   │   └── modals/         # Modales de operaciones de cuentas
+        │   │       ├── AccountModal.jsx # Crear/editar cuenta y saldos de apertura
+        │   │       ├── AdjustmentModal.jsx # Ajustes de saldo manuales en el ledger
+        │   │       ├── ConversionModal.jsx # Conversión/compra/venta de divisas (FX)
+        │   │       ├── FxRateModal.jsx # Carga y consulta de cotizaciones de referencia
+        │   │       ├── PaymentMethodMappingModal.jsx # Vinculación de medios de pago con cuentas (crear, vincular o ignorar)
+        │   │       └── TransferModal.jsx # Transferencias entre cuentas con comisiones
+        │   └── investments/        # [Módulo viejo] Patrimonio & Inversiones (se eliminará en Cartera C8)
+        │       ├── labels.js       # Constantes de inversiones; re-exporta constantes de cuentas de accounts/labels.js para compatibilidad
+        │       ├── ui.jsx          # Re-export de primitivas comunes desde common/ui.jsx para compatibilidad
         │       ├── InvestmentsView.jsx # Vista contenedora con sub-pestañas (Patrimonio / Portafolio / Estrategias / Historial)
         │       ├── NetWorthPanel.jsx # Panel de patrimonio consolidado, subtotales, botonera de operaciones y grilla de cuentas
-        │       ├── NetWorthStrip.jsx # Franja resumen de patrimonio neto en el Dashboard
-        │       ├── AccountCard.jsx # Tarjeta individual de cuenta con saldos multimoneda, modo de organización con manija de arrastre y flechas de desplazamiento
-        │       ├── AccountSelect.jsx # Selector opcional de cuenta para modales de carga de movimientos
         │       ├── PortfolioView.jsx # Vista de portafolio con KPIs consolidados, filtros y tabla de posiciones
         │       ├── PositionRow.jsx # Fila individual de posición valuada con acciones y sub-tabla expandible de trades
         │       ├── StrategyPlanner.jsx # Gestor de estrategias: lista, detalle y contenedor de comparación y rebalanceo
         │       ├── StrategyComparison.jsx # Comparador de estrategia contra cartera real (BarChart y tabla de desvíos) o contra otra estrategia (overlap y donuts)
         │       ├── RebalancePanel.jsx # Calculadora de rebalanceo hacia pesos objetivo con aportes nuevos y venta opcional
         │       ├── OperationsHistory.jsx # Historial de trades, rentas, transferencias, conversiones FX y movimientos
-        │       ├── UsdAveragePanel.jsx # Panel y gráfico de costo y promedio ponderado del dólar
-        │       └── modals/         # Modales de operaciones financieras
-        │           ├── AccountModal.jsx # Crear/editar cuenta y saldos de apertura
-        │           ├── AdjustmentModal.jsx # Ajustes de saldo manuales
-        │           ├── TransferModal.jsx # Transferencias entre cuentas con comisiones
-        │           ├── ConversionModal.jsx # Conversión/compra/venta de divisas
-        │           ├── FxRateModal.jsx # Carga y consulta de cotizaciones de referencia
+        │       └── modals/         # Modales de operaciones financieras de inversión
         │           ├── AssetModal.jsx  # Alta y edición de instrumentos financieros
-        │           ├── TradeModal.jsx  # Compra y venta de activos con preview de PPP y validación de liquidez
         │           ├── PriceUpdateModal.jsx # Actualización manual de cotizaciones de activos
-        │           ├── YieldModal.jsx  # Registro de rentas/dividendos con retención e ingreso espejo
         │           ├── StrategyModal.jsx # Creación y edición de estrategias con editor interactivo de asignaciones y barra de suma
-        │           └── PaymentMethodMappingModal.jsx # Vinculación de medios de pago con cuentas (crear, vincular o ignorar)
+        │           ├── TradeModal.jsx  # Compra y venta de activos con preview de PPP y validación de liquidez
+        │           └── YieldModal.jsx  # Registro de rentas/dividendos con retención e ingreso espejo
         ├── services/
         │   └── api.js              # Cliente HTTP centralizado con llamadas a todos los endpoints (incluye activos, trades, rentas, estrategias y vinculación de medios de pago)
         └── utils/
@@ -158,7 +171,7 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 | `transactions` | `id`, `type` ('ingreso'\|'gasto'), `amount`, `currency` ('ARS'\|'USD'), `date` (YYYY-MM-DD), `time`, `category_id`, `subdivision_id`, `description`, `payment_method`, `is_microexpense`, `fixed_expense_id`, `receipt_url`, `extracted_data_json`, `account_id` | Movimientos individuales registrados con soporte multi-moneda (ARS/USD) vinculados opcionalmente a una cuenta (`FK: account_id -> accounts.id ON DELETE SET NULL`). |
 | `settings` | `key` (PRIMARY KEY), `value` | Pares clave-valor: `gemini_api_key`, `currency_symbol`, `currency_code`, `ant_expense_threshold`, `consolidation_rate_type`, `usdt_usd_rate`, `telegram_bot_token`, `telegram_chat_id`, `telegram_bot_enabled`, `whisper_exe_path`, `whisper_model_path`, `whisper_device_id`, `whisper_backend`, `whisper_threads`, `whisper_enabled`. |
 | `accounts` | `id`, `name`, `type` ('bank'\|'wallet'\|'broker'\|'exchange'\|'cash'), `include_in_portfolio`, `color`, `is_active`, `notes`, `created_at` | Registro maestro de cuentas y entidades financieras. |
-| `account_movements` | `id`, `account_id`, `currency` ('ARS'\|'USD'\|'USDT'), `amount`, `kind`, `ref_type`, `ref_id`, `date`, `notes` | **Ledger de movimientos contables**. Los saldos NO se guardan: se calculan como `SUM(account_movements.amount)` con `date <= hoy`. |
+| `account_movements` | `id`, `account_id`, `currency` ('ARS'\|'USD'\|'USDT'), `amount`, `kind`, `ref_type`, `ref_id`, `date`, `notes` | **Ledger de movimientos contables**. Constraints CHECK cerrados: `currency` ∈ 'ARS'\|'USD'\|'USDT', `kind` ∈ ('opening', 'adjustment', 'transfer_in', 'transfer_out', 'transfer_fee', 'fx_in', 'fx_out', 'fx_fee', 'trade_buy', 'trade_sell', 'yield'), `ref_type` ∈ ('transfer', 'conversion', 'trade', 'yield') o NULL. Los saldos NO se guardan: se calculan como `SUM(account_movements.amount)` con `date <= hoy`. |
 | `account_transfers` | `id`, `source_account_id`, `target_account_id`, `currency`, `amount_debited`, `amount_credited`, `date`, `notes` | Transferencias entre cuentas con soporte de comisiones. |
 | `currency_conversions` | `id`, `account_id`, `from_currency`, `from_amount`, `to_currency`, `to_amount`, `fee`, `fee_currency`, `rate_ars_per_usd`, `date`, `notes` | Registro de compra/venta/swap de divisas y cálculo de dólar promedio. |
 | `fx_rates` | `id`, `date`, `rate_type` ('ccl'\|'cripto'\|'mep'\|'oficial'\|'custom'), `ars_per_usd`, `source` | Cotizaciones históricas y de referencia del dólar. |
@@ -180,7 +193,7 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 > **Reglas de negocio de Integración Transacciones ↔ Cuentas:**
 > - Soporte multi-moneda (ARS y USD): Una transacción con cuenta suma (`ingreso`) o resta (`gasto`) al saldo de la moneda correspondiente de esa cuenta (`balances.ARS` o `balances.USD`).
 > - Las transacciones **no se copian al ledger**: `getBalances` y `getAllBalances` las agrupan por moneda y las suman directamente (`date <= hoy`).
-> - Se excluyen del saldo los ingresos espejo de rentas (`asset_yields.transaction_id`) para no duplicar cómputos.
+> - Se excluyen del saldo los ingresos espejo de rentas mediante la cláusula SQL tolerante `mirrorIncomeExclusionSql()` (`server/utils/ledger.js`); si la tabla `asset_yields` no existe, no excluye nada.
 > - Prioridad de resolución: `account_id` explícito gana; si no, se busca el mapeo en `payment_method_accounts`. Si no existe o es 'ignorar' (`account_id` NULL), la transacción queda sin cuenta.
 > - Las transacciones vinculadas a cuentas de inversión (`include_in_portfolio = 1`) impactan en los aportes netos (`getNetContributions`) en su moneda respectiva (ARS o USD).
 
@@ -248,7 +261,7 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 ### H. Cuentas y Patrimonio (`server/routes/accounts.js`)
 - `GET /api/accounts/payment-methods`: Lista medios de pago únicos de transacciones con contadores (`tx_count`, `linked_count`), estado (`mapped`, `ignored`, `pending`) y sugerencias de vinculación (`suggested_account_id`, `suggested_type`, `suggested_action`).
 - `POST /api/accounts/payment-methods/map`: Guarda mapeos masivos (`map`, `create`, `ignore`), crea o reutiliza cuentas, y opcionalmente asocia transacciones históricas (`apply_to_existing`).
-- `GET /api/accounts/movements`: Lista movimientos del ledger con filtros (`account_id`, `currency`, `kind`, `from`, `to`, `limit`, `offset`) y soporte de `include_transactions=1` para unificar movimientos de ledger y transacciones en ARS ordenadas cronológicamente.
+- `GET /api/accounts/movements`: Lista movimientos del ledger con filtros (`account_id`, `currency`, `kind`, `from`, `to`, `limit`, `offset`) y soporte de `include_transactions=1` para unificar movimientos de ledger y transacciones vinculadas en ARS y USD ordenadas cronológicamente.
 - `DELETE /api/accounts/movements/:id`: Elimina un movimiento manual (rechaza con 400 si pertenece a una operación).
 - `GET /api/accounts`: Lista cuentas activas (o todas con `include_inactive=1`) junto a sus saldos calculados por moneda.
 - `POST /api/accounts`: Crea una cuenta con saldos iniciales opcionales generados en el ledger.
@@ -266,7 +279,7 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 - `POST /api/accounts/fx-rates`: Carga o actualiza (upsert) una cotización para una fecha y tipo.
 - `DELETE /api/accounts/fx-rates/:id`: Elimina una cotización.
 - `GET /api/accounts/usd-stats`: Estadísticas del dólar: promedio ponderado de compra, costo total, resultado realizado y latente.
-- `GET /api/accounts/net-worth`: Consolidación del patrimonio (liquidez multimoneda y activos valuados por cuenta en ARS o USD).
+- `GET /api/accounts/net-worth`: Consolidación del patrimonio (liquidez multimoneda y activos valuados por cuenta en ARS o USD; el valor de activos proviene del proveedor desacoplado registrado en `server/services/assetValuation.js`).
 
 ### I. Inversiones (`server/routes/investments.js`)
 - `GET /api/investments/assets`: Lista activos con filtros (`asset_type`, `q`, `include_inactive`) e indicador `has_trades`.
@@ -318,14 +331,15 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 - Incrementa `refreshKey`, disparando la recarga en vivo de `TransactionsView`, `CategoryAnalyticsView` e `InvestmentsView` (con sus sub-paneles de cuentas, portfolio e historial).
 - Invoca `loadData()`, actualizando el estado global `analytics` que alimenta inmediatamente a `DashboardView`.
 - Conserva el mes actualmente visualizado por el usuario para no interrumpir la navegación histórica.
-1. `'dashboard'`: Renderiza `DashboardView.jsx` (resumen general, tarjetas métricas, franja de patrimonio neto `NetWorthStrip`, gráficos globales y radar hormiga).
+1. `'dashboard'`: Renderiza `DashboardView.jsx` (resumen general, tarjetas métricas, franja de patrimonio neto `NetWorthStrip`, gráficos globales y radar hormiga; enlace de "Ver detalle" navega a Cuentas).
 2. `'transactions'`: Renderiza `TransactionsView.jsx` (tabla de movimientos con badge de cuenta vinculada, filtros, paginación, comprobantes, exportar e importar CSV).
-3. `'fixed_expenses'`: Renderiza `FixedExpensesView.jsx` (administración y versionador de gastos fijos, estados de pago).
-4. `'installments'`: Renderiza `InstallmentsView.jsx` (gestión de compras financiadas en cuotas con selector de tarjetas registradas y auto-completado de vencimiento).
-5. `'credit-cards'`: Renderiza `CreditCardsView.jsx` (tarjetero visual, ciclos de facturación y proyección de resúmenes).
-6. `'distribution'`: Renderiza `CategoryAnalyticsView.jsx` (vista analítica con Sunburst concéntrico, Pie Drill-down y Top 10).
-7. `'categories'`: Renderiza `CategoriesManager.jsx` (gestor de categorías y subdivisiones).
-8. `'investments'`: Renderiza `investments/InvestmentsView.jsx` (sub-pestañas Patrimonio y Cuentas / Portafolio / Estrategias / Historial). Incluye botón para vincular medios de pago con cuentas (`PaymentMethodMappingModal.jsx`).
+3. `'accounts'`: Renderiza `AccountsView.jsx` (hub de Cuentas con botonera, liquidez multimoneda ARS/USD/USDT, operaciones, botón "Cargar cotización", reordenamiento interactivo e historial integrado).
+4. `'fixed-expenses'`: Renderiza `FixedExpensesView.jsx` (administración y versionador de gastos fijos, estados de pago).
+5. `'installments'`: Renderiza `InstallmentsView.jsx` (gestión de compras financiadas en cuotas con selector de tarjetas registradas y auto-completado de vencimiento).
+6. `'credit-cards'`: Renderiza `CreditCardsView.jsx` (tarjetero visual, ciclos de facturación y proyección de resúmenes).
+7. `'distribution'`: Renderiza `CategoryAnalyticsView.jsx` (vista analítica con Sunburst concéntrico, Pie Drill-down y Top 10).
+8. `'categories'`: Renderiza `CategoriesManager.jsx` (gestor de categorías y subdivisiones).
+9. `'investments'`: Renderiza `investments/InvestmentsView.jsx` (sub-pestañas Patrimonio y Cuentas / Portafolio / Estrategias / Historial). Incluye botón para vincular medios de pago con cuentas (`PaymentMethodMappingModal.jsx`).
 
 ### B. Modales Globales y de Vistas
 - `SmartUploadModal.jsx`: Drag & drop, pegar comprobante (<kbd>Ctrl</kbd> + <kbd>V</kbd>), escaneo automático, selector opcional de cuenta y verificación lado a lado.
@@ -346,6 +360,6 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 - **Comandos de Construcción y Test**:
   - Compilar frontend Vite: `npm.cmd --prefix client run build`
   - Iniciar backend en desarrollo/daemon: `node server/index.js` (corre en puerto 3001).
-  - Tests backend: `npm test` (`node:test` nativo).
+  - Tests backend: `npm test` (`node:test` nativo sobre una base SQLite temporal aislada gestionada por `server/scripts/run-tests.js`; nunca modifica `data/finanzas.db`).
   - Reseteo y siembra de base para dev/testing: `npm run db:seed-dev` (resetea y puebla datos limpios y realistas para Patrimonio, Inversiones y Estrategias en `data/finanzas.db`).
   - La carpeta estática compilada se sirve automáticamente desde `client/dist` en el backend.

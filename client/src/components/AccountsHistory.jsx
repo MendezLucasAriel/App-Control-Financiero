@@ -10,9 +10,9 @@ import {
   deleteAccountMovement
 } from '../services/api';
 import { formatMoney, formatDate } from '../utils/format';
-import { MOVEMENT_KIND_LABELS } from './investments/labels';
-import { SegmentedControl, amountColor, inputClass, ErrorBox } from './investments/ui';
-import UsdAveragePanel from './investments/UsdAveragePanel';
+import { MOVEMENT_KIND_LABELS } from './accounts/labels';
+import { SegmentedControl, amountColor, inputClass, ErrorBox } from './common/ui';
+import UsdAveragePanel from './accounts/UsdAveragePanel';
 
 const HISTORY_TABS = [
   { value: 'fx', label: 'Conversiones FX' },

@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { uploadReceiptFile, createTransaction, saveSettings } from '../services/api';
 import { getTodayLocalDate, getCurrentLocalTime } from '../utils/format';
-import AccountSelect from './investments/AccountSelect';
+import AccountSelect from './accounts/AccountSelect';
 
 export default function SmartUploadModal({ isOpen, onClose, categories, onTransactionSaved }) {
   const [file, setFile] = useState(null);
