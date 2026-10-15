@@ -3,8 +3,9 @@ import { db, withTransaction } from '../db.js';
 import { roundMoney } from '../utils/decimal.js';
 import { CURRENCIES, todayISO, isValidCurrency, isValidDate, parseMoney, parseBoolInt, cleanText } from '../utils/validation.js';
 import { insertMovement, deleteMovementsFor, getBalances, getAllBalances, negativeBalanceWarnings } from '../utils/ledger.js';
-import { toBase, conversionRate, computeUsdAverage } from '../services/portfolio.js';
-import { RATE_TYPES, getUsdtUsdRate, resolveRateType, getLatestRate, getLatestRates, getAccount, getActiveAccount, loadPositions } from '../services/portfolioQueries.js';
+import { toBase, conversionRate, computeUsdAverage } from '../services/fx.js';
+import { RATE_TYPES, getUsdtUsdRate, resolveRateType, getLatestRate, getLatestRates, getAccount, getActiveAccount } from '../services/accountQueries.js';
+import { loadPositions } from '../services/portfolioQueries.js';
 import { guessAccountType } from '../utils/paymentMethods.js';
 
 const router = Router();
