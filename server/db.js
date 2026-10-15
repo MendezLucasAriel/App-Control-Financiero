@@ -369,6 +369,69 @@ export function initDatabase() {
     });
   }
 
+  // --- Cartera: catalog and watchlists (C1) ---
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS cartera_categories (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+      color TEXT NOT NULL DEFAULT '#6366f1',
+      created_at TEXT DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS cartera_assets (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      asset_class TEXT NOT NULL CHECK(asset_class IN ('stock', 'etf', 'crypto', 'cedear', 'bond', 'fund', 'other')),
+      category_id INTEGER,
+      isin TEXT UNIQUE,
+      share_class_figi TEXT UNIQUE,
+      country TEXT,
+      sector TEXT,
+      industry TEXT,
+      description TEXT,
+      my_call TEXT CHECK(my_call IS NULL OR my_call IN ('BUY', 'HOLD', 'HOLD_ROTATE', 'SELL')),
+      my_thesis TEXT,
+      my_call_updated_at TEXT,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      notes TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (category_id) REFERENCES cartera_categories(id) ON DELETE SET NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS cartera_listings (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      asset_id INTEGER NOT NULL,
+      ticker TEXT NOT NULL,
+      exchange TEXT NOT NULL,
+      currency TEXT NOT NULL,
+      figi TEXT,
+      provider_symbol TEXT,
+      is_primary INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT DEFAULT (datetime('now')),
+      UNIQUE(ticker, exchange),
+      FOREIGN KEY (asset_id) REFERENCES cartera_assets(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_cartera_listings_asset ON cartera_listings(asset_id);
+
+    CREATE TABLE IF NOT EXISTS cartera_watchlists (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+      created_at TEXT DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS cartera_watchlist_items (
+      watchlist_id INTEGER NOT NULL,
+      asset_id INTEGER NOT NULL,
+      note TEXT,
+      added_at TEXT DEFAULT (datetime('now')),
+      PRIMARY KEY (watchlist_id, asset_id),
+      FOREIGN KEY (watchlist_id) REFERENCES cartera_watchlists(id) ON DELETE CASCADE,
+      FOREIGN KEY (asset_id) REFERENCES cartera_assets(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_cartera_watchlist_items_asset ON cartera_watchlist_items(asset_id);
+  `);
+
   seedInitialData();
 }
 
