@@ -594,7 +594,7 @@ Con backup previo: `Copy-Item data\finanzas.db data\finanzas.pre-c7.db`.
 | Sin `event_type = 'custom'` | El borrador pide earnings y Fed; los eventos propios serían alcance extra. Al no haber `CHECK`, se pueden sumar después sin rehacer la tabla. |
 | Columnas nuevas `fiscal_period`, `eps_estimate`, `revenue_estimate`, `has_projections`, `updated_at` | Datos que trae Finnhub y que muestra la Fed (reuniones con proyecciones). |
 | `source = 'federalreserve'` además de `'finnhub'` y `'manual'` | D16 (b): lectura de la página oficial. |
-| Earnings de Finnhub, no de Alpha Vantage | Una consulta de Finnhub no gasta el presupuesto diario de Alpha Vantage (25 consultas, reservado para fundamentales). |
+| Earnings de Finnhub, no de Alpha Vantage | Una consulta de Finnhub no gasta el presupuesto diario de Alpha Vantage (20 consultas, reservado para fundamentales). |
 
 ## Qué queda fuera de C0-C8
 - Recordatorios por Telegram de earnings o de la Fed (el bot ya tiene un programador de avisos: sería una fase nueva).

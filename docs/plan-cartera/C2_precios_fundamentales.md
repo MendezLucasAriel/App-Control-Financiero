@@ -6,7 +6,7 @@
 
 Reglas de refresco (D15):
 - **Precios:** al abrir la pestaña Cartera, se piden a Finnhub los que tengan más de 15 minutos. El botón **"Actualizar"** fuerza todos y, si Finnhub falla, prueba Alpha Vantage (D6).
-- **Fundamentales:** al abrir la pestaña arranca, en segundo plano, una **rotación** que actualiza los activos cuyo `OVERVIEW` tiene más de 7 días, respetando un **presupuesto de 25 llamadas a Alpha Vantage cada 24 horas**. Los estados contables (ROIC y FCF yield, D7) se piden solo cuando hay un balance trimestral nuevo.
+- **Fundamentales:** al abrir la pestaña arranca, en segundo plano, una **rotación** que actualiza los activos cuyo `OVERVIEW` tiene más de 7 días, respetando un **presupuesto de 20 llamadas a Alpha Vantage cada 24 horas** (dejando 5 de margen del límite gratuito de 25 para altas manuales o noticias). Los estados contables (ROIC y FCF yield, D7) se piden solo cuando hay un balance trimestral nuevo.
 - **Precio manual:** siempre disponible como respaldo.
 
 Además completa `sector`, `industry` y `description` vacíos del catálogo con los datos de `OVERVIEW` (pendiente de C1).
@@ -561,7 +561,7 @@ import { overviewToSnapshot, statementsToMetrics, needsStatements } from './cart
 export const PRICE_TTL_MINUTES = 15;
 export const PRICE_BATCH_LIMIT = 50;
 export const FUNDAMENTALS_TTL_DAYS = 7;
-export const AV_DAILY_BUDGET = 25;
+export const AV_DAILY_BUDGET = 20; // 20 consultas/24h automáticas, reservando 5 para altas y consultas manuales
 const AV_MIN_INTERVAL_MS = 1500;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -790,7 +790,7 @@ Notas para el agente:
 - El mensaje de error inesperado **no** incluye `err.message` a propósito (podría contener la URL con la key si viniera de `fetch`).
 - `ProviderError` de `avCall` con status 400 (símbolo desconocido) también corta la rotación. Si en la prueba manual esto resulta molesto (un solo activo mal escrito frena todo), **avisar**: no cambiarlo por cuenta propia.
 
-**Check:** `npm test` verde. `node -e "import('./server/services/carteraRefresh.js').then(m=>console.log(m.getRefreshStatus().alphavantage_budget))"` imprime `25` (con el server parado).
+**Check:** `npm test` verde. `node -e "import('./server/services/carteraRefresh.js').then(m=>console.log(m.getRefreshStatus().alphavantage_budget))"` imprime `20` (con el server parado).
 **Commit:** `feat(cartera-c2): T5 servicio de refresco de precios y fundamentales`
 
 ---
@@ -894,7 +894,7 @@ Mismo estilo que `server/routes/cartera.test.js`, montando los 3 routers de Cart
 Casos obligatorios:
 1. **Precio manual:** alta manual de un activo (`enrich: false`); `PUT /market/listings/:id/price` `{ price: 123.45 }` → 200; `GET /api/cartera/assets/:id` → `price.source === 'manual'`, `price.price === 123.45`, `manual_price` no nulo; `price: 0` → 400; `date: '2999-01-01'` → 400; `DELETE` → 200; segundo `DELETE` → 404; listing inexistente → 404.
 2. **Refresh sin keys:** `POST /market/refresh` `{ force: true }` con un activo registrado → 200, `prices.updated === 0`, `fundamentals_started === false`, `warnings` incluye "FINNHUB_API_KEY" y "ALPHAVANTAGE_API_KEY".
-3. **Status:** `GET /market/refresh/status` → `running === false`, `alphavantage_budget === 25`, `has_finnhub_key === false`.
+3. **Status:** `GET /market/refresh/status` → `running === false`, `alphavantage_budget === 20`, `has_finnhub_key === false`.
 4. **Fundamentales desde la base:** insertar directo con `db` una fila `overview` (con `analyst_target: 150`, `target_currency: 'USD'`, `market_cap: 1000`) y una `statements` (`fcf_ttm: 50`, `roic: 0.2`) para el activo, más un precio manual de 100 → `GET /assets/:id` devuelve `fundamentals.upside ≈ 0.5`, `fundamentals.fcf_yield ≈ 0.05`, `fundamentals.roic === 0.2`. Borrar las filas al final.
 
 **Check:** `npm test` verde.
@@ -973,7 +973,7 @@ Entre los campos y la sección "Cotizaciones", una tarjeta `bg-slate-950/40 bord
 - **Precio manual** (de la cotización principal): input `inputMode="decimal"` (normalizado con `normalizeDecimalInput`), input de fecha (default hoy) y botón "Guardar precio manual". Si existe `manual_price`, se muestra "Manual: {formatMoney} del {formatDate}" y el botón "Quitar precio manual" (`window.confirm('¿Quitar el precio manual?')`).
 - **Fundamentales** (grilla de 2 o 3 columnas, etiqueta en `text-slate-400` y valor en `text-slate-200`): "PE forward", "PEG", "ROE", "ROIC", "Margen bruto", "Margen operativo", "Margen neto", "FCF yield", "Precio objetivo" (`formatMoney(analyst_target, target_currency)`), "Upside", "Market cap" (`formatMoney(market_cap, target_currency, { maxDecimals: 0 })`).
 - **Consenso:** "Compra fuerte {strong_buy} · Compra {buy} · Mantener {hold} · Venta {sell} · Venta fuerte {strong_sell}", o "Sin datos de analistas".
-- Pie en `text-xs text-slate-500`: "Fuente: Alpha Vantage · actualizado {ageLabel(overview_fetched_at)}" y, si hay, "· último balance {formatDate(statements_period)}". Si `fundamentals` es `null`: "Todavía no hay fundamentales. Se completan solos en la próxima actualización (hasta 25 consultas por día)."
+- Pie en `text-xs text-slate-500`: "Fuente: Alpha Vantage · actualizado {ageLabel(overview_fetched_at)}" y, si hay, "· último balance {formatDate(statements_period)}". Si `fundamentals` es `null`: "Todavía no hay fundamentales. Se completan solos en la próxima actualización (hasta 20 consultas por día)."
 
 **Checks:** `npm run build` y `npm --prefix client run lint` sin errores nuevos.
 **Commit:** `feat(cartera-c2): T9 precios y fundamentales en la pestaña Cartera`
@@ -985,7 +985,7 @@ Entre los campos y la sección "Cotizaciones", una tarjeta `bg-slate-950/40 bord
 - Sección 2: tablas `cartera_prices`, `cartera_fundamentals`, `cartera_api_calls` (esta última fuera del backup).
 - Sección 3: endpoints de `carteraMarket.js`; en `GET /api/cartera/assets`, los campos `price`, `manual_price` y `fundamentals`.
 - Sección 3.G: backup `version 1.7`.
-- Reglas: TTL de precios 15 min, rotación de fundamentales cada 7 días con presupuesto de 25 consultas/24 h a Alpha Vantage, estados contables solo con balance nuevo, ratios guardados como fracción, upside y FCF yield calculados al leer.
+- Reglas: TTL de precios 15 min, rotación de fundamentales cada 7 días con presupuesto de 20 consultas/24 h a Alpha Vantage, estados contables solo con balance nuevo, ratios guardados como fracción, upside y FCF yield calculados al leer.
 - Variables de entorno: `ALPHAVANTAGE_API_KEY`.
 - Actualizar "Última actualización".
 
@@ -998,7 +998,7 @@ Con backup previo: `Copy-Item data\finanzas.db data\finanzas.pre-c2.db`.
 
 - [ ] `npm test` → todo verde. `npm run build` OK. Lint sin errores nuevos.
 - [ ] Con las dos keys y 2 o 3 activos en el catálogo (una acción y un ETF): abrir Cartera → los precios aparecen con "Finnhub, recién"; volver a abrir antes de 15 minutos no consulta de nuevo (el contador de Finnhub en `cartera_api_calls` no sube).
-- [ ] La línea de estado muestra la rotación corriendo y después el contador de Alpha Vantage (≤ 25).
+- [ ] La línea de estado muestra la rotación corriendo y después el contador de Alpha Vantage (≤ 20).
 - [ ] Al terminar la rotación, la acción tiene PE fwd, ROIC y FCF yield; el ETF tiene lo que `OVERVIEW` haya devuelto (puede ser nada: se ve "—" y el texto de "Todavía no hay fundamentales" no aparece porque se guardó el intento).
 - [ ] El sector, la industria y la descripción vacíos de la acción se completaron; si el usuario había escrito un sector, **no** se pisó.
 - [ ] "Actualizar" fuerza precios. Sin key de Finnhub (comentarla en `.env` y reiniciar; lo hace el usuario), "Actualizar" usa Alpha Vantage y el precio dice "Alpha Vantage".
@@ -1014,7 +1014,7 @@ Con backup previo: `Copy-Item data\finanzas.db data\finanzas.pre-c2.db`.
 | Cambio | Motivo |
 |---|---|
 | `cartera_fundamentals` tiene `kind` (`overview` / `statements`), `market_cap`, `latest_quarter` y `fcf_ttm`; **no** tiene `fcf_yield`, `raw_json` ni `rec_*` separados por fuente | `OVERVIEW` y los estados contables se piden con frecuencias distintas (semanal vs. trimestral). El FCF yield depende del market cap del día: se guarda el FCF y se calcula al leer. `raw_json` de los estados contables pesa cientos de KB por consulta y no se usa. |
-| Nueva tabla `cartera_api_calls` (fuera del backup) | El presupuesto de 25 consultas/24 h tiene que sobrevivir a reinicios del server y contar también las llamadas fallidas. |
+| Nueva tabla `cartera_api_calls` (fuera del backup) | El presupuesto de 20 consultas/24 h tiene que sobrevivir a reinicios del server y contar también las llamadas fallidas. |
 | Sin `CHECK` en `source`, `kind`, `provider`, `status` | Un `CHECK` no se puede ampliar después (AGENTS.md §5); fuentes futuras (Binance) entran sin rehacer tablas. |
 | Settings `cartera_price_ttl_minutes`, `cartera_fundamentals_ttl_days`, `cartera_alphavantage_daily_budget` pasan a ser **constantes** en `carteraRefresh.js` | Ninguna pantalla las edita; settings sin UI serían placeholders. Si más adelante alguien paga un plan con más consultas, se agrega el setting en esa fase. |
 | Alpha Vantage como fuente de precio solo con "Actualizar" | Al abrir la pestaña se gastaría el presupuesto de fundamentales cada vez que Finnhub falle. |
