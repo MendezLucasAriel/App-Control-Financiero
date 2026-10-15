@@ -283,6 +283,7 @@ export async function fetchAccounts(includeInactive = false) {
 export const createAccount = (data) => sendJson('POST', `${API_BASE}/accounts`, data);
 export const updateAccount = (id, data) => sendJson('PUT', `${API_BASE}/accounts/${id}`, data);
 export const deleteAccount = (id) => sendJson('DELETE', `${API_BASE}/accounts/${id}`);
+export const reorderAccounts = (orderedIds) => sendJson('PUT', `${API_BASE}/accounts/reorder`, { ordered_ids: orderedIds });
 export const createAccountAdjustment = (id, data) => sendJson('POST', `${API_BASE}/accounts/${id}/adjustments`, data);
 
 export async function fetchAccountMovements(filters = {}) {
