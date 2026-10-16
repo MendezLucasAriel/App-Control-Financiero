@@ -410,3 +410,41 @@ export async function previewCsvImport(data) {
 
 export const classifyImportRowsWithAi = (items) => sendJson('POST', `${API_BASE}/import/classify-ai`, { items });
 export const confirmCsvImport = (transactions) => sendJson('POST', `${API_BASE}/import/confirm`, { transactions });
+
+// ---------------- Cartera (C1) ----------------
+export async function fetchCarteraCategories() {
+  const res = await fetch(`${API_BASE}/cartera/categories`);
+  return res.json();
+}
+export const createCarteraCategory = (data) => sendJson('POST', `${API_BASE}/cartera/categories`, data);
+export const updateCarteraCategory = (id, data) => sendJson('PUT', `${API_BASE}/cartera/categories/${id}`, data);
+export const deleteCarteraCategory = (id) => sendJson('DELETE', `${API_BASE}/cartera/categories/${id}`);
+
+export async function searchCarteraSymbols(q) {
+  const res = await fetch(`${API_BASE}/cartera/search${buildQuery({ q })}`);
+  return res.json();
+}
+
+export async function fetchCarteraAssets(filters = {}) {
+  const res = await fetch(`${API_BASE}/cartera/assets${buildQuery(filters)}`);
+  return res.json();
+}
+export const createCarteraAsset = (data) => sendJson('POST', `${API_BASE}/cartera/assets`, data);
+export const updateCarteraAsset = (id, data) => sendJson('PUT', `${API_BASE}/cartera/assets/${id}`, data);
+export const deleteCarteraAsset = (id) => sendJson('DELETE', `${API_BASE}/cartera/assets/${id}`);
+export const deleteCarteraListing = (id) => sendJson('DELETE', `${API_BASE}/cartera/listings/${id}`);
+
+export async function fetchWatchlists() {
+  const res = await fetch(`${API_BASE}/cartera/watchlists`);
+  return res.json();
+}
+export async function fetchWatchlistItems(watchlistId = null) {
+  const res = await fetch(`${API_BASE}/cartera/watchlists/items${buildQuery({ watchlist_id: watchlistId })}`);
+  return res.json();
+}
+export const createWatchlist = (data) => sendJson('POST', `${API_BASE}/cartera/watchlists`, data);
+export const updateWatchlist = (id, data) => sendJson('PUT', `${API_BASE}/cartera/watchlists/${id}`, data);
+export const deleteWatchlist = (id) => sendJson('DELETE', `${API_BASE}/cartera/watchlists/${id}`);
+export const addWatchlistItem = (id, data) => sendJson('POST', `${API_BASE}/cartera/watchlists/${id}/items`, data);
+export const updateWatchlistItem = (id, assetId, data) => sendJson('PUT', `${API_BASE}/cartera/watchlists/${id}/items/${assetId}`, data);
+export const removeWatchlistItem = (id, assetId) => sendJson('DELETE', `${API_BASE}/cartera/watchlists/${id}/items/${assetId}`);
