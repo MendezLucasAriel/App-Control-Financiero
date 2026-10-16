@@ -3,7 +3,7 @@
 > **⚠️ PROTOCOLO OBLIGATORIO DE MANTENIMIENTO PARA LA IA (Antigravity):**
 > Este documento es la fuente de verdad arquitectónica del proyecto. Cada vez que desarrollemos o modifiquemos una funcionalidad, agreguemos endpoints, creemos componentes o alteremos el esquema de base de datos, **la IA DEBE actualizar este archivo** para mantener sincronizado el mapa de navegación rápido y evitar inspecciones de carpetas innecesarias o pérdida de contexto entre sesiones.
 >
-> *Última actualización: 2026-10-15*
+> *Última actualización: 2026-10-16*
 
 ---
 
@@ -53,17 +53,28 @@ Control-Financiero-AntiGravity/
 │   │   ├── creditCards.test.js     # Tests unitarios de cálculo de ciclos y vinculación retroactiva
 │   │   ├── import.js               # Procesamiento de CSVs, detección de duplicados, clasificación IA y confirmación batch
 │   │   ├── import.test.js          # Tests unitarios de endpoints de importación masiva
-│   │   └── events.js               # Endpoint SSE (Server-Sent Events) para sincronización en vivo del frontend
+│   │   ├── events.js               # Endpoint SSE (Server-Sent Events) para sincronización en vivo del frontend
+│   │   ├── carteraCatalog.js       # Endpoints REST del catálogo de Cartera, buscador, enriquecimiento y CRUD de categorías
+│   │   ├── carteraWatchlists.js    # Endpoints REST de listas de seguimiento (watchlists) y gestión de notas de activos
+│   │   └── cartera.test.js         # Tests de integración HTTP de catálogo, enriquecimiento externo, categorías y watchlists
 │   ├── services/
 │   │   ├── accountQueries.js       # Consultas de cuentas, cotizaciones y settings (desacopladas de cartera)
 │   │   ├── accountQueries.test.js  # Tests unitarios de consultas de cuentas y cotizaciones
 │   │   ├── assetValuation.js       # Registro del proveedor de valuación de inversiones para el patrimonio
 │   │   ├── assetValuation.test.js  # Tests unitarios del registro y fallback del proveedor de valuación
+│   │   ├── carteraCatalog.js       # Lógica pura del catálogo: normalización de tickers, validación de ISIN, colores HEX y sugerencia de clases
+│   │   ├── carteraCatalog.test.js  # Tests unitarios de validación y lógica pura del catálogo
+│   │   ├── carteraQueries.js       # Consultas SQL optimizadas y lecturas de activos, listings, categorías y watchlists
 │   │   ├── eventBus.js             # Bus de eventos en memoria (EventEmitter nativo) para notificaciones en tiempo real
 │   │   ├── eventBus.test.js        # Tests unitarios del bus de eventos
 │   │   ├── fx.js                   # Conversiones de moneda y dólar promedio (lógica pura desacoplada)
 │   │   ├── fx.test.js              # Tests unitarios de conversiones FX y dólar promedio
 │   │   ├── geminiParser.js         # Integración y prompts con el SDK de Google Gemini
+│   │   ├── marketData/             # Clientes desacoplados para proveedores externos de datos de mercado
+│   │   │   ├── providerError.js    # Error tipado ProviderError para control de fallos y rate limits
+│   │   │   ├── finnhub.js          # Cliente de Finnhub para búsqueda de símbolos y perfil de empresa
+│   │   │   ├── openfigi.js         # Cliente de OpenFIGI para mapeo de tickers US a FIGI y ShareClass FIGI
+│   │   │   └── marketData.test.js  # Tests unitarios de los adaptadores de Finnhub y OpenFIGI
 │   │   ├── portfolio.js            # [Módulo viejo Inversiones] Lógica financiera de cartera; re-exporta funciones migradas a fx.js
 │   │   ├── portfolio.test.js       # Tests unitarios de cálculos FX y conversiones
 │   │   ├── portfolioQueries.js     # [Módulo viejo Inversiones] Posiciones valuadas (loadPositions); re-exporta funciones migradas a accountQueries.js
@@ -128,6 +139,17 @@ Control-Financiero-AntiGravity/
         │   │       ├── FxRateModal.jsx # Carga y consulta de cotizaciones de referencia
         │   │       ├── PaymentMethodMappingModal.jsx # Vinculación de medios de pago con cuentas (crear, vincular o ignorar)
         │   │       └── TransferModal.jsx # Transferencias entre cuentas con comisiones
+        │   ├── cartera/            # Nuevo módulo integral de Cartera (C1)
+        │   │   ├── labels.js       # Constantes y etiquetas de clases de activos, monedas, calls y colores
+        │   │   ├── CarteraView.jsx # Vista contenedora con selector de sub-pestañas (Catálogo y Watchlists)
+        │   │   ├── CatalogView.jsx # Catálogo de activos con buscador en tiempo real, filtros por categoría y clase, badges y calls
+        │   │   ├── WatchlistsView.jsx # Gestor interactivo de listas de seguimiento con notas por activo y accesos rápidos
+        │   │   └── modals/         # Modales de operaciones de cartera
+        │   │       ├── AssetSearchModal.jsx # Buscador en vivo de activos con autocompletado externo o alta manual
+        │   │       ├── AssetModal.jsx       # Alta manual y edición integral de activos (tesis, calls, categoría, notas)
+        │   │       ├── CategoriesModal.jsx  # Gestión completa de categorías de cartera (nombre y color HEX)
+        │   │       ├── AddToWatchlistModal.jsx # Vinculación de activos a listas de seguimiento con notas
+        │   │       └── WatchlistModal.jsx   # Creación y renombramiento de watchlists
         │   └── investments/        # [Módulo viejo] Patrimonio & Inversiones (se eliminará en Cartera C8)
         │       ├── labels.js       # Constantes de inversiones; re-exporta constantes de cuentas de accounts/labels.js para compatibilidad
         │       ├── ui.jsx          # Re-export de primitivas comunes desde common/ui.jsx para compatibilidad
@@ -181,6 +203,17 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 | `investment_strategies` | `id`, `name` (UNIQUE NOCASE), `description`, `notes`, `created_at`, `updated_at` | Registro maestro de carteras modelo / estrategias de inversión. |
 | `strategy_allocations` | `id`, `strategy_id`, `asset_id`, `asset_type`, `target_weight_pct`, `notes` | Asignaciones de activos o clases de activos con pesos objetivo (`CHECK((asset_id IS NULL) <> (asset_type IS NULL))`). |
 | `payment_method_accounts` | `payment_method` (PRIMARY KEY COLLATE NOCASE), `account_id` (FK -> accounts.id ON DELETE SET NULL), `updated_at` | Mapeo de medio de pago de texto libre a cuenta (`account_id` NULL = ignorar / no vincular con cuenta). |
+| `cartera_categories` | `id`, `name` (UNIQUE NOCASE), `color`, `created_at` | Categorías temáticas para agrupación de activos de cartera. |
+| `cartera_assets` | `id`, `name`, `asset_class` ('stock'\|'etf'\|'crypto'\|'cedear'\|'bond'\|'fund'\|'other'), `category_id` (FK -> cartera_categories.id ON DELETE SET NULL), `isin` (UNIQUE), `share_class_figi`, `country`, `sector`, `industry`, `description`, `my_call` ('BUY'\|'HOLD'\|'HOLD_ROTATE'\|'SELL'\|NULL), `my_call_updated_at`, `my_thesis`, `notes`, `is_active`, `created_at`, `updated_at` | Catálogo maestro de activos e instrumentos financieros del nuevo módulo de Cartera. |
+| `cartera_listings` | `id`, `asset_id` (FK -> cartera_assets.id ON DELETE CASCADE), `ticker`, `exchange`, `currency`, `figi`, `provider_symbol`, `is_primary`, `created_at` | Cotizaciones/listings del activo por mercado (`UNIQUE(ticker, exchange)`). **Decisión D5**: la columna `currency` se valida en código (`CARTERA_CURRENCIES`) y no lleva constraint `CHECK` estático en SQLite. |
+| `cartera_watchlists` | `id`, `name` (UNIQUE NOCASE), `created_at` | Listas de seguimiento personalizadas de activos. |
+| `cartera_watchlist_items` | `watchlist_id` (FK -> cartera_watchlists.id ON DELETE CASCADE), `asset_id` (FK -> cartera_assets.id ON DELETE CASCADE), `note`, `added_at` | Ítems asociados a una lista de seguimiento con notas individuales (`PRIMARY KEY(watchlist_id, asset_id)`). |
+
+> **Reglas de negocio y decisiones del módulo de Cartera (C1):**
+> - **Decisión D5 (Monedas en listings)**: La columna `currency` de `cartera_listings` no posee un constraint `CHECK` estático en la tabla; se valida exclusivamente en código mediante la lista `CARTERA_CURRENCIES` (`ARS`, `USD`, `USDT`).
+> - **Agrupación multimerado y listings**: Un activo puede cotizar en más de un mercado o divisa (ej. Apple en NASDAQ como AAPL en USD y en BCBA como AAPL en ARS). Se vinculan bajo el mismo `cartera_assets` mediante ISIN o ShareClass FIGI.
+> - **Calls de inversión**: Cada activo posee un call personal opcional (`BUY`, `HOLD`, `HOLD_ROTATE`, `SELL`) con su timestamp de actualización (`my_call_updated_at`) y tesis de inversión editable (`my_thesis`).
+> - **Privacidad estricta en llamadas salientes**: Las llamadas hacia `finnhub.io` y `api.openfigi.com` se originan **exclusivamente desde el backend** enviando únicamente el ticker o texto de búsqueda como parámetro. Nunca se transmiten saldos, transacciones, montos, cuentas ni información sensible del usuario.
 
 > **Reglas de negocio del módulo de Estrategias:**
 > - **Alcance de la cartera real**: solo las posiciones abiertas y la liquidez de cuentas con `include_in_portfolio = 1`.
@@ -255,8 +288,8 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 - `GET /api/settings/telegram/status`: Devuelve el estado en tiempo real del servicio de bot de Telegram (`isRunning`, `isEnabled`, `hasToken`, `hasChatId`, `username`, `botName`, `lastError`).
 - `POST /api/settings/telegram/test`: Valida un token contra la API oficial de Telegram (`getMe`) devolviendo el nombre y usuario del bot sin guardar cambios en la base de datos.
 - `GET /api/settings/whisper/diagnostics`: Ejecuta diagnóstico en caliente de Whisper CLI y FFmpeg. Detecta binarios, valida el modelo .bin, detecta aceleradores GPU Vulkan disponibles (AMD/NVIDIA/Intel), devuelve `activePrompt` dinámico y dispositivos utilizables o capacidades de CPU.
-- `GET /api/settings/backup`: **Exportación total JSON** (v1.5) de todas las tablas base (`categories`, `subdivisions`, `fixed_expenses`, `fixed_expense_versions`, `fixed_expense_payments`, `installments`, `installment_payments`, `transactions` con `account_id`, `settings`) y tablas del módulo patrimonio, inversiones, estrategias y mapeos (`accounts`, `fx_rates`, `account_transfers`, `currency_conversions`, `account_movements`, `investment_assets`, `asset_trades`, `asset_yields`, `investment_strategies`, `strategy_allocations`, `payment_method_accounts`).
-- `POST /api/settings/restore`: **Restauración total JSON** atómica con transacción SQLite y validación de estructura. Soporta backups v1.5 y retrocompatibilidad v1.0/v1.1/v1.2/v1.3/v1.4 (preservando cuotas y datos existentes si no están en el backup).
+- `GET /api/settings/backup`: **Exportación total JSON** (v1.6) de todas las tablas base (`categories`, `subdivisions`, `fixed_expenses`, `fixed_expense_versions`, `fixed_expense_payments`, `installments`, `installment_payments`, `transactions` con `account_id`, `settings`), tablas del módulo patrimonio, inversiones, estrategias y mapeos (`accounts`, `fx_rates`, `account_transfers`, `currency_conversions`, `account_movements`, `investment_assets`, `asset_trades`, `asset_yields`, `investment_strategies`, `strategy_allocations`, `payment_method_accounts`) y tablas del nuevo módulo de Cartera (`cartera_categories`, `cartera_assets`, `cartera_listings`, `cartera_watchlists`, `cartera_watchlist_items`).
+- `POST /api/settings/restore`: **Restauración total JSON** atómica con transacción SQLite y validación de estructura. Soporta backups v1.6 y retrocompatibilidad con versiones anteriores (v1.0 a v1.5, preservando datos existentes si no están en el backup).
 
 ### H. Cuentas y Patrimonio (`server/routes/accounts.js`)
 - `GET /api/accounts/payment-methods`: Lista medios de pago únicos de transacciones con contadores (`tx_count`, `linked_count`), estado (`mapped`, `ignored`, `pending`) y sugerencias de vinculación (`suggested_account_id`, `suggested_type`, `suggested_action`).
@@ -322,6 +355,27 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 ### M. Eventos en Tiempo Real SSE (`server/routes/events.js`)
 - `GET /api/events`: Canal Server-Sent Events (SSE) nativo para emitir notificaciones en tiempo real al frontend (`transaction_change`) ante creaciones, modificaciones o bajas de transacciones (ej. desde el bot de Telegram o APIs), con heartbeat keep-alive automático cada 30 segundos y limpieza en desconexión.
 
+### N. Cartera: Catálogo, Buscador y Watchlists (`server/routes/carteraCatalog.js`, `server/routes/carteraWatchlists.js`)
+- `GET /api/cartera/categories`: Lista todas las categorías temáticas de cartera con conteo de activos asignados (`asset_count`).
+- `POST /api/cartera/categories`: Crea una categoría de cartera con validación de nombre único y color HEX (`#RRGGBB`).
+- `PUT /api/cartera/categories/:id`: Modifica el nombre y/o color de una categoría existente.
+- `DELETE /api/cartera/categories/:id`: Elimina una categoría desvinculando activos huérfanos (`ON DELETE SET NULL`).
+- `GET /api/cartera/search?q=`: Búsqueda en tiempo real de símbolos y activos en Finnhub/OpenFIGI; detecta si el ticker ya se encuentra registrado en el catálogo local (`registered_asset_id`).
+- `GET /api/cartera/assets`: Lista activos del catálogo con filtros avanzados (`q`, `category_id`, `asset_class`, `watchlist_id`, `include_inactive`), devolviendo cotizaciones/listings anidados.
+- `POST /api/cartera/assets`: Registra un nuevo activo y su cotización primaria, con soporte de enriquecimiento externo automático (Finnhub / OpenFIGI) o reutilización de activo si ya existe por ISIN/FIGI.
+- `GET /api/cartera/assets/:id`: Obtiene el detalle completo de un activo específico y sus cotizaciones asociadas.
+- `PUT /api/cartera/assets/:id`: Actualiza datos del activo (nombre, clase, categoría, ISIN, país, sector, industria, descripción, notas, call de inversión `BUY`/`HOLD`/`HOLD_ROTATE`/`SELL` y tesis).
+- `DELETE /api/cartera/assets/:id`: Elimina un activo del catálogo y sus cotizaciones asociadas en cascada.
+- `DELETE /api/cartera/listings/:id`: Elimina una cotización específica (bloquea con 409 si es la única restante del activo; promueve otra a primaria si correspondía).
+- `GET /api/cartera/watchlists`: Lista todas las listas de seguimiento (watchlists) con conteo de activos asociados (`item_count`).
+- `POST /api/cartera/watchlists`: Crea una nueva lista de seguimiento con nombre único.
+- `GET /api/cartera/watchlists/items`: Lista los activos que pertenecen a listas de seguimiento (filtro opcional por `watchlist_id` o todos con `'any'`).
+- `PUT /api/cartera/watchlists/:id`: Modifica el nombre de una lista de seguimiento.
+- `DELETE /api/cartera/watchlists/:id`: Elimina una lista de seguimiento y sus asociaciones en cascada.
+- `POST /api/cartera/watchlists/:id/items`: Agrega un activo a una lista de seguimiento con nota individual opcional.
+- `PUT /api/cartera/watchlists/:id/items/:assetId`: Modifica la nota de un activo dentro de la lista de seguimiento.
+- `DELETE /api/cartera/watchlists/:id/items/:assetId`: Desvincula un activo de una lista de seguimiento.
+
 ---
 
 ## 4. 🖥️ Mapeo del Frontend (`client/src/`)
@@ -340,6 +394,7 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 7. `'distribution'`: Renderiza `CategoryAnalyticsView.jsx` (vista analítica con Sunburst concéntrico, Pie Drill-down y Top 10).
 8. `'categories'`: Renderiza `CategoriesManager.jsx` (gestor de categorías y subdivisiones).
 9. `'investments'`: Renderiza `investments/InvestmentsView.jsx` (sub-pestañas Patrimonio y Cuentas / Portafolio / Estrategias / Historial). Incluye botón para vincular medios de pago con cuentas (`PaymentMethodMappingModal.jsx`).
+10. `'cartera'`: Renderiza `cartera/CarteraView.jsx` (nuevo módulo de Cartera, disponible en perfil Pro; sub-pestañas Catálogo y Buscador `CatalogView.jsx` y Listas de seguimiento `WatchlistsView.jsx`).
 
 ### B. Modales Globales y de Vistas
 - `SmartUploadModal.jsx`: Drag & drop, pegar comprobante (<kbd>Ctrl</kbd> + <kbd>V</kbd>), escaneo automático, selector opcional de cuenta y verificación lado a lado.
