@@ -47,6 +47,13 @@ Precios en tiempo real, métricas fundamentales automáticas (C2), trades y cál
 | **T12** | [`T12_vista_watchlists.md`](./T12_vista_watchlists.md) | Vista Watchlists y sus modales asociados | `feat(cartera-c1): T12 vista Watchlists` |
 | **T13** | [`T13_documentacion.md`](./T13_documentacion.md) | Actualizar `PROJECT_INDEX.md` y verificación final | `docs(cartera-c1): actualizar PROJECT_INDEX` |
 
+### Tareas de 2da pasada (Refinamiento de Búsqueda Global y Bolsas)
+
+| Tarea | Archivo | Descripción | Commit |
+|:---:|---|---|---|
+| **T2.1** | [`T2.1-backend-busqueda-global-y-bolsas.md`](./T2.1-backend-busqueda-global-y-bolsas.md) | Búsqueda global Finnhub, normalización de bolsas y detección de ISIN | `feat(cartera-c1): T2.1 backend busqueda global y bolsas` |
+| **T2.2** | [`T2.2-frontend-selector-bolsas-y-tickers.md`](./T2.2-frontend-selector-bolsas-y-tickers.md) | Badges de bolsa en búsqueda, ticker limpio y prellenado de ISIN | `feat(cartera-c1): T2.2 frontend selector bolsas y tickers` |
+
 ---
 
 ## 4. Regla obligatoria para cada implementador (Hand-off Prompt)
