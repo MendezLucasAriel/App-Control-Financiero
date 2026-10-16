@@ -10,6 +10,8 @@ import {
 } from '../../common/ui';
 import { ASSET_CLASSES, CALLS } from '../labels';
 import { formatDate } from '../../../utils/format';
+
+const isValidExchange = (ex) => typeof ex === 'string' && /^[A-Z0-9]{1,10}$/.test(ex.trim().toUpperCase());
 import {
   updateCarteraAsset,
   deleteCarteraAsset,
@@ -297,9 +299,10 @@ export default function AssetModal({ asset, categories = [], onClose, onSaved })
               >
                 <div className="flex items-center gap-2">
                   <span className="font-bold text-white text-sm font-mono">{l.ticker}</span>
-                  <span className="text-xs text-slate-400">
-                    ({l.exchange} · {l.currency})
+                  <span className="text-[10px] font-semibold tracking-wider px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700">
+                    {isValidExchange(l.exchange) ? l.exchange : (l.exchange || 'US')}
                   </span>
+                  <span className="text-xs text-slate-400">· {l.currency}</span>
                   {Boolean(l.is_primary) && (
                     <span className="text-[10px] font-semibold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 px-2 py-0.5 rounded-full">
                       Principal

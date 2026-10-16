@@ -208,9 +208,14 @@ export default function CatalogView() {
                       isInactive ? 'opacity-50' : ''
                     }`}
                   >
-                    <td className="px-4 py-3 font-mono font-bold text-white whitespace-nowrap">
-                      <div className="flex items-center gap-1.5">
-                        <span>{ticker}</span>
+                    <td className="px-4 py-3 whitespace-nowrap">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono font-bold text-slate-100">{ticker}</span>
+                        {primaryListing?.exchange && (
+                          <span className="text-[10px] font-semibold tracking-wider px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700">
+                            {primaryListing.exchange}
+                          </span>
+                        )}
                         {hasMultipleListings && (
                           <span
                             className="text-[11px] font-sans font-medium bg-slate-800 text-slate-400 px-1.5 py-0.5 rounded border border-slate-700/60"

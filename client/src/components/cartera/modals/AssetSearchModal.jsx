@@ -9,10 +9,29 @@ import {
   ErrorBox,
   WarningBox
 } from '../../common/ui';
-import { CARTERA_CURRENCIES, ASSET_CLASSES } from '../labels';
+import {
+  CARTERA_CURRENCIES,
+  ASSET_CLASSES,
+  COMMON_EXCHANGES,
+  assetClassLabel
+} from '../labels';
 import { searchCarteraSymbols, createCarteraAsset } from '../../../services/api';
 
 const isIsinFormat = (str) => typeof str === 'string' && /^[A-Z]{2}[A-Z0-9]{9}[0-9]$/i.test(str.trim());
+
+function getExchangeBadgeClass(ex) {
+  const e = (ex || '').toUpperCase();
+  if (['LSE', 'SIX', 'XETRA'].includes(e)) {
+    return 'bg-amber-950/60 text-amber-300 border border-amber-800/60';
+  }
+  if (['US', 'NASDAQ', 'NYSE'].includes(e)) {
+    return 'bg-sky-950/60 text-sky-300 border border-sky-800/60';
+  }
+  if (['BCBA', 'BYMA'].includes(e)) {
+    return 'bg-emerald-950/60 text-emerald-300 border border-emerald-800/60';
+  }
+  return 'bg-slate-800 text-slate-300 border border-slate-700';
+}
 
 export default function AssetSearchModal({ categories = [], onClose, onSaved }) {
   const [step, setStep] = useState(1);
@@ -30,6 +49,7 @@ export default function AssetSearchModal({ categories = [], onClose, onSaved }) 
   const [providerSymbol, setProviderSymbol] = useState(null);
   const [ticker, setTicker] = useState('');
   const [exchange, setExchange] = useState('US');
+  const [isCustomExchange, setIsCustomExchange] = useState(false);
   const [currency, setCurrency] = useState('USD');
   const [name, setName] = useState('');
   const [assetClass, setAssetClass] = useState('stock');
@@ -69,14 +89,15 @@ export default function AssetSearchModal({ categories = [], onClose, onSaved }) 
 
   const handleSelectSymbol = (item) => {
     setIsManual(false);
-    setProviderSymbol(item.symbol || null);
-    setTicker((item.display_symbol || item.symbol || '').toUpperCase());
-    setExchange('US');
+    setIsCustomExchange(false);
+    setTicker((item.clean_ticker || item.display_symbol || item.symbol || '').toUpperCase());
+    setProviderSymbol(item.provider_symbol || item.symbol || null);
+    setExchange((item.detected_exchange || 'US').toUpperCase());
     setCurrency('USD');
-    setName(item.description || item.symbol || '');
+    setName(item.description || item.clean_ticker || item.symbol || '');
     setAssetClass(item.suggested_asset_class || 'stock');
     setCategoryId('');
-    setIsin(isIsinFormat(query) ? query.trim().toUpperCase() : '');
+    setIsin(item.detected_isin || (isIsinFormat(query) ? query.trim().toUpperCase() : ''));
     setNotes('');
     setFormError(null);
     setStep(2);
@@ -84,6 +105,7 @@ export default function AssetSearchModal({ categories = [], onClose, onSaved }) 
 
   const handleManualEntry = () => {
     setIsManual(true);
+    setIsCustomExchange(false);
     setProviderSymbol(null);
     setTicker(isIsinFormat(query) ? '' : query.trim().toUpperCase());
     setExchange('US');
@@ -103,6 +125,11 @@ export default function AssetSearchModal({ categories = [], onClose, onSaved }) 
       setFormError('El ticker es requerido.');
       return;
     }
+    const cleanExchange = exchange.trim().toUpperCase();
+    if (!cleanExchange || cleanExchange.length > 10) {
+      setFormError('El código de bolsa debe tener entre 1 y 10 caracteres.');
+      return;
+    }
     if (!name.trim()) {
       setFormError('El nombre es requerido.');
       return;
@@ -115,16 +142,26 @@ export default function AssetSearchModal({ categories = [], onClose, onSaved }) 
     setSaving(true);
     setFormError(null);
     try {
+      const finalTicker = ticker.trim().toUpperCase();
+      const finalExchange = cleanExchange;
+      const finalProviderSymbol = isManual ? null : (providerSymbol ? providerSymbol.trim() : null);
+
       const payload = {
-        ticker: ticker.trim().toUpperCase(),
-        exchange: exchange.trim().toUpperCase() || 'US',
-        currency,
         name: name.trim(),
         asset_class: assetClass,
         category_id: categoryId ? Number(categoryId) : null,
         isin: isin.trim() ? isin.trim().toUpperCase() : null,
         notes: notes.trim() || null,
-        provider_symbol: isManual ? null : providerSymbol
+        ticker: finalTicker,
+        exchange: finalExchange,
+        currency,
+        provider_symbol: finalProviderSymbol,
+        initial_listing: {
+          ticker: finalTicker,
+          exchange: finalExchange,
+          currency,
+          provider_symbol: finalProviderSymbol
+        }
       };
 
       const res = await createCarteraAsset(payload);
@@ -217,44 +254,63 @@ export default function AssetSearchModal({ categories = [], onClose, onSaved }) 
 
           {!searching && results.length > 0 && (
             <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
-              {results.map((r, idx) => (
-                <div
-                  key={`${r.symbol}-${idx}`}
-                  className="flex items-center justify-between p-3 bg-slate-800/50 hover:bg-slate-800 rounded-xl border border-slate-700/50 transition gap-3"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-white text-sm font-mono">
-                        {r.display_symbol || r.symbol}
-                      </span>
-                      {r.type && (
-                        <span className="text-[10px] font-semibold bg-slate-700 text-slate-300 px-1.5 py-0.5 rounded border border-slate-600/50 uppercase">
-                          {r.type}
+              {results.map((r, idx) => {
+                const cleanTicker = r.clean_ticker || r.display_symbol || r.symbol;
+                const showProviderSymbol = r.symbol && cleanTicker && r.symbol !== cleanTicker;
+                const detectedEx = r.detected_exchange || 'US';
+                const classLabel = r.suggested_asset_class
+                  ? assetClassLabel(r.suggested_asset_class)
+                  : (r.type || null);
+
+                return (
+                  <div
+                    key={`${r.symbol}-${idx}`}
+                    className="flex items-center justify-between p-3 bg-slate-800/50 hover:bg-slate-800 rounded-xl border border-slate-700/50 transition gap-3"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-bold text-white text-sm font-mono">
+                          {cleanTicker}
                         </span>
+                        <span
+                          className={`text-xs px-2 py-0.5 rounded font-mono font-medium ${getExchangeBadgeClass(detectedEx)}`}
+                        >
+                          {detectedEx}
+                        </span>
+                        {classLabel && (
+                          <span className="text-[10px] font-semibold bg-slate-700 text-slate-300 px-1.5 py-0.5 rounded border border-slate-600/50">
+                            {classLabel}
+                          </span>
+                        )}
+                        {showProviderSymbol && (
+                          <span className="text-xs text-slate-500">
+                            (Símbolo proveedor: {r.symbol})
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-300 truncate mt-0.5">
+                        {r.description || 'Sin descripción'}
+                      </p>
+                    </div>
+
+                    <div>
+                      {r.registered_asset_id ? (
+                        <span className="text-xs text-slate-500 font-medium px-2.5 py-1 bg-slate-800 rounded-lg border border-slate-700/40 select-none">
+                          Ya en catálogo
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => handleSelectSymbol(r)}
+                          className={secondaryButtonClass}
+                        >
+                          Elegir
+                        </button>
                       )}
                     </div>
-                    <p className="text-xs text-slate-300 truncate mt-0.5">
-                      {r.description || 'Sin descripción'}
-                    </p>
                   </div>
-
-                  <div>
-                    {r.registered_asset_id ? (
-                      <span className="text-xs text-slate-500 font-medium px-2.5 py-1 bg-slate-800 rounded-lg border border-slate-700/40 select-none">
-                        Ya registrado
-                      </span>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => handleSelectSymbol(r)}
-                        className={secondaryButtonClass}
-                      >
-                        Elegir
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
 
@@ -276,29 +332,70 @@ export default function AssetSearchModal({ categories = [], onClose, onSaved }) 
           {formError && <ErrorBox message={formError} />}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <Field label="Ticker" hint={isManual ? 'Símbolo del activo' : 'Obtenido del proveedor'}>
+            <Field label="Ticker" hint={isManual ? 'Símbolo del activo' : 'Ticker limpio'}>
               <input
                 type="text"
                 value={ticker}
                 onChange={(e) => setTicker(e.target.value.toUpperCase())}
-                readOnly={!isManual}
-                disabled={!isManual}
-                className={`${inputClass} font-mono ${!isManual ? 'bg-slate-800/60 text-slate-400 cursor-not-allowed' : ''}`}
+                className={`${inputClass} font-mono`}
                 placeholder="Ej: AAPL"
                 required
               />
             </Field>
 
-            <Field label="Bolsa / Exchange" hint="Por defecto US">
-              <input
-                type="text"
-                value={exchange}
-                onChange={(e) => setExchange(e.target.value.toUpperCase())}
-                className={`${inputClass} font-mono`}
-                placeholder="US"
-                maxLength={10}
-                required
-              />
+            <Field
+              label="Bolsa / Exchange"
+              hint={isCustomExchange ? 'Código de 1 a 10 caracteres' : 'Mercado de cotización'}
+            >
+              {isCustomExchange ? (
+                <div className="space-y-1.5">
+                  <input
+                    type="text"
+                    value={exchange}
+                    onChange={(e) => setExchange(e.target.value.toUpperCase())}
+                    className={`${inputClass} font-mono`}
+                    placeholder="Ej: TSX, HKEX, B3..."
+                    maxLength={10}
+                    autoFocus
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsCustomExchange(false);
+                      setExchange('US');
+                    }}
+                    className="text-[11px] text-emerald-400 hover:text-emerald-300 underline font-medium"
+                  >
+                    Elegir de bolsas frecuentes
+                  </button>
+                </div>
+              ) : (
+                <select
+                  value={exchange}
+                  onChange={(e) => {
+                    if (e.target.value === 'OTHER') {
+                      setIsCustomExchange(true);
+                      setExchange('');
+                    } else {
+                      setExchange(e.target.value);
+                    }
+                  }}
+                  className={`${inputClass} font-mono`}
+                  required
+                >
+                  {exchange &&
+                    !COMMON_EXCHANGES.some((c) => c.id === exchange) &&
+                    exchange !== 'OTHER' && (
+                      <option value={exchange}>{exchange}</option>
+                    )}
+                  {COMMON_EXCHANGES.map((ex) => (
+                    <option key={ex.id} value={ex.id}>
+                      {ex.label}
+                    </option>
+                  ))}
+                </select>
+              )}
             </Field>
 
             <Field label="Nombre del activo">
@@ -352,8 +449,20 @@ export default function AssetSearchModal({ categories = [], onClose, onSaved }) 
               </select>
             </Field>
 
+            {providerSymbol && (
+              <div className="sm:col-span-2 p-3 bg-slate-800/40 rounded-xl border border-slate-700/50">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-slate-400">Símbolo de proveedor:</span>
+                  <span className="font-mono font-bold text-slate-200">{providerSymbol}</span>
+                </div>
+                <p className="text-[11px] text-slate-400 mt-1">
+                  Identificador utilizado por el proveedor de datos para cotizar en tiempo real.
+                </p>
+              </div>
+            )}
+
             <div className="sm:col-span-2">
-              <Field label="ISIN (opcional)" hint="Código de 12 caracteres (ej: US0378331005)">
+              <Field label="ISIN (opcional)" hint="DNI internacional único del activo (opcional)">
                 <input
                   type="text"
                   value={isin}
@@ -364,6 +473,7 @@ export default function AssetSearchModal({ categories = [], onClose, onSaved }) 
                 />
               </Field>
             </div>
+
 
             <div className="sm:col-span-2">
               <Field label="Notas (opcional)">

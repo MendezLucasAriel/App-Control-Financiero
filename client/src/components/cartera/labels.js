@@ -21,3 +21,14 @@ export const callLabel = (v) => CALLS.find((x) => x.value === v)?.label || '—'
 export const callClass = (v) => CALLS.find((x) => x.value === v)?.className || 'text-slate-500';
 
 export const DEFAULT_CATEGORY_COLOR = '#6366f1';
+
+export const COMMON_EXCHANGES = [
+  { id: 'US', label: 'US (EE.UU. genérico)' },
+  { id: 'NASDAQ', label: 'NASDAQ (EE.UU.)' },
+  { id: 'NYSE', label: 'NYSE (EE.UU.)' },
+  { id: 'LSE', label: 'LSE (Londres, UK)' },
+  { id: 'SIX', label: 'SIX (Suiza)' },
+  { id: 'XETRA', label: 'XETRA (Alemania)' },
+  { id: 'BCBA', label: 'BCBA / BYMA (Argentina)' },
+  { id: 'OTHER', label: 'Otro mercado...' }
+];
