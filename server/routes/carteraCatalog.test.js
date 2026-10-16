@@ -1,0 +1,132 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import express from 'express';
+import { db, initDatabase } from '../db.js';
+import carteraCatalogRouter from './carteraCatalog.js';
+
+initDatabase();
+
+const app = express();
+app.use(express.json());
+app.use('/api/cartera', carteraCatalogRouter);
+
+let server;
+let baseUrl;
+
+test.before(async () => {
+  server = app.listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.once('listening', resolve));
+  const { port } = server.address();
+  baseUrl = `http://127.0.0.1:${port}/api/cartera`;
+});
+
+test.after(async () => {
+  if (server) {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('GET /api/cartera/search enriches results with clean ticker, detected exchange, provider symbol, registered_asset_id, and ISIN detection', async () => {
+  const origKey = process.env.FINNHUB_API_KEY;
+  const origFetch = globalThis.fetch;
+  process.env.FINNHUB_API_KEY = 'mock_finnhub_key';
+
+  let testAssetId = null;
+
+  try {
+    // Insert an asset in DB to verify registered_asset_id mapping with specific exchange
+    const info = db.prepare(`
+      INSERT INTO cartera_assets (name, asset_class)
+      VALUES ('Vanguard FTSE All-World', 'etf')
+    `).run();
+    testAssetId = Number(info.lastInsertRowid);
+    db.prepare(`
+      INSERT INTO cartera_listings (asset_id, ticker, exchange, currency, provider_symbol, is_primary)
+      VALUES (?, 'VWRA', 'LSE', 'USD', 'VWRA.L', 1)
+    `).run(testAssetId);
+
+    // Mock fetch to simulate Finnhub /search endpoint while allowing localhost requests through
+    globalThis.fetch = async (url, opts) => {
+      const urlStr = String(url);
+      if (urlStr.startsWith('http://127.0.0.1') || urlStr.startsWith('http://localhost')) {
+        return origFetch(url, opts);
+      }
+      const parsedUrl = new URL(urlStr);
+      if (parsedUrl.pathname.includes('/search')) {
+        const q = parsedUrl.searchParams.get('q');
+        if (q === 'IE00BK5BQT80' || q === 'VWRA') {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              count: 2,
+              result: [
+                {
+                  description: 'VANGUARD FTSE ALL-WORLD UCITS ETF',
+                  displaySymbol: 'VWRA.L',
+                  symbol: 'VWRA.L',
+                  type: 'ETP'
+                },
+                {
+                  description: 'APPLE INC',
+                  displaySymbol: 'AAPL',
+                  symbol: 'AAPL',
+                  type: 'Common Stock'
+                }
+              ]
+            })
+          };
+        }
+      }
+      return { ok: false, status: 404, json: async () => ({}) };
+    };
+
+    // 1. Search with regular ticker
+    const res1 = await fetch(`${baseUrl}/search?q=VWRA`);
+    assert.equal(res1.status, 200);
+    const body1 = await res1.json();
+    assert.equal(body1.success, true);
+    assert.equal(body1.data.length, 2);
+
+    const vwraItem = body1.data.find((item) => item.symbol === 'VWRA.L');
+    assert.ok(vwraItem);
+    assert.equal(vwraItem.clean_ticker, 'VWRA');
+    assert.equal(vwraItem.detected_exchange, 'LSE');
+    assert.equal(vwraItem.provider_symbol, 'VWRA.L');
+    assert.equal(vwraItem.suggested_asset_class, 'etf');
+    assert.equal(vwraItem.registered_asset_id, testAssetId);
+    assert.equal(vwraItem.detected_isin, null);
+
+    const aaplItem = body1.data.find((item) => item.symbol === 'AAPL');
+    assert.ok(aaplItem);
+    assert.equal(aaplItem.clean_ticker, 'AAPL');
+    assert.equal(aaplItem.detected_exchange, 'US');
+    assert.equal(aaplItem.provider_symbol, 'AAPL');
+    assert.equal(aaplItem.suggested_asset_class, 'stock');
+    assert.equal(aaplItem.registered_asset_id, null);
+    assert.equal(aaplItem.detected_isin, null);
+
+    // 2. Search with valid ISIN
+    const res2 = await fetch(`${baseUrl}/search?q=IE00BK5BQT80`);
+    assert.equal(res2.status, 200);
+    const body2 = await res2.json();
+    assert.equal(body2.success, true);
+    assert.equal(body2.data[0].detected_isin, 'IE00BK5BQT80');
+
+    // 3. Search validation: empty or too long
+    const resEmpty = await fetch(`${baseUrl}/search?q=`);
+    assert.equal(resEmpty.status, 400);
+
+    const resTooLong = await fetch(`${baseUrl}/search?q=${'A'.repeat(51)}`);
+    assert.equal(resTooLong.status, 400);
+  } finally {
+    globalThis.fetch = origFetch;
+    if (origKey !== undefined) process.env.FINNHUB_API_KEY = origKey;
+    else delete process.env.FINNHUB_API_KEY;
+
+    if (testAssetId) {
+      db.prepare('DELETE FROM cartera_listings WHERE asset_id = ?').run(testAssetId);
+      db.prepare('DELETE FROM cartera_assets WHERE id = ?').run(testAssetId);
+    }
+  }
+});

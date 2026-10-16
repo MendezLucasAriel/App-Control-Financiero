@@ -43,3 +43,62 @@ export function suggestAssetClass(finnhubType) {
   if (finnhubType === 'ETP') return 'etf';
   return 'other';
 }
+
+export const FINNHUB_SUFFIX_EXCHANGE_MAP = {
+  L: 'LSE',     // London Stock Exchange
+  IL: 'LSE',    // London International
+  SW: 'SIX',    // SIX Swiss Exchange
+  DE: 'XETRA',  // Deutsche Börse Xetra
+  F: 'FRA',     // Frankfurt
+  PA: 'EPA',    // Euronext Paris
+  AS: 'AMS',    // Euronext Amsterdam
+  BR: 'BRU',    // Euronext Brussels
+  MC: 'BME',    // Bolsa de Madrid
+  MI: 'MIL',    // Borsa Italiana
+  TO: 'TSX',    // Toronto Stock Exchange
+  V: 'TSXV',    // TSX Venture
+  AX: 'ASX',    // Australian Securities Exchange
+  HK: 'HKEX',   // Hong Kong Stock Exchange
+  BA: 'BCBA',   // Bolsa de Comercio de Buenos Aires / BYMA
+  SA: 'B3'      // B3 Brasil
+};
+
+export function parseSymbolMarket(symbol) {
+  if (typeof symbol !== 'string') return null;
+  const clean = symbol.trim().toUpperCase();
+  const dotIndex = clean.lastIndexOf('.');
+  if (dotIndex > 0) {
+    const baseTicker = clean.substring(0, dotIndex);
+    const suffix = clean.substring(dotIndex + 1);
+    if (FINNHUB_SUFFIX_EXCHANGE_MAP[suffix]) {
+      return {
+        ticker: baseTicker,
+        exchange: FINNHUB_SUFFIX_EXCHANGE_MAP[suffix],
+        provider_symbol: clean
+      };
+    }
+  }
+  return {
+    ticker: clean,
+    exchange: 'US',
+    provider_symbol: clean
+  };
+}
+
+export function normalizeExchangeName(finnhubExchangeStr) {
+  if (typeof finnhubExchangeStr !== 'string') return null;
+  const upper = finnhubExchangeStr.trim().toUpperCase();
+  if (!upper) return null;
+  if (upper.includes('NASDAQ')) return 'NASDAQ';
+  if (upper.includes('NEW YORK STOCK EXCHANGE') || upper.includes('NYSE')) return 'NYSE';
+  if (upper.includes('BATS')) return 'BATS';
+  if (upper.includes('LONDON') || upper.includes('LSE')) return 'LSE';
+  if (upper.includes('SWISS') || upper.includes('SIX')) return 'SIX';
+  if (upper.includes('XETRA')) return 'XETRA';
+  if (upper.includes('BUENOS AIRES') || upper.includes('BCBA') || upper.includes('BYMA')) return 'BCBA';
+  const clean = upper.replace(/[^A-Z0-9]/g, '');
+  return clean.slice(0, 10) || null;
+}
+
+export const normalizeExchangeCode = normalizeExchangeName;
+

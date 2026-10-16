@@ -8,7 +8,8 @@ import {
   normalizeTicker,
   isValidIsin,
   isValidHexColor,
-  suggestAssetClass
+  suggestAssetClass,
+  parseSymbolMarket
 } from '../services/carteraCatalog.js';
 import {
   listCarteraAssets,
@@ -161,20 +162,31 @@ router.get('/search', async (req, res) => {
       throw err;
     }
 
+    const detectedIsin = isValidIsin(rawQ) ? rawQ.toUpperCase() : null;
+
     const data = rawResults.map((r) => {
-      const normTicker = normalizeTicker(r.symbol);
+      const parsed = parseSymbolMarket(r.symbol) || {
+        ticker: r.symbol,
+        exchange: 'US',
+        provider_symbol: r.symbol
+      };
+      const normTicker = normalizeTicker(parsed.ticker);
       let registeredAssetId = null;
       if (normTicker) {
-        const listing = getListingByTicker(normTicker, 'US');
+        const listing = getListingByTicker(normTicker, parsed.exchange);
         if (listing) registeredAssetId = listing.asset_id;
       }
       return {
         symbol: r.symbol,
         display_symbol: r.display_symbol,
+        clean_ticker: parsed.ticker,
+        detected_exchange: parsed.exchange,
+        provider_symbol: parsed.provider_symbol,
         description: r.description,
         type: r.type,
         suggested_asset_class: suggestAssetClass(r.type),
-        registered_asset_id: registeredAssetId
+        registered_asset_id: registeredAssetId,
+        detected_isin: detectedIsin
       };
     });
 

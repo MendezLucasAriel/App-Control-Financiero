@@ -11,16 +11,29 @@ export function pickFigi(body) {
   return { figi: first.figi || null, shareClassFIGI: first.shareClassFIGI || null };
 }
 
-// Maps a US ticker (composite exchange code 'US') to { figi, shareClassFIGI } or null.
-export async function mapUsTicker(ticker) {
+// Maps a ticker to { figi, shareClassFIGI } or null (e.g. 'US' composite or 'LSE' -> 'LN').
+export async function mapUsTicker(ticker, exchange = 'US') {
   const headers = { 'Content-Type': 'application/json' };
   if (process.env.OPENFIGI_API_KEY) headers['X-OPENFIGI-APIKEY'] = process.env.OPENFIGI_API_KEY;
+
+  let exchCode = null;
+  if (exchange === 'US') {
+    exchCode = 'US';
+  } else if (exchange === 'LSE') {
+    exchCode = 'LN';
+  } else if (exchange) {
+    return null;
+  }
+
+  const job = { idType: 'TICKER', idValue: ticker };
+  if (exchCode) job.exchCode = exchCode;
+
   let res;
   try {
     res = await fetch(MAPPING_URL, {
       method: 'POST',
       headers,
-      body: JSON.stringify([{ idType: 'TICKER', idValue: ticker, exchCode: 'US' }]),
+      body: JSON.stringify([job]),
       signal: AbortSignal.timeout(TIMEOUT_MS)
     });
   } catch (err) {
@@ -30,3 +43,4 @@ export async function mapUsTicker(ticker) {
   if (!res.ok) throw new ProviderError(`OpenFIGI respondió con error ${res.status}.`, res.status);
   return pickFigi(await res.json());
 }
+

@@ -39,9 +39,11 @@ export function normalizeSearchResults(body) {
     }));
 }
 
-// Symbol lookup limited to US listings.
-export async function searchSymbols(query) {
-  return normalizeSearchResults(await finnhubGet('/search', { q: query, exchange: 'US' }));
+// Symbol lookup (global search if exchange is omitted, or restricted if provided)
+export async function searchSymbols(query, exchange = null) {
+  const params = { q: query };
+  if (exchange) params.exchange = exchange;
+  return normalizeSearchResults(await finnhubGet('/search', params));
 }
 
 // Company profile, or null when Finnhub has none (e.g. many ETFs return {}).
