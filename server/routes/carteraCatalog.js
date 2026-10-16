@@ -1,0 +1,584 @@
+import { Router } from 'express';
+import { db, withTransaction } from '../db.js';
+import { cleanText, parseBoolInt } from '../utils/validation.js';
+import {
+  CARTERA_CURRENCIES,
+  ASSET_CLASSES,
+  CALLS,
+  normalizeTicker,
+  isValidIsin,
+  isValidHexColor,
+  suggestAssetClass
+} from '../services/carteraCatalog.js';
+import {
+  listCarteraAssets,
+  getCarteraAsset,
+  getListingByTicker,
+  getCarteraCategory
+} from '../services/carteraQueries.js';
+import { hasFinnhubKey, searchSymbols, getCompanyProfile } from '../services/marketData/finnhub.js';
+import { mapUsTicker } from '../services/marketData/openfigi.js';
+import { ProviderError } from '../services/marketData/providerError.js';
+
+const router = Router();
+
+// -------------------------------------------------------------
+// Categorías (literales antes que parametrizadas)
+// -------------------------------------------------------------
+
+// GET /categories - Listado de categorías con conteo de activos
+router.get('/categories', (req, res) => {
+  try {
+    const rows = db.prepare(`
+      SELECT c.id, c.name, c.color, COUNT(a.id) AS asset_count
+      FROM cartera_categories c
+      LEFT JOIN cartera_assets a ON a.category_id = c.id
+      GROUP BY c.id, c.name, c.color
+      ORDER BY c.name COLLATE NOCASE ASC
+    `).all();
+
+    return res.json({ success: true, data: rows });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// POST /categories - Crear categoría
+router.post('/categories', (req, res) => {
+  try {
+    const rawName = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    if (!rawName || rawName.length > 40) {
+      return res.status(400).json({ success: false, error: 'El nombre es obligatorio y debe tener hasta 40 caracteres.' });
+    }
+
+    const color = req.body?.color !== undefined ? String(req.body.color).trim() : '#6366f1';
+    if (!isValidHexColor(color)) {
+      return res.status(400).json({ success: false, error: 'Color inválido. Usá formato hexadecimal #RRGGBB.' });
+    }
+
+    const existing = db.prepare('SELECT id FROM cartera_categories WHERE name = ? COLLATE NOCASE').get(rawName);
+    if (existing) {
+      return res.status(409).json({ success: false, error: 'Ya existe una categoría con ese nombre.' });
+    }
+
+    const info = db.prepare('INSERT INTO cartera_categories (name, color) VALUES (?, ?)').run(rawName, color);
+    const id = Number(info.lastInsertRowid);
+
+    return res.status(201).json({ success: true, data: { id, name: rawName, color } });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// PUT /categories/:id - Editar categoría
+router.put('/categories/:id', (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const cat = getCarteraCategory(id);
+    if (!cat) {
+      return res.status(404).json({ success: false, error: 'Categoría no encontrada.' });
+    }
+
+    let newName = cat.name;
+    if (req.body?.name !== undefined) {
+      const rawName = typeof req.body.name === 'string' ? req.body.name.trim() : '';
+      if (!rawName || rawName.length > 40) {
+        return res.status(400).json({ success: false, error: 'El nombre es obligatorio y debe tener hasta 40 caracteres.' });
+      }
+      const clash = db.prepare('SELECT id FROM cartera_categories WHERE name = ? COLLATE NOCASE AND id != ?').get(rawName, id);
+      if (clash) {
+        return res.status(409).json({ success: false, error: 'Ya existe una categoría con ese nombre.' });
+      }
+      newName = rawName;
+    }
+
+    let newColor = cat.color;
+    if (req.body?.color !== undefined) {
+      const rawColor = String(req.body.color).trim();
+      if (!isValidHexColor(rawColor)) {
+        return res.status(400).json({ success: false, error: 'Color inválido. Usá formato hexadecimal #RRGGBB.' });
+      }
+      newColor = rawColor;
+    }
+
+    db.prepare('UPDATE cartera_categories SET name = ?, color = ? WHERE id = ?').run(newName, newColor, id);
+
+    return res.json({ success: true, data: { id, name: newName, color: newColor } });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// DELETE /categories/:id - Borrar categoría (ON DELETE SET NULL en activos)
+router.delete('/categories/:id', (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const cat = getCarteraCategory(id);
+    if (!cat) {
+      return res.status(404).json({ success: false, error: 'Categoría no encontrada.' });
+    }
+
+    db.prepare('DELETE FROM cartera_categories WHERE id = ?').run(id);
+
+    return res.json({ success: true, data: { id } });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// -------------------------------------------------------------
+// Buscador de símbolos (literal)
+// -------------------------------------------------------------
+
+// GET /search?q= - Búsqueda en Finnhub con sugerencias y estado de registro
+router.get('/search', async (req, res) => {
+  try {
+    const rawQ = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    if (!rawQ || rawQ.length > 50) {
+      return res.status(400).json({ success: false, error: 'Término de búsqueda inválido (debe tener entre 1 y 50 caracteres).' });
+    }
+
+    if (!hasFinnhubKey()) {
+      return res.json({
+        success: true,
+        data: [],
+        warnings: ['No hay clave de Finnhub configurada (FINNHUB_API_KEY en .env). Podés registrar el activo a mano.']
+      });
+    }
+
+    let rawResults = [];
+    const warnings = [];
+    try {
+      rawResults = await searchSymbols(rawQ);
+    } catch (err) {
+      if (err instanceof ProviderError) {
+        return res.json({
+          success: true,
+          data: [],
+          warnings: [err.message + ' Podés registrar el activo a mano.']
+        });
+      }
+      throw err;
+    }
+
+    const data = rawResults.map((r) => {
+      const normTicker = normalizeTicker(r.symbol);
+      let registeredAssetId = null;
+      if (normTicker) {
+        const listing = getListingByTicker(normTicker, 'US');
+        if (listing) registeredAssetId = listing.asset_id;
+      }
+      return {
+        symbol: r.symbol,
+        display_symbol: r.display_symbol,
+        description: r.description,
+        type: r.type,
+        suggested_asset_class: suggestAssetClass(r.type),
+        registered_asset_id: registeredAssetId
+      };
+    });
+
+    return res.json({ success: true, data, warnings });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// -------------------------------------------------------------
+// Activos y listings (literales antes que parametrizadas)
+// -------------------------------------------------------------
+
+// GET /assets - Listado con filtros
+router.get('/assets', (req, res) => {
+  try {
+    const { q, category_id, asset_class, include_inactive, watchlist_id } = req.query;
+
+    if (asset_class && !ASSET_CLASSES.includes(asset_class)) {
+      return res.status(400).json({ success: false, error: 'Clase de activo inválida.' });
+    }
+
+    let categoryId = null;
+    if (category_id === 'none') {
+      categoryId = 'none';
+    } else if (category_id !== undefined && category_id !== '') {
+      const parsedCatId = Number(category_id);
+      if (!Number.isInteger(parsedCatId)) {
+        return res.status(400).json({ success: false, error: 'ID de categoría inválido.' });
+      }
+      categoryId = parsedCatId;
+    }
+
+    let watchlistId = null;
+    if (watchlist_id === 'any') {
+      watchlistId = 'any';
+    } else if (watchlist_id !== undefined && watchlist_id !== '') {
+      const parsedWlId = Number(watchlist_id);
+      if (!Number.isInteger(parsedWlId)) {
+        return res.status(400).json({ success: false, error: 'ID de watchlist inválido.' });
+      }
+      watchlistId = parsedWlId;
+    }
+
+    const includeInactive = parseBoolInt(include_inactive, 0) === 1;
+
+    const data = listCarteraAssets({
+      q: q ? String(q).trim() : null,
+      categoryId,
+      assetClass: asset_class || null,
+      includeInactive,
+      watchlistId
+    });
+
+    return res.json({ success: true, data });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// POST /assets - Registrar activo y listing primario
+router.post('/assets', async (req, res) => {
+  try {
+    // 1. Validar entradas
+    const ticker = normalizeTicker(req.body?.ticker);
+    if (!ticker) {
+      return res.status(400).json({ success: false, error: 'Ticker inválido.' });
+    }
+
+    const exchange = typeof req.body?.exchange === 'string' && req.body.exchange.trim()
+      ? req.body.exchange.trim().toUpperCase()
+      : 'US';
+    if (exchange.length < 1 || exchange.length > 10) {
+      return res.status(400).json({ success: false, error: 'Exchange inválido.' });
+    }
+
+    const currency = typeof req.body?.currency === 'string' && req.body.currency.trim()
+      ? req.body.currency.trim().toUpperCase()
+      : 'USD';
+    if (!CARTERA_CURRENCIES.includes(currency)) {
+      return res.status(400).json({ success: false, error: 'Moneda no soportada.' });
+    }
+
+    const assetClass = req.body?.asset_class;
+    if (!assetClass || !ASSET_CLASSES.includes(assetClass)) {
+      return res.status(400).json({ success: false, error: 'Elegí la clase del activo.' });
+    }
+
+    let categoryId = null;
+    if (req.body?.category_id !== undefined && req.body.category_id !== null && req.body.category_id !== '') {
+      const cat = getCarteraCategory(req.body.category_id);
+      if (!cat) {
+        return res.status(400).json({ success: false, error: 'La categoría no existe.' });
+      }
+      categoryId = cat.id;
+    }
+
+    let isin = null;
+    if (req.body?.isin !== undefined && req.body.isin !== null && req.body.isin !== '') {
+      isin = typeof req.body.isin === 'string' ? req.body.isin.trim().toUpperCase() : '';
+      if (!isValidIsin(isin)) {
+        return res.status(400).json({ success: false, error: 'El ISIN no es válido.' });
+      }
+    }
+
+    const providerSymbol = cleanText(req.body?.provider_symbol, 20);
+    const enrich = parseBoolInt(req.body?.enrich, providerSymbol ? 1 : 0) === 1;
+    const notes = cleanText(req.body?.notes, 500);
+    const cleanName = cleanText(req.body?.name, 120);
+
+    // Verificar si el listing ya existe
+    const existingListing = getListingByTicker(ticker, exchange);
+    if (existingListing) {
+      return res.status(409).json({ success: false, error: 'Ese activo ya está registrado en el catálogo.' });
+    }
+
+    // 2. Enriquecimiento externo fuera de la transacción
+    const warnings = [];
+    let profile = null;
+    let figis = null;
+
+    if (enrich && exchange === 'US') {
+      if (hasFinnhubKey()) {
+        try {
+          profile = await getCompanyProfile(providerSymbol || ticker);
+        } catch (err) {
+          if (err instanceof ProviderError) {
+            warnings.push('No se pudo traer el perfil: ' + err.message);
+          } else {
+            throw err;
+          }
+        }
+      }
+
+      try {
+        figis = await mapUsTicker(ticker);
+        if (!figis) {
+          warnings.push('OpenFIGI no encontró el ticker; el activo se registra sin FIGI.');
+        }
+      } catch (err) {
+        if (err instanceof ProviderError) {
+          warnings.push('No se pudo obtener el FIGI: ' + err.message);
+        } else {
+          throw err;
+        }
+      }
+    }
+
+    // 3. Resolución de nombre
+    const finalName = cleanName || (profile?.name ? cleanText(profile.name, 120) : null);
+    if (!finalName) {
+      return res.status(400).json({ success: false, error: 'Falta el nombre del activo.' });
+    }
+
+    // 4. Búsqueda de activo existente para agrupar cotización
+    let existingAsset = null;
+    if (isin) {
+      existingAsset = db.prepare('SELECT * FROM cartera_assets WHERE isin = ?').get(isin);
+    }
+    if (!existingAsset && figis?.shareClassFIGI) {
+      existingAsset = db.prepare('SELECT * FROM cartera_assets WHERE share_class_figi = ?').get(figis.shareClassFIGI);
+    }
+
+    // 5. Escritura atómica en base de datos
+    let targetAssetId = existingAsset ? existingAsset.id : null;
+
+    try {
+      withTransaction(() => {
+        if (existingAsset) {
+          warnings.push(`Se agregó como otra cotización de «${existingAsset.name}».`);
+          if (isin && !existingAsset.isin) {
+            db.prepare("UPDATE cartera_assets SET isin = ?, updated_at = datetime('now') WHERE id = ?").run(isin, existingAsset.id);
+          }
+          db.prepare(`
+            INSERT INTO cartera_listings (asset_id, ticker, exchange, currency, figi, provider_symbol, is_primary)
+            VALUES (?, ?, ?, ?, ?, ?, 0)
+          `).run(existingAsset.id, ticker, exchange, currency, figis?.figi ?? null, providerSymbol);
+        } else {
+          const info = db.prepare(`
+            INSERT INTO cartera_assets (name, asset_class, category_id, isin, share_class_figi, country, industry, notes)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          `).run(
+            finalName,
+            assetClass,
+            categoryId,
+            isin,
+            figis?.shareClassFIGI ?? null,
+            profile?.country ? cleanText(profile.country, 80) : null,
+            profile?.finnhubIndustry ? cleanText(profile.finnhubIndustry, 80) : null,
+            notes
+          );
+          targetAssetId = Number(info.lastInsertRowid);
+          db.prepare(`
+            INSERT INTO cartera_listings (asset_id, ticker, exchange, currency, figi, provider_symbol, is_primary)
+            VALUES (?, ?, ?, ?, ?, ?, 1)
+          `).run(targetAssetId, ticker, exchange, currency, figis?.figi ?? null, providerSymbol);
+        }
+      });
+    } catch (err) {
+      if (err.message && err.message.includes('UNIQUE')) {
+        if (err.message.includes('cartera_listings')) {
+          return res.status(409).json({ success: false, error: 'Ese activo ya está registrado en el catálogo.' });
+        }
+        return res.status(409).json({ success: false, error: 'Ya hay otro activo con ese ISIN o FIGI.' });
+      }
+      throw err;
+    }
+
+    const savedAsset = getCarteraAsset(targetAssetId);
+    return res.status(201).json({ success: true, data: savedAsset, warnings });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// DELETE /listings/:id - Borrar una cotización específica
+router.delete('/listings/:id', (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const listing = db.prepare('SELECT * FROM cartera_listings WHERE id = ?').get(id);
+    if (!listing) {
+      return res.status(404).json({ success: false, error: 'Cotización no encontrada.' });
+    }
+
+    const countRow = db.prepare('SELECT COUNT(*) AS c FROM cartera_listings WHERE asset_id = ?').get(listing.asset_id);
+    if (countRow.c <= 1) {
+      return res.status(409).json({ success: false, error: 'Un activo necesita al menos una cotización. Si querés, borrá el activo.' });
+    }
+
+    withTransaction(() => {
+      db.prepare('DELETE FROM cartera_listings WHERE id = ?').run(id);
+      if (listing.is_primary) {
+        const next = db.prepare('SELECT id FROM cartera_listings WHERE asset_id = ? ORDER BY id ASC LIMIT 1').get(listing.asset_id);
+        if (next) {
+          db.prepare('UPDATE cartera_listings SET is_primary = 1 WHERE id = ?').run(next.id);
+        }
+      }
+    });
+
+    return res.json({ success: true, data: { id } });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// GET /assets/:id - Obtener un activo por ID
+router.get('/assets/:id', (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const asset = getCarteraAsset(id);
+    if (!asset) {
+      return res.status(404).json({ success: false, error: 'Activo no encontrado.' });
+    }
+
+    return res.json({ success: true, data: asset });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// PUT /assets/:id - Actualizar datos del activo
+router.put('/assets/:id', (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const current = db.prepare('SELECT * FROM cartera_assets WHERE id = ?').get(id);
+    if (!current) {
+      return res.status(404).json({ success: false, error: 'Activo no encontrado.' });
+    }
+
+    const updates = [];
+    const params = [];
+
+    if (req.body?.name !== undefined) {
+      const raw = typeof req.body.name === 'string' ? req.body.name.trim() : '';
+      if (!raw || raw.length > 120) {
+        return res.status(400).json({ success: false, error: 'El nombre es obligatorio y debe tener hasta 120 caracteres.' });
+      }
+      updates.push('name = ?');
+      params.push(raw);
+    }
+
+    if (req.body?.asset_class !== undefined) {
+      if (!ASSET_CLASSES.includes(req.body.asset_class)) {
+        return res.status(400).json({ success: false, error: 'Clase de activo inválida.' });
+      }
+      updates.push('asset_class = ?');
+      params.push(req.body.asset_class);
+    }
+
+    if (req.body?.category_id !== undefined) {
+      let catId = null;
+      if (req.body.category_id !== null && req.body.category_id !== '') {
+        const cat = getCarteraCategory(req.body.category_id);
+        if (!cat) {
+          return res.status(400).json({ success: false, error: 'La categoría no existe.' });
+        }
+        catId = cat.id;
+      }
+      updates.push('category_id = ?');
+      params.push(catId);
+    }
+
+    if (req.body?.isin !== undefined) {
+      let isinVal = null;
+      if (req.body.isin !== null && req.body.isin !== '') {
+        isinVal = typeof req.body.isin === 'string' ? req.body.isin.trim().toUpperCase() : '';
+        if (!isValidIsin(isinVal)) {
+          return res.status(400).json({ success: false, error: 'El ISIN no es válido.' });
+        }
+        const clash = db.prepare('SELECT id FROM cartera_assets WHERE isin = ? AND id != ?').get(isinVal, current.id);
+        if (clash) {
+          return res.status(409).json({ success: false, error: 'Ya hay otro activo con ese ISIN.' });
+        }
+      }
+      updates.push('isin = ?');
+      params.push(isinVal);
+    }
+
+    if (req.body?.country !== undefined) {
+      updates.push('country = ?');
+      params.push(cleanText(req.body.country, 80));
+    }
+
+    if (req.body?.sector !== undefined) {
+      updates.push('sector = ?');
+      params.push(cleanText(req.body.sector, 80));
+    }
+
+    if (req.body?.industry !== undefined) {
+      updates.push('industry = ?');
+      params.push(cleanText(req.body.industry, 80));
+    }
+
+    if (req.body?.description !== undefined) {
+      updates.push('description = ?');
+      params.push(cleanText(req.body.description, 2000));
+    }
+
+    if (req.body?.my_call !== undefined) {
+      let callVal = null;
+      if (req.body.my_call !== null && req.body.my_call !== '') {
+        if (!CALLS.includes(req.body.my_call)) {
+          return res.status(400).json({ success: false, error: 'Call inválido.' });
+        }
+        callVal = req.body.my_call;
+      }
+      updates.push('my_call = ?');
+      params.push(callVal);
+      if (callVal !== current.my_call) {
+        updates.push("my_call_updated_at = datetime('now')");
+      }
+    }
+
+    if (req.body?.my_thesis !== undefined) {
+      updates.push('my_thesis = ?');
+      params.push(cleanText(req.body.my_thesis, 4000));
+    }
+
+    if (req.body?.notes !== undefined) {
+      updates.push('notes = ?');
+      params.push(cleanText(req.body.notes, 500));
+    }
+
+    if (req.body?.is_active !== undefined) {
+      updates.push('is_active = ?');
+      params.push(parseBoolInt(req.body.is_active, current.is_active));
+    }
+
+    updates.push("updated_at = datetime('now')");
+    params.push(current.id);
+
+    try {
+      db.prepare(`UPDATE cartera_assets SET ${updates.join(', ')} WHERE id = ?`).run(...params);
+    } catch (err) {
+      if (err.message && err.message.includes('UNIQUE')) {
+        return res.status(409).json({ success: false, error: 'Ya hay otro activo con ese ISIN.' });
+      }
+      throw err;
+    }
+
+    const updatedAsset = getCarteraAsset(current.id);
+    return res.json({ success: true, data: updatedAsset });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// DELETE /assets/:id - Borrar activo (cascada borra cotizaciones y watchlists)
+router.delete('/assets/:id', (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const asset = db.prepare('SELECT id FROM cartera_assets WHERE id = ?').get(id);
+    if (!asset) {
+      return res.status(404).json({ success: false, error: 'Activo no encontrado.' });
+    }
+
+    withTransaction(() => {
+      db.prepare('DELETE FROM cartera_assets WHERE id = ?').run(id);
+    });
+
+    return res.json({ success: true, data: { id } });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+export default router;
