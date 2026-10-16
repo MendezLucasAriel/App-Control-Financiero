@@ -17,7 +17,7 @@ export const VIEW_PROFILES = {
     id: 'pro',
     label: 'Pro / Completo',
     description: 'Todas las pestañas disponibles, incluyendo Inversiones y Categorías.',
-    tabs: ['dashboard', 'transactions', 'accounts', 'distribution', 'fixed-expenses', 'installments', 'credit-cards', 'investments', 'categories']
+    tabs: ['dashboard', 'transactions', 'accounts', 'distribution', 'fixed-expenses', 'installments', 'credit-cards', 'investments', 'cartera', 'categories']
   }
 };
 
@@ -30,6 +30,7 @@ export const ALL_NAV_TABS = [
   { id: 'installments', label: 'Compras en Cuotas', required: false },
   { id: 'credit-cards', label: 'Tarjetas', required: false },
   { id: 'investments', label: 'Patrimonio & Inversiones', required: false },
+  { id: 'cartera', label: 'Cartera', required: false },
   { id: 'categories', label: 'Categorías y Subdiv.', required: false }
 ];
 
