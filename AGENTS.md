@@ -114,3 +114,30 @@
 - Son datos financieros reales: no los imprimas en logs, no los mandes a servicios externos y no los pegues en issues ni PRs.
 - No toques `.env` ni la API key de Gemini. No debilites CORS ni el bind a localhost.
 - No ejecutes comandos destructivos (`Remove-Item` sobre `data/`, `DELETE` masivos, restore, `seed_dummy_data.js`) sin confirmación explícita del usuario.
+
+## 12. Flujo por Tareas Atómicas y Subagentes (Claude Code & Antigravity)
+
+> **Arquitectura de Tareas Atómicas con Aislamiento de Contexto**: Diseñada para minimizar el consumo de tokens y evitar degradación de contexto en sesiones largas, delegando cada etapa en subagentes efímeros con permisos acotados.
+
+1. **Memoria Persistente (`MEMORY/`)**:
+   - `MEMORY/architecture.md`: Resumen ejecutivo de alta densidad del stack, puntos de entrada e invariantes de negocio. Todo agente o subagente debe leerlo antes de inspeccionar archivos fuente.
+   - `MEMORY/active_tasks.md`: Fuente de verdad del estado del plan atómico (`INACTIVO` | `PLANIFICADO` | `EN_PROGRESO` | `COMPLETADO`). Permite recuperar el progreso exacto tras limpiezas de contexto (`/clear` o `/compact`) sin re-escanear el repositorio.
+
+2. **Rol de Orquestador Puro y Tabla de Equivalencias de Subagentes**:
+   - El agente principal actúa como **Orquestador Puro** (`CLAUDE.md`): solo lee directamente `MEMORY/architecture.md`, `MEMORY/active_tasks.md` y documentos de plan (`docs/plan-*`). **Nunca** escanea ni edita `server/` o `client/` por su cuenta; delega en los 4 subagentes especializados:
+
+| Subagente | Claude Code (`.claude/agents/`) | Antigravity / Gemini (`define_subagent` + `.agents/subagents/`) | Permisos y Rol |
+| :--- | :--- | :--- | :--- |
+| **Orquestador** | Claude `Opus` (`opus`) | Gemini `Pro` (`pro` / `Argon`) | Coordina el flujo `/atomic`, solicita aprobación humana del plan y ejecuta los commits atómicos. |
+| **`explorer`** | Claude `Haiku` (`haiku`, `Read, Grep, Glob`) | Gemini `flash` / `flash_lite` (`enable_write_tools: false` o `research`) | Explora `PROJECT_INDEX.md`, `server/` y `client/` en solo lectura; devuelve coordenadas exactas (`archivo` + `Lx-Ly`) en `< 40` líneas. |
+| **`planner`** | Claude `Opus` / `Sonnet` (`opus` / `sonnet`) | Gemini `pro` (`enable_write_tools: true`) | Diseña el plan de tareas atómicas `T1..Tn` (máx. 1–2 archivos por tarea) escribiendo únicamente en `MEMORY/active_tasks.md`. |
+| **`implementer`** | Claude `Sonnet` (`sonnet`, `Read, Edit, Write`) | Gemini `pro` / `flash` / `inherit` (`enable_write_tools: true`) | Ejecuta **una sola tarea atómica `Ti`** modificando exclusivamente los archivos y rangos permitidos para `Ti`. |
+| **`auditor`** | Claude `Sonnet` (`sonnet`, `Read, Grep, Bash`) | Gemini `flash` (`enable_write_tools: true` para `run_command`, sin editar archivos) | Verifica `git status`, `git diff`, `npm test`, `npm run build` y `npm --prefix client run lint`; emite `APPROVED` o `REJECTED`. |
+
+   - **Nota sobre `.agents/subagents/` en Antigravity**: Los manifiestos para `define_subagent` se alojan en `.agents/subagents/` (evitando `.agents/agents/`) porque el cargador nativo de `.agents/agents/` bloquea `enable_write_tools` en subagentes que requieren editar archivos o correr tests.
+
+3. **Ejecución de Una Sola Tarea Atómica por Turno (`/atomic`)**:
+   - Al activarse la skill `/atomic` (`.claude/skills/atomic/SKILL.md` o `.agents/skills/atomic/SKILL.md`):
+     1. **Exploración y Planificación con Freno Humano**: `explorer` releva coordenadas -> `planner` escribe `T1..Tn` en `MEMORY/active_tasks.md` -> el Orquestador **se detiene y espera aprobación explícita del usuario**.
+     2. **Ciclo Estricto por Tarea (`Ti`)**: Se ejecuta **una sola tarea atómica a la vez**: `implementer (Ti)` -> `auditor (Ti)` -> si `APPROVED`, marcar `[x]` en `MEMORY/active_tasks.md` -> `git add <rutas_explicitas_de_Ti>` + `git commit` con el mensaje previsto (sin incluir `MEMORY/active_tasks.md` en commits intermedios de código).
+
