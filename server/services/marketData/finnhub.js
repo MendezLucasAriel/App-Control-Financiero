@@ -51,3 +51,24 @@ export async function getCompanyProfile(symbol) {
   const body = await finnhubGet('/stock/profile2', { symbol });
   return body && typeof body.name === 'string' && body.name !== '' ? body : null;
 }
+
+// Price from a /quote response, or null when Finnhub has no quote (it answers c: 0 for unknown symbols).
+export function normalizeQuote(body) {
+  const price = Number(body?.c);
+  if (!Number.isFinite(price) || price <= 0) return null;
+  const t = Number(body?.t);
+  return { price, as_of: Number.isFinite(t) && t > 0 ? new Date(t * 1000).toISOString() : new Date().toISOString() };
+}
+
+export async function getQuote(symbol) {
+  return normalizeQuote(await finnhubGet('/quote', { symbol }));
+}
+
+export async function getBasicFinancials(symbol) {
+  return finnhubGet('/stock/metric', { symbol, metric: 'all' });
+}
+
+export async function getRecommendationTrends(symbol) {
+  return finnhubGet('/stock/recommendation', { symbol });
+}
+
