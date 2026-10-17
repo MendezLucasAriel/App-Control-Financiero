@@ -448,3 +448,13 @@ export const deleteWatchlist = (id) => sendJson('DELETE', `${API_BASE}/cartera/w
 export const addWatchlistItem = (id, data) => sendJson('POST', `${API_BASE}/cartera/watchlists/${id}/items`, data);
 export const updateWatchlistItem = (id, assetId, data) => sendJson('PUT', `${API_BASE}/cartera/watchlists/${id}/items/${assetId}`, data);
 export const removeWatchlistItem = (id, assetId) => sendJson('DELETE', `${API_BASE}/cartera/watchlists/${id}/items/${assetId}`);
+
+// ---------------- Cartera: market data (C2) ----------------
+export const refreshCarteraMarket = (data = {}) => sendJson('POST', `${API_BASE}/cartera/market/refresh`, data);
+export async function fetchCarteraRefreshStatus() {
+  const res = await fetch(`${API_BASE}/cartera/market/refresh/status`);
+  return res.json();
+}
+export const setCarteraManualPrice = (listingId, data) => sendJson('PUT', `${API_BASE}/cartera/market/listings/${listingId}/price`, data);
+export const deleteCarteraManualPrice = (listingId) => sendJson('DELETE', `${API_BASE}/cartera/market/listings/${listingId}/price`);
+
