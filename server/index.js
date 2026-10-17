@@ -21,6 +21,7 @@ import importRouter from './routes/import.js';
 import eventsRouter from './routes/events.js';
 import carteraCatalogRouter from './routes/carteraCatalog.js';
 import carteraWatchlistsRouter from './routes/carteraWatchlists.js';
+import carteraMarketRouter from './routes/carteraMarket.js';
 import { startTelegramBot } from './services/telegramBot.js';
 import { registerAssetValuationProvider } from './services/assetValuation.js';
 import { loadPositions } from './services/portfolioQueries.js';
@@ -81,6 +82,7 @@ app.use('/api/strategies', strategiesRouter);
 app.use('/api/credit-cards', creditCardsRouter);
 app.use('/api/import', importRouter);
 app.use('/api/events', eventsRouter);
+app.use('/api/cartera/market', carteraMarketRouter);
 app.use('/api/cartera/watchlists', carteraWatchlistsRouter);
 app.use('/api/cartera', carteraCatalogRouter);
 
