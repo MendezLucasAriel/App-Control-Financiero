@@ -7,6 +7,7 @@ import FixedExpensesView from './components/FixedExpensesView';
 import InstallmentsView from './components/InstallmentsView';
 import CreditCardsView from './components/CreditCardsView';
 import InvestmentsView from './components/investments/InvestmentsView';
+import CarteraView from './components/cartera/CarteraView';
 import CategoryAnalyticsView from './components/CategoryAnalyticsView';
 import CategoriesManager from './components/CategoriesManager';
 import SmartUploadModal from './components/SmartUploadModal';
@@ -218,6 +219,10 @@ export default function App() {
 
         {activeTab === 'investments' && (
           <InvestmentsView refreshKey={refreshKey} onRefreshNeeded={() => handleRefreshNeeded()} />
+        )}
+
+        {activeTab === 'cartera' && (
+          <CarteraView />
         )}
 
         {activeTab === 'categories' && (

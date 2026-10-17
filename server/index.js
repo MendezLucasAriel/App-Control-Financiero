@@ -19,6 +19,8 @@ import strategiesRouter from './routes/strategies.js';
 import creditCardsRouter from './routes/creditCards.js';
 import importRouter from './routes/import.js';
 import eventsRouter from './routes/events.js';
+import carteraCatalogRouter from './routes/carteraCatalog.js';
+import carteraWatchlistsRouter from './routes/carteraWatchlists.js';
 import { startTelegramBot } from './services/telegramBot.js';
 import { registerAssetValuationProvider } from './services/assetValuation.js';
 import { loadPositions } from './services/portfolioQueries.js';
@@ -79,6 +81,8 @@ app.use('/api/strategies', strategiesRouter);
 app.use('/api/credit-cards', creditCardsRouter);
 app.use('/api/import', importRouter);
 app.use('/api/events', eventsRouter);
+app.use('/api/cartera/watchlists', carteraWatchlistsRouter);
+app.use('/api/cartera', carteraCatalogRouter);
 
 // Health check
 app.get('/api/health', (req, res) => {
