@@ -36,7 +36,7 @@ async function req(baseUrl, method, path, body) {
 }
 
 function cleanAll() {
-  db.prepare('DELETE FROM cartera_api_calls').run();
+  db.prepare("DELETE FROM cartera_api_calls WHERE symbol IN ('AAPL', 'MSFT', 'VRSN')").run();
   db.prepare("DELETE FROM cartera_fundamentals WHERE asset_id IN (SELECT asset_id FROM cartera_listings WHERE ticker IN ('AAPL', 'MSFT', 'VRSN'))").run();
   db.prepare("DELETE FROM cartera_prices WHERE listing_id IN (SELECT id FROM cartera_listings WHERE ticker IN ('AAPL', 'MSFT', 'VRSN'))").run();
   db.prepare("DELETE FROM cartera_assets WHERE id IN (SELECT asset_id FROM cartera_listings WHERE ticker IN ('AAPL', 'MSFT', 'VRSN'))").run();
