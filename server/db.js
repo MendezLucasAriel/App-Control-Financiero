@@ -430,6 +430,71 @@ export function initDatabase() {
       FOREIGN KEY (asset_id) REFERENCES cartera_assets(id) ON DELETE CASCADE
     );
     CREATE INDEX IF NOT EXISTS idx_cartera_watchlist_items_asset ON cartera_watchlist_items(asset_id);
+
+    CREATE TABLE IF NOT EXISTS cartera_prices (
+      listing_id INTEGER NOT NULL,
+      source TEXT NOT NULL,
+      price REAL NOT NULL CHECK(price >= 0),
+      currency TEXT NOT NULL,
+      as_of TEXT NOT NULL,
+      fetched_at TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY (listing_id, source),
+      FOREIGN KEY (listing_id) REFERENCES cartera_listings(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS cartera_fundamentals (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      asset_id INTEGER NOT NULL,
+      kind TEXT NOT NULL,
+      source TEXT NOT NULL,
+      fetched_at TEXT NOT NULL DEFAULT (datetime('now')),
+      pe_trailing REAL,
+      pe_forward REAL,
+      peg REAL,
+      eps_ttm REAL,
+      shares_outstanding REAL,
+      beta REAL,
+      ev_to_ebitda REAL,
+      roe REAL,
+      gross_margin REAL,
+      operating_margin REAL,
+      net_margin REAL,
+      revenue_growth_yoy REAL,
+      earnings_growth_yoy REAL,
+      dividend_yield REAL,
+      week_52_high REAL,
+      week_52_low REAL,
+      market_cap REAL,
+      analyst_target REAL,
+      target_currency TEXT,
+      rec_strong_buy INTEGER,
+      rec_buy INTEGER,
+      rec_hold INTEGER,
+      rec_sell INTEGER,
+      rec_strong_sell INTEGER,
+      latest_quarter TEXT,
+      roic REAL,
+      fcf_ttm REAL,
+      ebitda_ttm REAL,
+      total_cash REAL,
+      total_debt REAL,
+      interest_expense_ttm REAL,
+      effective_tax_rate REAL,
+      buyback_yield REAL,
+      statements_period TEXT,
+      FOREIGN KEY (asset_id) REFERENCES cartera_assets(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_cartera_fundamentals_lookup ON cartera_fundamentals(asset_id, kind, fetched_at);
+
+    CREATE TABLE IF NOT EXISTS cartera_api_calls (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      provider TEXT NOT NULL,
+      endpoint TEXT NOT NULL,
+      symbol TEXT,
+      status TEXT NOT NULL,
+      called_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_cartera_api_calls_lookup ON cartera_api_calls(provider, called_at);
   `);
 
   seedInitialData();
