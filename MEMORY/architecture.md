@@ -36,13 +36,16 @@
   - `/api/credit-cards` (`server/routes/creditCards.js`)
   - `/api/import` (`server/routes/import.js`)
   - `/api/events` (`server/routes/events.js`)
+  - `/api/cartera/market` (`server/routes/carteraMarket.js`)
   - `/api/cartera` (`server/routes/carteraCatalog.js` y `server/routes/carteraWatchlists.js`)
 - **`server/db.js`**: Inicializa `DatabaseSync`, activa `PRAGMA foreign_keys = ON`, define el esquema DDL e incluye:
   - `withTransaction(fn)`: Wrapper **100% síncrono** (`BEGIN` / `COMMIT` / `ROLLBACK`). **Prohibido** pasar funciones `async` o usar `await` adentro.
   - `addColumnIfMissing(tableName, columnName, definitionSql)`: Único mecanismo válido para evolucionar tablas ya existentes en `main`.
+  - Tablas Cartera (`C1`–`C2`): `cartera_categories`, `cartera_assets`, `cartera_listings`, `cartera_watchlists`, `cartera_watchlist_items`, `cartera_prices` (claves `listing_id`, `source`), `cartera_fundamentals` (`asset_id`, `kind`, ratios, estados y valuación), `cartera_api_calls` (auditoría/presupuesto de APIs, fuera del backup).
 - **`server/services/`**:
   - **Cuentas (desacoplado en C0)**: `fx.js` (conversiones y dólar promedio puros), `accountQueries.js` (consultas de cuentas, cotizaciones y settings), `assetValuation.js` (registro de proveedor de valuación para `net-worth`). Cuentas **no importa** nada de Cartera ni de Inversiones.
-  - **Cartera (módulo nuevo C1..C8)**: `carteraCatalog.js` (normalización de tickers, validación de ISIN, colores HEX y sugerencia de clases), `carteraQueries.js` (consultas de activos, listings, categorías y watchlists), `marketData/` (`providerError.js`, `finnhub.js`, `openfigi.js`).
+  - **Cartera (módulo nuevo C1..C8)**: `carteraCatalog.js` (normalización de tickers, validación de ISIN, colores HEX y sugerencia de clases), `carteraQueries.js` (consultas de activos, listings, categorías y watchlists), `carteraFundamentals.js` (`C2` T3: parsers puros `overviewToSnapshot`, `finnhubMetricsToSnapshot`, `statementsToMetrics`, `needsStatements`, `pickBestPrice`, WACC CAPM, `calculateMultiplesValuation`, `calculateDcfValuation`, `runFullValuationAnalysis`, `buildAutoValuation`, `buildFundamentals`), `marketData/` (`providerError.js`, `finnhub.js`, `openfigi.js`).
+  - **Backup & Settings**: `server/routes/settings.js` en `version: '1.7'` con `PATRIMONIO_TABLES` incluyendo `cartera_prices` y `cartera_fundamentals`.
   - **Inversiones (módulo viejo, se elimina en C8)**: `portfolio.js` y `portfolioQueries.js` (re-exportan funciones migradas a `fx.js` y `accountQueries.js`; mantienen `replayPositions()`, `summarizePortfolio()`, `loadPositions()`, etc.).
   - **Otros servicios**: `eventBus.js` (SSE), `geminiParser.js`, `telegramBot.js`, `reminderScheduler.js`, `whisperService.js`.
 - **`server/utils/`**:

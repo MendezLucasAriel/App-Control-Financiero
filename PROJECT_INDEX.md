@@ -3,7 +3,7 @@
 > **⚠️ PROTOCOLO OBLIGATORIO DE MANTENIMIENTO PARA LA IA (Antigravity):**
 > Este documento es la fuente de verdad arquitectónica del proyecto. Cada vez que desarrollemos o modifiquemos una funcionalidad, agreguemos endpoints, creemos componentes o alteremos el esquema de base de datos, **la IA DEBE actualizar este archivo** para mantener sincronizado el mapa de navegación rápido y evitar inspecciones de carpetas innecesarias o pérdida de contexto entre sesiones.
 >
-> *Última actualización: 2026-10-16*
+> *Última actualización: 2026-10-17*
 
 ---
 
@@ -67,6 +67,8 @@ Control-Financiero-AntiGravity/
 │   │   ├── events.js               # Endpoint SSE (Server-Sent Events) para sincronización en vivo del frontend
 │   │   ├── carteraCatalog.js       # Endpoints REST del catálogo de Cartera, buscador, enriquecimiento y CRUD de categorías
 │   │   ├── carteraWatchlists.js    # Endpoints REST de listas de seguimiento (watchlists) y gestión de notas de activos
+│   │   ├── carteraMarket.js        # Endpoints REST de refresco de mercado, rotación en background y cotizaciones manuales
+│   │   ├── carteraMarket.test.js   # Tests de integración HTTP de refresco de mercado y cotizaciones manuales
 │   │   └── cartera.test.js         # Tests de integración HTTP de catálogo, enriquecimiento externo, categorías y watchlists
 │   ├── services/
 │   │   ├── accountQueries.js       # Consultas de cuentas, cotizaciones y settings (desacopladas de cartera)
@@ -75,7 +77,10 @@ Control-Financiero-AntiGravity/
 │   │   ├── assetValuation.test.js  # Tests unitarios del registro y fallback del proveedor de valuación
 │   │   ├── carteraCatalog.js       # Lógica pura del catálogo: normalización de tickers, validación de ISIN, colores HEX y sugerencia de clases
 │   │   ├── carteraCatalog.test.js  # Tests unitarios de validación y lógica pura del catálogo
+│   │   ├── carteraFundamentals.js  # Lógica pura de fundamentales y valuación: snapshots, estados contables, WACC, DCF y múltiplos
+│   │   ├── carteraFundamentals.test.js # Tests unitarios de cálculo de fundamentales, valuación DCF y múltiplos
 │   │   ├── carteraQueries.js       # Consultas SQL optimizadas y lecturas de activos, listings, categorías y watchlists
+│   │   ├── carteraRefresh.js       # Orquestador del refresco de precios (Finnhub) y rotación en background de fundamentales (Alpha Vantage)
 │   │   ├── eventBus.js             # Bus de eventos en memoria (EventEmitter nativo) para notificaciones en tiempo real
 │   │   ├── eventBus.test.js        # Tests unitarios del bus de eventos
 │   │   ├── fx.js                   # Conversiones de moneda y dólar promedio (lógica pura desacoplada)
@@ -83,9 +88,10 @@ Control-Financiero-AntiGravity/
 │   │   ├── geminiParser.js         # Integración y prompts con el SDK de Google Gemini
 │   │   ├── marketData/             # Clientes desacoplados para proveedores externos de datos de mercado
 │   │   │   ├── providerError.js    # Error tipado ProviderError para control de fallos y rate limits
-│   │   │   ├── finnhub.js          # Cliente de Finnhub para búsqueda de símbolos y perfil de empresa
+│   │   │   ├── finnhub.js          # Cliente de Finnhub para búsqueda de símbolos, cotizaciones (/quote) y perfil de empresa
+│   │   │   ├── alphavantage.js     # Cliente de Alpha Vantage para fundamentales (OVERVIEW, estados contables) y cotización global
 │   │   │   ├── openfigi.js         # Cliente de OpenFIGI para mapeo de tickers US a FIGI y ShareClass FIGI
-│   │   │   └── marketData.test.js  # Tests unitarios de los adaptadores de Finnhub y OpenFIGI
+│   │   │   └── marketData.test.js  # Tests unitarios de los adaptadores de Finnhub, Alpha Vantage y OpenFIGI
 │   │   ├── portfolio.js            # [Módulo viejo Inversiones] Lógica financiera de cartera; re-exporta funciones migradas a fx.js
 │   │   ├── portfolio.test.js       # Tests unitarios de cálculos FX y conversiones
 │   │   ├── portfolioQueries.js     # [Módulo viejo Inversiones] Posiciones valuadas (loadPositions); re-exporta funciones migradas a accountQueries.js
@@ -150,14 +156,14 @@ Control-Financiero-AntiGravity/
         │   │       ├── FxRateModal.jsx # Carga y consulta de cotizaciones de referencia
         │   │       ├── PaymentMethodMappingModal.jsx # Vinculación de medios de pago con cuentas (crear, vincular o ignorar)
         │   │       └── TransferModal.jsx # Transferencias entre cuentas con comisiones
-        │   ├── cartera/            # Nuevo módulo integral de Cartera (C1)
-        │   │   ├── labels.js       # Constantes y etiquetas de clases de activos, monedas, calls y colores
-        │   │   ├── CarteraView.jsx # Vista contenedora con selector de sub-pestañas (Catálogo y Watchlists)
-        │   │   ├── CatalogView.jsx # Catálogo de activos con buscador en tiempo real, filtros por categoría y clase, badges y calls
+        │   ├── cartera/            # Nuevo módulo integral de Cartera (C1–C2)
+        │   │   ├── labels.js       # Constantes y etiquetas de clases de activos, monedas, calls, colores, proveedores y fuentes de precio
+        │   │   ├── CarteraView.jsx # Vista contenedora con sub-pestañas (Catálogo y Watchlists), refresco con TTL 15m y barra de estado de rotación
+        │   │   ├── CatalogView.jsx # Catálogo de activos con buscador, filtros, calls y columnas de mercado (Precio, Upside, PE fwd, ROIC, FCF yield)
         │   │   ├── WatchlistsView.jsx # Gestor interactivo de listas de seguimiento con notas por activo y accesos rápidos
         │   │   └── modals/         # Modales de operaciones de cartera
         │   │       ├── AssetSearchModal.jsx # Buscador en vivo de activos con autocompletado externo o alta manual
-        │   │       ├── AssetModal.jsx       # Alta manual y edición integral de activos (tesis, calls, categoría, notas)
+        │   │       ├── AssetModal.jsx       # Alta y edición integral: tesis, calls, categoría, notas, datos de mercado (DCF/múltiplos) y precio manual
         │   │       ├── CategoriesModal.jsx  # Gestión completa de categorías de cartera (nombre y color HEX)
         │   │       ├── AddToWatchlistModal.jsx # Vinculación de activos a listas de seguimiento con notas
         │   │       └── WatchlistModal.jsx   # Creación y renombramiento de watchlists
@@ -219,12 +225,18 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 | `cartera_listings` | `id`, `asset_id` (FK -> cartera_assets.id ON DELETE CASCADE), `ticker`, `exchange`, `currency`, `figi`, `provider_symbol`, `is_primary`, `created_at` | Cotizaciones/listings del activo por mercado (`UNIQUE(ticker, exchange)`). **Decisión D5**: la columna `currency` se valida en código (`CARTERA_CURRENCIES`) y no lleva constraint `CHECK` estático en SQLite. |
 | `cartera_watchlists` | `id`, `name` (UNIQUE NOCASE), `created_at` | Listas de seguimiento personalizadas de activos. |
 | `cartera_watchlist_items` | `watchlist_id` (FK -> cartera_watchlists.id ON DELETE CASCADE), `asset_id` (FK -> cartera_assets.id ON DELETE CASCADE), `note`, `added_at` | Ítems asociados a una lista de seguimiento con notas individuales (`PRIMARY KEY(watchlist_id, asset_id)`). |
+| `cartera_prices` | `listing_id` (FK -> cartera_listings.id ON DELETE CASCADE), `source` ('finnhub'\|'alphavantage'\|'manual'), `price` (REAL >= 0), `currency`, `as_of`, `fetched_at` | Historial y cotizaciones de mercado de listings (`PRIMARY KEY(listing_id, source)`). TTL de 15 minutos para proveedores automáticos. |
+| `cartera_fundamentals` | `id`, `asset_id` (FK -> cartera_assets.id ON DELETE CASCADE), `kind` ('overview'\|'statements'), `source` ('alphavantage'\|'finnhub'), `fetched_at`, ratios de overview (`pe_trailing`, `pe_forward`, `peg`, `eps_ttm`, `shares_outstanding`, `beta`, `ev_to_ebitda`, `roe`, `gross_margin`, `operating_margin`, `net_margin`, `revenue_growth_yoy`, `earnings_growth_yoy`, `dividend_yield`, `week_52_high`, `week_52_low`, `market_cap`, `analyst_target`, `target_currency`, consensos de analistas, `latest_quarter`) y métricas contables (`roic`, `fcf_ttm`, `ebitda_ttm`, `total_cash`, `total_debt`, `interest_expense_ttm`, `effective_tax_rate`, `buyback_yield`, `statements_period`) | Snapshots periódicos de métricas fundamentales y estados contables para análisis y valuación DCF (`INDEX: asset_id, kind, fetched_at`). |
+| `cartera_api_calls` | `id`, `provider` ('finnhub'\|'alphavantage'), `endpoint`, `symbol`, `status`, `called_at` | Registro de auditoría y presupuesto de llamadas a APIs externas. **Queda fuera del backup**. (`INDEX: provider, called_at`). |
 
-> **Reglas de negocio y decisiones del módulo de Cartera (C1):**
+> **Reglas de negocio y decisiones del módulo de Cartera (C1–C2):**
 > - **Decisión D5 (Monedas en listings)**: La columna `currency` de `cartera_listings` no posee un constraint `CHECK` estático en la tabla; se valida exclusivamente en código mediante la lista `CARTERA_CURRENCIES` (`ARS`, `USD`, `USDT`).
 > - **Agrupación multimerado y listings**: Un activo puede cotizar en más de un mercado o divisa (ej. Apple en NASDAQ como AAPL en USD y en BCBA como AAPL en ARS). Se vinculan bajo el mismo `cartera_assets` mediante ISIN o ShareClass FIGI.
 > - **Calls de inversión**: Cada activo posee un call personal opcional (`BUY`, `HOLD`, `HOLD_ROTATE`, `SELL`) con su timestamp de actualización (`my_call_updated_at`) y tesis de inversión editable (`my_thesis`).
-> - **Privacidad estricta en llamadas salientes**: Las llamadas hacia `finnhub.io` y `api.openfigi.com` se originan **exclusivamente desde el backend** enviando únicamente el ticker o texto de búsqueda como parámetro. Nunca se transmiten saldos, transacciones, montos, cuentas ni información sensible del usuario.
+> - **Privacidad estricta en llamadas salientes**: Las llamadas hacia `finnhub.io`, `alphavantage.co` y `api.openfigi.com` se originan **exclusivamente desde el backend** enviando únicamente el ticker o texto de búsqueda como parámetro. Nunca se transmiten saldos, transacciones, montos, cuentas ni información sensible del usuario.
+> - **Cotizaciones y TTL de Precios (C2)**: Precios de Finnhub (`/quote`) con TTL de 15 minutos en memoria de base de datos; botón de refresco manual con `force=1` para forzar actualización de mercado; soporte de precio manual (`source = 'manual'`) con prioridad sobre precios de proveedores externos cuando es el más reciente; borrado de precio manual que restituye el precio de proveedor.
+> - **Presupuesto y Rotación de Fundamentales (C2)**: Límite estricto de 20 llamadas cada 24 horas para Alpha Vantage (`ALPHAVANTAGE_API_KEY`) registrado en `cartera_api_calls`. Rotación en segundo plano cada 7 días para activos US (`stock`, `etf`). Si Alpha Vantage responde restricción premium en `OVERVIEW`, se activa fallback automático e indoloro a Finnhub (`/stock/metric?metric=all`, `/stock/profile2`, `/stock/recommendation`) mediante `finnhubMetricsToSnapshot`. Estados contables (`INCOME_STATEMENT`, `BALANCE_SHEET`, `CASH_FLOW`) solo se solicitan si hay nuevo trimestre fiscal (`needsStatements`).
+> - **Motor de Valuación DCF y Múltiplos (C2)**: Ratios financieros almacenados como fracción decimal (`0.25 = 25%`). Valuación computada on-the-fly (`buildFundamentals`) combinando DCF por FCF proyectado a 5 años (con WACC vía CAPM, tasa libre de riesgo US10Y al 4.25%, ERP 5.0%, beta acotada 0.5-2.0, perpetual growth rate 2.5%, margen de seguridad 20%) y múltiplos comparables (EV/EBITDA, P/E, P/FCF), arrojando valor justo ponderado (`fair_value`), `upside` porcentual y señal de inversión.
 
 > **Reglas de negocio del módulo de Estrategias:**
 > - **Alcance de la cartera real**: solo las posiciones abiertas y la liquidez de cuentas con `include_in_portfolio = 1`.
@@ -299,8 +311,8 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 - `GET /api/settings/telegram/status`: Devuelve el estado en tiempo real del servicio de bot de Telegram (`isRunning`, `isEnabled`, `hasToken`, `hasChatId`, `username`, `botName`, `lastError`).
 - `POST /api/settings/telegram/test`: Valida un token contra la API oficial de Telegram (`getMe`) devolviendo el nombre y usuario del bot sin guardar cambios en la base de datos.
 - `GET /api/settings/whisper/diagnostics`: Ejecuta diagnóstico en caliente de Whisper CLI y FFmpeg. Detecta binarios, valida el modelo .bin, detecta aceleradores GPU Vulkan disponibles (AMD/NVIDIA/Intel), devuelve `activePrompt` dinámico y dispositivos utilizables o capacidades de CPU.
-- `GET /api/settings/backup`: **Exportación total JSON** (v1.6) de todas las tablas base (`categories`, `subdivisions`, `fixed_expenses`, `fixed_expense_versions`, `fixed_expense_payments`, `installments`, `installment_payments`, `transactions` con `account_id`, `settings`), tablas del módulo patrimonio, inversiones, estrategias y mapeos (`accounts`, `fx_rates`, `account_transfers`, `currency_conversions`, `account_movements`, `investment_assets`, `asset_trades`, `asset_yields`, `investment_strategies`, `strategy_allocations`, `payment_method_accounts`) y tablas del nuevo módulo de Cartera (`cartera_categories`, `cartera_assets`, `cartera_listings`, `cartera_watchlists`, `cartera_watchlist_items`).
-- `POST /api/settings/restore`: **Restauración total JSON** atómica con transacción SQLite y validación de estructura. Soporta backups v1.6 y retrocompatibilidad con versiones anteriores (v1.0 a v1.5, preservando datos existentes si no están en el backup).
+- `GET /api/settings/backup`: **Exportación total JSON** (v1.7) de todas las tablas base (`categories`, `subdivisions`, `fixed_expenses`, `fixed_expense_versions`, `fixed_expense_payments`, `installments`, `installment_payments`, `transactions` con `account_id`, `settings`), tablas del módulo patrimonio, inversiones, estrategias y mapeos (`accounts`, `fx_rates`, `account_transfers`, `currency_conversions`, `account_movements`, `investment_assets`, `asset_trades`, `asset_yields`, `investment_strategies`, `strategy_allocations`, `payment_method_accounts`) y tablas del nuevo módulo de Cartera (`cartera_categories`, `cartera_assets`, `cartera_listings`, `cartera_watchlists`, `cartera_watchlist_items`, `cartera_prices`, `cartera_fundamentals`). La tabla `cartera_api_calls` se excluye del backup por ser de auditoría volátil.
+- `POST /api/settings/restore`: **Restauración total JSON** atómica con transacción SQLite y validación de estructura. Soporta backups v1.7 y retrocompatibilidad con versiones anteriores (v1.0 a v1.6, preservando datos existentes si no están en el backup).
 
 ### H. Cuentas y Patrimonio (`server/routes/accounts.js`)
 - `GET /api/accounts/payment-methods`: Lista medios de pago únicos de transacciones con contadores (`tx_count`, `linked_count`), estado (`mapped`, `ignored`, `pending`) y sugerencias de vinculación (`suggested_account_id`, `suggested_type`, `suggested_action`).
@@ -372,9 +384,9 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 - `PUT /api/cartera/categories/:id`: Modifica el nombre y/o color de una categoría existente.
 - `DELETE /api/cartera/categories/:id`: Elimina una categoría desvinculando activos huérfanos (`ON DELETE SET NULL`).
 - `GET /api/cartera/search?q=`: Búsqueda en tiempo real de símbolos y activos en Finnhub/OpenFIGI; detecta si el ticker ya se encuentra registrado en el catálogo local (`registered_asset_id`).
-- `GET /api/cartera/assets`: Lista activos del catálogo con filtros avanzados (`q`, `category_id`, `asset_class`, `watchlist_id`, `include_inactive`), devolviendo cotizaciones/listings anidados.
+- `GET /api/cartera/assets`: Lista activos del catálogo con filtros avanzados (`q`, `category_id`, `asset_class`, `watchlist_id`, `include_inactive`), devolviendo cotizaciones/listings anidados con `price` por listing, cotización primaria (`price`), cotización manual (`manual_price`) y fundamentales completos (`fundamentals`) con valuación DCF y múltiplos (`valuation`) calculada al vuelo.
 - `POST /api/cartera/assets`: Registra un nuevo activo y su cotización primaria, con soporte de enriquecimiento externo automático (Finnhub / OpenFIGI) o reutilización de activo si ya existe por ISIN/FIGI.
-- `GET /api/cartera/assets/:id`: Obtiene el detalle completo de un activo específico y sus cotizaciones asociadas.
+- `GET /api/cartera/assets/:id`: Obtiene el detalle completo de un activo específico y sus cotizaciones asociadas, junto con `price`, `manual_price` y `fundamentals` (con `valuation` calculada por el motor DCF/Múltiplos).
 - `PUT /api/cartera/assets/:id`: Actualiza datos del activo (nombre, clase, categoría, ISIN, país, sector, industria, descripción, notas, call de inversión `BUY`/`HOLD`/`HOLD_ROTATE`/`SELL` y tesis).
 - `DELETE /api/cartera/assets/:id`: Elimina un activo del catálogo y sus cotizaciones asociadas en cascada.
 - `DELETE /api/cartera/listings/:id`: Elimina una cotización específica (bloquea con 409 si es la única restante del activo; promueve otra a primaria si correspondía).
@@ -386,6 +398,12 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 - `POST /api/cartera/watchlists/:id/items`: Agrega un activo a una lista de seguimiento con nota individual opcional.
 - `PUT /api/cartera/watchlists/:id/items/:assetId`: Modifica la nota de un activo dentro de la lista de seguimiento.
 - `DELETE /api/cartera/watchlists/:id/items/:assetId`: Desvincula un activo de una lista de seguimiento.
+
+### O. Cartera: Mercado, Cotizaciones y Fundamentales (`server/routes/carteraMarket.js`)
+- `POST /api/cartera/market/refresh`: Refresca cotizaciones de listings primarios mediante Finnhub (respetando TTL de 15 minutos; `force=1` para forzar refresco y fallback a Alpha Vantage para listings US sin precio) y dispara en segundo plano la rotación de fundamentales (`fundamentals=1`, default) con presupuesto controlado de 20 llamadas/24h.
+- `GET /api/cartera/market/refresh/status`: Consulta el estado en tiempo real del servicio de mercado (si la rotación está en ejecución, timestamp del último refresco, ítems pendientes/actualizados/fallidos, advertencias y llamadas consumidas a Alpha Vantage en las últimas 24 horas).
+- `PUT /api/cartera/market/listings/:id/price`: Carga o actualiza una cotización manual (`source='manual'`) para un listing con fecha opcional (`as_of`), redondeada según la divisa del listing.
+- `DELETE /api/cartera/market/listings/:id/price`: Elimina la cotización manual de un listing, restituyendo la visibilidad de la última cotización provista por API externa si existiera.
 
 ---
 
@@ -405,7 +423,7 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 7. `'distribution'`: Renderiza `CategoryAnalyticsView.jsx` (vista analítica con Sunburst concéntrico, Pie Drill-down y Top 10).
 8. `'categories'`: Renderiza `CategoriesManager.jsx` (gestor de categorías y subdivisiones).
 9. `'investments'`: Renderiza `investments/InvestmentsView.jsx` (sub-pestañas Patrimonio y Cuentas / Portafolio / Estrategias / Historial). Incluye botón para vincular medios de pago con cuentas (`PaymentMethodMappingModal.jsx`).
-10. `'cartera'`: Renderiza `cartera/CarteraView.jsx` (nuevo módulo de Cartera, disponible en perfil Pro; sub-pestañas Catálogo y Buscador `CatalogView.jsx` y Listas de seguimiento `WatchlistsView.jsx`).
+10. `'cartera'`: Renderiza `cartera/CarteraView.jsx` (nuevo módulo de Cartera C1–C2, disponible en perfil Pro; refresco automático al montar con TTL 15m, barra de estado y rotación en background; sub-pestañas Catálogo y Buscador `CatalogView.jsx` con columnas de mercado [Precio, Upside, PE fwd, ROIC, FCF yield] y Listas de seguimiento `WatchlistsView.jsx`).
 
 ### B. Modales Globales y de Vistas
 - `SmartUploadModal.jsx`: Drag & drop, pegar comprobante (<kbd>Ctrl</kbd> + <kbd>V</kbd>), escaneo automático, selector opcional de cuenta y verificación lado a lado.
