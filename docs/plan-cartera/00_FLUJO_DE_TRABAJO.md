@@ -3,6 +3,7 @@
 > **Leé este archivo COMPLETO antes de cualquier fase.** Todas las fases (`C0` … `C8`) asumen que conocés estas reglas y el contrato técnico común (sección 5).
 > El diseño, la investigación de APIs y la justificación de cada decisión están en [`01_DECISIONES_Y_MODELO.md`](01_DECISIONES_Y_MODELO.md). Las ideas originales, en [`00_BORRADOR_IDEAS.md`](00_BORRADOR_IDEAS.md).
 > La especificación técnica del motor cuantitativo de valuación (DCF de 2 etapas, múltiplos P/E, valor intrínseco, margen de seguridad y zonas de compra) está en [`ESPECIFICACION_VALUACION_DCF.md`](ESPECIFICACION_VALUACION_DCF.md), aplicándose en las fases C2, C5 y C6.
+> La especificación de la arquitectura de debate multi-perspectiva (*Bull vs. Bear + Portfolio Manager*, inspirada en *TradingAgents*) y la triple columna de decisión (`Tu Call` | `Señal DCF` | `Call IA`) está en [`ESPECIFICACION_TRADING_AGENTS_C5.md`](ESPECIFICACION_TRADING_AGENTS_C5.md), aplicándose en las fases C5 y C6.
 > Este directorio es la **especificación ejecutable**: si un archivo de fase y `01_DECISIONES_Y_MODELO.md` se contradicen, **manda el archivo de fase**. Si un archivo de fase contradice el código real, **no se corrige solo: se frena y se avisa**.
 > Los planes de `docs/plan-inversiones/` describen el módulo viejo: sirven como referencia de estilo y de código existente, pero **no se implementan**.
 
