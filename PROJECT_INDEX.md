@@ -3,7 +3,7 @@
 > **⚠️ PROTOCOLO OBLIGATORIO DE MANTENIMIENTO PARA LA IA (Antigravity):**
 > Este documento es la fuente de verdad arquitectónica del proyecto. Cada vez que desarrollemos o modifiquemos una funcionalidad, agreguemos endpoints, creemos componentes o alteremos el esquema de base de datos, **la IA DEBE actualizar este archivo** para mantener sincronizado el mapa de navegación rápido y evitar inspecciones de carpetas innecesarias o pérdida de contexto entre sesiones.
 >
-> *Última actualización: 2026-10-14*
+> *Última actualización: 2026-10-16*
 
 ---
 
@@ -14,6 +14,17 @@ Control-Financiero-AntiGravity/
 ├── .gitignore                      # Reglas de exclusión de Git (protege data/*.db, uploads/*, .env, node_modules)
 ├── README.md                       # Documentación general para el usuario final
 ├── PROJECT_INDEX.md                # [ESTE ARCHIVO] Mapa jerárquico técnico y contexto de arquitectura para IA
+├── AGENTS.md                       # Reglas obligatorias para agentes de IA (Antigravity y Claude Code)
+├── CLAUDE.md                       # Configuración del Orquestador Puro para Claude Code y flujo /atomic
+├── MEMORY/                         # Memoria persistente para aislamiento de contexto entre sesiones
+│   ├── architecture.md             # Resumen ejecutivo de alta densidad del stack, módulos e invariantes
+│   └── active_tasks.md             # Cola de seguimiento de tareas atómicas y coordenadas de exploración
+├── .claude/                        # Configuración nativa de subagentes y skills para Claude Code
+│   ├── agents/                     # Subagentes especializados (explorer, planner, implementer, auditor)
+│   └── skills/atomic/SKILL.md      # Skill /atomic para ciclo de tareas atómicas en Claude Code
+├── .agents/                        # Customizaciones de workspace para Google Antigravity (Gemini)
+│   ├── subagents/                  # Plantillas de define_subagent (explorer, planner, implementer, auditor)
+│   └── skills/atomic/SKILL.md      # Skill /atomic descubrible automáticamente en Antigravity
 ├── SECURITY_AUDIT.md               # Informe de auditoría de seguridad, vulnerabilidades y plan de mitigación
 ├── DEPENDENCIES.md                 # Catálogo detallado de librerías, versiones validadas y guía de instalación
 ├── GUIA_WHISPER.md                 # Guía paso a paso y comandos para instalar Whisper.cpp y modelos en cualquier ruta de Windows
