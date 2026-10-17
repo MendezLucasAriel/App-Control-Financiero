@@ -8,17 +8,35 @@ import {
   secondaryButtonClass,
   ErrorBox
 } from '../../common/ui';
-import { ASSET_CLASSES, CALLS } from '../labels';
-import { formatDate } from '../../../utils/format';
-
-const isValidExchange = (ex) => typeof ex === 'string' && /^[A-Z0-9]{1,10}$/.test(ex.trim().toUpperCase());
+import {
+  ASSET_CLASSES,
+  CALLS,
+  PRICE_SOURCE_LABELS,
+  VALUATION_SIGNAL_LABELS,
+  ageLabel,
+  valuationSignalClass
+} from '../labels';
+import {
+  formatDate,
+  formatMoney,
+  formatPct,
+  formatDecimal,
+  normalizeDecimalInput
+} from '../../../utils/format';
 import {
   updateCarteraAsset,
   deleteCarteraAsset,
-  deleteCarteraListing
+  deleteCarteraListing,
+  setCarteraManualPrice,
+  deleteCarteraManualPrice,
+  fetchCarteraAsset
 } from '../../../services/api';
 
+const isValidExchange = (ex) => typeof ex === 'string' && /^[A-Z0-9]{1,10}$/.test(ex.trim().toUpperCase());
+
 export default function AssetModal({ asset, categories = [], onClose, onSaved }) {
+  const [assetData, setAssetData] = useState(asset);
+
   const [name, setName] = useState(asset.name || '');
   const [assetClass, setAssetClass] = useState(asset.asset_class || 'stock');
   const [categoryId, setCategoryId] = useState(asset.category_id ?? '');
@@ -39,6 +57,83 @@ export default function AssetModal({ asset, categories = [], onClose, onSaved })
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState(null);
 
+  // Primary listing & Manual price state
+  const primaryListing = listings.find((l) => Boolean(l.is_primary)) || listings[0] || null;
+  const [manualPriceInput, setManualPriceInput] = useState(
+    asset.manual_price ? String(asset.manual_price.price) : ''
+  );
+  const [manualDateInput, setManualDateInput] = useState(
+    asset.manual_price?.as_of?.slice(0, 10) || new Date().toISOString().slice(0, 10)
+  );
+  const [savingManualPrice, setSavingManualPrice] = useState(false);
+  const [manualPriceError, setManualPriceError] = useState(null);
+
+  const handleSaveManualPrice = async () => {
+    if (!primaryListing) return;
+    const normalizedPrice = normalizeDecimalInput(manualPriceInput);
+    if (!normalizedPrice || Number(normalizedPrice) <= 0) {
+      setManualPriceError('Ingresá un precio numérico mayor a cero.');
+      return;
+    }
+    setSavingManualPrice(true);
+    setManualPriceError(null);
+    try {
+      const res = await setCarteraManualPrice(primaryListing.id, {
+        price: normalizedPrice,
+        date: manualDateInput || undefined
+      });
+      if (res.success) {
+        const refreshed = await fetchCarteraAsset(asset.id);
+        if (refreshed.success && refreshed.data) {
+          setAssetData(refreshed.data);
+          if (refreshed.data.listings) {
+            setListings(refreshed.data.listings);
+          }
+          if (refreshed.data.manual_price) {
+            setManualPriceInput(String(refreshed.data.manual_price.price));
+            setManualDateInput(
+              refreshed.data.manual_price.as_of?.slice(0, 10) || new Date().toISOString().slice(0, 10)
+            );
+          }
+        }
+        onSaved?.();
+      } else {
+        setManualPriceError(res.error || 'Error al guardar el precio manual.');
+      }
+    } catch (err) {
+      setManualPriceError(err.message || 'Error de conexión.');
+    } finally {
+      setSavingManualPrice(false);
+    }
+  };
+
+  const handleDeleteManualPrice = async () => {
+    if (!primaryListing) return;
+    if (!window.confirm('¿Quitar el precio manual?')) return;
+    setSavingManualPrice(true);
+    setManualPriceError(null);
+    try {
+      const res = await deleteCarteraManualPrice(primaryListing.id);
+      if (res.success) {
+        const refreshed = await fetchCarteraAsset(asset.id);
+        if (refreshed.success && refreshed.data) {
+          setAssetData(refreshed.data);
+          if (refreshed.data.listings) {
+            setListings(refreshed.data.listings);
+          }
+          setManualPriceInput('');
+        }
+        onSaved?.();
+      } else {
+        setManualPriceError(res.error || 'Error al quitar el precio manual.');
+      }
+    } catch (err) {
+      setManualPriceError(err.message || 'Error de conexión.');
+    } finally {
+      setSavingManualPrice(false);
+    }
+  };
+
   const handleDeleteListing = async (listingId) => {
     if (!window.confirm('¿Eliminar esta cotización?')) return;
 
@@ -48,6 +143,10 @@ export default function AssetModal({ asset, categories = [], onClose, onSaved })
       const res = await deleteCarteraListing(listingId);
       if (res.success) {
         setListings((prev) => prev.filter((l) => l.id !== listingId));
+        const refreshed = await fetchCarteraAsset(asset.id);
+        if (refreshed.success && refreshed.data) {
+          setAssetData(refreshed.data);
+        }
         onSaved?.();
       } else {
         setError(res.error || 'Error al eliminar la cotización.');
@@ -124,6 +223,10 @@ export default function AssetModal({ asset, categories = [], onClose, onSaved })
       setError(err.message || 'Error de conexión.');
     }
   };
+
+  const currentPrice = assetData.price || primaryListing?.price || null;
+  const manualPrice = assetData.manual_price || null;
+  const f = assetData.fundamentals || null;
 
   return (
     <ModalShell title="Editar activo" onClose={onClose} maxWidth="max-w-2xl">
@@ -283,6 +386,347 @@ export default function AssetModal({ asset, categories = [], onClose, onSaved })
               />
               <span className="text-xs font-medium text-slate-200">Activo (visible en operaciones)</span>
             </label>
+          </div>
+        </div>
+
+        {/* Sección Datos de mercado */}
+        <div className="pt-2">
+          <div className="bg-slate-950/40 border border-slate-800 rounded-xl p-4 space-y-4">
+            {/* Encabezado: Precio actual */}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-3">
+              <div>
+                <h4 className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
+                  Datos de mercado
+                </h4>
+                <div className="flex items-center gap-2 mt-1">
+                  {currentPrice ? (
+                    <>
+                      <span className="text-lg font-bold text-white font-mono">
+                        {formatMoney(currentPrice.price, currentPrice.currency, {
+                          maxDecimals: currentPrice.price < 1 ? 6 : 2
+                        })}
+                      </span>
+                      <span className="text-xs text-slate-400">
+                        · {PRICE_SOURCE_LABELS[currentPrice.source] || currentPrice.source}
+                        {currentPrice.as_of ? ` (${formatDate(currentPrice.as_of.slice(0, 10))})` : ''}
+                        {currentPrice.fetched_at ? ` · ${ageLabel(currentPrice.fetched_at)}` : ''}
+                      </span>
+                    </>
+                  ) : (
+                    <span className="text-xs text-slate-400">Sin precio</span>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Carga de precio manual */}
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-xs font-medium text-slate-300">
+                  Precio manual {primaryListing ? `(${primaryListing.ticker})` : ''}
+                </label>
+                {manualPrice && (
+                  <div className="flex items-center gap-2 text-xs">
+                    <span className="text-amber-300 font-mono">
+                      Manual: {formatMoney(manualPrice.price, manualPrice.currency, {
+                        maxDecimals: manualPrice.price < 1 ? 6 : 2
+                      })}
+                      {manualPrice.as_of ? ` del ${formatDate(manualPrice.as_of.slice(0, 10))}` : ''}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleDeleteManualPrice}
+                      disabled={savingManualPrice}
+                      className="text-rose-400 hover:text-rose-300 text-xs font-semibold underline underline-offset-2 transition disabled:opacity-40"
+                    >
+                      Quitar precio manual
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                <div className="flex-1 min-w-[120px]">
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    placeholder="0.00"
+                    value={manualPriceInput}
+                    onChange={(e) => setManualPriceInput(e.target.value)}
+                    className={`${inputClass} font-mono text-sm`}
+                    disabled={savingManualPrice || !primaryListing}
+                  />
+                </div>
+                <div className="w-full sm:w-40">
+                  <input
+                    type="date"
+                    value={manualDateInput}
+                    onChange={(e) => setManualDateInput(e.target.value)}
+                    className={`${inputClass} text-xs`}
+                    disabled={savingManualPrice || !primaryListing}
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={handleSaveManualPrice}
+                  disabled={savingManualPrice || !manualPriceInput.trim() || !primaryListing}
+                  className={`${secondaryButtonClass} whitespace-nowrap text-xs`}
+                >
+                  {savingManualPrice ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin mr-1 inline" />
+                  ) : null}
+                  Guardar precio manual
+                </button>
+              </div>
+              {manualPriceError && <ErrorBox message={manualPriceError} />}
+            </div>
+
+            {/* Fundamentales o aviso de pendientes */}
+            {f ? (
+              <>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 pt-2 border-t border-slate-800/80">
+                  <div className="bg-slate-900/60 p-2 rounded-lg border border-slate-800/60">
+                    <div className="text-[11px] text-slate-400 truncate">PE forward</div>
+                    <div className="text-xs font-semibold text-slate-200 font-mono mt-0.5 truncate">
+                      {formatDecimal(f.pe_forward, 1)}
+                    </div>
+                  </div>
+                  <div className="bg-slate-900/60 p-2 rounded-lg border border-slate-800/60">
+                    <div className="text-[11px] text-slate-400 truncate">PE trailing</div>
+                    <div className="text-xs font-semibold text-slate-200 font-mono mt-0.5 truncate">
+                      {formatDecimal(f.pe_trailing, 1)}
+                    </div>
+                  </div>
+                  <div className="bg-slate-900/60 p-2 rounded-lg border border-slate-800/60">
+                    <div className="text-[11px] text-slate-400 truncate">PEG</div>
+                    <div className="text-xs font-semibold text-slate-200 font-mono mt-0.5 truncate">
+                      {formatDecimal(f.peg, 2)}
+                    </div>
+                  </div>
+                  <div className="bg-slate-900/60 p-2 rounded-lg border border-slate-800/60">
+                    <div className="text-[11px] text-slate-400 truncate">EV/EBITDA</div>
+                    <div className="text-xs font-semibold text-slate-200 font-mono mt-0.5 truncate">
+                      {formatDecimal(f.ev_to_ebitda, 1)}
+                    </div>
+                  </div>
+                  <div className="bg-slate-900/60 p-2 rounded-lg border border-slate-800/60">
+                    <div className="text-[11px] text-slate-400 truncate">ROE</div>
+                    <div className="text-xs font-semibold text-slate-200 font-mono mt-0.5 truncate">
+                      {f.roe != null ? formatPct(f.roe * 100, { signed: false, decimals: 1 }) : '—'}
+                    </div>
+                  </div>
+                  <div className="bg-slate-900/60 p-2 rounded-lg border border-slate-800/60">
+                    <div className="text-[11px] text-slate-400 truncate">ROIC</div>
+                    <div className="text-xs font-semibold text-slate-200 font-mono mt-0.5 truncate">
+                      {f.roic != null ? formatPct(f.roic * 100, { signed: false, decimals: 1 }) : '—'}
+                    </div>
+                  </div>
+                  <div className="bg-slate-900/60 p-2 rounded-lg border border-slate-800/60">
+                    <div className="text-[11px] text-slate-400 truncate">Margen bruto</div>
+                    <div className="text-xs font-semibold text-slate-200 font-mono mt-0.5 truncate">
+                      {f.gross_margin != null
+                        ? formatPct(f.gross_margin * 100, { signed: false, decimals: 1 })
+                        : '—'}
+                    </div>
+                  </div>
+                  <div className="bg-slate-900/60 p-2 rounded-lg border border-slate-800/60">
+                    <div className="text-[11px] text-slate-400 truncate">Margen operativo</div>
+                    <div className="text-xs font-semibold text-slate-200 font-mono mt-0.5 truncate">
+                      {f.operating_margin != null
+                        ? formatPct(f.operating_margin * 100, { signed: false, decimals: 1 })
+                        : '—'}
+                    </div>
+                  </div>
+                  <div className="bg-slate-900/60 p-2 rounded-lg border border-slate-800/60">
+                    <div className="text-[11px] text-slate-400 truncate">Margen neto</div>
+                    <div className="text-xs font-semibold text-slate-200 font-mono mt-0.5 truncate">
+                      {f.net_margin != null
+                        ? formatPct(f.net_margin * 100, { signed: false, decimals: 1 })
+                        : '—'}
+                    </div>
+                  </div>
+                  <div className="bg-slate-900/60 p-2 rounded-lg border border-slate-800/60">
+                    <div className="text-[11px] text-slate-400 truncate">FCF yield</div>
+                    <div className="text-xs font-semibold text-slate-200 font-mono mt-0.5 truncate">
+                      {f.fcf_yield != null
+                        ? formatPct(f.fcf_yield * 100, { signed: false, decimals: 1 })
+                        : '—'}
+                    </div>
+                  </div>
+                  <div className="bg-slate-900/60 p-2 rounded-lg border border-slate-800/60">
+                    <div className="text-[11px] text-slate-400 truncate">Deuda Neta / EBITDA</div>
+                    <div className="text-xs font-semibold text-slate-200 font-mono mt-0.5 truncate">
+                      {formatDecimal(f.net_debt_to_ebitda, 2)}
+                    </div>
+                  </div>
+                  <div className="bg-slate-900/60 p-2 rounded-lg border border-slate-800/60">
+                    <div className="text-[11px] text-slate-400 truncate">Recompra anual (Buyback)</div>
+                    <div className="text-xs font-semibold text-slate-200 font-mono mt-0.5 truncate">
+                      {f.buyback_yield != null
+                        ? formatPct(f.buyback_yield * 100, { signed: true, decimals: 1 })
+                        : '—'}
+                    </div>
+                  </div>
+                  <div className="bg-slate-900/60 p-2 rounded-lg border border-slate-800/60">
+                    <div className="text-[11px] text-slate-400 truncate">Dividend yield</div>
+                    <div className="text-xs font-semibold text-slate-200 font-mono mt-0.5 truncate">
+                      {f.dividend_yield != null
+                        ? formatPct(f.dividend_yield * 100, { signed: false, decimals: 2 })
+                        : '—'}
+                    </div>
+                  </div>
+                  <div className="bg-slate-900/60 p-2 rounded-lg border border-slate-800/60">
+                    <div className="text-[11px] text-slate-400 truncate">Rango 52 sem.</div>
+                    <div className="text-xs font-semibold text-slate-200 font-mono mt-0.5 truncate">
+                      {f.week_52_low && f.week_52_high
+                        ? `${formatMoney(f.week_52_low, f.target_currency)} - ${formatMoney(
+                            f.week_52_high,
+                            f.target_currency
+                          )}`
+                        : '—'}
+                    </div>
+                  </div>
+                  <div className="bg-slate-900/60 p-2 rounded-lg border border-slate-800/60">
+                    <div className="text-[11px] text-slate-400 truncate">Precio objetivo</div>
+                    <div className="text-xs font-semibold text-slate-200 font-mono mt-0.5 truncate">
+                      {formatMoney(f.analyst_target, f.target_currency)}
+                    </div>
+                  </div>
+                  <div className="bg-slate-900/60 p-2 rounded-lg border border-slate-800/60">
+                    <div className="text-[11px] text-slate-400 truncate">Upside</div>
+                    <div className="text-xs font-semibold text-slate-200 font-mono mt-0.5 truncate">
+                      {f.upside != null ? formatPct(f.upside * 100, { signed: true, decimals: 1 }) : '—'}
+                    </div>
+                  </div>
+                  <div className="bg-slate-900/60 p-2 rounded-lg border border-slate-800/60 sm:col-span-2">
+                    <div className="text-[11px] text-slate-400 truncate">Market cap</div>
+                    <div className="text-xs font-semibold text-slate-200 font-mono mt-0.5 truncate">
+                      {formatMoney(f.market_cap, f.target_currency, { maxDecimals: 0 })}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Sub-bloque Motor de Valuación DCF y Múltiplos */}
+                {f.valuation && (
+                  <div className="bg-slate-900/80 border border-slate-700/60 rounded-xl p-3 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
+                        Valuación DCF & Múltiplos
+                      </span>
+                      <span
+                        className={`text-xs font-bold px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 ${valuationSignalClass(
+                          f.valuation.signal
+                        )}`}
+                      >
+                        {VALUATION_SIGNAL_LABELS[f.valuation.signal] || f.valuation.signal}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
+                      <div>
+                        <span className="text-[11px] text-slate-400 block">Valor Justo Ponderado</span>
+                        <span className="font-bold text-white font-mono">
+                          {formatMoney(f.valuation.blended_fair_value, f.target_currency || 'USD')}
+                        </span>
+                      </div>
+
+                      <div>
+                        <span className="text-[11px] text-slate-400 block">Precio Justo Múltiplos</span>
+                        <span className="font-semibold text-slate-200 font-mono">
+                          {formatMoney(
+                            f.valuation.multiples_model?.fair_value_multiples,
+                            f.target_currency || 'USD'
+                          )}
+                        </span>
+                      </div>
+
+                      <div>
+                        <span className="text-[11px] text-slate-400 block">DCF (Salida / Gordon)</span>
+                        <span className="font-semibold text-slate-200 font-mono text-[11px]">
+                          {formatMoney(
+                            f.valuation.dcf_model?.dcf_intrinsic_exit_multiple,
+                            f.target_currency || 'USD'
+                          )}{' '}
+                          /{' '}
+                          {formatMoney(
+                            f.valuation.dcf_model?.dcf_intrinsic_gordon,
+                            f.target_currency || 'USD'
+                          )}
+                        </span>
+                      </div>
+
+                      <div>
+                        <span className="text-[11px] text-slate-400 block">Margen de Seguridad (MoS)</span>
+                        <span
+                          className={`font-semibold font-mono ${
+                            (f.valuation.margin_of_safety_pct || 0) >= 0
+                              ? 'text-emerald-400'
+                              : 'text-rose-400'
+                          }`}
+                        >
+                          {formatPct(f.valuation.margin_of_safety_pct)}
+                        </span>
+                      </div>
+
+                      <div>
+                        <span className="text-[11px] text-slate-400 block">Zona de Compra (≤)</span>
+                        <span className="font-semibold text-emerald-400 font-mono">
+                          {formatMoney(f.valuation.entry_buy_zone_below, f.target_currency || 'USD')}
+                        </span>
+                      </div>
+
+                      <div>
+                        <span className="text-[11px] text-slate-400 block">WACC estimado</span>
+                        <span className="font-semibold text-slate-200 font-mono">
+                          {f.valuation.inputs?.wacc != null
+                            ? formatPct(f.valuation.inputs.wacc * 100, {
+                                signed: false,
+                                decimals: 1
+                              })
+                            : '—'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Consenso de analistas */}
+                <div className="pt-2 border-t border-slate-800/80 text-xs">
+                  <span className="text-slate-400 block text-[11px] font-medium mb-1">
+                    Consenso de analistas:
+                  </span>
+                  {f.recommendations ? (
+                    <div className="text-slate-300 font-mono text-xs">
+                      Compra fuerte{' '}
+                      <span className="text-emerald-400 font-semibold">
+                        {f.recommendations.strong_buy}
+                      </span>{' '}
+                      · Compra{' '}
+                      <span className="text-emerald-300 font-semibold">{f.recommendations.buy}</span> ·{' '}
+                      Mantener <span className="text-sky-300 font-semibold">{f.recommendations.hold}</span>{' '}
+                      · Venta{' '}
+                      <span className="text-amber-300 font-semibold">{f.recommendations.sell}</span> ·{' '}
+                      Venta fuerte{' '}
+                      <span className="text-rose-400 font-semibold">
+                        {f.recommendations.strong_sell}
+                      </span>
+                    </div>
+                  ) : (
+                    <span className="text-slate-500 italic">Sin datos de analistas</span>
+                  )}
+                </div>
+
+                {/* Pie de fuente */}
+                <div className="text-xs text-slate-500 pt-1">
+                  Fuente: Alpha Vantage · actualizado {ageLabel(f.overview_fetched_at)}
+                  {f.statements_period ? ` · último balance ${formatDate(f.statements_period)}` : ''}
+                </div>
+              </>
+            ) : (
+              <div className="text-xs text-slate-500 pt-2 border-t border-slate-800/80">
+                Todavía no hay fundamentales. Se completan solos en la próxima actualización (hasta 20 consultas por día).
+              </div>
+            )}
           </div>
         </div>
 

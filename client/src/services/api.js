@@ -429,6 +429,10 @@ export async function fetchCarteraAssets(filters = {}) {
   const res = await fetch(`${API_BASE}/cartera/assets${buildQuery(filters)}`);
   return res.json();
 }
+export async function fetchCarteraAsset(id) {
+  const res = await fetch(`${API_BASE}/cartera/assets/${id}`);
+  return res.json();
+}
 export const createCarteraAsset = (data) => sendJson('POST', `${API_BASE}/cartera/assets`, data);
 export const updateCarteraAsset = (id, data) => sendJson('PUT', `${API_BASE}/cartera/assets/${id}`, data);
 export const deleteCarteraAsset = (id) => sendJson('DELETE', `${API_BASE}/cartera/assets/${id}`);
