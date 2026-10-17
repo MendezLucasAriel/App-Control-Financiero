@@ -1,4 +1,5 @@
 import { db } from '../db.js';
+import { pickBestPrice, buildFundamentals } from './carteraFundamentals.js';
 
 // Listings of several assets, grouped by asset id.
 function listingsByAsset(assetIds) {
@@ -28,16 +29,57 @@ function watchlistsByAsset(assetIds) {
   return result;
 }
 
+// Price rows of several listings, grouped by listing id.
+function pricesByListing(listingIds) {
+  const result = {};
+  if (listingIds.length === 0) return result;
+  const rows = db.prepare(`
+    SELECT listing_id, source, price, currency, as_of, fetched_at
+    FROM cartera_prices WHERE listing_id IN (${listingIds.map(() => '?').join(', ')})
+  `).all(...listingIds);
+  for (const r of rows) (result[r.listing_id] ||= []).push(r);
+  return result;
+}
+
+// Latest snapshot per kind ('overview' | 'statements') of several assets: { [assetId]: { overview, statements } }.
+function latestFundamentalsByAsset(assetIds) {
+  const result = {};
+  if (assetIds.length === 0) return result;
+  const rows = db.prepare(`
+    SELECT f.* FROM cartera_fundamentals f
+    WHERE f.asset_id IN (${assetIds.map(() => '?').join(', ')})
+      AND f.id = (
+        SELECT f2.id FROM cartera_fundamentals f2
+        WHERE f2.asset_id = f.asset_id AND f2.kind = f.kind
+        ORDER BY f2.fetched_at DESC, f2.id DESC LIMIT 1
+      )
+  `).all(...assetIds);
+  for (const r of rows) (result[r.asset_id] ||= {})[r.kind] = r;
+  return result;
+}
+
 function withRelations(rows) {
   const ids = rows.map((r) => r.id);
   const listings = listingsByAsset(ids);
   const watchlists = watchlistsByAsset(ids);
-  return rows.map(({ category_name, category_color, ...a }) => ({
-    ...a,
-    category: a.category_id ? { id: a.category_id, name: category_name, color: category_color } : null,
-    listings: listings[a.id] || [],
-    watchlists: watchlists[a.id] || []
-  }));
+  const listingIds = Object.values(listings).flat().map((l) => l.id);
+  const prices = pricesByListing(listingIds);
+  const fundamentals = latestFundamentalsByAsset(ids);
+  return rows.map(({ category_name, category_color, ...a }) => {
+    const assetListings = (listings[a.id] || []).map((l) => ({ ...l, price: pickBestPrice(prices[l.id]) }));
+    const primary = assetListings.find((l) => l.is_primary === 1) || assetListings[0] || null;
+    const price = primary?.price || null;
+    const f = fundamentals[a.id] || {};
+    return {
+      ...a,
+      category: a.category_id ? { id: a.category_id, name: category_name, color: category_color } : null,
+      listings: assetListings,
+      watchlists: watchlists[a.id] || [],
+      price,
+      manual_price: (prices[primary?.id] || []).find((p) => p.source === 'manual') || null,
+      fundamentals: buildFundamentals(f.overview || null, f.statements || null, price)
+    };
+  });
 }
 
 const ASSET_SELECT = `
