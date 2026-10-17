@@ -83,6 +83,7 @@ if errorlevel 1 goto :npm_install_fail
 echo.
 echo Verificando vulnerabilidades y aplicando correcciones (npm audit fix)...
 call npm.cmd audit fix
+powershell -NoProfile -Command "((Get-FileHash 'package.json', 'client/package.json' -Algorithm MD5 | Select-Object -ExpandProperty Hash) -join '') | Set-Content 'node_modules\.deps_hash'" >nul 2>&1
 
 echo.
 echo ========================================================
