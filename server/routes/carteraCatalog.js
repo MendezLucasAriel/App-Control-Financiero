@@ -5,6 +5,7 @@ import {
   CARTERA_CURRENCIES,
   ASSET_CLASSES,
   CALLS,
+  isUsExchange,
   normalizeTicker,
   isValidIsin,
   isValidHexColor,
@@ -308,8 +309,8 @@ router.post('/assets', async (req, res) => {
     let profile = null;
     let figis = null;
 
-    if (enrich && exchange === 'US') {
-      if (hasFinnhubKey()) {
+    if (enrich && (isUsExchange(exchange) || exchange === 'LSE')) {
+      if (isUsExchange(exchange) && hasFinnhubKey()) {
         try {
           profile = await getCompanyProfile(providerSymbol || ticker);
         } catch (err) {
@@ -322,7 +323,7 @@ router.post('/assets', async (req, res) => {
       }
 
       try {
-        figis = await mapUsTicker(ticker);
+        figis = await mapUsTicker(ticker, isUsExchange(exchange) ? 'US' : exchange);
         if (!figis) {
           warnings.push('OpenFIGI no encontró el ticker; el activo se registra sin FIGI.');
         }

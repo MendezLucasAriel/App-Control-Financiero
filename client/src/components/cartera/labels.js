@@ -32,3 +32,38 @@ export const COMMON_EXCHANGES = [
   { id: 'BCBA', label: 'BCBA / BYMA (Argentina)' },
   { id: 'OTHER', label: 'Otro mercado...' }
 ];
+
+export const PRICE_SOURCE_LABELS = { finnhub: 'Finnhub', alphavantage: 'Alpha Vantage', manual: 'Manual' };
+
+// "hace 5 min" style age from an ISO or SQLite UTC datetime.
+export function ageLabel(value, now = Date.now()) {
+  if (!value) return '—';
+  const iso = value.includes('T') ? value : `${value.replace(' ', 'T')}Z`;
+  const ms = now - new Date(iso).getTime();
+  if (!Number.isFinite(ms)) return '—';
+  const min = Math.floor(ms / 60000);
+  if (min < 1) return 'recién';
+  if (min < 60) return `hace ${min} min`;
+  const h = Math.floor(min / 60);
+  if (h < 24) return `hace ${h} h`;
+  const d = Math.floor(h / 24);
+  return `hace ${d} ${d === 1 ? 'día' : 'días'}`;
+}
+
+export const STALE_PRICE_MS = 24 * 60 * 60 * 1000;
+
+export const VALUATION_SIGNAL_LABELS = {
+  'STRONG BUY': 'COMPRA FUERTE',
+  BUY: 'COMPRA',
+  HOLD: 'MANTENER',
+  'REDUCE / TRIM': 'REDUCIR',
+  SELL: 'VENTA'
+};
+
+export function valuationSignalClass(signal) {
+  if (signal === 'STRONG BUY' || signal === 'BUY') return 'text-emerald-400';
+  if (signal === 'HOLD') return 'text-sky-400';
+  if (signal === 'REDUCE / TRIM') return 'text-amber-400';
+  if (signal === 'SELL') return 'text-rose-400';
+  return 'text-slate-500';
+}

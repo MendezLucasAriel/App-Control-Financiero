@@ -7,6 +7,7 @@ import path from 'node:path';
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'finanzas-test-'));
 const dbPath = path.join(tmpDir, 'finanzas.test.db');
 process.env.FINANZAS_DB_PATH = dbPath;
+process.env.NODE_ENV = 'test';
 
 // Create the schema once, before the test files run in parallel.
 const { db, initDatabase } = await import('../db.js');
@@ -28,7 +29,7 @@ db.close();
 
 const result = spawnSync(process.execPath, ['--test', 'server/**/*.test.js'], {
   stdio: 'inherit',
-  env: { ...process.env, FINANZAS_DB_PATH: dbPath }
+  env: { ...process.env, FINANZAS_DB_PATH: dbPath, NODE_ENV: 'test' }
 });
 
 fs.rmSync(tmpDir, { recursive: true, force: true });

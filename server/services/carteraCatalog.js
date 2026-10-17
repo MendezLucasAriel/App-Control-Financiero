@@ -3,6 +3,7 @@
 export const CARTERA_CURRENCIES = ['USD', 'ARS', 'USDT'];
 export const ASSET_CLASSES = ['stock', 'etf', 'crypto', 'cedear', 'bond', 'fund', 'other'];
 export const CALLS = ['BUY', 'HOLD', 'HOLD_ROTATE', 'SELL'];
+export const US_EXCHANGES = ['US', 'NASDAQ', 'NYSE', 'AMEX', 'NYSE ARCA', 'BATS'];
 
 const TICKER_REGEX = /^[A-Z0-9][A-Z0-9.\-]{0,19}$/;
 const ISIN_REGEX = /^[A-Z]{2}[A-Z0-9]{9}[0-9]$/;
@@ -102,3 +103,6 @@ export function normalizeExchangeName(finnhubExchangeStr) {
 
 export const normalizeExchangeCode = normalizeExchangeName;
 
+export function isUsExchange(exchange) {
+  return typeof exchange === 'string' && US_EXCHANGES.includes(exchange.trim().toUpperCase());
+}

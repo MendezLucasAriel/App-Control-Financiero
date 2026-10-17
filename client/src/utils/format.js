@@ -99,3 +99,10 @@ export function getCurrentLocalTime() {
   const minutes = String(now.getMinutes()).padStart(2, '0');
   return `${hours}:${minutes}`;
 }
+
+// Plain number with up to `decimals` decimals (ratios like P/E). '—' when missing.
+export function formatDecimal(value, decimals = 1) {
+  if (value === null || value === undefined || Number.isNaN(Number(value))) return '—';
+  return new Intl.NumberFormat('es-AR', { maximumFractionDigits: decimals }).format(Number(value));
+}
+

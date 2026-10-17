@@ -21,7 +21,7 @@ import {
 import WatchlistModal from './modals/WatchlistModal';
 import AddToWatchlistModal from './modals/AddToWatchlistModal';
 
-export default function WatchlistsView() {
+export default function WatchlistsView({ reloadToken = 0 }) {
   const [watchlists, setWatchlists] = useState([]);
   const [selectedWatchlistId, setSelectedWatchlistId] = useState(null); // null = "Todas"
   const [items, setItems] = useState([]);
@@ -77,7 +77,7 @@ export default function WatchlistsView() {
 
   useEffect(() => {
     loadData(selectedWatchlistId);
-  }, [selectedWatchlistId, loadData]);
+  }, [selectedWatchlistId, loadData, reloadToken]);
 
   const selectedWatchlist =
     selectedWatchlistId !== null

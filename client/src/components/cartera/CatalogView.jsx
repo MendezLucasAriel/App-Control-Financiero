@@ -6,19 +6,32 @@ import {
   secondaryButtonClass,
   ErrorBox
 } from '../common/ui';
+import { formatMoney, formatPct, formatDecimal } from '../../utils/format';
 import {
   ASSET_CLASSES,
   DEFAULT_CATEGORY_COLOR,
+  PRICE_SOURCE_LABELS,
+  STALE_PRICE_MS,
+  VALUATION_SIGNAL_LABELS,
   assetClassLabel,
   callLabel,
-  callClass
+  callClass,
+  ageLabel,
+  valuationSignalClass
 } from './labels';
 import { fetchCarteraAssets, fetchCarteraCategories } from '../../services/api';
 import AssetSearchModal from './modals/AssetSearchModal';
 import AssetModal from './modals/AssetModal';
 import CategoriesModal from './modals/CategoriesModal';
 
-export default function CatalogView() {
+function isPriceStale(fetchedAt) {
+  if (!fetchedAt) return false;
+  const iso = fetchedAt.includes('T') ? fetchedAt : `${fetchedAt.replace(' ', 'T')}Z`;
+  const ms = Date.now() - new Date(iso).getTime();
+  return Number.isFinite(ms) && ms > STALE_PRICE_MS;
+}
+
+export default function CatalogView({ reloadToken = 0 }) {
   const [assets, setAssets] = useState([]);
   const [categories, setCategories] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -69,7 +82,7 @@ export default function CatalogView() {
 
   useEffect(() => {
     loadData();
-  }, [loadData]);
+  }, [loadData, reloadToken]);
 
   const hasActiveFilters = Boolean(
     appliedSearch.trim() || selectedCategory || selectedClass || includeInactive
@@ -186,9 +199,15 @@ export default function CatalogView() {
                 <th className="px-4 py-3 font-semibold">Ticker</th>
                 <th className="px-4 py-3 font-semibold">Nombre</th>
                 <th className="px-4 py-3 font-semibold">Clase</th>
+                <th className="px-4 py-3 font-semibold text-right">Precio</th>
+                <th className="px-4 py-3 font-semibold text-right">Upside</th>
                 <th className="px-4 py-3 font-semibold">Categoría</th>
                 <th className="px-4 py-3 font-semibold">ISIN</th>
                 <th className="px-4 py-3 font-semibold">Call</th>
+                <th className="px-4 py-3 font-semibold">Señal DCF</th>
+                <th className="px-4 py-3 font-semibold text-right">PE fwd</th>
+                <th className="px-4 py-3 font-semibold text-right">ROIC</th>
+                <th className="px-4 py-3 font-semibold text-right">FCF yield</th>
                 <th className="px-4 py-3 font-semibold text-center">Watchlists</th>
                 <th className="px-4 py-3 font-semibold text-right">Acciones</th>
               </tr>
@@ -235,6 +254,49 @@ export default function CatalogView() {
                       {assetClassLabel(asset.asset_class)}
                     </td>
 
+                    <td className="px-4 py-3 whitespace-nowrap text-right">
+                      {asset.price ? (
+                        <div>
+                          <div className="font-mono font-medium text-slate-100">
+                            {formatMoney(asset.price.price, asset.price.currency, {
+                              maxDecimals: asset.price.price < 1 ? 6 : 2
+                            })}
+                          </div>
+                          <div
+                            className={`text-[10px] ${
+                              isPriceStale(asset.price.fetched_at)
+                                ? 'text-amber-300'
+                                : 'text-slate-500'
+                            }`}
+                          >
+                            {PRICE_SOURCE_LABELS[asset.price.source] || asset.price.source},{' '}
+                            {ageLabel(asset.price.fetched_at)}
+                          </div>
+                        </div>
+                      ) : (
+                        <span className="text-slate-500">—</span>
+                      )}
+                    </td>
+
+                    <td className="px-4 py-3 whitespace-nowrap text-right">
+                      {asset.fundamentals?.upside !== null &&
+                      asset.fundamentals?.upside !== undefined ? (
+                        <span
+                          className={`font-mono text-xs font-semibold ${
+                            asset.fundamentals.upside > 0
+                              ? 'text-emerald-400'
+                              : asset.fundamentals.upside < 0
+                              ? 'text-rose-400'
+                              : 'text-slate-300'
+                          }`}
+                        >
+                          {formatPct(asset.fundamentals.upside * 100)}
+                        </span>
+                      ) : (
+                        <span className="text-slate-500">—</span>
+                      )}
+                    </td>
+
                     <td className="px-4 py-3 whitespace-nowrap">
                       {asset.category ? (
                         <div className="flex items-center gap-2">
@@ -260,6 +322,54 @@ export default function CatalogView() {
                       <span className={`text-xs font-semibold ${callClass(asset.my_call)}`}>
                         {callLabel(asset.my_call)}
                       </span>
+                    </td>
+
+                    <td className="px-4 py-3 whitespace-nowrap">
+                      {asset.fundamentals?.valuation ? (
+                        <div>
+                          <div
+                            className={`text-xs font-semibold ${valuationSignalClass(
+                              asset.fundamentals.valuation.signal
+                            )}`}
+                          >
+                            {VALUATION_SIGNAL_LABELS[asset.fundamentals.valuation.signal] ||
+                              asset.fundamentals.valuation.signal}
+                          </div>
+                          <div className="text-[10px] text-slate-500">
+                            VJ:{' '}
+                            {formatMoney(
+                              asset.fundamentals.valuation.blended_fair_value,
+                              asset.fundamentals.target_currency || 'USD'
+                            )}
+                          </div>
+                        </div>
+                      ) : (
+                        <span className="text-slate-500">—</span>
+                      )}
+                    </td>
+
+                    <td className="px-4 py-3 whitespace-nowrap text-right font-mono text-xs text-slate-300">
+                      {formatDecimal(asset.fundamentals?.pe_forward, 1)}
+                    </td>
+
+                    <td className="px-4 py-3 whitespace-nowrap text-right font-mono text-xs text-slate-300">
+                      {asset.fundamentals?.roic !== null &&
+                      asset.fundamentals?.roic !== undefined
+                        ? formatPct(asset.fundamentals.roic * 100, {
+                            signed: false,
+                            decimals: 1
+                          })
+                        : '—'}
+                    </td>
+
+                    <td className="px-4 py-3 whitespace-nowrap text-right font-mono text-xs text-slate-300">
+                      {asset.fundamentals?.fcf_yield !== null &&
+                      asset.fundamentals?.fcf_yield !== undefined
+                        ? formatPct(asset.fundamentals.fcf_yield * 100, {
+                            signed: false,
+                            decimals: 1
+                          })
+                        : '—'}
                     </td>
 
                     <td className="px-4 py-3 text-center whitespace-nowrap text-xs text-slate-300">
