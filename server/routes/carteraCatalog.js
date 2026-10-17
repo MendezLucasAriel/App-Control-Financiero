@@ -412,6 +412,11 @@ router.delete('/listings/:id', (req, res) => {
       return res.status(404).json({ success: false, error: 'Cotización no encontrada.' });
     }
 
+    const hasTrades = db.prepare('SELECT 1 FROM cartera_trades WHERE listing_id = ? LIMIT 1').get(Number(req.params.id));
+    if (hasTrades) {
+      return res.status(409).json({ success: false, error: 'La cotización tiene operaciones registradas.' });
+    }
+
     const countRow = db.prepare('SELECT COUNT(*) AS c FROM cartera_listings WHERE asset_id = ?').get(listing.asset_id);
     if (countRow.c <= 1) {
       return res.status(409).json({ success: false, error: 'Un activo necesita al menos una cotización. Si querés, borrá el activo.' });
@@ -582,6 +587,11 @@ router.delete('/assets/:id', (req, res) => {
     const asset = db.prepare('SELECT id FROM cartera_assets WHERE id = ?').get(id);
     if (!asset) {
       return res.status(404).json({ success: false, error: 'Activo no encontrado.' });
+    }
+
+    const hasTrades = db.prepare('SELECT 1 FROM cartera_trades t JOIN cartera_listings l ON l.id = t.listing_id WHERE l.asset_id = ? LIMIT 1').get(Number(req.params.id));
+    if (hasTrades) {
+      return res.status(409).json({ success: false, error: 'El activo tiene operaciones. Desactivalo en lugar de borrarlo.' });
     }
 
     withTransaction(() => {
