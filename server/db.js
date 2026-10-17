@@ -7,6 +7,8 @@ import { getOrCreateObligationsCategory } from './utils/obligationsCategory.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+import os from 'node:os';
+
 // Ensure data directory exists
 const dataDir = path.resolve(__dirname, '../data');
 if (!fs.existsSync(dataDir)) {
@@ -19,8 +21,47 @@ if (!fs.existsSync(uploadsDir)) {
   fs.mkdirSync(uploadsDir, { recursive: true });
 }
 
-// FINANZAS_DB_PATH is only set by server/scripts/run-tests.js (throwaway test database).
-const dbPath = process.env.FINANZAS_DB_PATH || path.join(dataDir, 'finanzas.db');
+export function isTestRuntime() {
+  if (process.env.NODE_ENV === 'test') return true;
+  if (process.env.NODE_TEST_CONTEXT !== undefined) return true;
+  if (Array.isArray(process.execArgv) && process.execArgv.some((a) => typeof a === 'string' && a.startsWith('--test'))) return true;
+  if (Array.isArray(process.argv) && process.argv.some((a) => typeof a === 'string' && (/\.test\.[cm]?js$/i.test(a) || a.endsWith('run-tests.js')))) return true;
+  return false;
+}
+
+let isStandaloneTest = false;
+
+function resolveDbPath() {
+  const isTest = isTestRuntime();
+  const prodDbPath = path.resolve(dataDir, 'finanzas.db');
+
+  if (process.env.FINANZAS_DB_PATH) {
+    const resolvedPath = path.resolve(process.env.FINANZAS_DB_PATH);
+    if (isTest && resolvedPath === prodDbPath) {
+      throw new Error(`[SECURITY] Forbidden: Attempted to run tests against production database: ${prodDbPath}`);
+    }
+    return process.env.FINANZAS_DB_PATH;
+  }
+
+  if (isTest) {
+    // Safety guard: tests must NEVER touch data/finanzas.db.
+    // If FINANZAS_DB_PATH was not defined (e.g. node --test ran directly without run-tests.js),
+    // automatically redirect to an isolated throwaway test database in os.tmpdir().
+    const tmpTestDir = path.join(os.tmpdir(), 'finanzas-standalone-tests');
+    if (!fs.existsSync(tmpTestDir)) {
+      fs.mkdirSync(tmpTestDir, { recursive: true });
+    }
+    const fallbackTestPath = path.join(tmpTestDir, `finanzas.test-${process.pid}.db`);
+    process.env.FINANZAS_DB_PATH = fallbackTestPath;
+    isStandaloneTest = true;
+    return fallbackTestPath;
+  }
+
+  return prodDbPath;
+}
+
+// FINANZAS_DB_PATH is set by server/scripts/run-tests.js or auto-created in os.tmpdir() during tests.
+const dbPath = resolveDbPath();
 export const db = new DatabaseSync(dbPath);
 
 // Enable foreign keys
@@ -761,4 +802,30 @@ export function addColumnIfMissing(table, column, definition) {
     db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
   }
 }
+
+// When a test file is executed standalone without run-tests.js, auto-initialize
+// the schema and minimal fixtures on the throwaway database.
+if (isStandaloneTest) {
+  initDatabase();
+  db.exec(`
+    INSERT OR IGNORE INTO accounts (id, name, type, include_in_portfolio, is_active) VALUES
+      (1, 'Efectivo', 'cash', 0, 1),
+      (2, 'Mercado Pago', 'wallet', 0, 1),
+      (3, 'Ualá', 'wallet', 0, 1),
+      (4, 'Supervielle', 'bank', 0, 1);
+
+    INSERT OR IGNORE INTO credit_cards (id, name, brand, closing_day, due_day, is_active) VALUES
+      (1, 'Visa Galicia', 'visa', 20, 5, 1);
+  `);
+  process.on('exit', () => {
+    try {
+      if (fs.existsSync(dbPath)) {
+        fs.unlinkSync(dbPath);
+      }
+    } catch {
+      // Ignore cleanup error on process exit
+    }
+  });
+}
+
 
