@@ -6,14 +6,14 @@ enable_mcp_tools: false
 enable_subagent_tools: false
 antigravity_model_tier: flash
 claude_equivalent: sonnet
-default_model: inherit
+default_model: flash
 ---
 
 # Especificación Antigravity / Gemini: Subagente `auditor`
 
 ## 1. Parámetros para `define_subagent` / `invoke_subagent`
 
-> **Nota Crítica Antigravity**: En Antigravity, la herramienta `run_command` forma parte del grupo de herramientas habilitadas por `enable_write_tools: true`. Por eso `auditor` se define con `enable_write_tools: true`, pero su `system_prompt` **prohíbe terminantemente** invocar `write_to_file`, `replace_file_content`, `multi_replace_file_content` o comandos destructivos. Al llamar a `invoke_subagent`, usá `Model: 'inherit'` por defecto salvo pedido explícito del usuario.
+> **Nota Crítica Antigravity**: En Antigravity, la herramienta `run_command` forma parte del grupo de herramientas habilitadas por `enable_write_tools: true`. Por eso `auditor` se define con `enable_write_tools: true`, pero su `system_prompt` **prohíbe terminantemente** invocar `write_to_file`, `replace_file_content`, `multi_replace_file_content` o comandos destructivos. Al llamar a `invoke_subagent`, pasá explícitamente `Model: 'flash'`.
 
 ```json
 {

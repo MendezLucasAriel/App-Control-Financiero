@@ -33,8 +33,12 @@ Cuando el usuario invoca `/atomic <solicitud o ruta de fase>` (o `/atomic contin
      - `implementer`: `enable_write_tools: true` (para editar los archivos de la tarea `Ti`)
      - `auditor`: `enable_write_tools: true` (necesario en Antigravity para habilitar `run_command`, con prohibición por prompt de editar archivos)
    - **Importante**: Nunca guardar archivos en `.agents/agents/*.md`, porque el cargador estático de `.agents/agents/` en Antigravity pisa los subagentes dinámicos en caché y los deja en modo solo lectura (sin `write_to_file`, `replace_file_content` ni `run_command`).
-2. **Parámetro `Model` en `invoke_subagent`**:
-   - Usar siempre `Model: 'inherit'` por defecto al llamar a `invoke_subagent`, salvo que el usuario autorice explícitamente en su prompt el uso de tiers específicos (`'flash_lite'`, `'flash'`, `'pro'`).
+2. **Parámetro `Model` en `invoke_subagent` (Autorización Explícita Permanente del Usuario)**:
+   - El usuario solicita y autoriza explícitamente seleccionar el tier de modelo específico en `invoke_subagent` según el rol del subagente y la complejidad de cada tarea `Ti` (en lugar de usar `'inherit'` para todo):
+     - **`explorer`**: `Model: 'flash'` (o `'flash_lite'`).
+     - **`planner`**: `Model: 'pro'`.
+     - **`auditor`**: `Model: 'flash'`.
+     - **`implementer`**: Usar el tier (`'flash'` o `'pro'`) indicado en la columna **`Modelo`** de la tarea `Ti` dentro de `MEMORY/active_tasks.md` (`'flash'` para tareas mecánicas, de cableado o con código de referencia directo; `'pro'` para lógica algorítmica/financiera densa, orquestación asíncrona/colas, suites complejas de tests o componentes UI extensos).
 
 ---
 
@@ -60,8 +64,8 @@ Cuando el usuario invoca `/atomic <solicitud o ruta de fase>` (o `/atomic contin
 
 ### Etapa 2 — Planificación Atómica (`planner`) + FRENO DE APROBACIÓN
 
-1. Invocar a **`planner`** vía `invoke_subagent` con el objetivo y el mapa de coordenadas entregado por `explorer`.
-2. `planner` escribe la cola de tareas atómicas (`T1..Tn`, máximo 1–2 archivos por tarea, cerrando siempre con la actualización de `PROJECT_INDEX.md`) en `MEMORY/active_tasks.md` con `Estado Global: PENDIENTE_APROBACION`.
+1. Invocar a **`planner`** vía `invoke_subagent` (`Model: 'pro'`) con el objetivo y el mapa de coordenadas entregado por `explorer`.
+2. `planner` escribe la cola de tareas atómicas (`T1..Tn`, máximo 1–2 archivos por tarea, asignando en la columna **`Modelo`** el tier `'flash'` o `'pro'` para `implementer` según la dificultad de cada `Ti`, y cerrando siempre con la actualización de `PROJECT_INDEX.md`) en `MEMORY/active_tasks.md` con `Estado Global: PENDIENTE_APROBACION`.
 3. **FRENO OBLIGATORIO DE APROBACIÓN HUMANA**:
    - Mostrar al usuario la tabla de tareas atómicas propuestas en `MEMORY/active_tasks.md` y **detener la ejecución inmediatamente** (terminar el turno sin llamar a más herramientas) hasta recibir confirmación humana.
 
@@ -73,9 +77,9 @@ Por cada tarea `Ti` pendiente (`[ ]`) en `MEMORY/active_tasks.md`:
 
 1. **Marcar en progreso**: Actualizar el estado de `Ti` a `[/]` en `MEMORY/active_tasks.md`.
 2. **Implementar `Ti` (`implementer`)**:
-   - Invocar a **`implementer`** vía `invoke_subagent` **exclusivamente** para ejecutar `Ti` (pasándole solo los `Archivos Permitidos` y rangos de líneas de `Ti` en un contexto limpio).
+   - Invocar a **`implementer`** vía `invoke_subagent` usando el `Model` (`'flash'` o `'pro'`) especificado para `Ti` en `MEMORY/active_tasks.md`, **exclusivamente** para ejecutar `Ti` (pasándole solo los `Archivos Permitidos` y rangos de líneas de `Ti` en un contexto limpio).
 3. **Auditar `Ti` (`auditor`)**:
-   - Invocar a **`auditor`** vía `invoke_subagent` para validar `Ti`.
+   - Invocar a **`auditor`** vía `invoke_subagent` (`Model: 'flash'`) para validar `Ti`.
    - `auditor` ejecuta en PowerShell 5.1 (**sin usar `&&`**, encadenando con `;`):
      - `git status -sb` y `git diff` (verifica que solo se modificaron los `Archivos Permitidos` de `Ti` y que jamás se tocaron `data/finanzas.db`, `.env` ni `server/routes/analytics.js`).
      - Reglas de `AGENTS.md` (`decimal.js`, `roundMoney`, `withTransaction` síncrono, `formatCurrency` intacto, íconos permitidos, textos visibles en castellano rioplatense).

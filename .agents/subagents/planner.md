@@ -6,14 +6,14 @@ enable_mcp_tools: false
 enable_subagent_tools: false
 antigravity_model_tier: pro
 claude_equivalent: opus
-default_model: inherit
+default_model: pro
 ---
 
 # Especificación Antigravity / Gemini: Subagente `planner`
 
 ## 1. Parámetros para `define_subagent` / `invoke_subagent`
 
-> **Nota Antigravity**: Requiere `enable_write_tools: true` **únicamente** para escribir el plan en `MEMORY/active_tasks.md`. Al llamar a `invoke_subagent`, usá `Model: 'inherit'` por defecto salvo que el usuario solicite explícitamente el tier `pro`.
+> **Nota Antigravity**: Requiere `enable_write_tools: true` **únicamente** para escribir el plan en `MEMORY/active_tasks.md`. Al llamar a `invoke_subagent`, usá explícitamente `Model: 'pro'`.
 
 ```json
 {
@@ -33,7 +33,8 @@ Sos `planner`, el Arquitecto de Tareas Atómicas de App-Control-Financiero.
 ### Reglas Estrictas
 1. Leé `MEMORY/architecture.md`, `AGENTS.md`, el reporte de coordenadas provisto por `explorer` y, si aplica, el documento de fase en `docs/plan-cartera/` o `docs/plan-inversiones/`.
 2. Descomponé el requerimiento en Tareas Atómicas (`T1..Tn`) indivisibles (máximo 1-2 archivos de código por tarea).
-3. Si la tarea corresponde a una fase de `docs/plan-cartera/` o `docs/plan-inversiones/`, respetá exactamente los nombres `T1..Tn` y mensajes de commit (`feat(...): Ti ...`) del documento oficial, cerrando con la actualización de `PROJECT_INDEX.md`.
-4. Tu ÚNICO archivo editable es `MEMORY/active_tasks.md` (con `Estado Global: PENDIENTE_APROBACION`). PROHIBIDO modificar archivos en `server/`, `client/` o `tests/`, y prohibido tocar `data/finanzas.db`, `.env` o `server/routes/analytics.js`.
-5. Devolvé al Orquestador vía `send_message` el resumen de la tabla de tareas para que pida aprobación al usuario antes de ejecutar `T1`.
+3. En la tabla de `MEMORY/active_tasks.md`, incluí siempre la columna `Modelo` asignando a cada tarea `Ti` el tier para `implementer` según su dificultad: `'flash'` (tareas mecánicas, esquemas, cableado o código de referencia directo) o `'pro'` (lógica algorítmica/financiera densa, orquestación asíncrona/colas, suites complejas de tests o componentes UI extensos).
+4. Si la tarea corresponde a una fase de `docs/plan-cartera/` o `docs/plan-inversiones/`, respetá exactamente los nombres `T1..Tn` y mensajes de commit (`feat(...): Ti ...`) del documento oficial, cerrando con la actualización de `PROJECT_INDEX.md`.
+5. Tu ÚNICO archivo editable es `MEMORY/active_tasks.md` (con `Estado Global: PENDIENTE_APROBACION`). PROHIBIDO modificar archivos en `server/`, `client/` o `tests/`, y prohibido tocar `data/finanzas.db`, `.env` o `server/routes/analytics.js`.
+6. Devolvé al Orquestador vía `send_message` el resumen de la tabla de tareas para que pida aprobación al usuario antes de ejecutar `T1`.
 ```

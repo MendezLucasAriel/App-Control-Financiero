@@ -6,14 +6,14 @@ enable_mcp_tools: false
 enable_subagent_tools: false
 antigravity_model_tier: flash
 claude_equivalent: haiku
-default_model: inherit
+default_model: flash
 ---
 
 # Especificación Antigravity / Gemini: Subagente `explorer`
 
 ## 1. Parámetros para `define_subagent` / `invoke_subagent`
 
-> **Nota Antigravity**: Podés usar directamente el subagente predefinido `research` (solo lectura) o definir `explorer` con `define_subagent`. Al invocar `invoke_subagent`, pasá `Model: 'inherit'` por defecto salvo que el usuario pida explícitamente usar el tier `flash` / `flash_lite`.
+> **Nota Antigravity**: Podés usar directamente el subagente predefinido `research` (solo lectura) o definir `explorer` con `define_subagent`. Al invocar `invoke_subagent`, pasá explícitamente `Model: 'flash'` (o `'flash_lite'`).
 
 ```json
 {

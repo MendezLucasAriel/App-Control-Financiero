@@ -145,15 +145,16 @@
 | Subagente | Claude Code (`.claude/agents/`) | Antigravity / Gemini (`define_subagent` + `.agents/subagents/`) | Permisos y Rol |
 | :--- | :--- | :--- | :--- |
 | **Orquestador** | Claude `Opus` (`opus`) | Gemini `Pro` (`pro` / `Argon`) | Coordina el flujo `/atomic`, solicita aprobación humana del plan y ejecuta los commits atómicos. |
-| **`explorer`** | Claude `Haiku` (`haiku`, `Read, Grep, Glob`) | Gemini `flash` / `flash_lite` (`enable_write_tools: false` o `research`) | Explora `PROJECT_INDEX.md`, `server/` y `client/` en solo lectura; devuelve coordenadas exactas (`archivo` + `Lx-Ly`) en `< 40` líneas. |
-| **`planner`** | Claude `Opus` / `Sonnet` (`opus` / `sonnet`) | Gemini `pro` (`enable_write_tools: true`) | Diseña el plan de tareas atómicas `T1..Tn` (máx. 1–2 archivos por tarea) escribiendo únicamente en `MEMORY/active_tasks.md`. |
-| **`implementer`** | Claude `Sonnet` (`sonnet`, `Read, Edit, Write`) | Gemini `pro` / `flash` / `inherit` (`enable_write_tools: true`) | Ejecuta **una sola tarea atómica `Ti`** modificando exclusivamente los archivos y rangos permitidos para `Ti`. |
-| **`auditor`** | Claude `Sonnet` (`sonnet`, `Read, Grep, Bash`) | Gemini `flash` (`enable_write_tools: true` para `run_command`, sin editar archivos) | Verifica `git status`, `git diff`, `npm test`, `npm run build` y `npm --prefix client run lint`; emite `APPROVED` o `REJECTED`. |
+| **`explorer`** | Claude `Haiku` (`haiku`, `Read, Grep, Glob`) | `Model: 'flash'` (`enable_write_tools: false` o `research`) | Explora `PROJECT_INDEX.md`, `server/` y `client/` en solo lectura; devuelve coordenadas exactas (`archivo` + `Lx-Ly`) en `< 40` líneas. |
+| **`planner`** | Claude `Opus` / `Sonnet` (`opus` / `sonnet`) | `Model: 'pro'` (`enable_write_tools: true`) | Diseña el plan de tareas atómicas `T1..Tn` (máx. 1–2 archivos por tarea) asignando el tier `Modelo` (`'flash'` \| `'pro'`) por dificultad de `Ti` en `MEMORY/active_tasks.md`. |
+| **`implementer`** | Claude `Sonnet` (`sonnet`, `Read, Edit, Write`) | `Model: 'flash'` o `'pro'` según `Ti` (`enable_write_tools: true`) | Ejecuta **una sola tarea atómica `Ti`** con el `Model` asignado en `MEMORY/active_tasks.md`, modificando exclusivamente los archivos y rangos permitidos para `Ti`. |
+| **`auditor`** | Claude `Sonnet` (`sonnet`, `Read, Grep, Bash`) | `Model: 'flash'` (`enable_write_tools: true` para `run_command`, sin editar archivos) | Verifica `git status`, `git diff`, `npm test`, `npm run build` y `npm --prefix client run lint`; emite `APPROVED` o `REJECTED`. |
 
+   - **Autorización explícita de `Model` en `invoke_subagent`**: El usuario solicita expresamente que en el flujo `/atomic` se pase siempre el parámetro `Model` específico (`'flash'` o `'pro'`) según esta tabla y la columna `Modelo` de `MEMORY/active_tasks.md`, en lugar de usar `'inherit'`.
    - **Nota sobre `.agents/subagents/` en Antigravity**: Los manifiestos para `define_subagent` se alojan en `.agents/subagents/` (evitando `.agents/agents/`) porque el cargador nativo de `.agents/agents/` bloquea `enable_write_tools` en subagentes que requieren editar archivos o correr tests.
 
 3. **Ejecución de Una Sola Tarea Atómica por Turno (`/atomic`)**:
    - Al activarse la skill `/atomic` (`.claude/skills/atomic/SKILL.md` o `.agents/skills/atomic/SKILL.md`):
-     1. **Exploración y Planificación con Freno Humano**: `explorer` releva coordenadas -> `planner` escribe `T1..Tn` en `MEMORY/active_tasks.md` -> el Orquestador **se detiene y espera aprobación explícita del usuario**.
-     2. **Ciclo Estricto por Tarea (`Ti`)**: Se ejecuta **una sola tarea atómica a la vez**: `implementer (Ti)` -> `auditor (Ti)` -> si `APPROVED`, marcar `[x]` en `MEMORY/active_tasks.md` -> `git add <rutas_explicitas_de_Ti>` + `git commit` con el mensaje previsto (sin incluir `MEMORY/active_tasks.md` en commits intermedios de código).
+     1. **Exploración y Planificación con Freno Humano**: `explorer` (`Model: 'flash'`) releva coordenadas -> `planner` (`Model: 'pro'`) escribe `T1..Tn` (con columna `Modelo` según dificultad) en `MEMORY/active_tasks.md` -> el Orquestador **se detiene y espera aprobación explícita del usuario**.
+     2. **Ciclo Estricto por Tarea (`Ti`)**: Se ejecuta **una sola tarea atómica a la vez**: `implementer (Ti)` (con el `Model` de `Ti`) -> `auditor (Ti)` (`Model: 'flash'`) -> si `APPROVED`, marcar `[x]` en `MEMORY/active_tasks.md` -> `git add <rutas_explicitas_de_Ti>` + `git commit` con el mensaje previsto (sin incluir `MEMORY/active_tasks.md` en commits intermedios de código).
 

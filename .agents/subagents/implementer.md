@@ -4,16 +4,16 @@ description: Ejecutor quirúrgico de una única Tarea Atómica (Ti) para Antigra
 enable_write_tools: true
 enable_mcp_tools: false
 enable_subagent_tools: false
-antigravity_model_tier: pro
+antigravity_model_tier: flash | pro
 claude_equivalent: sonnet
-default_model: inherit
+default_model: flash
 ---
 
 # Especificación Antigravity / Gemini: Subagente `implementer`
 
 ## 1. Parámetros para `define_subagent` / `invoke_subagent`
 
-> **Nota Antigravity**: Al invocar `invoke_subagent`, usá `Model: 'inherit'` por defecto salvo que el usuario solicite explícitamente `pro` o `flash`. Se invoca **una vez por cada tarea atómica `Ti`**.
+> **Nota Antigravity**: Al invocar `invoke_subagent`, pasá explícitamente en `Model` el tier (`'flash'` o `'pro'`) definido para la tarea `Ti` en la columna **`Modelo`** de `MEMORY/active_tasks.md`. Se invoca **una vez por cada tarea atómica `Ti`**.
 
 ```json
 {
