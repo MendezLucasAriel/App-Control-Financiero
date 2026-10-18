@@ -1,7 +1,7 @@
 # Cola de Tareas Atómicas y Estado de Ejecución (`active_tasks.md`)
 
-- **Objetivo Activo**: Implementación de Fase C2 (`docs/plan-cartera/C2_precios_fundamentales/` — `T1..T13`)
-- **Rama Activa**: `feat/cartera-c2-precios`
+- **Objetivo Activo**: Implementación de Fase C3 (`docs/plan-cartera/C3_posiciones_trades.md` — `T1..T9` particionadas atómicamente)
+- **Rama Activa**: `feat/cartera-c3-trades`
 - **Estado Global**: `INACTIVO`
 
 > **Instrucciones de Uso (`/atomic` y `/atomic continue`)**:
@@ -13,59 +13,69 @@
 
 ## 1. Contexto General del Objetivo
 
-Auditoría de encaje entre el código real de la Fase C1 (tras ajustes post-C1 `T2.1` y `T2.2`) y la especificación de la **Fase C2 (Precios, fundamentales y valuación DCF)** (`docs/plan-cartera/C2_precios_fundamentales.md` + `docs/plan-cartera/ESPECIFICACION_VALUACION_DCF.md`), con su fragmentación completa en `docs/plan-cartera/C2_precios_fundamentales/` (`00_FASE_OVERVIEW.md` + `T1_*.md` a `T13_*.md`), garantizando como máximo 1–2 archivos de código por tarea atómica.
+Implementación de la **Fase C3 (Posiciones y operaciones)** según la especificación oficial de `docs/plan-cartera/C3_posiciones_trades.md`.
+Permite registrar compras y ventas en cuentas broker/exchange vinculadas a Cuentas con impacto en saldo líquido (`ref_type = 'trade'`, Decisión D4 y D18). Replay de posiciones on-the-fly (`positions.js`), valuación con cotización de mercado o costo base, bloqueo de borrado de activos/listings con operaciones, módulo viejo de inversiones puesto en solo lectura para trades y Cartera tomando el rol de reportar valuación de inversiones al patrimonio neto (`registerAssetValuationProvider`).
 
 ---
 
 ## 2. Mapa de Coordenadas Recolectado (Output de `explorer`)
 
-- `server/db.js:L372-L433` — Bloque `cartera_*` de C1 (`idx_cartera_watchlist_items_asset` cierra en `L432`; punto de inserción de `cartera_prices`, `cartera_fundamentals` y `cartera_api_calls`).
-- `server/routes/settings.js:L8,L160` — `PATRIMONIO_TABLES` (termina con `'cartera_watchlist_items'`) y `version: '1.6'` en `/export`.
-- `server/services/marketData/finnhub.js:L1-L54`, `openfigi.js:L1-L46`, `providerError.js:L1-L9`, `marketData.test.js:L1-L27` — Clientes HTTP de proveedores y suite de tests con mocks de `fetch`.
-- `server/services/carteraCatalog.js:L1-L105` — `FINNHUB_SUFFIX_EXCHANGE_MAP`, `parseSymbolMarket`, `normalizeExchangeName`, `US_EXCHANGES` e `isUsExchange`.
-- `server/services/carteraQueries.js:L1-L88` — `listCarteraAssets`, `getCarteraAsset`, `withRelations` (`L31-L41`) y `getWatchlist`.
-- `server/routes/carteraCatalog.js:L135-L403` — `GET /search` (`L135-L197`) y `POST /assets` (`L251-L403`, enriquecimiento en `L311-L336`).
-- `server/index.js:L22-L86` — Imports y montaje de routers `/api/cartera`.
-- `client/src/services/api.js:L414-L451` — Helpers `fetchCartera*` / `createCartera*`.
-- `client/src/utils/format.js:L1-L102` — Helpers de formato (`formatMoney`, `formatQuantity`, `formatPct`, `formatDate`; punto de adición de `formatDecimal`).
-- `client/src/components/cartera/labels.js:L1-L35` (`COMMON_EXCHANGES` en `L25-L34`), `CarteraView.jsx:L1-L43`, `CatalogView.jsx:L1-L320`, `WatchlistsView.jsx:L24-L81`, `modals/AssetModal.jsx:L1-L367`.
+- `server/db.js:L538-L539` — Cierre del bloque de Cartera (post `idx_cartera_api_calls_lookup`); punto exacto para agregar tabla e índice `cartera_trades`.
+- `server/routes/settings.js:L8-L9,L159-L161` — Lista `PATRIMONIO_TABLES` (anexar `'cartera_trades'`) y versión de backup (1.7 → 1.8).
+- `server/services/portfolio.js:L4-L75` — Funciones de replay a extraer (`tradeCashAmount`, `InsufficientQuantityError`, `replayPositions`) y punto para re-exportar desde `positions.js`.
+- `server/services/carteraQueries.js:L2-L3,L125-L130` — Imports y final del archivo para agregar `legacyTradesExist`, `getCarteraTrade`, `getCarteraPositionTrades`, `listCarteraTrades` y `loadCarteraPositions`.
+- `server/services/carteraRefresh.js:L64-L75` — Consulta `listingsToPrice` para ampliar filtro a listings con trades.
+- `server/routes/investments.js:L498-L580` — Handlers `POST /trades`, `PUT /trades/:id`, `DELETE /trades/:id` para retorno 409 solo lectura.
+- `server/routes/carteraCatalog.js:L407-L434,L579-L595` — Handlers `DELETE /assets/:id` y `DELETE /listings/:id` para agregar bloqueos 409 ante operaciones existentes.
+- `server/index.js:L24-L88` — Import y montaje de `carteraTradesRouter`, y reemplazo de proveedor en `registerAssetValuationProvider`.
+- `client/src/services/api.js:L464-L465` — Final del archivo para agregar helpers `fetchCarteraPositions`, `fetchCarteraTrades`, `createCarteraTrade`, `updateCarteraTrade`, `deleteCarteraTrade`.
+- `client/src/components/cartera/CarteraView.jsx:L5-L142` — Integración de tab "Operaciones" en `SegmentedControl` y renderizado de `OperationsView`.
+- Archivos nuevos:
+  - `server/services/positions.js`
+  - `server/services/positions.test.js`
+  - `server/routes/carteraTrades.js`
+  - `server/routes/carteraTrades.test.js`
+  - `client/src/components/cartera/OperationsView.jsx`
+  - `client/src/components/cartera/modals/TradeModal.jsx`
+- Documentación:
+  - `PROJECT_INDEX.md`
 
 ---
 
-## 3. Cola de Tareas Atómicas (`T1..T13` para Fase C2)
+## 3. Cola de Tareas Atómicas (`T1..T9` particionadas para Fase C3)
 
-| ID | Estado | Modelo (`implementer` / `auditor`) | Archivo de Sub-plan (`C2_precios_fundamentales/`) | Descripción de la Tarea Atómica | Archivos Permitidos (`LX-LY`) | Criterio de Verificación | Commit Previsto |
+| ID | Estado | Modelo (`implementer` / `auditor`) | Archivo de Sub-plan / Fase | Descripción de la Tarea Atómica | Archivos Permitidos (`LX-LY`) | Criterio de Verificación | Commit Previsto |
 | :--- | :---: | :---: | :--- | :--- | :--- | :--- | :--- |
-| `T1` | `[x]` | `flash` / `flash` | `T1_spike_proveedores.md` | Spike real de Alpha Vantage (`OVERVIEW`, `INCOME_STATEMENT`, `BALANCE_SHEET`, `CASH_FLOW`, `GLOBAL_QUOTE`) y `/quote` de Finnhub | `docs/plan-cartera/C2_spike.md` (nuevo) | Documento con veredicto explícito y campos verificados | `docs(cartera-c2): T1 resultado del spike de Alpha Vantage y quote` |
-| `T2` | `[x]` | `flash` / `flash` | `T2_tablas_db_y_backup.md` | Tablas `cartera_prices`, `cartera_fundamentals`, `cartera_api_calls` e inclusión en backup `v1.7` | `server/db.js:L425-L433`, `server/routes/settings.js:L8,L160` | `npm test` en verde; tablas creadas sin seeds | `feat(cartera-c2): T2 tablas de precios, fundamentales y consumo de APIs` |
-| `T3` | `[x]` | `pro` / `flash` | `T3_logica_fundamentales.md` | Lógica pura (`parseAvNumber`, `overviewToSnapshot`, `finnhubMetricsToSnapshot`, `statementsToMetrics`, `needsStatements`, `pickBestPrice`, `buildFundamentals` + motor DCF/Múltiplos completo) | `server/services/carteraFundamentals.js` (nuevo), `server/services/carteraFundamentals.test.js` (nuevo) | `npm test` en verde (+9 tests incluyendo caso `VRSN` y fallback Finnhub) | `feat(cartera-c2): T3 cálculo de fundamentales y elección de precio` |
-| `T4` | `[x]` | `flash` / `flash` | `T4_clientes_quote_y_alphavantage.md` | `normalizeQuote`, `getQuote`, `getBasicFinancials`, `getRecommendationTrends` en `finnhub.js`; `alphavantage.js` (`hasAlphaVantageKey`, `avErrorFromBody`, `normalizeGlobalQuote`, `getOverview`, `getIncomeStatement`, `getBalanceSheet`, `getCashFlow`, `getGlobalQuote`) + tests en `marketData.test.js` | `server/services/marketData/finnhub.js:L1-L54`, `server/services/marketData/alphavantage.js` (nuevo), `server/services/marketData/marketData.test.js:L1-L27` | `npm test` en verde sin llamadas de red reales | `feat(cartera-c2): T4 clientes de quote y Alpha Vantage` |
-| `T5` | `[x]` | `pro` / `flash` | `T5_servicio_refresco.md` | Constante `US_EXCHANGES`/`isUsExchange` en `carteraCatalog.js` y servicio `carteraRefresh.js` (`recordApiCall`, `alphaVantageCallsLast24h`, `refreshPrices`, `startFundamentalsRotation` con fallback a Finnhub cuando `OVERVIEW` es premium, `getRefreshStatus`) | `server/services/carteraCatalog.js:L1-L105`, `server/services/carteraRefresh.js` (nuevo) | `npm test` en verde | `feat(cartera-c2): T5 servicio de refresco de precios y fundamentales` |
-| `T6` | `[x]` | `flash` / `flash` | `T6_consultas_precios_fundamentales.md` | Enriquecimiento en `carteraQueries.js` (`pricesByListing`, `latestFundamentalsByAsset`, y `withRelations` agregando `price`, `manual_price` y `fundamentals`) + soporte `isUsExchange` en `routes/carteraCatalog.js` | `server/services/carteraQueries.js:L1-L88`, `server/routes/carteraCatalog.js:L310-L340` | `npm test` en verde (C1 + unitarios) | `feat(cartera-c2): T6 precio y fundamentales en el catálogo` |
-| `T7` | `[x]` | `flash` / `flash` | `T7_router_mercado.md` | Router HTTP `carteraMarket.js` (`POST /refresh`, `GET /refresh/status`, `PUT /listings/:id/price`, `DELETE /listings/:id/price`) y registro en `server/index.js` | `server/routes/carteraMarket.js` (nuevo), `server/index.js:L22-L86` | `npm test` en verde | `feat(cartera-c2): T7 endpoints de refresco y precio manual` |
-| `T8` | `[x]` | `pro` / `flash` | `T8_tests_http.md` | Suite de tests de integración HTTP para precios, fundamentales, rotación en segundo plano y precios manuales | `server/routes/carteraMarket.test.js` (nuevo) | `npm test` en verde | `test(cartera-c2): T8 tests HTTP de precios y fundamentales` |
-| `T9` | `[x]` | `flash` / `flash` | `T9_api_y_formato_frontend.md` | Funciones `refreshCarteraMarket`, `fetchCarteraRefreshStatus`, `setCarteraManualPrice`, `deleteCarteraManualPrice` en `api.js` y `formatDecimal` en `format.js` | `client/src/services/api.js:L414-L451`, `client/src/utils/format.js:L85-L102` | `npm run build` y `npm --prefix client run lint` en verde | `feat(cartera-c2): T9 cliente API de mercado y formatDecimal` |
-| `T10` | `[x]` | `flash` / `flash` | `T10_refresco_y_etiquetas_cartera.md` | `PRICE_SOURCE_LABELS` / `formatAge` en `labels.js` y refresco automático al abrir + barra de estado + botón `Actualizar` en `CarteraView.jsx` | `client/src/components/cartera/labels.js:L1-L35`, `client/src/components/cartera/CarteraView.jsx:L1-L43` | `npm run build` y `npm --prefix client run lint` en verde | `feat(cartera-c2): T10 refresco al abrir, estado y botón Actualizar` |
-| `T11` | `[x]` | `pro` / `flash` | `T11_columnas_mercado_catalogo.md` | Columnas de mercado (`Precio`, `Upside`, `PE fwd`, `ROIC`, `FCF yield`) en `CatalogView.jsx` y `reloadToken` en `WatchlistsView.jsx` | `client/src/components/cartera/CatalogView.jsx:L1-L320`, `client/src/components/cartera/WatchlistsView.jsx:L24-L81` | `npm run build` y `npm --prefix client run lint` en verde | `feat(cartera-c2): T11 columnas de mercado en Catálogo` |
-| `T12` | `[x]` | `pro` / `flash` | `T12_modal_activo_datos_mercado.md` | Sección "Datos de mercado" (métricas + Valuación DCF & Múltiplos) y carga/borrado de precio manual (`setCarteraManualPrice` / `deleteCarteraManualPrice`) en `AssetModal.jsx` | `client/src/components/cartera/modals/AssetModal.jsx:L1-L367` | `npm run build` y `npm --prefix client run lint` en verde | `feat(cartera-c2): T12 datos de mercado y precio manual en AssetModal` |
-| `T13` | `[x]` | `flash` / `flash` | `T13_documentacion.md` | Actualización de `PROJECT_INDEX.md`, creación de `docs/plan-cartera/C2_REEMPLAZO_OVERVIEW_ALPHAVANTAGE.md` y verificación integral de cierre de Fase C2 | `PROJECT_INDEX.md`, `docs/plan-cartera/C2_REEMPLAZO_OVERVIEW_ALPHAVANTAGE.md` (nuevo) | `npm test`, `npm run build` y `npm --prefix client run lint` en verde | `docs(cartera-c2): actualizar PROJECT_INDEX` |
+| `T1` | `[x]` | `flash` / `flash` | `C3_posiciones_trades.md §T1` | Tabla `cartera_trades`, índices asociados en SQLite y registro en backup `PATRIMONIO_TABLES` (`version: '1.8'`) | `server/db.js:L538-L539`, `server/routes/settings.js:L8-L9,L159-L161` | `npm test` en verde; `GET /api/settings/backup` responde `version: '1.8'` con `cartera_trades: []` | `feat(cartera-c3): T1 tabla de operaciones` |
+| `T2.1` | `[x]` | `pro` / `flash` | `C3_posiciones_trades.md §T2.1-T2.3` | Mover `tradeCashAmount`, `InsufficientQuantityError` y `replayPositions` (con desempate por hora) a `positions.js`, agregar `valuatePosition` y re-exportar en `portfolio.js` | `server/services/positions.js` (nuevo), `server/services/portfolio.js:L4-L75` | `npm test` en verde (`portfolio.test.js` pasa sin cambios) | `feat(cartera-c3): T2.1 replay con desempate por hora y valuación de Cartera` |
+| `T2.2` | `[x]` | `flash` / `flash` | `C3_posiciones_trades.md §T2.4` | Suite unitaria en `positions.test.js` para replay con desempate por hora, valuación a mercado/costo y re-exports de `portfolio.js` | `server/services/positions.test.js` (nuevo) | `npm test` en verde (+4 tests unitarios) | `feat(cartera-c3): T2.2 tests de replay y valuación` |
+| `T3` | `[x]` | `pro` / `flash` | `C3_posiciones_trades.md §T3` | Consultas de operaciones y posiciones (`legacyTradesExist`, `getCarteraTrade`, `getCarteraPositionTrades`, `listCarteraTrades`, `loadCarteraPositions`) | `server/services/carteraQueries.js:L2-L3,L125-L130` | `node -e "import('./server/services/carteraQueries.js').then(m=>console.log(Array.isArray(m.loadCarteraPositions()), m.legacyTradesExist()))"` imprime `true false`; `npm test` verde | `feat(cartera-c3): T3 consultas de operaciones y posiciones` |
+| `T4` | `[x]` | `pro` / `flash` | `C3_posiciones_trades.md §T4` | Router HTTP de operaciones `carteraTrades.js` (`GET /positions`, `GET /trades`, `POST /trades`, `PUT /trades/:id`, `DELETE /trades/:id`) con validación estricta, libro mayor y control de tenencia | `server/routes/carteraTrades.js` (nuevo) | `npm test` en verde | `feat(cartera-c3): T4 endpoints de operaciones y posiciones` |
+| `T5.1` | `[x]` | `flash` / `flash` | `C3_posiciones_trades.md §T5.1-T5.2` | Módulo viejo de inversiones en solo lectura (D18: 409 en `POST/PUT/DELETE /trades`) y bloqueos de borrado en catálogo (409 en `DELETE /assets/:id` y `DELETE /listings/:id` con operaciones) | `server/routes/investments.js:L498-L580`, `server/routes/carteraCatalog.js:L407-L434,L579-L595` | `npm test` en verde; `POST /api/investments/trades` responde 409 | `feat(cartera-c3): T5.1 módulo viejo en solo lectura y bloqueos de borrado` |
+| `T5.2` | `[x]` | `flash` / `flash` | `C3_posiciones_trades.md §T5.3` | Actualizar consulta `listingsToPrice` en `carteraRefresh.js` para refrescar cotizaciones no principales que tengan operaciones registradas | `server/services/carteraRefresh.js:L64-L75` | `npm test` en verde | `feat(cartera-c3): T5.2 soporte de cotizaciones con operaciones en refresco de mercado` |
+| `T6` | `[x]` | `flash` / `flash` | `C3_posiciones_trades.md §T6` | Registrar `carteraTradesRouter` en Express y transferir el proveedor de valuación de activos a Cartera (`loadCarteraPositions`) en `server/index.js` | `server/index.js:L24-L88` | `npm test` en verde; `GET /api/cartera/positions` responde `data: []`; `GET /api/accounts/net-worth` mantiene consistencia | `feat(cartera-c3): T6 Cartera informa el valor de inversiones al patrimonio` |
+| `T7` | `[x]` | `pro` / `flash` | `C3_posiciones_trades.md §T7` | Suite de tests HTTP de integración (`carteraTrades.test.js`) cubriendo los 10 escenarios obligatorios (compra/venta, cantidades exactas, sobreventa, desempate horario, edición, borrado, validaciones, bloqueos y red D18) | `server/routes/carteraTrades.test.js` (nuevo) | `npm test` en verde con todos los tests pasando | `test(cartera-c3): T7 tests HTTP de operaciones y posiciones` |
+| `T8.1` | `[x]` | `flash` / `flash` | `C3_posiciones_trades.md §T8.1` | Métodos de cliente API para operaciones y posiciones (`fetchCarteraPositions`, `fetchCarteraTrades`, `createCarteraTrade`, `updateCarteraTrade`, `deleteCarteraTrade`) | `client/src/services/api.js:L464-L465` | `npm run build` y `npm --prefix client run lint` en verde | `feat(cartera-c3): T8.1 cliente API de operaciones y posiciones` |
+| `T8.2` | `[x]` | `pro` / `flash` | `C3_posiciones_trades.md §T8.4` | Componente modal `TradeModal.jsx` para alta y edición de operaciones con validaciones, tenencia en tiempo real y vista previa estimada | `client/src/components/cartera/modals/TradeModal.jsx` (nuevo) | `npm run build` y `npm --prefix client run lint` en verde | `feat(cartera-c3): T8.2 modal de alta y edición de operaciones` |
+| `T8.3` | `[x]` | `pro` / `flash` | `C3_posiciones_trades.md §T8.2-T8.3` | Componente `OperationsView.jsx` (tabla de operaciones, filtros por activo/cuenta, acciones de editar/borrar) e integración en `SegmentedControl` de `CarteraView.jsx` | `client/src/components/cartera/OperationsView.jsx` (nuevo), `client/src/components/cartera/CarteraView.jsx:L5-L142` | `npm run build` y `npm --prefix client run lint` en verde | `feat(cartera-c3): T8.3 vista de operaciones y navegación en Cartera` |
+| `T9` | `[x]` | `flash` / `flash` | `C3_posiciones_trades.md §T9` | Actualizar integral de `PROJECT_INDEX.md` con nuevos servicios, rutas, componentes, esquema DDL de `cartera_trades` e invariantes de fase C3 | `PROJECT_INDEX.md` | `npm test`, `npm run build` y `npm --prefix client run lint` en verde | `docs(cartera-c3): actualizar PROJECT_INDEX` |
 
 ---
 
 ## 4. Bitácora de Ejecución y Auditoría
 
-- `2026-10-17`: Planificación atómica `T1..T13` de Fase C2 sincronizada con `docs/plan-cartera/C2_precios_fundamentales.md` en `MEMORY/active_tasks.md` (`PENDIENTE_APROBACION`).
-- `2026-10-17`: `T1` (`docs/plan-cartera/C2_spike.md`) ejecutada por `implementer` (`flash`) y aprobada por `auditor` (`flash`). Se activó la **Regla de Corte (§3.4 de T1)**: `OVERVIEW` en Alpha Vantage responde `"This is a premium endpoint"` con la key gratuita, mientras que `GLOBAL_QUOTE`, `INCOME_STATEMENT`, `BALANCE_SHEET` y `CASH_FLOW` de Alpha Vantage y `/quote` de Finnhub están 100% operativos.
-- `2026-10-17`: Decisión del usuario tras `T1`: Implementar Opción 1 (mantener `getOverview`/`overviewToSnapshot` del plan y agregar fallback automático con Finnhub `/stock/metric?metric=all` + `/stock/profile2` + `/stock/recommendation` cuando `OVERVIEW` responda restricción premium) y dejar documentado en `docs/plan-cartera/C2_REEMPLAZO_OVERVIEW_ALPHAVANTAGE.md` el inconveniente, la solución adoptada y los puntos de extensión para facilitar un futuro reemplazo.
-- `2026-10-17`: `T2` (`server/db.js`, `server/routes/settings.js`) ejecutada por `implementer` (`flash`), aprobada por `auditor` (`flash`, 207 tests verdes) y commiteada (`d5a86e4`).
-- `2026-10-17`: `T3` (`server/services/carteraFundamentals.js`, `server/services/carteraFundamentals.test.js`) ejecutada por `implementer` (`pro`), aprobada por `auditor` (`flash`, 217 tests verdes) y commiteada (`71786df`).
-- `2026-10-17`: `T4` (`server/services/marketData/finnhub.js`, `server/services/marketData/alphavantage.js`, `server/services/marketData/marketData.test.js`) ejecutada por `implementer` (`flash`), aprobada por `auditor` (`flash`, 220 tests verdes) y commiteada (`7db9ac4`).
-- `2026-10-17`: `T5` (`server/services/carteraCatalog.js`, `server/services/carteraRefresh.js`) ejecutada por `implementer` (`pro`), aprobada por `auditor` (`flash`, 220 tests verdes) y commiteada (`64b111b`).
-- `2026-10-17`: `T6` (`server/services/carteraQueries.js`, `server/routes/carteraCatalog.js`) ejecutada por `implementer` (`flash`), aprobada por `auditor` (`flash`, 220 tests verdes) y commiteada (`4ad023b`).
-- `2026-10-17`: `T7` (`server/routes/carteraMarket.js`, `server/index.js`) ejecutada por `implementer` (`flash`), aprobada por `auditor` (`flash`, 220 tests verdes) y commiteada (`b83f2ba`).
-- `2026-10-17`: `T8` (`server/routes/carteraMarket.test.js`) ejecutada por `implementer` (`pro`), aprobada por `auditor` (`flash`, 223 tests verdes tras acotar `cleanAll`) y commiteada (`603cf3b`).
-- `2026-10-17`: `T9` (`client/src/utils/format.js`, `client/src/services/api.js`) ejecutada por `implementer` (`flash`), aprobada por `auditor` (`flash`, build y lint verdes) y commiteada (`fe96623`).
-- `2026-10-17`: `T10` (`client/src/components/cartera/labels.js`, `client/src/components/cartera/CarteraView.jsx`) ejecutada por `implementer` (`flash`), aprobada por `auditor` (`flash`, build y lint verdes) y commiteada (`942607a`).
-- `2026-10-17`: `T11` (`client/src/components/cartera/CatalogView.jsx`, `client/src/components/cartera/WatchlistsView.jsx`) ejecutada por `implementer` (`pro`), aprobada por `auditor` (`flash`, build y lint verdes) y commiteada (`3b342eb`).
-- `2026-10-17`: `T12` (`client/src/components/cartera/modals/AssetModal.jsx`, `client/src/services/api.js`) ejecutada por `implementer` (`pro`), aprobada por `auditor` (`flash`, build y lint verdes) y commiteada (`e9f4b70`).
-- `2026-10-17`: `T13` (`PROJECT_INDEX.md`, `docs/plan-cartera/C2_REEMPLAZO_OVERVIEW_ALPHAVANTAGE.md`) ejecutada por `implementer` (`flash`), aprobada por `auditor` (`flash`, 223 tests verdes, build y lint 100% OK). Fase C2 completada con éxito.
+- `2026-10-17`: Planificación atómica `T1..T9` (particionada en 13 tareas indivisibles `T1..T9` respetando máximo 1–2 archivos por tarea) sincronizada con `docs/plan-cartera/C3_posiciones_trades.md` en `MEMORY/active_tasks.md` (`PENDIENTE_APROBACION`).
+- `2026-10-17`: `T1` (`server/db.js`, `server/routes/settings.js`) ejecutada por `implementer` (`flash`), aprobada por `auditor` (`flash`, 226 tests verdes, backup 1.8) y commiteada (`e1d50f0`).
+- `2026-10-17`: `T2.1` (`server/services/positions.js`, `server/services/portfolio.js`) ejecutada por `implementer` (`pro`), aprobada por `auditor` (`flash`, 226 tests verdes, `portfolio.test.js` intacto) y commiteada (`b211f7e`).
+- `2026-10-17`: `T2.2` (`server/services/positions.test.js`) ejecutada por `implementer` (`flash`), aprobada por `auditor` (`flash`, 230 tests verdes, +4 tests unitarios) y commiteada (`e559fb5`).
+- `2026-10-17`: `T3` (`server/services/carteraQueries.js`) ejecutada por `implementer` (`pro`), aprobada por `auditor` (`flash`, 230 tests verdes, queries verificadas) y commiteada (`4f0772a`).
+- `2026-10-17`: `T4` (`server/routes/carteraTrades.js`) ejecutada por `implementer` (`pro`), aprobada por `auditor` (`flash`, 230 tests verdes, router completo) y commiteada (`e60e18c`).
+- `2026-10-17`: `T5.1` (`server/routes/investments.js`, `server/routes/carteraCatalog.js`) ejecutada por `implementer` (`flash`), aprobada por `auditor` (`flash`, 230 tests verdes, 409 verificado) y commiteada (`832e16f`).
+- `2026-10-17`: `T5.2` (`server/services/carteraRefresh.js`) ejecutada por `implementer` (`flash`), aprobada por `auditor` (`flash`, 230 tests verdes, filtro ampliado) y commiteada (`a8e1ce9`).
+- `2026-10-18`: `T6` (`server/index.js`) ejecutada por `implementer` (`flash`), aprobada por `auditor` (`flash`, 230 tests verdes, router y valuación activos) y commiteada (`36aa653`).
+- `2026-10-18`: `T7` (`server/routes/carteraTrades.test.js`) ejecutada por `implementer` (`pro`), aprobada por `auditor` (`flash`, 240 tests verdes, 10 escenarios completos) y commiteada (`7373b48`).
+- `2026-10-18`: `T8.1` (`client/src/services/api.js`) ejecutada por `implementer` (`flash`), aprobada por `auditor` (`flash`, build y lint OK) y commiteada (`c868a15`).
+- `2026-10-18`: `T8.2` (`client/src/components/cartera/modals/TradeModal.jsx`) ejecutada por `implementer` (`pro`), aprobada por `auditor` (`flash`, build y lint OK) y commiteada (`51fbcb8`).
+- `2026-10-18`: `T8.3` (`client/src/components/cartera/OperationsView.jsx`, `client/src/components/cartera/CarteraView.jsx`) ejecutada por `implementer` (`pro`), aprobada por `auditor` (`flash`, build y lint OK) y commiteada (`a70571e`).
+- `2026-10-18`: `T9` (`PROJECT_INDEX.md`) ejecutada por `implementer` (`flash`), aprobada por `auditor` (`flash`, 240 tests verdes, build y lint OK). Fase C3 completada con éxito.
+
