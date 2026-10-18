@@ -167,11 +167,11 @@ Control-Financiero-AntiGravity/
         │   │   ├── WatchlistsView.jsx # Gestor interactivo de listas de seguimiento con notas por activo y accesos rápidos
         │   │   ├── OperationsView.jsx # Vista de operaciones (trades) con filtros por activo/cuenta y acciones de carga, edición y borrado
         │   │   └── modals/         # Modales de operaciones de cartera
-        │   │       ├── AssetSearchModal.jsx # Buscador en vivo de activos con autocompletado externo o alta manual
-        │   │       ├── AssetModal.jsx       # Alta y edición integral: tesis, calls, categoría, notas, datos de mercado (DCF/múltiplos) y precio manual
+        │   │       ├── AssetSearchModal.jsx # Buscador en vivo de activos con autocompletado externo o alta manual, selector de plataforma preferida en Paso 2 y nombre limpio de plataforma (acc.name)
+        │   │       ├── AssetModal.jsx       # Alta y edición integral: tesis, calls, categoría, notas, datos de mercado (DCF/múltiplos), precio manual y plataforma preferida con nombre limpio (acc.name)
         │   │       ├── CategoriesModal.jsx  # Gestión completa de categorías de cartera (nombre y color HEX)
         │   │       ├── AddToWatchlistModal.jsx # Vinculación de activos a listas de seguimiento con notas
-        │   │       ├── TradeModal.jsx       # Alta y edición de operaciones (compra/venta) con tenencia en tiempo real y vista previa
+        │   │       ├── TradeModal.jsx       # Alta y edición de operaciones (compra/venta) con tenencia en tiempo real, preselección de plataforma y nombre limpio de plataforma (acc.name)
         │   │       └── WatchlistModal.jsx   # Creación y renombramiento de watchlists
         │   └── investments/        # [Módulo viejo] Patrimonio & Inversiones (se eliminará en Cartera C8)
         │       ├── labels.js       # Constantes de inversiones; re-exporta constantes de cuentas de accounts/labels.js para compatibilidad
@@ -394,7 +394,7 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 - `DELETE /api/cartera/categories/:id`: Elimina una categoría desvinculando activos huérfanos (`ON DELETE SET NULL`).
 - `GET /api/cartera/search?q=`: Búsqueda en tiempo real de símbolos y activos en Finnhub/OpenFIGI; detecta si el ticker ya se encuentra registrado en el catálogo local (`registered_asset_id`).
 - `GET /api/cartera/assets`: Lista activos del catálogo con filtros avanzados (`q`, `category_id`, `asset_class`, `watchlist_id`, `include_inactive`), devolviendo cotizaciones/listings anidados con `price` por listing, cotización primaria (`price`), cotización manual (`manual_price`) y fundamentales completos (`fundamentals`) con valuación DCF y múltiplos (`valuation`) calculada al vuelo.
-- `POST /api/cartera/assets`: Registra un nuevo activo y su cotización primaria, con soporte de enriquecimiento externo automático (Finnhub / OpenFIGI) o reutilización de activo si ya existe por ISIN/FIGI.
+- `POST /api/cartera/assets`: Registra un nuevo activo y su cotización primaria (soporta opcionalmente `default_account_id` o `initial_listing.default_account_id` para asignar la plataforma preferida [cuenta activa tipo broker o exchange] a la cotización inicial creada), con soporte de enriquecimiento externo automático (Finnhub / OpenFIGI) o reutilización de activo si ya existe por ISIN/FIGI.
 - `GET /api/cartera/assets/:id`: Obtiene el detalle completo de un activo específico y sus cotizaciones asociadas, junto con `price`, `manual_price` y `fundamentals` (con `valuation` calculada por el motor DCF/Múltiplos).
 - `PUT /api/cartera/assets/:id`: Actualiza datos del activo (nombre, clase, categoría, ISIN, país, sector, industria, descripción, notas, call de inversión `BUY`/`HOLD`/`HOLD_ROTATE`/`SELL` y tesis).
 - `DELETE /api/cartera/assets/:id`: Elimina un activo del catálogo y sus cotizaciones asociadas en cascada.
@@ -448,6 +448,14 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 - `CreditCardModal.jsx`: Alta y edición de plásticos con selector de marcas y días de ciclo.
 - `ImportModal.jsx`: Modal guiado paso a paso para carga, mapeo interactivo, previsualización con detección de duplicados, asignación masiva/IA y confirmación en batch de extractos CSV.
 - `SettingsModal.jsx`: Configuración del sistema (API key, moneda, backup JSON, restore, integración con Bot de Telegram para celular, test de conexión, transcripción local de notas de voz con Whisper en GPU Vulkan/CPU con autodiagnóstico de hardware y enlace al manual instructivo PDF).
+
+### C. Modales del Módulo de Cartera (`client/src/components/cartera/modals/`)
+- `AssetSearchModal.jsx`: Buscador en vivo de activos con autocompletado externo (Finnhub/OpenFIGI) o alta manual; incluye selector de plataforma preferida en el formulario de confirmación (Paso 2) para asociar la cuenta habitual en el alta del activo, con visualización limpia del nombre de la plataforma (`acc.name`) para cuentas multimoneda.
+- `AssetModal.jsx`: Alta y edición integral de cotizaciones, selector de plataforma preferida por cotización (mostrando el nombre limpio `acc.name` en cuentas multimoneda), tesis de inversión, llamadas (`BUY`/`HOLD`/`SELL`), categorías temáticas y cotizaciones manuales.
+- `TradeModal.jsx`: Alta y edición de operaciones (compra/venta) con tenencia calculada en tiempo real vía replay, preselección automática no bloqueante de la plataforma preferida configurada para el listing y visualización de cuentas multimoneda mostrando el nombre limpio de la plataforma (`acc.name`).
+- `CategoriesModal.jsx`: Gestión de categorías temáticas de cartera con selector de color HEX.
+- `AddToWatchlistModal.jsx`: Vinculación rápida de activos a listas de seguimiento con notas.
+- `WatchlistModal.jsx`: Creación y edición de listas de seguimiento.
 
 ---
 
