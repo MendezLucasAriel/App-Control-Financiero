@@ -7,7 +7,7 @@ function listingsByAsset(assetIds) {
   const result = {};
   if (assetIds.length === 0) return result;
   const rows = db.prepare(`
-    SELECT id, asset_id, ticker, exchange, currency, figi, provider_symbol, is_primary
+    SELECT id, asset_id, ticker, exchange, currency, figi, provider_symbol, is_primary, default_account_id
     FROM cartera_listings
     WHERE asset_id IN (${assetIds.map(() => '?').join(', ')})
     ORDER BY is_primary DESC, id ASC

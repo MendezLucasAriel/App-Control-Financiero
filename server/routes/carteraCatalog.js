@@ -438,6 +438,41 @@ router.delete('/listings/:id', (req, res) => {
   }
 });
 
+// PUT /listings/:id - Actualizar atributos de una cotización (plataforma preferida)
+router.put('/listings/:id', (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const listing = db.prepare('SELECT * FROM cartera_listings WHERE id = ?').get(id);
+    if (!listing) {
+      return res.status(404).json({ success: false, error: 'Cotización no encontrada.' });
+    }
+
+    let defaultAccountId = listing.default_account_id;
+    if (req.body.default_account_id !== undefined) {
+      if (req.body.default_account_id === null || req.body.default_account_id === '') {
+        defaultAccountId = null;
+      } else {
+        const accId = Number(req.body.default_account_id);
+        const account = db.prepare('SELECT id, type, is_active FROM accounts WHERE id = ?').get(accId);
+        if (!account || !account.is_active) {
+          return res.status(400).json({ success: false, error: 'La cuenta asignada no existe o no está activa.' });
+        }
+        if (account.type !== 'broker' && account.type !== 'exchange') {
+          return res.status(400).json({ success: false, error: 'Elegí una cuenta activa de tipo Broker o Exchange.' });
+        }
+        defaultAccountId = accId;
+      }
+    }
+
+    db.prepare('UPDATE cartera_listings SET default_account_id = ? WHERE id = ?').run(defaultAccountId, id);
+    const updated = db.prepare('SELECT * FROM cartera_listings WHERE id = ?').get(id);
+
+    return res.json({ success: true, data: updated });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 // GET /assets/:id - Obtener un activo por ID
 router.get('/assets/:id', (req, res) => {
   try {
