@@ -555,6 +555,10 @@ export function initDatabase() {
     CREATE INDEX IF NOT EXISTS idx_cartera_trades_position ON cartera_trades(listing_id, account_id, date, id);
   `);
 
+  // Cartera: default platform / account per listing (C3.1)
+  addColumnIfMissing('cartera_listings', 'default_account_id', 'INTEGER REFERENCES accounts(id) ON DELETE SET NULL');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_cartera_listings_default_account ON cartera_listings(default_account_id);');
+
   seedInitialData();
 }
 
