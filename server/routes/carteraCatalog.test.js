@@ -230,3 +230,91 @@ test('PUT /api/cartera/listings/:id updates default_account_id with validation',
   }
 });
 
+test('POST /api/cartera/assets accepts and validates default_account_id', async () => {
+  let brokerAccId = null;
+  let bankAccId = null;
+  let testAssetId = null;
+
+  try {
+    const brokerInfo = db.prepare(`
+      INSERT INTO accounts (name, type)
+      VALUES ('Broker Test T11', 'broker')
+    `).run();
+    brokerAccId = Number(brokerInfo.lastInsertRowid);
+
+    const bankInfo = db.prepare(`
+      INSERT INTO accounts (name, type)
+      VALUES ('Bank Test T11', 'bank')
+    `).run();
+    bankAccId = Number(bankInfo.lastInsertRowid);
+
+    // 1. Valid broker account -> 201
+    const res1 = await fetch(`${baseUrl}/assets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ticker: 'T11OK',
+        name: 'Activo Test T11 OK',
+        asset_class: 'stock',
+        exchange: 'BCBA',
+        currency: 'ARS',
+        default_account_id: brokerAccId
+      })
+    });
+    assert.equal(res1.status, 201);
+    const body1 = await res1.json();
+    assert.equal(body1.success, true);
+    assert.ok(body1.data);
+    testAssetId = body1.data.id;
+    assert.equal(body1.data.listings[0].default_account_id, brokerAccId);
+
+    // 2. Bank account (invalid type) -> 400
+    const resBank = await fetch(`${baseUrl}/assets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ticker: 'T11BANK',
+        name: 'Activo Test T11 Bank',
+        asset_class: 'stock',
+        exchange: 'BCBA',
+        currency: 'ARS',
+        default_account_id: bankAccId
+      })
+    });
+    assert.equal(resBank.status, 400);
+    const bodyBank = await resBank.json();
+    assert.equal(bodyBank.success, false);
+    assert.equal(bodyBank.error, 'Elegí una cuenta activa de tipo Broker o Exchange.');
+
+    // 3. Nonexistent account -> 400
+    const resNonExistent = await fetch(`${baseUrl}/assets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ticker: 'T11NOACC',
+        name: 'Activo Test T11 No Acc',
+        asset_class: 'stock',
+        exchange: 'BCBA',
+        currency: 'ARS',
+        default_account_id: 999999
+      })
+    });
+    assert.equal(resNonExistent.status, 400);
+    const bodyNonExistent = await resNonExistent.json();
+    assert.equal(bodyNonExistent.success, false);
+    assert.equal(bodyNonExistent.error, 'La cuenta asignada no existe o no está activa.');
+  } finally {
+    if (testAssetId) {
+      db.prepare('DELETE FROM cartera_listings WHERE asset_id = ?').run(testAssetId);
+      db.prepare('DELETE FROM cartera_assets WHERE id = ?').run(testAssetId);
+    }
+    if (brokerAccId) {
+      db.prepare('DELETE FROM accounts WHERE id = ?').run(brokerAccId);
+    }
+    if (bankAccId) {
+      db.prepare('DELETE FROM accounts WHERE id = ?').run(bankAccId);
+    }
+  }
+});
+
+

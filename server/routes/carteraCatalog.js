@@ -293,6 +293,23 @@ router.post('/assets', async (req, res) => {
       }
     }
 
+    let validatedDefaultAccountId = null;
+    const default_account_id = req.body?.default_account_id ?? req.body?.initial_listing?.default_account_id;
+    if (default_account_id !== undefined && default_account_id !== null && default_account_id !== '') {
+      const parsedDefaultAccountId = Number(default_account_id);
+      if (!Number.isInteger(parsedDefaultAccountId)) {
+        return res.status(400).json({ success: false, error: 'ID de cuenta inválido.' });
+      }
+      const acc = db.prepare('SELECT id, type, is_active FROM accounts WHERE id = ?').get(parsedDefaultAccountId);
+      if (!acc || !acc.is_active) {
+        return res.status(400).json({ success: false, error: 'La cuenta asignada no existe o no está activa.' });
+      }
+      if (acc.type !== 'broker' && acc.type !== 'exchange') {
+        return res.status(400).json({ success: false, error: 'Elegí una cuenta activa de tipo Broker o Exchange.' });
+      }
+      validatedDefaultAccountId = parsedDefaultAccountId;
+    }
+
     const providerSymbol = cleanText(req.body?.provider_symbol, 20);
     const enrich = parseBoolInt(req.body?.enrich, providerSymbol ? 1 : 0) === 1;
     const notes = cleanText(req.body?.notes, 500);
@@ -362,9 +379,9 @@ router.post('/assets', async (req, res) => {
             db.prepare("UPDATE cartera_assets SET isin = ?, updated_at = datetime('now') WHERE id = ?").run(isin, existingAsset.id);
           }
           db.prepare(`
-            INSERT INTO cartera_listings (asset_id, ticker, exchange, currency, figi, provider_symbol, is_primary)
-            VALUES (?, ?, ?, ?, ?, ?, 0)
-          `).run(existingAsset.id, ticker, exchange, currency, figis?.figi ?? null, providerSymbol);
+            INSERT INTO cartera_listings (asset_id, ticker, exchange, currency, figi, provider_symbol, is_primary, default_account_id)
+            VALUES (?, ?, ?, ?, ?, ?, 0, ?)
+          `).run(existingAsset.id, ticker, exchange, currency, figis?.figi ?? null, providerSymbol, validatedDefaultAccountId);
         } else {
           const info = db.prepare(`
             INSERT INTO cartera_assets (name, asset_class, category_id, isin, share_class_figi, country, industry, notes)
@@ -381,9 +398,9 @@ router.post('/assets', async (req, res) => {
           );
           targetAssetId = Number(info.lastInsertRowid);
           db.prepare(`
-            INSERT INTO cartera_listings (asset_id, ticker, exchange, currency, figi, provider_symbol, is_primary)
-            VALUES (?, ?, ?, ?, ?, ?, 1)
-          `).run(targetAssetId, ticker, exchange, currency, figis?.figi ?? null, providerSymbol);
+            INSERT INTO cartera_listings (asset_id, ticker, exchange, currency, figi, provider_symbol, is_primary, default_account_id)
+            VALUES (?, ?, ?, ?, ?, ?, 1, ?)
+          `).run(targetAssetId, ticker, exchange, currency, figis?.figi ?? null, providerSymbol, validatedDefaultAccountId);
         }
       });
     } catch (err) {
