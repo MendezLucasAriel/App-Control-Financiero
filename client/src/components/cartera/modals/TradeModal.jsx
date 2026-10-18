@@ -137,8 +137,17 @@ export default function TradeModal({
       setFee(initialTrade.fee != null ? String(initialTrade.fee) : '0');
       setNotes(initialTrade.notes || '');
     } else {
-      setListingId(listingOptions[0]?.value ? String(listingOptions[0].value) : '');
-      setAccountId(accountOptions[0]?.value ? String(accountOptions[0].value) : '');
+      const firstListingOpt = listingOptions[0];
+      const initialListingId = firstListingOpt?.value ? String(firstListingOpt.value) : '';
+      setListingId(initialListingId);
+
+      const preferredAccId = firstListingOpt?.listing?.default_account_id;
+      const matchingPrefAcc = preferredAccId && accountOptions.some((o) => String(o.value) === String(preferredAccId));
+      if (matchingPrefAcc) {
+        setAccountId(String(preferredAccId));
+      } else {
+        setAccountId(accountOptions[0]?.value ? String(accountOptions[0].value) : '');
+      }
       setTradeType('buy');
       setDate(todayISO());
       setTime('');
@@ -356,7 +365,15 @@ export default function TradeModal({
           <Field label="Activo">
             <select
               value={listingId}
-              onChange={(e) => setListingId(e.target.value)}
+              onChange={(e) => {
+                const nextListingId = e.target.value;
+                setListingId(nextListingId);
+                const nextOpt = listingOptions.find((o) => String(o.value) === String(nextListingId));
+                const prefAccId = nextOpt?.listing?.default_account_id;
+                if (prefAccId && accountOptions.some((o) => String(o.value) === String(prefAccId))) {
+                  setAccountId(String(prefAccId));
+                }
+              }}
               disabled={isEditing || loading}
               className={inputClass}
             >
