@@ -1,6 +1,6 @@
 # Cola de Tareas Atómicas y Estado de Ejecución (`active_tasks.md`)
 
-- **Objetivo Activo**: Implementación de Fase C3 (`docs/plan-cartera/C3_posiciones_trades.md` — `T1..T9` particionadas atómicamente)
+- **Objetivo Activo**: Implementación de Plataforma Preferida por Cotización (C3.1)
 - **Rama Activa**: `feat/cartera-c3-trades`
 - **Estado Global**: `INACTIVO`
 
@@ -13,52 +13,41 @@
 
 ## 1. Contexto General del Objetivo
 
-Implementación de la **Fase C3 (Posiciones y operaciones)** según la especificación oficial de `docs/plan-cartera/C3_posiciones_trades.md`.
-Permite registrar compras y ventas en cuentas broker/exchange vinculadas a Cuentas con impacto en saldo líquido (`ref_type = 'trade'`, Decisión D4 y D18). Replay de posiciones on-the-fly (`positions.js`), valuación con cotización de mercado o costo base, bloqueo de borrado de activos/listings con operaciones, módulo viejo de inversiones puesto en solo lectura para trades y Cartera tomando el rol de reportar valuación de inversiones al patrimonio neto (`registerAssetValuationProvider`).
+Implementación de la **Fase C3.1 (Plataforma preferida por cotización)** como extensión no bloqueante del módulo de Cartera:
+- **Nivel**: Cotización/listing (`cartera_listings.default_account_id`, nullable, FK referenciando a `accounts.id` con `ON DELETE SET NULL`).
+- **Comportamiento no bloqueante con auto-desbloqueo (Opción A)**:
+  - En `TradeModal.jsx`, al abrir el modal o cambiar de cotización, se auto-selecciona `default_account_id` si está definido.
+  - El usuario puede cambiar la cuenta libremente antes de guardar.
+  - En backend (`server/routes/carteraTrades.js`), si se registra un trade en una cuenta distinta a la asignada (`account_id !== default_account_id`), la operación se guarda exitosamente y **automáticamente se resetea `default_account_id = NULL` (desbloqueo a "Libre")**, asumiendo que el activo ahora opera en múltiples cuentas.
+- **Configuración en Catálogo**: El usuario puede configurar o limpiar la plataforma preferida desde `AssetModal.jsx` (sección Cotizaciones) para cada listing del activo.
 
 ---
 
 ## 2. Mapa de Coordenadas Recolectado (Output de `explorer`)
 
-- `server/db.js:L538-L539` — Cierre del bloque de Cartera (post `idx_cartera_api_calls_lookup`); punto exacto para agregar tabla e índice `cartera_trades`.
-- `server/routes/settings.js:L8-L9,L159-L161` — Lista `PATRIMONIO_TABLES` (anexar `'cartera_trades'`) y versión de backup (1.7 → 1.8).
-- `server/services/portfolio.js:L4-L75` — Funciones de replay a extraer (`tradeCashAmount`, `InsufficientQuantityError`, `replayPositions`) y punto para re-exportar desde `positions.js`.
-- `server/services/carteraQueries.js:L2-L3,L125-L130` — Imports y final del archivo para agregar `legacyTradesExist`, `getCarteraTrade`, `getCarteraPositionTrades`, `listCarteraTrades` y `loadCarteraPositions`.
-- `server/services/carteraRefresh.js:L64-L75` — Consulta `listingsToPrice` para ampliar filtro a listings con trades.
-- `server/routes/investments.js:L498-L580` — Handlers `POST /trades`, `PUT /trades/:id`, `DELETE /trades/:id` para retorno 409 solo lectura.
-- `server/routes/carteraCatalog.js:L407-L434,L579-L595` — Handlers `DELETE /assets/:id` y `DELETE /listings/:id` para agregar bloqueos 409 ante operaciones existentes.
-- `server/index.js:L24-L88` — Import y montaje de `carteraTradesRouter`, y reemplazo de proveedor en `registerAssetValuationProvider`.
-- `client/src/services/api.js:L464-L465` — Final del archivo para agregar helpers `fetchCarteraPositions`, `fetchCarteraTrades`, `createCarteraTrade`, `updateCarteraTrade`, `deleteCarteraTrade`.
-- `client/src/components/cartera/CarteraView.jsx:L5-L142` — Integración de tab "Operaciones" en `SegmentedControl` y renderizado de `OperationsView`.
-- Archivos nuevos:
-  - `server/services/positions.js`
-  - `server/services/positions.test.js`
-  - `server/routes/carteraTrades.js`
-  - `server/routes/carteraTrades.test.js`
-  - `client/src/components/cartera/OperationsView.jsx`
-  - `client/src/components/cartera/modals/TradeModal.jsx`
-- Documentación:
-  - `PROJECT_INDEX.md`
+- `server/db.js:L443-L460` — Definición de `cartera_listings` y llamada a `addColumnIfMissing('cartera_listings', 'default_account_id', 'INTEGER REFERENCES accounts(id) ON DELETE SET NULL')` junto al índice `idx_cartera_listings_default_account`.
+- `server/services/carteraQueries.js:L6-L20` — Función `listingsByAsset` para incluir `default_account_id` en el `SELECT` de cotizaciones.
+- `server/routes/carteraCatalog.js:L405-L445` — Nuevo endpoint `PUT /listings/:id` para actualizar atributos de cotización (`default_account_id` con validación de existencia de cuenta en `accounts`).
+- `server/routes/carteraCatalog.test.js:L125-L175` — Tests HTTP de integración para asignación, validación y reseteo de `default_account_id`.
+- `server/routes/carteraTrades.js:L50-L100` y `server/routes/carteraTrades.test.js:L1-L200` — Lógica de auto-desbloqueo a `NULL` al operar en cuenta distinta y test correspondiente.
+- `client/src/services/api.js:L435-L450` — Nuevo helper cliente `updateCarteraListing(id, data)`.
+- `client/src/components/cartera/modals/AssetModal.jsx:L25-L70,L730-L780` — Selector de plataforma preferida por cada cotización en la sección Cotizaciones, con carga de cuentas broker/exchange y actualización reactiva.
+- `client/src/components/cartera/modals/TradeModal.jsx:L120-L195,L245-L270` — Preselección automática no bloqueante de `accountId` basada en `listing.default_account_id` al abrir en modo alta o al cambiar el listing seleccionado.
+- `PROJECT_INDEX.md:L230-L245,L415-L445` — Actualización de DDL de `cartera_listings`, documentación del endpoint `PUT /api/cartera/listings/:id` y regla de auto-desbloqueo no bloqueante.
 
 ---
 
-## 3. Cola de Tareas Atómicas (`T1..T9` particionadas para Fase C3)
+## 3. Cola de Tareas Atómicas (`T10.1..T10.7` para Fase C3.1)
 
 | ID | Estado | Modelo (`implementer` / `auditor`) | Archivo de Sub-plan / Fase | Descripción de la Tarea Atómica | Archivos Permitidos (`LX-LY`) | Criterio de Verificación | Commit Previsto |
 | :--- | :---: | :---: | :--- | :--- | :--- | :--- | :--- |
-| `T1` | `[x]` | `flash` / `flash` | `C3_posiciones_trades.md §T1` | Tabla `cartera_trades`, índices asociados en SQLite y registro en backup `PATRIMONIO_TABLES` (`version: '1.8'`) | `server/db.js:L538-L539`, `server/routes/settings.js:L8-L9,L159-L161` | `npm test` en verde; `GET /api/settings/backup` responde `version: '1.8'` con `cartera_trades: []` | `feat(cartera-c3): T1 tabla de operaciones` |
-| `T2.1` | `[x]` | `pro` / `flash` | `C3_posiciones_trades.md §T2.1-T2.3` | Mover `tradeCashAmount`, `InsufficientQuantityError` y `replayPositions` (con desempate por hora) a `positions.js`, agregar `valuatePosition` y re-exportar en `portfolio.js` | `server/services/positions.js` (nuevo), `server/services/portfolio.js:L4-L75` | `npm test` en verde (`portfolio.test.js` pasa sin cambios) | `feat(cartera-c3): T2.1 replay con desempate por hora y valuación de Cartera` |
-| `T2.2` | `[x]` | `flash` / `flash` | `C3_posiciones_trades.md §T2.4` | Suite unitaria en `positions.test.js` para replay con desempate por hora, valuación a mercado/costo y re-exports de `portfolio.js` | `server/services/positions.test.js` (nuevo) | `npm test` en verde (+4 tests unitarios) | `feat(cartera-c3): T2.2 tests de replay y valuación` |
-| `T3` | `[x]` | `pro` / `flash` | `C3_posiciones_trades.md §T3` | Consultas de operaciones y posiciones (`legacyTradesExist`, `getCarteraTrade`, `getCarteraPositionTrades`, `listCarteraTrades`, `loadCarteraPositions`) | `server/services/carteraQueries.js:L2-L3,L125-L130` | `node -e "import('./server/services/carteraQueries.js').then(m=>console.log(Array.isArray(m.loadCarteraPositions()), m.legacyTradesExist()))"` imprime `true false`; `npm test` verde | `feat(cartera-c3): T3 consultas de operaciones y posiciones` |
-| `T4` | `[x]` | `pro` / `flash` | `C3_posiciones_trades.md §T4` | Router HTTP de operaciones `carteraTrades.js` (`GET /positions`, `GET /trades`, `POST /trades`, `PUT /trades/:id`, `DELETE /trades/:id`) con validación estricta, libro mayor y control de tenencia | `server/routes/carteraTrades.js` (nuevo) | `npm test` en verde | `feat(cartera-c3): T4 endpoints de operaciones y posiciones` |
-| `T5.1` | `[x]` | `flash` / `flash` | `C3_posiciones_trades.md §T5.1-T5.2` | Módulo viejo de inversiones en solo lectura (D18: 409 en `POST/PUT/DELETE /trades`) y bloqueos de borrado en catálogo (409 en `DELETE /assets/:id` y `DELETE /listings/:id` con operaciones) | `server/routes/investments.js:L498-L580`, `server/routes/carteraCatalog.js:L407-L434,L579-L595` | `npm test` en verde; `POST /api/investments/trades` responde 409 | `feat(cartera-c3): T5.1 módulo viejo en solo lectura y bloqueos de borrado` |
-| `T5.2` | `[x]` | `flash` / `flash` | `C3_posiciones_trades.md §T5.3` | Actualizar consulta `listingsToPrice` en `carteraRefresh.js` para refrescar cotizaciones no principales que tengan operaciones registradas | `server/services/carteraRefresh.js:L64-L75` | `npm test` en verde | `feat(cartera-c3): T5.2 soporte de cotizaciones con operaciones en refresco de mercado` |
-| `T6` | `[x]` | `flash` / `flash` | `C3_posiciones_trades.md §T6` | Registrar `carteraTradesRouter` en Express y transferir el proveedor de valuación de activos a Cartera (`loadCarteraPositions`) en `server/index.js` | `server/index.js:L24-L88` | `npm test` en verde; `GET /api/cartera/positions` responde `data: []`; `GET /api/accounts/net-worth` mantiene consistencia | `feat(cartera-c3): T6 Cartera informa el valor de inversiones al patrimonio` |
-| `T7` | `[x]` | `pro` / `flash` | `C3_posiciones_trades.md §T7` | Suite de tests HTTP de integración (`carteraTrades.test.js`) cubriendo los 10 escenarios obligatorios (compra/venta, cantidades exactas, sobreventa, desempate horario, edición, borrado, validaciones, bloqueos y red D18) | `server/routes/carteraTrades.test.js` (nuevo) | `npm test` en verde con todos los tests pasando | `test(cartera-c3): T7 tests HTTP de operaciones y posiciones` |
-| `T8.1` | `[x]` | `flash` / `flash` | `C3_posiciones_trades.md §T8.1` | Métodos de cliente API para operaciones y posiciones (`fetchCarteraPositions`, `fetchCarteraTrades`, `createCarteraTrade`, `updateCarteraTrade`, `deleteCarteraTrade`) | `client/src/services/api.js:L464-L465` | `npm run build` y `npm --prefix client run lint` en verde | `feat(cartera-c3): T8.1 cliente API de operaciones y posiciones` |
-| `T8.2` | `[x]` | `pro` / `flash` | `C3_posiciones_trades.md §T8.4` | Componente modal `TradeModal.jsx` para alta y edición de operaciones con validaciones, tenencia en tiempo real y vista previa estimada | `client/src/components/cartera/modals/TradeModal.jsx` (nuevo) | `npm run build` y `npm --prefix client run lint` en verde | `feat(cartera-c3): T8.2 modal de alta y edición de operaciones` |
-| `T8.3` | `[x]` | `pro` / `flash` | `C3_posiciones_trades.md §T8.2-T8.3` | Componente `OperationsView.jsx` (tabla de operaciones, filtros por activo/cuenta, acciones de editar/borrar) e integración en `SegmentedControl` de `CarteraView.jsx` | `client/src/components/cartera/OperationsView.jsx` (nuevo), `client/src/components/cartera/CarteraView.jsx:L5-L142` | `npm run build` y `npm --prefix client run lint` en verde | `feat(cartera-c3): T8.3 vista de operaciones y navegación en Cartera` |
-| `T9` | `[x]` | `flash` / `flash` | `C3_posiciones_trades.md §T9` | Actualizar integral de `PROJECT_INDEX.md` con nuevos servicios, rutas, componentes, esquema DDL de `cartera_trades` e invariantes de fase C3 | `PROJECT_INDEX.md` | `npm test`, `npm run build` y `npm --prefix client run lint` en verde | `docs(cartera-c3): actualizar PROJECT_INDEX` |
+| `T10.1` | `[x]` | `flash` / `flash` | `C3.1 §T10.1` | Agregar columna `default_account_id` nullable con FK a `accounts(id)` e índice en `cartera_listings` mediante `addColumnIfMissing` | `server/db.js:L443-L460` | `npm test` en verde; `PRAGMA table_info(cartera_listings)` contiene `default_account_id` | `feat(cartera-c3): T10.1 columna default_account_id en cartera_listings` |
+| `T10.2` | `[x]` | `flash` / `flash` | `C3.1 §T10.2` | Incluir `default_account_id` en query de listings (`carteraQueries.js`) e implementar endpoint `PUT /api/cartera/listings/:id` en `carteraCatalog.js` con validación de existencia de cuenta | `server/services/carteraQueries.js:L6-L20`, `server/routes/carteraCatalog.js:L405-L445` | `npm test` en verde; `PUT /api/cartera/listings/:id` responde 200 con `default_account_id` actualizado | `feat(cartera-c3): T10.2 endpoint y consultas para plataforma preferida` |
+| `T10.3` | `[x]` | `flash` / `flash` | `C3.1 §T10.3` | Suite de tests automáticos en `carteraCatalog.test.js` para `PUT /api/cartera/listings/:id` (asignación, reseteo a null, validación 400 y retorno en activos) | `server/routes/carteraCatalog.test.js:L125-L175` | `npm test` en verde con nuevos tests pasando | `test(cartera-c3): T10.3 tests de plataforma preferida por cotización` |
+| `T10.4` | `[x]` | `flash` / `flash` | `C3.1 §T10.4` | En `carteraTrades.js` auto-desbloquear a `default_account_id = NULL` si el trade se ejecuta en una cuenta distinta a la asignada, con test en `carteraTrades.test.js` | `server/routes/carteraTrades.js:L50-L100`, `server/routes/carteraTrades.test.js:L150-L200` | `npm test` en verde; test de auto-desbloqueo a NULL pasando | `feat(cartera-c3): T10.4 auto-desbloqueo a libre al operar en otra plataforma` |
+| `T10.5` | `[x]` | `pro` / `flash` | `C3.1 §T10.5` | Método `updateCarteraListing` en `api.js` y selector de plataforma preferida por cotización en la sección Cotizaciones de `AssetModal.jsx` con persistencia inmediata y opciones de cuentas broker/exchange | `client/src/services/api.js:L435-L450`, `client/src/components/cartera/modals/AssetModal.jsx:L25-L70,L730-L780` | `npm run build` y `npm --prefix client run lint` en verde | `feat(cartera-c3): T10.5 selector de plataforma preferida en AssetModal` |
+| `T10.6` | `[x]` | `flash` / `flash` | `C3.1 §T10.6` | Preselección no bloqueante de plataforma preferida (`listing.default_account_id`) en `TradeModal.jsx` al abrir modal de compra/venta o cambiar cotización | `client/src/components/cartera/modals/TradeModal.jsx:L120-L195,L245-L270` | `npm run build` y `npm --prefix client run lint` en verde | `feat(cartera-c3): T10.6 preselección no bloqueante de plataforma en TradeModal` |
+| `T10.7` | `[x]` | `flash` / `flash` | `C3.1 §T10.7` | Actualizar `PROJECT_INDEX.md` con la columna `default_account_id` de `cartera_listings`, nuevo endpoint `PUT /api/cartera/listings/:id` y comportamiento de auto-desbloqueo | `PROJECT_INDEX.md:L230-L245,L415-L445` | `npm test`, `npm run build` y `npm --prefix client run lint` en verde | `docs(cartera-c3): T10.7 actualizar PROJECT_INDEX con plataforma preferida` |
 
 ---
 
@@ -77,5 +66,12 @@ Permite registrar compras y ventas en cuentas broker/exchange vinculadas a Cuent
 - `2026-10-18`: `T8.1` (`client/src/services/api.js`) ejecutada por `implementer` (`flash`), aprobada por `auditor` (`flash`, build y lint OK) y commiteada (`c868a15`).
 - `2026-10-18`: `T8.2` (`client/src/components/cartera/modals/TradeModal.jsx`) ejecutada por `implementer` (`pro`), aprobada por `auditor` (`flash`, build y lint OK) y commiteada (`51fbcb8`).
 - `2026-10-18`: `T8.3` (`client/src/components/cartera/OperationsView.jsx`, `client/src/components/cartera/CarteraView.jsx`) ejecutada por `implementer` (`pro`), aprobada por `auditor` (`flash`, build y lint OK) y commiteada (`a70571e`).
-- `2026-10-18`: `T9` (`PROJECT_INDEX.md`) ejecutada por `implementer` (`flash`), aprobada por `auditor` (`flash`, 240 tests verdes, build y lint OK). Fase C3 completada con éxito.
-
+- `2026-10-18`: `T9` (`PROJECT_INDEX.md`) ejecutada por `implementer` (`flash`), aprobada por `auditor` (`flash`, 240 tests verdes, build y lint OK) y commiteada (`ac16cc4`). Fase C3 completada con éxito.
+- `2026-10-18`: Planificación atómica `T10.1..T10.7` para C3.1 (Plataforma preferida por cotización con auto-desbloqueo Opción A) registrada en `MEMORY/active_tasks.md` (`EN_PROGRESO`).
+- `2026-10-18`: `T10.1` (`server/db.js`) ejecutada por `implementer` (`flash`), aprobada por `auditor` (`flash`, 240 tests verdes, columna e índice presentes) y commiteada (`39a1d43`).
+- `2026-10-18`: `T10.2` (`server/services/carteraQueries.js`, `server/routes/carteraCatalog.js`) ejecutada por `implementer` (`flash`), aprobada por `auditor` (`flash`, 240 tests verdes, query y endpoint PUT verificados) y commiteada (`004df16`).
+- `2026-10-18`: `T10.3` (`server/routes/carteraCatalog.test.js`) ejecutada por `implementer` (`flash`), aprobada por `auditor` (`flash`, 241 tests verdes, cobertura completa de PUT /listings/:id) y commiteada (`c9c8f35`).
+- `2026-10-18`: `T10.4` (`server/routes/carteraTrades.js`, `server/routes/carteraTrades.test.js`) ejecutada por `implementer` (`flash`), aprobada por `auditor` (`flash`, 242 tests verdes, auto-desbloqueo a NULL verificado) y commiteada (`0e1ad37`).
+- `2026-10-18`: `T10.5` (`client/src/services/api.js`, `client/src/components/cartera/modals/AssetModal.jsx`) ejecutada por `implementer` (`pro`), aprobada por `auditor` (`flash`, build y lint OK) y commiteada (`1acb171`).
+- `2026-10-18`: `T10.6` (`client/src/components/cartera/modals/TradeModal.jsx`) ejecutada por `implementer` (`flash`), aprobada por `auditor` (`flash`, build y lint OK) y commiteada (`8249d55`).
+- `2026-10-18`: `T10.7` (`PROJECT_INDEX.md`) ejecutada por `implementer` (`flash`), aprobada por `auditor` (`flash`, 242 tests verdes, build y lint OK) y commiteada. Fase C3.1 completada con éxito.
