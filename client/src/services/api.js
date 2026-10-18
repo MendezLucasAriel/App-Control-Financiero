@@ -437,6 +437,7 @@ export const createCarteraAsset = (data) => sendJson('POST', `${API_BASE}/carter
 export const updateCarteraAsset = (id, data) => sendJson('PUT', `${API_BASE}/cartera/assets/${id}`, data);
 export const deleteCarteraAsset = (id) => sendJson('DELETE', `${API_BASE}/cartera/assets/${id}`);
 export const deleteCarteraListing = (id) => sendJson('DELETE', `${API_BASE}/cartera/listings/${id}`);
+export const updateCarteraListing = (id, data) => sendJson('PUT', `${API_BASE}/cartera/listings/${id}`, data);
 
 export async function fetchWatchlists() {
   const res = await fetch(`${API_BASE}/cartera/watchlists`);
