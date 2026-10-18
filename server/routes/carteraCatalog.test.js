@@ -130,3 +130,103 @@ test('GET /api/cartera/search enriches results with clean ticker, detected excha
     }
   }
 });
+
+test('PUT /api/cartera/listings/:id updates default_account_id with validation', async () => {
+  let brokerAccId = null;
+  let bankAccId = null;
+  let testAssetId = null;
+  let testListingId = null;
+
+  try {
+    const brokerInfo = db.prepare(`
+      INSERT INTO accounts (name, type)
+      VALUES ('Broker Test T10', 'broker')
+    `).run();
+    brokerAccId = Number(brokerInfo.lastInsertRowid);
+
+    const bankInfo = db.prepare(`
+      INSERT INTO accounts (name, type)
+      VALUES ('Bank Test T10', 'bank')
+    `).run();
+    bankAccId = Number(bankInfo.lastInsertRowid);
+
+    const assetInfo = db.prepare(`
+      INSERT INTO cartera_assets (name, asset_class)
+      VALUES ('Activo Test T10', 'stock')
+    `).run();
+    testAssetId = Number(assetInfo.lastInsertRowid);
+
+    const listingInfo = db.prepare(`
+      INSERT INTO cartera_listings (asset_id, ticker, exchange, currency, provider_symbol, is_primary)
+      VALUES (?, 'T10', 'BCBA', 'ARS', 'T10.BA', 1)
+    `).run(testAssetId);
+    testListingId = Number(listingInfo.lastInsertRowid);
+
+    // 1. Update listing with valid broker account
+    const res1 = await fetch(`${baseUrl}/listings/${testListingId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ default_account_id: brokerAccId })
+    });
+    assert.equal(res1.status, 200);
+    const body1 = await res1.json();
+    assert.equal(body1.success, true);
+    assert.equal(body1.data.default_account_id, brokerAccId);
+
+    // 2. Verify listing default_account_id via GET asset
+    const resGet = await fetch(`${baseUrl}/assets/${testAssetId}`);
+    assert.equal(resGet.status, 200);
+    const bodyGet = await resGet.json();
+    assert.equal(bodyGet.success, true);
+    assert.equal(bodyGet.data.listings[0].default_account_id, brokerAccId);
+
+    // 3. Reset listing to null (Free / unlocked)
+    const resReset = await fetch(`${baseUrl}/listings/${testListingId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ default_account_id: null })
+    });
+    assert.equal(resReset.status, 200);
+    const bodyReset = await resReset.json();
+    assert.equal(bodyReset.success, true);
+    assert.equal(bodyReset.data.default_account_id, null);
+
+    // 4. Update with nonexistent account -> 400
+    const resNonExistent = await fetch(`${baseUrl}/listings/${testListingId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ default_account_id: 999999 })
+    });
+    assert.equal(resNonExistent.status, 400);
+
+    // 5. Update with non-broker account (bank) -> 400
+    const resBank = await fetch(`${baseUrl}/listings/${testListingId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ default_account_id: bankAccId })
+    });
+    assert.equal(resBank.status, 400);
+
+    // 6. Update nonexistent listing -> 404
+    const res404 = await fetch(`${baseUrl}/listings/999999`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ default_account_id: null })
+    });
+    assert.equal(res404.status, 404);
+  } finally {
+    if (testListingId) {
+      db.prepare('DELETE FROM cartera_listings WHERE id = ?').run(testListingId);
+    }
+    if (testAssetId) {
+      db.prepare('DELETE FROM cartera_assets WHERE id = ?').run(testAssetId);
+    }
+    if (brokerAccId) {
+      db.prepare('DELETE FROM accounts WHERE id = ?').run(brokerAccId);
+    }
+    if (bankAccId) {
+      db.prepare('DELETE FROM accounts WHERE id = ?').run(bankAccId);
+    }
+  }
+});
+
