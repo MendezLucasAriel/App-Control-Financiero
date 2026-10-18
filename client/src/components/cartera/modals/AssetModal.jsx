@@ -794,7 +794,7 @@ export default function AssetModal({ asset, categories = [], onClose, onSaved })
                       <option value="">Libre (cualquiera)</option>
                       {brokerAccounts.map((acc) => (
                         <option key={acc.id} value={acc.id}>
-                          {acc.name} ({acc.currency})
+                          {acc.name}
                         </option>
                       ))}
                     </select>

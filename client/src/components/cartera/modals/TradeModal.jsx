@@ -103,14 +103,14 @@ export default function TradeModal({
       )
       .map((a) => ({
         value: a.id,
-        label: `${a.name} (${a.currency})`,
+        label: a.name,
         account: a
       }));
     // In edit mode, ensure the initial account appears even if inactive
     if (initialTrade?.account_id && !list.some((o) => o.value === initialTrade.account_id)) {
       list.unshift({
         value: initialTrade.account_id,
-        label: `${initialTrade.account_name || 'Cuenta'} (${initialTrade.currency || ''})`,
+        label: initialTrade.account_name || 'Cuenta',
         account: { id: initialTrade.account_id, currency: initialTrade.currency }
       });
     }
