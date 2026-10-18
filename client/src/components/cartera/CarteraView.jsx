@@ -4,6 +4,7 @@ import { SegmentedControl, WarningBox, secondaryButtonClass } from '../common/ui
 import { refreshCarteraMarket, fetchCarteraRefreshStatus } from '../../services/api';
 import CatalogView from './CatalogView';
 import WatchlistsView from './WatchlistsView';
+import OperationsView from './OperationsView.jsx';
 
 const POLL_INTERVAL_MS = 5000;
 const MAX_POLL_DURATION_MS = 5 * 60 * 1000;
@@ -115,7 +116,8 @@ export default function CarteraView() {
             onChange={setView}
             options={[
               { value: 'catalog', label: 'Catálogo' },
-              { value: 'watchlists', label: 'Watchlists' }
+              { value: 'watchlists', label: 'Watchlists' },
+              { value: 'operations', label: 'Operaciones' }
             ]}
           />
         </div>
@@ -139,6 +141,7 @@ export default function CarteraView() {
 
       {view === 'catalog' && <CatalogView reloadToken={reloadToken} />}
       {view === 'watchlists' && <WatchlistsView reloadToken={reloadToken} />}
+      {view === 'operations' && <OperationsView reloadToken={reloadToken} />}
     </div>
   );
 }

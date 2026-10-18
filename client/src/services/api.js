@@ -437,6 +437,7 @@ export const createCarteraAsset = (data) => sendJson('POST', `${API_BASE}/carter
 export const updateCarteraAsset = (id, data) => sendJson('PUT', `${API_BASE}/cartera/assets/${id}`, data);
 export const deleteCarteraAsset = (id) => sendJson('DELETE', `${API_BASE}/cartera/assets/${id}`);
 export const deleteCarteraListing = (id) => sendJson('DELETE', `${API_BASE}/cartera/listings/${id}`);
+export const updateCarteraListing = (id, data) => sendJson('PUT', `${API_BASE}/cartera/listings/${id}`, data);
 
 export async function fetchWatchlists() {
   const res = await fetch(`${API_BASE}/cartera/watchlists`);
@@ -462,3 +463,15 @@ export async function fetchCarteraRefreshStatus() {
 export const setCarteraManualPrice = (listingId, data) => sendJson('PUT', `${API_BASE}/cartera/market/listings/${listingId}/price`, data);
 export const deleteCarteraManualPrice = (listingId) => sendJson('DELETE', `${API_BASE}/cartera/market/listings/${listingId}/price`);
 
+// ---------------- Cartera: trades and positions (C3) ----------------
+export async function fetchCarteraPositions(filters = {}) {
+  const res = await fetch(`${API_BASE}/cartera/positions${buildQuery(filters)}`);
+  return res.json();
+}
+export async function fetchCarteraTrades(filters = {}) {
+  const res = await fetch(`${API_BASE}/cartera/trades${buildQuery(filters)}`);
+  return res.json();
+}
+export const createCarteraTrade = (data) => sendJson('POST', `${API_BASE}/cartera/trades`, data);
+export const updateCarteraTrade = (id, data) => sendJson('PUT', `${API_BASE}/cartera/trades/${id}`, data);
+export const deleteCarteraTrade = (id) => sendJson('DELETE', `${API_BASE}/cartera/trades/${id}`);

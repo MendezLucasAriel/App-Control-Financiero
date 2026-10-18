@@ -22,9 +22,10 @@ import eventsRouter from './routes/events.js';
 import carteraCatalogRouter from './routes/carteraCatalog.js';
 import carteraWatchlistsRouter from './routes/carteraWatchlists.js';
 import carteraMarketRouter from './routes/carteraMarket.js';
+import carteraTradesRouter from './routes/carteraTrades.js';
 import { startTelegramBot } from './services/telegramBot.js';
 import { registerAssetValuationProvider } from './services/assetValuation.js';
-import { loadPositions } from './services/portfolioQueries.js';
+import { loadCarteraPositions } from './services/carteraQueries.js';
 
 dotenv.config();
 
@@ -64,9 +65,9 @@ if (!fs.existsSync(uploadsDir)) {
 }
 app.use('/uploads', express.static(uploadsDir));
 
-// Legacy investments module reports its open positions to Accounts net-worth.
-// Cartera replaces this registration when it takes over positions (C3).
-registerAssetValuationProvider(() => loadPositions({ includeClosed: false }));
+// Cartera reports the market value of its open positions to Accounts net-worth (C3).
+registerAssetValuationProvider(() => loadCarteraPositions({ includeClosed: false })
+  .map((p) => ({ account_id: p.account_id, currency: p.currency, value: p.value })));
 
 // API Routes
 app.use('/api/categories', categoriesRouter);
@@ -84,6 +85,7 @@ app.use('/api/import', importRouter);
 app.use('/api/events', eventsRouter);
 app.use('/api/cartera/market', carteraMarketRouter);
 app.use('/api/cartera/watchlists', carteraWatchlistsRouter);
+app.use('/api/cartera', carteraTradesRouter);
 app.use('/api/cartera', carteraCatalogRouter);
 
 // Health check

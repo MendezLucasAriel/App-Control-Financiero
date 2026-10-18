@@ -536,7 +536,28 @@ export function initDatabase() {
       called_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE INDEX IF NOT EXISTS idx_cartera_api_calls_lookup ON cartera_api_calls(provider, called_at);
+
+    CREATE TABLE IF NOT EXISTS cartera_trades (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      listing_id INTEGER NOT NULL,
+      account_id INTEGER NOT NULL,
+      trade_type TEXT NOT NULL CHECK(trade_type IN ('buy', 'sell')),
+      quantity TEXT NOT NULL,
+      price REAL NOT NULL CHECK(price >= 0),
+      fee REAL NOT NULL DEFAULT 0 CHECK(fee >= 0),
+      date TEXT NOT NULL,
+      time TEXT,
+      notes TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (listing_id) REFERENCES cartera_listings(id) ON DELETE RESTRICT,
+      FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE RESTRICT
+    );
+    CREATE INDEX IF NOT EXISTS idx_cartera_trades_position ON cartera_trades(listing_id, account_id, date, id);
   `);
+
+  // Cartera: default platform / account per listing (C3.1)
+  addColumnIfMissing('cartera_listings', 'default_account_id', 'INTEGER REFERENCES accounts(id) ON DELETE SET NULL');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_cartera_listings_default_account ON cartera_listings(default_account_id);');
 
   seedInitialData();
 }

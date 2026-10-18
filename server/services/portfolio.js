@@ -3,76 +3,10 @@ import { dec, normalizeQty, toNumber } from '../utils/decimal.js';
 // Currency helpers moved to fx.js (C0). Re-exported until the legacy module is removed (C8).
 export { toUsd, toBase, conversionRate, computeUsdAverage } from './fx.js';
 
+// Trade replay moved to positions.js (C3). Re-exported until the legacy module is removed (C8).
+export { tradeCashAmount, InsufficientQuantityError, replayPositions } from './positions.js';
+
 // ===================== F2A: trades, positions, valuation =====================
-
-// Cash impact of one trade in the asset currency (negative = debit). Returns a Big.
-export function tradeCashAmount(trade, priceDivisor = 1) {
-  const gross = dec(trade.quantity).times(dec(trade.price)).div(dec(priceDivisor));
-  const fee = dec(trade.fee || 0);
-  return trade.trade_type === 'buy' ? gross.plus(fee).times(-1) : gross.minus(fee);
-}
-
-export class InsufficientQuantityError extends Error {
-  constructor({ tradeId, date, requested, available }) {
-    super(`Insufficient quantity on ${date}: requested ${requested}, available ${available}`);
-    this.code = 'INSUFFICIENT_QUANTITY';
-    this.tradeId = tradeId;
-    this.date = date;
-    this.requested = requested;
-    this.available = available;
-  }
-}
-
-// Replays the trades of ONE (asset, account) pair using weighted average cost.
-// trades: [{ id, trade_type, quantity (string), price, fee, date }]
-export function replayPositions(trades, priceDivisor = 1) {
-  const sorted = [...trades].sort((a, b) =>
-    a.date === b.date ? a.id - b.id : (a.date < b.date ? -1 : 1));
-
-  let qty = dec(0);
-  let cost = dec(0);
-  let realized = dec(0);
-  let openedAt = null;
-  const tradeResults = {};
-
-  for (const t of sorted) {
-    const q = dec(t.quantity);
-    const cash = tradeCashAmount(t, priceDivisor);
-
-    if (t.trade_type === 'buy') {
-      cost = cost.plus(cash.times(-1));
-      qty = qty.plus(q);
-      if (openedAt === null) openedAt = t.date;
-      tradeResults[t.id] = { cash_amount: toNumber(cash), realized_pnl: null };
-    } else {
-      if (q.gt(qty)) {
-        throw new InsufficientQuantityError({
-          tradeId: t.id, date: t.date, requested: normalizeQty(q), available: normalizeQty(qty)
-        });
-      }
-      const costOut = q.eq(qty) ? cost : cost.times(q).div(qty);
-      const pnl = cash.minus(costOut);
-      realized = realized.plus(pnl);
-      cost = cost.minus(costOut);
-      qty = qty.minus(q);
-      if (qty.eq(0)) {
-        cost = dec(0);
-        openedAt = null;
-      }
-      tradeResults[t.id] = { cash_amount: toNumber(cash), realized_pnl: toNumber(pnl) };
-    }
-  }
-
-  return {
-    quantity: normalizeQty(qty),
-    cost_basis: toNumber(cost),
-    avg_price: qty.gt(0) ? toNumber(cost.times(dec(priceDivisor)).div(qty)) : null,
-    realized_pnl: toNumber(realized),
-    is_closed: qty.eq(0),
-    opened_at: openedAt,
-    trade_results: tradeResults
-  };
-}
 
 // Whole days between two 'YYYY-MM-DD' dates (b - a), never negative.
 export function daysBetween(a, b) {

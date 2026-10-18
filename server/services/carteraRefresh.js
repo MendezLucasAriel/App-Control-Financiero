@@ -67,7 +67,7 @@ function listingsToPrice(force) {
     FROM cartera_listings l
     JOIN cartera_assets a ON a.id = l.asset_id
     LEFT JOIN cartera_prices p ON p.listing_id = l.id AND p.source = 'finnhub'
-    WHERE a.is_active = 1 AND l.is_primary = 1 AND l.exchange IN (${US_EXCHANGES_SQL})
+    WHERE a.is_active = 1 AND (l.is_primary = 1 OR EXISTS (SELECT 1 FROM cartera_trades t WHERE t.listing_id = l.id)) AND l.exchange IN (${US_EXCHANGES_SQL})
       AND (? = 1 OR p.fetched_at IS NULL OR p.fetched_at < datetime('now', ?))
     ORDER BY p.fetched_at IS NOT NULL, p.fetched_at ASC
     LIMIT ?

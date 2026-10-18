@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Trash2, Loader2 } from 'lucide-react';
 import {
   ModalShell,
@@ -27,9 +27,11 @@ import {
   updateCarteraAsset,
   deleteCarteraAsset,
   deleteCarteraListing,
+  updateCarteraListing,
   setCarteraManualPrice,
   deleteCarteraManualPrice,
-  fetchCarteraAsset
+  fetchCarteraAsset,
+  fetchAccounts
 } from '../../../services/api';
 
 const isValidExchange = (ex) => typeof ex === 'string' && /^[A-Z0-9]{1,10}$/.test(ex.trim().toUpperCase());
@@ -56,6 +58,33 @@ export default function AssetModal({ asset, categories = [], onClose, onSaved })
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState(null);
+
+  const [brokerAccounts, setBrokerAccounts] = useState([]);
+  useEffect(() => {
+    fetchAccounts()
+      .then((res) => {
+        if (res?.success && Array.isArray(res.data)) {
+          setBrokerAccounts(res.data.filter((a) => a.is_active && (a.type === 'broker' || a.type === 'exchange')));
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleDefaultAccountChange = async (listingId, newAccountId) => {
+    try {
+      const val = newAccountId ? Number(newAccountId) : null;
+      const res = await updateCarteraListing(listingId, { default_account_id: val });
+      if (res?.success) {
+        setListings((prev) =>
+          prev.map((l) => (l.id === listingId ? { ...l, default_account_id: val } : l))
+        );
+      } else {
+        setError(res?.error || 'Error al actualizar la plataforma preferida.');
+      }
+    } catch (err) {
+      setError(err.message || 'Error de red.');
+    }
+  };
 
   // Primary listing & Manual price state
   const primaryListing = listings.find((l) => Boolean(l.is_primary)) || listings[0] || null;
@@ -739,7 +768,7 @@ export default function AssetModal({ asset, categories = [], onClose, onSaved })
             {listings.map((l) => (
               <div
                 key={l.id}
-                className="flex items-center justify-between p-2.5 bg-slate-800/40 rounded-xl border border-slate-700/50"
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 bg-slate-800/40 rounded-xl border border-slate-700/50"
               >
                 <div className="flex items-center gap-2">
                   <span className="font-bold text-white text-sm font-mono">{l.ticker}</span>
@@ -754,21 +783,39 @@ export default function AssetModal({ asset, categories = [], onClose, onSaved })
                   )}
                 </div>
 
-                {listings.length > 1 && !l.is_primary && (
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteListing(l.id)}
-                    disabled={deletingListingId === l.id}
-                    className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-slate-700/60 transition disabled:opacity-40"
-                    title="Eliminar cotización"
-                  >
-                    {deletingListingId === l.id ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : (
-                      <Trash2 className="w-4 h-4" />
-                    )}
-                  </button>
-                )}
+                <div className="flex items-center gap-2">
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                    <span className="text-[11px] text-slate-400">Plataforma:</span>
+                    <select
+                      value={l.default_account_id ?? ''}
+                      onChange={(e) => handleDefaultAccountChange(l.id, e.target.value)}
+                      className="bg-slate-900 border border-slate-700 text-slate-200 text-xs rounded-lg px-2 py-1 focus:outline-none focus:border-indigo-500"
+                    >
+                      <option value="">Libre (cualquiera)</option>
+                      {brokerAccounts.map((acc) => (
+                        <option key={acc.id} value={acc.id}>
+                          {acc.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {listings.length > 1 && !l.is_primary && (
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteListing(l.id)}
+                      disabled={deletingListingId === l.id}
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-slate-700/60 transition disabled:opacity-40"
+                      title="Eliminar cotización"
+                    >
+                      {deletingListingId === l.id ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Trash2 className="w-4 h-4" />
+                      )}
+                    </button>
+                  )}
+                </div>
               </div>
             ))}
           </div>

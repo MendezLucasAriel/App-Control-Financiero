@@ -1,12 +1,13 @@
 import { db } from '../db.js';
 import { pickBestPrice, buildFundamentals } from './carteraFundamentals.js';
+import { replayPositions, valuatePosition } from './positions.js';
 
 // Listings of several assets, grouped by asset id.
 function listingsByAsset(assetIds) {
   const result = {};
   if (assetIds.length === 0) return result;
   const rows = db.prepare(`
-    SELECT id, asset_id, ticker, exchange, currency, figi, provider_symbol, is_primary
+    SELECT id, asset_id, ticker, exchange, currency, figi, provider_symbol, is_primary, default_account_id
     FROM cartera_listings
     WHERE asset_id IN (${assetIds.map(() => '?').join(', ')})
     ORDER BY is_primary DESC, id ASC
@@ -126,4 +127,104 @@ export function getCarteraCategory(id) {
 
 export function getWatchlist(id) {
   return db.prepare('SELECT * FROM cartera_watchlists WHERE id = ?').get(Number(id)) || null;
+}
+
+// True if the legacy asset_trades table exists and has rows (their ref_ids would clash with Cartera, see D18).
+export function legacyTradesExist() {
+  const table = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'asset_trades'").get();
+  return Boolean(table) && Boolean(db.prepare('SELECT 1 FROM asset_trades LIMIT 1').get());
+}
+
+const TRADE_SELECT = `
+  SELECT t.*, l.ticker, l.exchange, l.currency, l.asset_id, a.name AS asset_name, a.asset_class, ac.name AS account_name
+  FROM cartera_trades t
+  JOIN cartera_listings l ON l.id = t.listing_id
+  JOIN cartera_assets a ON a.id = l.asset_id
+  JOIN accounts ac ON ac.id = t.account_id
+`;
+
+export function getCarteraTrade(id) {
+  return db.prepare(`${TRADE_SELECT} WHERE t.id = ?`).get(Number(id)) || null;
+}
+
+// All trades of one (listing, account) pair, ready for replayPositions.
+export function getCarteraPositionTrades(listingId, accountId) {
+  return db.prepare(`
+    SELECT id, trade_type, quantity, price, fee, date, time
+    FROM cartera_trades WHERE listing_id = ? AND account_id = ?
+  `).all(listingId, accountId);
+}
+
+function groupByPosition(rows) {
+  const groups = new Map();
+  for (const row of rows) {
+    const key = `${row.listing_id}:${row.account_id}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(row);
+  }
+  return groups;
+}
+
+// Trades with cash_amount and realized_pnl (from the replay of their whole position), newest first.
+// filters: { listingId, accountId, assetId }
+export function listCarteraTrades({ listingId = null, accountId = null, assetId = null } = {}) {
+  const rows = db.prepare(TRADE_SELECT).all();
+  const results = {};
+  for (const trades of groupByPosition(rows).values()) {
+    Object.assign(results, replayPositions(trades).trade_results);
+  }
+  return rows
+    .filter((t) => (!listingId || t.listing_id === Number(listingId))
+      && (!accountId || t.account_id === Number(accountId))
+      && (!assetId || t.asset_id === Number(assetId)))
+    .map((t) => ({ ...t, cash_amount: results[t.id]?.cash_amount ?? null, realized_pnl: results[t.id]?.realized_pnl ?? null }))
+    .sort((a, b) => {
+      if (a.date !== b.date) return a.date < b.date ? 1 : -1;
+      const ta = a.time || '';
+      const tb = b.time || '';
+      if (ta !== tb) return ta < tb ? 1 : -1;
+      return b.id - a.id;
+    });
+}
+
+// Positions per (listing, account), replayed and valued with the best known price.
+// filters: { accountId, includeClosed }
+export function loadCarteraPositions({ accountId = null, includeClosed = false } = {}) {
+  const params = [];
+  let sql = TRADE_SELECT;
+  if (accountId) {
+    sql += ' WHERE t.account_id = ?';
+    params.push(Number(accountId));
+  }
+  const groups = groupByPosition(db.prepare(sql).all(...params));
+  const listingIds = [...new Set([...groups.values()].map((g) => g[0].listing_id))];
+  const prices = pricesByListing(listingIds);
+  const positions = [];
+  for (const trades of groups.values()) {
+    const first = trades[0];
+    const replay = replayPositions(trades);
+    if (replay.is_closed && !includeClosed) continue;
+    const price = pickBestPrice(prices[first.listing_id]);
+    positions.push({
+      listing_id: first.listing_id,
+      account_id: first.account_id,
+      account_name: first.account_name,
+      asset_id: first.asset_id,
+      asset_name: first.asset_name,
+      asset_class: first.asset_class,
+      ticker: first.ticker,
+      exchange: first.exchange,
+      currency: first.currency,
+      quantity: replay.quantity,
+      cost_basis: replay.cost_basis,
+      avg_price: replay.avg_price,
+      realized_pnl: replay.realized_pnl,
+      is_closed: replay.is_closed,
+      opened_at: replay.opened_at,
+      trade_count: trades.length,
+      price,
+      ...valuatePosition(replay, price)
+    });
+  }
+  return positions.sort((a, b) => a.asset_name.localeCompare(b.asset_name, 'es') || a.account_id - b.account_id);
 }

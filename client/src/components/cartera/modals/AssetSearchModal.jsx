@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Loader2 } from 'lucide-react';
 import {
   ModalShell,
@@ -15,7 +15,13 @@ import {
   COMMON_EXCHANGES,
   assetClassLabel
 } from '../labels';
-import { searchCarteraSymbols, createCarteraAsset } from '../../../services/api';
+import {
+  searchCarteraSymbols,
+  createCarteraAsset,
+  fetchAccounts
+} from '../../../services/api';
+
+const selectClass = inputClass;
 
 const isIsinFormat = (str) => typeof str === 'string' && /^[A-Z]{2}[A-Z0-9]{9}[0-9]$/i.test(str.trim());
 
@@ -33,8 +39,28 @@ function getExchangeBadgeClass(ex) {
   return 'bg-slate-800 text-slate-300 border border-slate-700';
 }
 
-export default function AssetSearchModal({ categories = [], onClose, onSaved }) {
+export default function AssetSearchModal({ isOpen = true, categories = [], onClose, onSaved }) {
   const [step, setStep] = useState(1);
+
+  // Cuentas broker/exchange y plataforma preferida
+  const [brokerAccounts, setBrokerAccounts] = useState([]);
+  const [defaultAccountId, setDefaultAccountId] = useState('');
+
+  useEffect(() => {
+    if (!isOpen) return;
+    fetchAccounts()
+      .then((res) => {
+        if (res?.success && Array.isArray(res.data)) {
+          setBrokerAccounts(res.data.filter((a) => a.is_active && (a.type === 'broker' || a.type === 'exchange')));
+        }
+      })
+      .catch(() => {});
+  }, [isOpen]);
+
+  const handleClose = () => {
+    setDefaultAccountId('');
+    onClose?.();
+  };
 
   // Paso 1: Búsqueda
   const [query, setQuery] = useState('');
@@ -99,6 +125,7 @@ export default function AssetSearchModal({ categories = [], onClose, onSaved }) 
     setCategoryId('');
     setIsin(item.detected_isin || (isIsinFormat(query) ? query.trim().toUpperCase() : ''));
     setNotes('');
+    setDefaultAccountId('');
     setFormError(null);
     setStep(2);
   };
@@ -115,6 +142,7 @@ export default function AssetSearchModal({ categories = [], onClose, onSaved }) 
     setCategoryId('');
     setIsin(isIsinFormat(query) ? query.trim().toUpperCase() : '');
     setNotes('');
+    setDefaultAccountId('');
     setFormError(null);
     setStep(2);
   };
@@ -146,6 +174,7 @@ export default function AssetSearchModal({ categories = [], onClose, onSaved }) 
       const finalExchange = cleanExchange;
       const finalProviderSymbol = isManual ? null : (providerSymbol ? providerSymbol.trim() : null);
 
+      const defaultAccId = defaultAccountId ? Number(defaultAccountId) : null;
       const payload = {
         name: name.trim(),
         asset_class: assetClass,
@@ -156,11 +185,13 @@ export default function AssetSearchModal({ categories = [], onClose, onSaved }) 
         exchange: finalExchange,
         currency,
         provider_symbol: finalProviderSymbol,
+        default_account_id: defaultAccId,
         initial_listing: {
           ticker: finalTicker,
           exchange: finalExchange,
           currency,
-          provider_symbol: finalProviderSymbol
+          provider_symbol: finalProviderSymbol,
+          default_account_id: defaultAccId
         }
       };
 
@@ -176,7 +207,7 @@ export default function AssetSearchModal({ categories = [], onClose, onSaved }) 
       if (res.warnings && res.warnings.length > 0) {
         setSavedWarnings(res.warnings);
       } else {
-        onClose();
+        handleClose();
       }
     } catch (err) {
       setSaving(false);
@@ -186,13 +217,13 @@ export default function AssetSearchModal({ categories = [], onClose, onSaved }) 
 
   if (savedWarnings !== null) {
     return (
-      <ModalShell title="Agregar activo" onClose={onClose} maxWidth="max-w-2xl">
+      <ModalShell title="Agregar activo" onClose={handleClose} maxWidth="max-w-2xl">
         <div className="space-y-4">
           <WarningBox title="Operación guardada con advertencias" items={savedWarnings} />
           <div className="flex justify-end">
             <button
               type="button"
-              onClick={onClose}
+              onClick={handleClose}
               className={primaryButtonClass}
             >
               Entendido
@@ -204,7 +235,7 @@ export default function AssetSearchModal({ categories = [], onClose, onSaved }) 
   }
 
   return (
-    <ModalShell title="Agregar activo" onClose={onClose} maxWidth="max-w-2xl">
+    <ModalShell title="Agregar activo" onClose={handleClose} maxWidth="max-w-2xl">
       {step === 1 ? (
         <div className="space-y-4">
           <p className="text-xs text-slate-400">
@@ -322,7 +353,7 @@ export default function AssetSearchModal({ categories = [], onClose, onSaved }) 
             >
               Registrar a mano
             </button>
-            <button type="button" onClick={onClose} className={secondaryButtonClass}>
+            <button type="button" onClick={handleClose} className={secondaryButtonClass}>
               Cancelar
             </button>
           </div>
@@ -449,6 +480,21 @@ export default function AssetSearchModal({ categories = [], onClose, onSaved }) 
               </select>
             </Field>
 
+            <Field label="Plataforma preferida (opcional)">
+              <select
+                value={defaultAccountId}
+                onChange={(e) => setDefaultAccountId(e.target.value)}
+                className={selectClass}
+              >
+                <option value="">Libre (cualquiera)</option>
+                {brokerAccounts.map((acc) => (
+                  <option key={acc.id} value={acc.id}>
+                    {acc.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+
             {providerSymbol && (
               <div className="sm:col-span-2 p-3 bg-slate-800/40 rounded-xl border border-slate-700/50">
                 <div className="flex items-center justify-between text-xs">
@@ -492,7 +538,10 @@ export default function AssetSearchModal({ categories = [], onClose, onSaved }) 
           <div className="flex items-center justify-between pt-4 border-t border-slate-800">
             <button
               type="button"
-              onClick={() => setStep(1)}
+              onClick={() => {
+                setDefaultAccountId('');
+                setStep(1);
+              }}
               className={secondaryButtonClass}
             >
               Volver a buscar
@@ -500,7 +549,7 @@ export default function AssetSearchModal({ categories = [], onClose, onSaved }) 
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={onClose}
+                onClick={handleClose}
                 className={secondaryButtonClass}
               >
                 Cancelar
