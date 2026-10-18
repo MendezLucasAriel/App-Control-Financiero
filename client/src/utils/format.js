@@ -106,3 +106,63 @@ export function formatDecimal(value, decimals = 1) {
   return new Intl.NumberFormat('es-AR', { maximumFractionDigits: decimals }).format(Number(value));
 }
 
+/**
+ * Calculates the appropriate first installment month ('YYYY-MM') based on the card's
+ * billing cycle (closing_day and due_day) relative to a reference date.
+ *
+ * Prevents installments from appearing "overdue" upon creation if the purchase is made
+ * late in the billing cycle or after due date.
+ *
+ * Argentine credit card billing cycles:
+ * - When due_day < closing_day (standard):
+ *     Statement closes in month M, payment is due early in month M+1.
+ *     If purchase is on or before closing_day: included in month M statement -> due in M+1.
+ *     If purchase is after closing_day: included in month M+1 statement -> due in M+2.
+ * - When due_day >= closing_day (same month):
+ *     If purchase is on or before closing_day: due in month M.
+ *     If purchase is after closing_day: due in month M+1.
+ * - When closing_day is not configured:
+ *     Defaults to M+1 (next month) to match standard credit installment billing and avoid being born overdue.
+ *
+ * @param {{ closing_day?: number|null, due_day?: number|null }|null|undefined} card
+ * @param {Date|string} [referenceDate=new Date()]
+ * @returns {string} Month formatted as 'YYYY-MM'
+ */
+export function calculateInstallmentStartMonth(card, referenceDate = new Date()) {
+  let year;
+  let monthIndex;
+  let day;
+
+  if (typeof referenceDate === 'string' && /^\d{4}-\d{2}-\d{2}/.test(referenceDate)) {
+    const parts = referenceDate.split('-').map(Number);
+    year = parts[0];
+    monthIndex = parts[1] - 1;
+    day = parts[2];
+  } else {
+    const ref = referenceDate instanceof Date ? referenceDate : new Date();
+    year = ref.getFullYear();
+    monthIndex = ref.getMonth();
+    day = ref.getDate();
+  }
+
+  const closingDay = card && card.closing_day ? Number(card.closing_day) : null;
+  const dueDay = card && card.due_day ? Number(card.due_day) : 10;
+
+  let monthOffset = 1;
+
+  if (closingDay) {
+    if (dueDay < closingDay) {
+      monthOffset = day > closingDay ? 2 : 1;
+    } else {
+      monthOffset = day > closingDay ? 1 : 0;
+    }
+  } else {
+    monthOffset = 1;
+  }
+
+  const targetDate = new Date(year, monthIndex + monthOffset, 1);
+  const targetYear = targetDate.getFullYear();
+  const targetMonth = String(targetDate.getMonth() + 1).padStart(2, '0');
+  return `${targetYear}-${targetMonth}`;
+}
+

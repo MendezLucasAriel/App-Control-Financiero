@@ -187,7 +187,7 @@ Control-Financiero-AntiGravity/
         ├── services/
         │   └── api.js              # Cliente HTTP centralizado con llamadas a todos los endpoints (incluye activos, trades, rentas, estrategias y vinculación de medios de pago)
         └── utils/
-            ├── format.js           # Formateadores de moneda (formatCurrency, formatMoney), cantidades (formatQuantity), porcentajes (formatPct) y normalización decimal (normalizeDecimalInput)
+            ├── format.js           # Formateadores de moneda (formatCurrency, formatMoney), cantidades (formatQuantity), porcentajes (formatPct), normalización decimal (normalizeDecimalInput) y cálculo de ciclo de cuotas (calculateInstallmentStartMonth)
             └── viewModes.js        # Configuración de modos de vista (Simple, Estándar, Pro, Personalizado) y resolución de pestañas visibles en la barra superior
 ```
 
@@ -418,7 +418,7 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 2. `'transactions'`: Renderiza `TransactionsView.jsx` (tabla de movimientos con badge de cuenta vinculada, filtros, paginación, comprobantes, exportar e importar CSV).
 3. `'accounts'`: Renderiza `AccountsView.jsx` (hub de Cuentas con botonera, liquidez multimoneda ARS/USD/USDT, operaciones, botón "Cargar cotización", reordenamiento interactivo e historial integrado).
 4. `'fixed-expenses'`: Renderiza `FixedExpensesView.jsx` (administración y versionador de gastos fijos, estados de pago).
-5. `'installments'`: Renderiza `InstallmentsView.jsx` (gestión de compras financiadas en cuotas con selector de tarjetas registradas y auto-completado de vencimiento).
+5. `'installments'`: Renderiza `InstallmentsView.jsx` (gestión de compras financiadas en cuotas con selector de tarjetas registradas, auto-completado de vencimiento y cálculo automático de mes inicial de facturación según cierre y vencimiento con opción de override manual).
 6. `'credit-cards'`: Renderiza `CreditCardsView.jsx` (tarjetero visual, ciclos de facturación y proyección de resúmenes).
 7. `'distribution'`: Renderiza `CategoryAnalyticsView.jsx` (vista analítica con Sunburst concéntrico, Pie Drill-down y Top 10).
 8. `'categories'`: Renderiza `CategoriesManager.jsx` (gestor de categorías y subdivisiones).

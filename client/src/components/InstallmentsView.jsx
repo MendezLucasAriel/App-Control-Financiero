@@ -29,7 +29,13 @@ import {
   deleteInstallment,
   fetchCreditCards
 } from '../services/api';
-import { formatCurrency, formatMonthName, getTodayLocalDate, getCurrentLocalTime } from '../utils/format';
+import {
+  formatCurrency,
+  formatMonthName,
+  getTodayLocalDate,
+  getCurrentLocalTime,
+  calculateInstallmentStartMonth
+} from '../utils/format';
 
 export default function InstallmentsView({ currentMonth, refreshKey, onRefreshNeeded }) {
   const [installments, setInstallments] = useState([]);
@@ -44,6 +50,7 @@ export default function InstallmentsView({ currentMonth, refreshKey, onRefreshNe
   const [totalAmount, setTotalAmount] = useState('');
   const [totalInstallments, setTotalInstallments] = useState(6);
   const [startMonth, setStartMonth] = useState(currentMonth);
+  const [isManualStartMonth, setIsManualStartMonth] = useState(false);
   const [dueDay, setDueDay] = useState(10);
   const [selectedCardOption, setSelectedCardOption] = useState('');
   const [customCardOrEntity, setCustomCardOrEntity] = useState('');
@@ -131,7 +138,10 @@ export default function InstallmentsView({ currentMonth, refreshKey, onRefreshNe
     setDescription('');
     setTotalAmount('');
     setTotalInstallments(6);
-    setStartMonth(currentMonth);
+    const initialCard = availableCards.length > 0 ? availableCards[0] : null;
+    const initialStartMonth = calculateInstallmentStartMonth(initialCard, new Date());
+    setStartMonth(initialStartMonth);
+    setIsManualStartMonth(false);
     setNotes('');
     if (availableCards.length > 0) {
       setSelectedCardOption(availableCards[0].name);
@@ -147,11 +157,15 @@ export default function InstallmentsView({ currentMonth, refreshKey, onRefreshNe
 
   const handleCardOptionChange = (optionValue) => {
     setSelectedCardOption(optionValue);
+    let card = null;
     if (optionValue !== '__other__') {
-      const card = availableCards.find(c => c.name === optionValue);
+      card = availableCards.find(c => c.name === optionValue);
       if (card && card.due_day) {
         setDueDay(card.due_day);
       }
+    }
+    if (!isManualStartMonth) {
+      setStartMonth(calculateInstallmentStartMonth(card, new Date()));
     }
   };
 
@@ -671,16 +685,41 @@ export default function InstallmentsView({ currentMonth, refreshKey, onRefreshNe
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1">
-                      Mes de la 1° Cuota
-                    </label>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block text-xs font-semibold text-slate-300">
+                        Mes de la 1° Cuota
+                      </label>
+                      {isManualStartMonth && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const card = availableCards.find(c => c.name === selectedCardOption);
+                            setStartMonth(calculateInstallmentStartMonth(card, new Date()));
+                            setIsManualStartMonth(false);
+                          }}
+                          className="text-[10px] text-purple-400 hover:text-purple-300 underline cursor-pointer"
+                        >
+                          Recalcular por tarjeta
+                        </button>
+                      )}
+                    </div>
                     <input
                       type="month"
                       required
                       value={startMonth}
-                      onChange={(e) => setStartMonth(e.target.value)}
+                      onChange={(e) => {
+                        setStartMonth(e.target.value);
+                        setIsManualStartMonth(true);
+                      }}
                       className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-purple-500"
                     />
+                    <p className="text-[11px] text-slate-400 mt-1">
+                      {isManualStartMonth ? (
+                        <span className="text-amber-400/90">✏️ Mes seleccionado manualmente.</span>
+                      ) : (
+                        <span className="text-purple-300/80">⚡ Calculado automáticamente según el ciclo de facturación.</span>
+                      )}
+                    </p>
                   </div>
                 </div>
 
