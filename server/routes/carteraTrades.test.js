@@ -842,3 +842,70 @@ test('10. Red de seguridad D18: operaciones en asset_trades bloquean POST /api/c
     }
   }
 });
+
+// 11. Auto-desbloqueo a Libre (Opción A)
+test('11. Auto-desbloqueo a Libre: Si un trade se registra en una cuenta distinta a default_account_id, default_account_id pasa a NULL', async () => {
+  let brokerAId;
+  let brokerBId;
+  let assetId;
+  let listingId;
+  let tradeId;
+  try {
+    const b1 = await req('POST', '/accounts', { name: 'Broker A T11', type: 'broker' });
+    brokerAId = b1.data.data.id;
+    const b2 = await req('POST', '/accounts', { name: 'Broker B T11', type: 'broker' });
+    brokerBId = b2.data.data.id;
+
+    const aRes = await req('POST', '/cartera/assets', {
+      ticker: 'FREE11',
+      asset_class: 'stock',
+      currency: 'USD',
+      name: 'Free Unlock Asset',
+      enrich: false
+    });
+    assetId = aRes.data.data.id;
+    listingId = aRes.data.data.listings[0].id;
+
+    // Asignar brokerA como default_account_id
+    db.prepare('UPDATE cartera_listings SET default_account_id = ? WHERE id = ?').run(brokerAId, listingId);
+    let row = db.prepare('SELECT default_account_id FROM cartera_listings WHERE id = ?').get(listingId);
+    assert.equal(row.default_account_id, brokerAId);
+
+    // Registrar trade en brokerB
+    const tRes = await req('POST', '/cartera/trades', {
+      listing_id: listingId,
+      account_id: brokerBId,
+      trade_type: 'buy',
+      quantity: '10',
+      price: 50,
+      fee: 0,
+      date: '2026-01-15'
+    });
+    assert.equal(tRes.status, 201);
+    tradeId = tRes.data.data.id;
+
+    // Verificar que se desbloqueó a NULL
+    row = db.prepare('SELECT default_account_id FROM cartera_listings WHERE id = ?').get(listingId);
+    assert.equal(row.default_account_id, null);
+  } finally {
+    if (tradeId) await req('DELETE', `/cartera/trades/${tradeId}`);
+    if (assetId) await req('DELETE', `/cartera/assets/${assetId}`);
+    if (brokerAId) await req('DELETE', `/accounts/${brokerAId}`);
+    if (brokerBId) await req('DELETE', `/accounts/${brokerBId}`);
+    db.prepare('DELETE FROM account_movements WHERE ref_type = ? AND ref_id = ?').run('trade', tradeId || 0);
+    db.prepare('DELETE FROM cartera_trades WHERE id = ?').run(tradeId || 0);
+    if (assetId) {
+      db.prepare('DELETE FROM cartera_listings WHERE asset_id = ?').run(assetId);
+      db.prepare('DELETE FROM cartera_assets WHERE id = ?').run(assetId);
+    }
+    if (brokerAId) {
+      db.prepare('DELETE FROM account_movements WHERE account_id = ?').run(brokerAId);
+      db.prepare('DELETE FROM accounts WHERE id = ?').run(brokerAId);
+    }
+    if (brokerBId) {
+      db.prepare('DELETE FROM account_movements WHERE account_id = ?').run(brokerBId);
+      db.prepare('DELETE FROM accounts WHERE id = ?').run(brokerBId);
+    }
+  }
+});
+

@@ -29,7 +29,7 @@ function parseCarteraTrade(body, existing = null) {
     if (!body?.listing_id || Number.isNaN(listingId)) {
       return { status: 404, error: 'La cotización no existe.' };
     }
-    listing = db.prepare('SELECT id, currency, ticker FROM cartera_listings WHERE id = ?').get(listingId);
+    listing = db.prepare('SELECT id, currency, ticker, default_account_id FROM cartera_listings WHERE id = ?').get(listingId);
     if (!listing) {
       return { status: 404, error: 'La cotización no existe.' };
     }
@@ -183,6 +183,10 @@ router.post('/trades', (req, res) => {
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(listing_id, account_id, trade_type, quantity, price, fee, date, time, notes);
       tradeId = Number(info.lastInsertRowid);
+
+      if (listing.default_account_id && Number(listing.default_account_id) !== Number(account_id)) {
+        db.prepare('UPDATE cartera_listings SET default_account_id = NULL WHERE id = ?').run(listing_id);
+      }
 
       replayPositions(getCarteraPositionTrades(listing_id, account_id));
 
