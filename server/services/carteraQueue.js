@@ -234,19 +234,25 @@ export async function processQueue({
       data = await fetcher(task.symbol);
       success = true;
     } catch (err) {
-      const callStatus = err.status === 429 ? 'limit' : 'error';
+      const isRateLimit = Boolean(
+        err.status === 429 ||
+        err.message?.includes('429') ||
+        err.message?.includes('call frequency') ||
+        err.message?.includes('rate limit') ||
+        err.message?.includes('límite') ||
+        err.message?.includes('limite')
+      );
+      const callStatus = isRateLimit ? 'limit' : 'error';
       recordApiCall('alphavantage', task.endpoint, task.symbol, callStatus);
       currentCalls++;
 
-      marketDb.prepare(`
-        UPDATE cartera_api_queue
-        SET status = 'failed', executed_at = datetime('now'), error_message = ?
-        WHERE id = ?
-      `).run(err.message || 'Error al invocar API', task.id);
+      if (isRateLimit) {
+        marketDb.prepare(`
+          UPDATE cartera_api_queue
+          SET status = 'pending', executed_at = datetime('now'), error_message = ?
+          WHERE id = ?
+        `).run('En pausa por límite de tasa (429)', task.id);
 
-      processedCount++;
-
-      if (err.status === 429) {
         return {
           paused: true,
           symbol,
@@ -256,6 +262,14 @@ export async function processQueue({
           reason: 'RATE_LIMIT'
         };
       }
+
+      marketDb.prepare(`
+        UPDATE cartera_api_queue
+        SET status = 'failed', executed_at = datetime('now'), error_message = ?
+        WHERE id = ?
+      `).run(err.message || 'Error al invocar API', task.id);
+
+      processedCount++;
       continue;
     }
 

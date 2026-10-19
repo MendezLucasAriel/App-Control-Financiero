@@ -17,7 +17,7 @@ import { getYahooQuote } from './marketData/yahooFinance.js';
 export const PRICE_TTL_MINUTES = 15;
 export const PRICE_BATCH_LIMIT = 50;
 export const FUNDAMENTALS_TTL_DAYS = 7;
-export const AV_DAILY_BUDGET = 20; // 20 consultas/24h automáticas, reservando 5 para altas y consultas manuales
+export const AV_DAILY_BUDGET = 25;
 const AV_MIN_INTERVAL_MS = 1500;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

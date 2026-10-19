@@ -130,7 +130,7 @@ test('refresh without keys and status endpoint', async () => {
     const statusRes = await req(srv.baseUrl, 'GET', '/api/cartera/market/refresh/status');
     assert.equal(statusRes.status, 200);
     assert.equal(statusRes.json.data.running, false);
-    assert.equal(statusRes.json.data.alphavantage_budget, 20);
+    assert.equal(statusRes.json.data.alphavantage_budget, 25);
     assert.equal(statusRes.json.data.has_finnhub_key, false);
   } finally {
     cleanAll();
