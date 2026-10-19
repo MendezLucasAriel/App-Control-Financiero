@@ -123,6 +123,12 @@ export default function AssetModal({ asset, categories = [], onClose, onSaved })
           if (refreshed.data.description) {
             setDescription(refreshed.data.description);
           }
+          if (refreshed.data.sector) {
+            setSector(refreshed.data.sector);
+          }
+          if (refreshed.data.industry) {
+            setIndustry(refreshed.data.industry);
+          }
           if (refreshed.data.listings) {
             setListings(refreshed.data.listings);
           }

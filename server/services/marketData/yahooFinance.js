@@ -11,6 +11,14 @@ try {
   // Ignore notice suppression failure
 }
 
+const DEFAULT_FETCH_OPTIONS = {
+  fetchOptions: {
+    headers: {
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36'
+    }
+  }
+};
+
 /**
  * Maps any error caught during Yahoo Finance operations to a standardized ProviderError.
  *
@@ -70,7 +78,7 @@ function normalizeSymbol(symbol) {
 export async function getYahooQuote(symbol) {
   const cleanSymbol = normalizeSymbol(symbol);
   try {
-    const rawQuote = await yahooFinance.quote(cleanSymbol);
+    const rawQuote = await yahooFinance.quote(cleanSymbol, {}, DEFAULT_FETCH_OPTIONS);
     saveRawApiResponse('yahoo', 'quote', cleanSymbol, rawQuote);
 
     if (!rawQuote || rawQuote.regularMarketPrice == null) {
@@ -121,7 +129,7 @@ export async function getYahooEtfProfile(symbol) {
   try {
     const rawSummary = await yahooFinance.quoteSummary(cleanSymbol, {
       modules: ['fundProfile', 'defaultKeyStatistics']
-    });
+    }, DEFAULT_FETCH_OPTIONS);
     saveRawApiResponse('yahoo', 'quoteSummary.etf', cleanSymbol, rawSummary);
 
     const fundProfile = rawSummary?.fundProfile;
@@ -155,7 +163,7 @@ export async function getYahooAssetProfile(symbol) {
   try {
     const rawProfile = await yahooFinance.quoteSummary(cleanSymbol, {
       modules: ['assetProfile']
-    });
+    }, DEFAULT_FETCH_OPTIONS);
     saveRawApiResponse('yahoo', 'quoteSummary.assetProfile', cleanSymbol, rawProfile);
 
     const assetProfile = rawProfile?.assetProfile;

@@ -100,7 +100,8 @@ router.post('/assets/:id/deep-dive', async (req, res) => {
     let profile = null;
     try {
       profile = await getYahooAssetProfile(ticker);
-    } catch {
+    } catch (err) {
+      console.error('[carteraMarket] Error en getYahooAssetProfile para', ticker, err?.message);
       profile = null;
     }
 
@@ -109,6 +110,13 @@ router.post('/assets/:id/deep-dive', async (req, res) => {
       db.prepare("UPDATE cartera_assets SET description = ?, updated_at = datetime('now') WHERE id = ?")
         .run(profile.description.trim(), assetId);
       descriptionUpdated = true;
+    }
+
+    if (profile?.sector || profile?.industry) {
+      const sectorVal = profile?.sector && typeof profile.sector === 'string' && profile.sector.trim() ? profile.sector.trim() : null;
+      const industryVal = profile?.industry && typeof profile.industry === 'string' && profile.industry.trim() ? profile.industry.trim() : null;
+      db.prepare("UPDATE cartera_assets SET sector = COALESCE(sector, ?), industry = COALESCE(industry, ?), updated_at = datetime('now') WHERE id = ?")
+        .run(sectorVal, industryVal, assetId);
     }
 
     enqueueStatements(ticker, 10);
