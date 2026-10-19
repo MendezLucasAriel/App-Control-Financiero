@@ -3,7 +3,7 @@
 > **⚠️ PROTOCOLO OBLIGATORIO DE MANTENIMIENTO PARA LA IA (Antigravity):**
 > Este documento es la fuente de verdad arquitectónica del proyecto. Cada vez que desarrollemos o modifiquemos una funcionalidad, agreguemos endpoints, creemos componentes o alteremos el esquema de base de datos, **la IA DEBE actualizar este archivo** para mantener sincronizado el mapa de navegación rápido y evitar inspecciones de carpetas innecesarias o pérdida de contexto entre sesiones.
 >
-> *Última actualización: 2026-10-18*
+> *Última actualización: 2026-10-19*
 
 ---
 
@@ -34,12 +34,14 @@ Control-Financiero-AntiGravity/
 ├── package.json                    # Dependencias globales (concurrently para dev)
 ├── data/                           # Almacenamiento local de base de datos SQLite
 │   ├── finanzas.db                 # Archivo de base de datos SQLite activa (ignorado en Git)
+│   ├── market_fundamentals.db      # Data Lake SQLite secundario para respuestas raw de APIs y cola de mercado (ignorado en Git)
 │   └── .gitkeep                    # Mantiene la carpeta en Git
 ├── uploads/                        # Almacenamiento local de comprobantes e imágenes subidas
 │   └── .gitkeep                    # Mantiene la carpeta en Git
 ├── server/                         # Backend en Node.js (ES Modules, Express, SQLite nativo)
 │   ├── index.js                    # Punto de entrada Express, middlewares, estáticos y health check
 │   ├── db.js                       # Configuración de SQLite (node:sqlite DatabaseSync), esquemas y semillas
+│   ├── marketDb.js                 # Data Lake SQLite secundario: inicialización y acceso a raw_api_responses y cartera_api_queue
 │   ├── scripts/
 │   │   ├── run-tests.js            # Runner de tests que ejecuta npm test sobre base SQLite temporal aislada
 │   │   ├── seed_dummy_data.js      # Generador de datos simulados realistas (400+ transacciones, 9 meses de historial)
@@ -67,8 +69,8 @@ Control-Financiero-AntiGravity/
 │   │   ├── events.js               # Endpoint SSE (Server-Sent Events) para sincronización en vivo del frontend
 │   │   ├── carteraCatalog.js       # Endpoints REST del catálogo de Cartera, buscador, enriquecimiento y CRUD de categorías
 │   │   ├── carteraWatchlists.js    # Endpoints REST de listas de seguimiento (watchlists) y gestión de notas de activos
-│   │   ├── carteraMarket.js        # Endpoints REST de refresco de mercado, rotación en background y cotizaciones manuales
-│   │   ├── carteraMarket.test.js   # Tests de integración HTTP de refresco de mercado y cotizaciones manuales
+│   │   ├── carteraMarket.js        # Endpoints REST de refresco de mercado, rotación en background, cotizaciones manuales, estado de cola y deep-dive de activos
+│   │   ├── carteraMarket.test.js   # Tests de integración HTTP de refresco de mercado, cotizaciones manuales, cola persistente y deep-dive
 │   │   ├── carteraTrades.js        # Endpoints REST de operaciones (trades) y posiciones valuadas de Cartera
 │   │   ├── carteraTrades.test.js   # Tests de integración HTTP de operaciones y posiciones (10 escenarios C3)
 │   │   └── cartera.test.js         # Tests de integración HTTP de catálogo, enriquecimiento externo, categorías y watchlists
@@ -81,8 +83,10 @@ Control-Financiero-AntiGravity/
 │   │   ├── carteraCatalog.test.js  # Tests unitarios de validación y lógica pura del catálogo
 │   │   ├── carteraFundamentals.js  # Lógica pura de fundamentales y valuación: snapshots, estados contables, WACC, DCF y múltiplos
 │   │   ├── carteraFundamentals.test.js # Tests unitarios de cálculo de fundamentales, valuación DCF y múltiplos
+│   │   ├── carteraQueue.js         # Cola persistente de consultas a Alpha Vantage (budget diario, reintentos y procesamiento asíncrono)
 │   │   ├── carteraQueries.js       # Consultas SQL optimizadas y lecturas de activos, listings, categorías y watchlists
-│   │   ├── carteraRefresh.js       # Orquestador del refresco de precios (Finnhub) y rotación en background de fundamentales (Alpha Vantage)
+│   │   ├── carteraRefresh.js       # Orquestador del refresco de precios (Finnhub, Binance, Yahoo) y rotación de fundamentales
+│   │   ├── cedearValuation.js      # Lógica y fórmulas financieras para CEDEARs: ratios de conversión, paridad, precio teórico en ARS, dólar implícito y spread vs CCL
 │   │   ├── eventBus.js             # Bus de eventos en memoria (EventEmitter nativo) para notificaciones en tiempo real
 │   │   ├── eventBus.test.js        # Tests unitarios del bus de eventos
 │   │   ├── fx.js                   # Conversiones de moneda y dólar promedio (lógica pura desacoplada)
@@ -92,8 +96,10 @@ Control-Financiero-AntiGravity/
 │   │   │   ├── providerError.js    # Error tipado ProviderError para control de fallos y rate limits
 │   │   │   ├── finnhub.js          # Cliente de Finnhub para búsqueda de símbolos, cotizaciones (/quote) y perfil de empresa
 │   │   │   ├── alphavantage.js     # Cliente de Alpha Vantage para fundamentales (OVERVIEW, estados contables) y cotización global
+│   │   │   ├── binance.js          # Cliente de Binance para cotizaciones y variaciones 24h de pares cripto (/ticker/price, /ticker/24hr)
+│   │   │   ├── yahooFinance.js     # Cliente de Yahoo Finance (yahoo-finance2) para cotizaciones de ETFs/CEDEARs y perfil cualitativo
 │   │   │   ├── openfigi.js         # Cliente de OpenFIGI para mapeo de tickers US a FIGI y ShareClass FIGI
-│   │   │   └── marketData.test.js  # Tests unitarios de los adaptadores de Finnhub, Alpha Vantage y OpenFIGI
+│   │   │   └── marketData.test.js  # Tests unitarios de los adaptadores de Finnhub, Alpha Vantage, Binance, Yahoo Finance y OpenFIGI
 │   │   ├── portfolio.js            # [Módulo viejo Inversiones] Lógica financiera de cartera; re-exporta funciones migradas a fx.js y positions.js
 │   │   ├── portfolio.test.js       # Tests unitarios de cálculos FX y conversiones
 │   │   ├── portfolioQueries.js     # [Módulo viejo Inversiones] Posiciones valuadas (loadPositions); re-exporta funciones migradas a accountQueries.js
@@ -191,7 +197,7 @@ Control-Financiero-AntiGravity/
         │           ├── TradeModal.jsx  # Compra y venta de activos con preview de PPP y validación de liquidez
         │           └── YieldModal.jsx  # Registro de rentas/dividendos con retención e ingreso espejo
         ├── services/
-        │   └── api.js              # Cliente HTTP centralizado con llamadas a todos los endpoints (incluye activos, trades, rentas, estrategias y vinculación de medios de pago)
+        │   └── api.js              # Cliente HTTP centralizado con llamadas a todos los endpoints (incluye activos, trades, rentas, estrategias, vinculación de medios de pago, cola de mercado y deep-dive)
         └── utils/
             ├── format.js           # Formateadores de moneda (formatCurrency, formatMoney), cantidades (formatQuantity), porcentajes (formatPct), normalización decimal (normalizeDecimalInput) y cálculo de ciclo de cuotas (calculateInstallmentStartMonth)
             └── viewModes.js        # Configuración de modos de vista (Simple, Estándar, Pro, Personalizado) y resolución de pestañas visibles en la barra superior
@@ -235,14 +241,27 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 | `cartera_fundamentals` | `id`, `asset_id` (FK -> cartera_assets.id ON DELETE CASCADE), `kind` ('overview'\|'statements'), `source` ('alphavantage'\|'finnhub'), `fetched_at`, ratios de overview (`pe_trailing`, `pe_forward`, `peg`, `eps_ttm`, `shares_outstanding`, `beta`, `ev_to_ebitda`, `roe`, `gross_margin`, `operating_margin`, `net_margin`, `revenue_growth_yoy`, `earnings_growth_yoy`, `dividend_yield`, `week_52_high`, `week_52_low`, `market_cap`, `analyst_target`, `target_currency`, consensos de analistas, `latest_quarter`) y métricas contables (`roic`, `fcf_ttm`, `ebitda_ttm`, `total_cash`, `total_debt`, `interest_expense_ttm`, `effective_tax_rate`, `buyback_yield`, `statements_period`) | Snapshots periódicos de métricas fundamentales y estados contables para análisis y valuación DCF (`INDEX: asset_id, kind, fetched_at`). |
 | `cartera_trades` | `id`, `listing_id` (FK -> cartera_listings.id ON DELETE RESTRICT), `account_id` (FK -> accounts.id ON DELETE RESTRICT), `trade_type` ('buy'\|'sell'), `quantity` (TEXT), `price` (REAL >= 0), `fee` (REAL >= 0), `date` (YYYY-MM-DD), `time` (HH:MM), `notes`, `created_at` | Operaciones de compra y venta de listings en cuentas broker/exchange. Posiciones, costo base y PnL NO se guardan: se calculan on-the-fly con `replayPositions()` (`INDEX: idx_cartera_trades_position` sobre `listing_id`, `account_id`, `date`, `time`, `id`). |
 | `cartera_api_calls` | `id`, `provider` ('finnhub'\|'alphavantage'), `endpoint`, `symbol`, `status`, `called_at` | Registro de auditoría y presupuesto de llamadas a APIs externas. **Queda fuera del backup**. (`INDEX: provider, called_at`). |
+| `cartera_cedear_ratios` | `ticker` (PRIMARY KEY), `underlying_ticker`, `ratio_cedear`, `ratio_underlying`, `updated_at` | Tabla de ratios de conversión CEDEAR ↔ activo subyacente para cálculo de paridad, precio teórico en ARS, dólar implícito y spread vs CCL (sembrada con los tickers más representativos de BYMA). |
 
-> **Reglas de negocio y decisiones del módulo de Cartera (C1–C3):**
+### 2.1 🏛️ Data Lake de Mercado y Cola Asíncrona (`server/marketDb.js` → `data/market_fundamentals.db`)
+
+Base de datos SQLite secundaria e independiente (`data/market_fundamentals.db`), aislada de `finanzas.db` para almacenar respuestas HTTP/JSON crudas de APIs externas y gestionar la cola persistente de llamadas de Alpha Vantage sin engrosar el backup del usuario ni interferir con las transacciones financieras locales.
+
+| Tabla | Columnas Principales | Descripción / Propósito |
+| :--- | :--- | :--- |
+| `raw_api_responses` | `id`, `provider`, `endpoint`, `symbol`, `status_code`, `fetched_at`, `payload_json` | Almacén Data Lake de respuestas raw crudas de proveedores de mercado (Finnhub, Alpha Vantage, Binance, Yahoo Finance) para auditoría, depuración e investigación offline (`INDEX: idx_raw_api_lookup` sobre `provider, symbol, fetched_at`). |
+| `cartera_api_queue` | `id`, `provider`, `endpoint`, `symbol`, `priority`, `status` ('pending'\|'processing'\|'completed'\|'failed'), `attempts`, `error_message`, `created_at`, `executed_at` | Cola persistente de consultas para balancear el presupuesto diario de Alpha Vantage (25 calls/24h) con prioridades (Deep-Dive = 10, rotación estándar = 0), demoras automáticas (2.5s) y reintentos automáticos (`INDEX: idx_api_queue_status` sobre `status, priority DESC, id ASC`). |
+
+> **Reglas de negocio y decisiones del módulo de Cartera (C1–C3B):**
 > - **Decisión D5 (Monedas en listings)**: La columna `currency` de `cartera_listings` no posee un constraint `CHECK` estático en la tabla; se valida exclusivamente en código mediante la lista `CARTERA_CURRENCIES` (`ARS`, `USD`, `USDT`).
 > - **Agrupación multimerado y listings**: Un activo puede cotizar en más de un mercado o divisa (ej. Apple en NASDAQ como AAPL en USD y en BCBA como AAPL en ARS). Se vinculan bajo el mismo `cartera_assets` mediante ISIN o ShareClass FIGI.
 > - **Calls de inversión**: Cada activo posee un call personal opcional (`BUY`, `HOLD`, `HOLD_ROTATE`, `SELL`) con su timestamp de actualización (`my_call_updated_at`) y tesis de inversión editable (`my_thesis`).
-> - **Privacidad estricta en llamadas salientes**: Las llamadas hacia `finnhub.io`, `alphavantage.co` y `api.openfigi.com` se originan **exclusivamente desde el backend** enviando únicamente el ticker o texto de búsqueda como parámetro. Nunca se transmiten saldos, transacciones, montos, cuentas ni información sensible del usuario.
-> - **Cotizaciones y TTL de Precios (C2)**: Precios de Finnhub (`/quote`) con TTL de 15 minutos en memoria de base de datos; botón de refresco manual con `force=1` para forzar actualización de mercado; soporte de precio manual (`source = 'manual'`) con prioridad sobre precios de proveedores externos cuando es el más reciente; borrado de precio manual que restituye el precio de proveedor.
-> - **Presupuesto y Rotación de Fundamentales (C2)**: Límite estricto de 20 llamadas cada 24 horas para Alpha Vantage (`ALPHAVANTAGE_API_KEY`) registrado en `cartera_api_calls`. Rotación en segundo plano cada 7 días para activos US (`stock`, `etf`). Si Alpha Vantage responde restricción premium en `OVERVIEW`, se activa fallback automático e indoloro a Finnhub (`/stock/metric?metric=all`, `/stock/profile2`, `/stock/recommendation`) mediante `finnhubMetricsToSnapshot`. Estados contables (`INCOME_STATEMENT`, `BALANCE_SHEET`, `CASH_FLOW`) solo se solicitan si hay nuevo trimestre fiscal (`needsStatements`).
+> - **Privacidad estricta en llamadas salientes**: Las llamadas hacia `finnhub.io`, `alphavantage.co`, `api.openfigi.com`, Binance y Yahoo Finance se originan **exclusivamente desde el backend** enviando únicamente el ticker o texto de búsqueda como parámetro. Nunca se transmiten saldos, transacciones, montos, cuentas ni información sensible del usuario.
+> - **Cotizaciones y Conectores Multi-Mercado (C3B)**: Precios con TTL de 15 minutos en memoria de base de datos; botón de refresco manual con `force=1` para forzar actualización de mercado; soporte de precio manual (`source = 'manual'`) con prioridad sobre precios de proveedores externos cuando es el más reciente; borrado de precio manual que restituye el precio de proveedor. Conectores desacoplados según clase de activo: criptomonedas cotizadas vía Binance API pública (`server/services/marketData/binance.js`, pares USDT, sin API key), ETFs y CEDEARs cotizados y enriquecidos vía Yahoo Finance (`server/services/marketData/yahooFinance.js`), y acciones US vía Finnhub con fallback a Alpha Vantage.
+> - **Ratios y Paridad de CEDEARs (C3B)**: Tabla `cartera_cedear_ratios` con el ratio oficial de conversión CEDEAR ↔ acción subyacente. El servicio `cedearValuation.js` calcula en vivo precio teórico en ARS, dólar implícito por arbitraje, paridad porcentual y spread vs dólar CCL de referencia.
+> - **Data Lake y Cola Persistente (C3B)**: Respuestas completas de mercado persistidas en `data/market_fundamentals.db` (`server/marketDb.js`) para evitar consumos duplicados de APIs. Las consultas a estados contables de Alpha Vantage (`INCOME_STATEMENT`, `BALANCE_SHEET`, `CASH_FLOW`) se encolan en `cartera_api_queue` con delay de 2.5s y límite de 25 llamadas cada 24 horas; si se alcanza el cupo, las tareas quedan pendientes hasta el día siguiente sin perderse.
+> - **Investigación exhaustiva (Deep-Dive, C3B)**: Disparada a demanda desde la UI para un activo. Obtiene la descripción cualitativa del negocio desde Yahoo Finance y encola los tres estados contables con alta prioridad (`priority=10`) en la cola persistente para alimentar la valuación DCF completa.
+> - **Presupuesto y Rotación de Fundamentales (C2/C3B)**: Límite estricto de llamadas para Alpha Vantage (`ALPHAVANTAGE_API_KEY`) registrado en `cartera_api_calls`. Rotación en segundo plano cada 7 días para activos US (`stock`, `etf`). Si Alpha Vantage responde restricción premium en `OVERVIEW`, se activa fallback automático e indoloro a Finnhub (`/stock/metric?metric=all`, `/stock/profile2`, `/stock/recommendation`) mediante `finnhubMetricsToSnapshot`. Estados contables (`INCOME_STATEMENT`, `BALANCE_SHEET`, `CASH_FLOW`) solo se solicitan si hay nuevo trimestre fiscal (`needsStatements`).
 > - **Motor de Valuación DCF y Múltiplos (C2)**: Ratios financieros almacenados como fracción decimal (`0.25 = 25%`). Valuación computada on-the-fly (`buildFundamentals`) combinando DCF por FCF proyectado a 5 años (con WACC vía CAPM, tasa libre de riesgo US10Y al 4.25%, ERP 5.0%, beta acotada 0.5-2.0, perpetual growth rate 2.5%, margen de seguridad 20%) y múltiplos comparables (EV/EBITDA, P/E, P/FCF), arrojando valor justo ponderado (`fair_value`), `upside` porcentual y señal de inversión.
 > - **Operaciones y Posiciones (C3, D4 y D18)**: cada operación escribe un movimiento en `account_movements` con `ref_type = 'trade'`, `ref_id = cartera_trades.id` (D18). Las posiciones, PPP (costo promedio ponderado), costo base y PnL se calculan on-the-fly con `replayPositions()` ordenando cronológicamente con desempate por hora e id. Saldo líquido insuficiente no bloquea compras (emite warning, D4), pero sobreventa (`INSUFFICIENT_QUANTITY`) bloquea con 400. Se bloquea con 409 el borrado de activos o listings con operaciones registradas.
 > - **Plataforma preferida por cotización (C3.1)**: cada cotización puede tener configurada una cuenta/plataforma habitual (`default_account_id`). En `TradeModal.jsx` se preselecciona automáticamente de forma no bloqueante (el usuario puede cambiar la cuenta libremente). Si se registra una operación en una cuenta distinta a la asignada, el sistema auto-desbloquea la cotización seteando `default_account_id = NULL` (Opción A).
@@ -410,8 +429,10 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 - `DELETE /api/cartera/watchlists/:id/items/:assetId`: Desvincula un activo de una lista de seguimiento.
 
 ### O. Cartera: Mercado, Cotizaciones y Fundamentales (`server/routes/carteraMarket.js`)
-- `POST /api/cartera/market/refresh`: Refresca cotizaciones de listings primarios mediante Finnhub (respetando TTL de 15 minutos; `force=1` para forzar refresco y fallback a Alpha Vantage para listings US sin precio) y dispara en segundo plano la rotación de fundamentales (`fundamentals=1`, default) con presupuesto controlado de 20 llamadas/24h.
+- `POST /api/cartera/market/refresh`: Refresca cotizaciones de listings primarios según su clase de activo mediante proveedores desacoplados (Finnhub para acciones US, Binance para criptomonedas, Yahoo Finance para ETFs/CEDEARs; respetando TTL de 15 minutos y `force=1` para forzar refresco) y procesa la cola de fundamentales en segundo plano.
 - `GET /api/cartera/market/refresh/status`: Consulta el estado en tiempo real del servicio de mercado (si la rotación está en ejecución, timestamp del último refresco, ítems pendientes/actualizados/fallidos, advertencias y llamadas consumidas a Alpha Vantage en las últimas 24 horas).
+- `GET /api/cartera/market/queue/status`: Consulta el estado de la cola persistente de consultas de fundamentales (`cartera_api_queue`): cantidad de tareas pendientes, completadas y fallidas, llamadas consumidas en las últimas 24 horas, cupo diario (25) e indicador de pausa (`isPaused`).
+- `POST /api/cartera/market/assets/:id/deep-dive`: Dispara una investigación exhaustiva del activo: descarga el perfil cualitativo (descripción del negocio) desde Yahoo Finance actualizando el activo si no poseía una, y encola con alta prioridad (`priority=10`) la obtención de sus estados contables trimestrales en la cola persistente de Alpha Vantage.
 - `PUT /api/cartera/market/listings/:id/price`: Carga o actualiza una cotización manual (`source='manual'`) para un listing con fecha opcional (`as_of`), redondeada según la divisa del listing.
 - `DELETE /api/cartera/market/listings/:id/price`: Elimina la cotización manual de un listing, restituyendo la visibilidad de la última cotización provista por API externa si existiera.
 
@@ -440,7 +461,7 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 7. `'distribution'`: Renderiza `CategoryAnalyticsView.jsx` (vista analítica con Sunburst concéntrico, Pie Drill-down y Top 10).
 8. `'categories'`: Renderiza `CategoriesManager.jsx` (gestor de categorías y subdivisiones).
 9. `'investments'`: Renderiza `investments/InvestmentsView.jsx` (sub-pestañas Patrimonio y Cuentas / Portafolio / Estrategias / Historial). Incluye botón para vincular medios de pago con cuentas (`PaymentMethodMappingModal.jsx`).
-10. `'cartera'`: Renderiza `cartera/CarteraView.jsx` (nuevo módulo de Cartera C1–C3, disponible en perfil Pro; refresco automático al montar con TTL 15m, barra de estado y rotación en background; sub-pestañas Catálogo y Buscador `CatalogView.jsx` con columnas de mercado [Precio, Upside, PE fwd, ROIC, FCF yield] donde `AssetModal.jsx` permite configurar la plataforma preferida por cotización, Listas de seguimiento `WatchlistsView.jsx` y Operaciones `OperationsView.jsx` para registro y gestión de trades donde `TradeModal.jsx` la preselecciona automáticamente sin bloquear).
+10. `'cartera'`: Renderiza `cartera/CarteraView.jsx` (nuevo módulo de Cartera C1–C3B, disponible en perfil Pro; refresco automático al montar con TTL 15m, banner informativo y descartable de cola pausada ante cupo diario de Alpha Vantage [25/25], barra de estado y rotación en background; sub-pestañas Catálogo y Buscador `CatalogView.jsx` con columnas de mercado [Precio, Upside, PE fwd, ROIC, FCF yield] donde `AssetModal.jsx` permite configurar la plataforma preferida por cotización, Listas de seguimiento `WatchlistsView.jsx` y Operaciones `OperationsView.jsx` para registro y gestión de trades donde `TradeModal.jsx` la preselecciona automáticamente sin bloquear).
 
 ### B. Modales Globales y de Vistas
 - `SmartUploadModal.jsx`: Drag & drop, pegar comprobante (<kbd>Ctrl</kbd> + <kbd>V</kbd>), escaneo automático, selector opcional de cuenta y verificación lado a lado.
@@ -451,7 +472,7 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 
 ### C. Modales del Módulo de Cartera (`client/src/components/cartera/modals/`)
 - `AssetSearchModal.jsx`: Buscador en vivo de activos con autocompletado externo (Finnhub/OpenFIGI) o alta manual; incluye selector de plataforma preferida en el formulario de confirmación (Paso 2) para asociar la cuenta habitual en el alta del activo, con visualización limpia del nombre de la plataforma (`acc.name`) para cuentas multimoneda.
-- `AssetModal.jsx`: Alta y edición integral de cotizaciones, selector de plataforma preferida por cotización (mostrando el nombre limpio `acc.name` en cuentas multimoneda), tesis de inversión, llamadas (`BUY`/`HOLD`/`SELL`), categorías temáticas y cotizaciones manuales.
+- `AssetModal.jsx`: Alta y edición integral: pestañas de Datos generales, Resumen cualitativo con botón de acción **"Investigación exhaustiva"** (descarga resumen desde Yahoo Finance y encola balances contables con prioridad en segundo plano) y edición manual de descripción; pestaña de Mercado con datos de DCF/múltiplos, cotización manual y **panel de Paridad y Ratios de CEDEAR** (ratio de conversión, cotización ARS, precio teórico en ARS, dólar implícito y spread porcentual vs CCL); y pestaña de Cotizaciones con selector de plataforma preferida (`default_account_id`) con nombre limpio de plataforma (`acc.name`).
 - `TradeModal.jsx`: Alta y edición de operaciones (compra/venta) con tenencia calculada en tiempo real vía replay, preselección automática no bloqueante de la plataforma preferida configurada para el listing y visualización de cuentas multimoneda mostrando el nombre limpio de la plataforma (`acc.name`).
 - `CategoriesModal.jsx`: Gestión de categorías temáticas de cartera con selector de color HEX.
 - `AddToWatchlistModal.jsx`: Vinculación rápida de activos a listas de seguimiento con notas.
