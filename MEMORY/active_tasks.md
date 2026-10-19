@@ -89,5 +89,23 @@ Fase C3B de Cartera (`docs/plan-cartera/C3B_mercados_adicionales_crypto_etf_cede
   - `T7` (`8463fe7`): Cobertura completa de tests unitarios y de integración (260 tests pasando).
   - `T8` (`5060f30`): Documentación en `PROJECT_INDEX.md`, `00_FLUJO_DE_TRABAJO.md` y memoria.
   - `fix` (`48f6dd4`): Unificación de presupuesto a 25 y reversión a pending en 429.
-  - `T9`: Delay 15s, corte a 00:00 UTC, procesamiento multi-símbolo, endpoint `/queue/retry`, `QueueModal.jsx` y documentación.
+  - `T9` (`1055dc2`): Delay 15s, corte a 00:00 UTC, procesamiento multi-símbolo, endpoint `/queue/retry`, `QueueModal.jsx` y documentación.
+  - `fix` (`953fead`): Fix de User-Agent en `yahooFinance.js` para evitar 429 en descarga de perfil cualitativo.
+
+---
+
+## 5. Pendientes y Mejoras para la Próxima Sesión (Perfil Cualitativo y Fuentes)
+
+> Documentado según requerimiento del usuario (`2026-10-19`) para retomar mañana:
+
+1. **Carga automática de perfil de Yahoo Finance al crear el activo**:
+   - Como Yahoo Finance no tiene la restricción estricta de cupo diario (25/día) que tiene Alpha Vantage, al dar de alta un activo (`POST /api/cartera/assets` o desde el buscador/catálogo), disparar automáticamente `getYahooAssetProfile(ticker)`.
+   - Si Yahoo encuentra el activo, pre-completar automáticamente `description`, `sector` e `industry` desde el momento del alta.
+
+2. **Diferenciación de fuentes en el Perfil (`Yahoo Finance` vs `Alpha Vantage Overview` vs `Manual`)**:
+   - Dentro del Perfil del activo (`AssetModal.jsx` y base de datos), permitir almacenar y visualizar las distintas fuentes de información:
+     - **Yahoo Finance**: Descripción general del negocio (cargada al crear el activo o actualizada bajo demanda).
+     - **Alpha Vantage (`OVERVIEW`)**: Resumen financiero e industria oficial de Alpha Vantage, descargado exclusivamente al ejecutar la **"Investigación exhaustiva"** (Deep Dive) en conjunto con los estados contables (`INCOME_STATEMENT`, `BALANCE_SHEET`, `CASH_FLOW`).
+     - **Descripción / Tesis Manual**: Descripción o notas propias del usuario, siempre preservadas sin que ninguna API las sobreescriba.
+   - En la pestaña "Perfil" de la UI, mostrar selector o bloques diferenciados según la fuente disponible.
 
