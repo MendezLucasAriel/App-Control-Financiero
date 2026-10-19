@@ -11,6 +11,8 @@ import {
   OVERVIEW_COLUMNS, STATEMENTS_COLUMNS, overviewToSnapshot, finnhubMetricsToSnapshot,
   statementsToMetrics, needsStatements
 } from './carteraFundamentals.js';
+import { getBinanceQuote } from './marketData/binance.js';
+import { getYahooQuote } from './marketData/yahooFinance.js';
 
 export const PRICE_TTL_MINUTES = 15;
 export const PRICE_BATCH_LIMIT = 50;
@@ -52,24 +54,72 @@ async function avCall(endpoint, symbol, fn) {
 }
 
 function upsertPrice(listing, source, quote) {
+  const currency = quote?.currency || listing.currency;
+  const asOf = quote?.as_of || new Date().toISOString().slice(0, 10);
   db.prepare(`
     INSERT INTO cartera_prices (listing_id, source, price, currency, as_of, fetched_at)
     VALUES (?, ?, ?, ?, ?, datetime('now'))
     ON CONFLICT(listing_id, source) DO UPDATE SET
       price = excluded.price, currency = excluded.currency, as_of = excluded.as_of, fetched_at = excluded.fetched_at
-  `).run(listing.id, source, quote.price, listing.currency, quote.as_of);
+  `).run(listing.id, source, quote.price, currency, asOf);
 }
 
-// Primary US listings of active assets whose Finnhub price is missing or older than the TTL.
-function listingsToPrice(force) {
+const KNOWN_CRYPTOS = new Set([
+  'BTC', 'ETH', 'SOL', 'USDT', 'BNB', 'ADA', 'XRP', 'DOGE', 'DOT', 'AVAX', 'LINK', 'MATIC'
+]);
+
+function isCryptoListing(listing) {
+  const assetClass = String(listing.asset_class || '').toLowerCase();
+  if (assetClass === 'crypto') return true;
+  const ticker = String(listing.ticker || '').toUpperCase();
+  if (KNOWN_CRYPTOS.has(ticker) || ticker.endsWith('USDT')) return true;
+  const exchange = String(listing.exchange || '').toUpperCase();
+  return exchange === 'BINANCE' || exchange === 'CRYPTO';
+}
+
+function isYahooListing(listing) {
+  const assetClass = String(listing.asset_class || '').toLowerCase();
+  if (assetClass === 'cedear') return true;
+  const ticker = String(listing.ticker || '').toUpperCase();
+  if (ticker.includes('.BA') || ticker.includes('.L') || ticker.endsWith('.BA') || ticker.endsWith('.L')) return true;
+  const exchange = String(listing.exchange || '').toUpperCase();
+  return ['BCBA', 'BYMA', 'LSE', 'LON'].includes(exchange);
+}
+
+// Active listings (primary or traded) whose price is missing or older than the TTL.
+function listingsToPrice(force, listingIds = null) {
+  if (Array.isArray(listingIds)) {
+    if (listingIds.length === 0) return [];
+    const placeholders = listingIds.map(() => '?').join(', ');
+    return db.prepare(`
+      SELECT l.id, l.ticker, l.exchange, l.provider_symbol, l.currency, a.asset_class,
+             p.last_fetched
+      FROM cartera_listings l
+      JOIN cartera_assets a ON a.id = l.asset_id
+      LEFT JOIN (
+        SELECT listing_id, MAX(fetched_at) AS last_fetched
+        FROM cartera_prices
+        GROUP BY listing_id
+      ) p ON p.listing_id = l.id
+      WHERE l.id IN (${placeholders})
+      ORDER BY l.id ASC
+    `).all(...listingIds);
+  }
+
   return db.prepare(`
-    SELECT l.id, l.ticker, l.exchange, l.provider_symbol, l.currency, p.fetched_at AS last_fetched
+    SELECT l.id, l.ticker, l.exchange, l.provider_symbol, l.currency, a.asset_class,
+           p.last_fetched
     FROM cartera_listings l
     JOIN cartera_assets a ON a.id = l.asset_id
-    LEFT JOIN cartera_prices p ON p.listing_id = l.id AND p.source = 'finnhub'
-    WHERE a.is_active = 1 AND (l.is_primary = 1 OR EXISTS (SELECT 1 FROM cartera_trades t WHERE t.listing_id = l.id)) AND l.exchange IN (${US_EXCHANGES_SQL})
-      AND (? = 1 OR p.fetched_at IS NULL OR p.fetched_at < datetime('now', ?))
-    ORDER BY p.fetched_at IS NOT NULL, p.fetched_at ASC
+    LEFT JOIN (
+      SELECT listing_id, MAX(fetched_at) AS last_fetched
+      FROM cartera_prices
+      GROUP BY listing_id
+    ) p ON p.listing_id = l.id
+    WHERE a.is_active = 1
+      AND (l.is_primary = 1 OR EXISTS (SELECT 1 FROM cartera_trades t WHERE t.listing_id = l.id))
+      AND (? = 1 OR p.last_fetched IS NULL OR p.last_fetched < datetime('now', ?))
+    ORDER BY p.last_fetched IS NOT NULL, p.last_fetched ASC
     LIMIT ?
   `).all(force ? 1 : 0, `-${PRICE_TTL_MINUTES} minutes`, PRICE_BATCH_LIMIT);
 }
@@ -77,7 +127,7 @@ function listingsToPrice(force) {
 // Non-US international listings (e.g. LSE, SIX, XETRA) eligible for Alpha Vantage GLOBAL_QUOTE when force=true.
 function nonUsListingsToPrice() {
   return db.prepare(`
-    SELECT l.id, l.ticker, l.exchange, l.provider_symbol, l.currency
+    SELECT l.id, l.ticker, l.exchange, l.provider_symbol, l.currency, a.asset_class
     FROM cartera_listings l
     JOIN cartera_assets a ON a.id = l.asset_id
     WHERE a.is_active = 1 AND l.is_primary = 1
@@ -88,44 +138,109 @@ function nonUsListingsToPrice() {
   `).all(PRICE_BATCH_LIMIT);
 }
 
-// Prices: Finnhub first; with force, Alpha Vantage for the ones Finnhub could not price (budget permitting).
-export async function refreshPrices({ force = false } = {}) {
+// Prices: multi-market dispatcher (Binance for crypto, Yahoo for CEDEAR/ETFs, Finnhub/AV for US).
+export async function refreshPrices(arg = {}) {
+  let force = false;
+  let listingIds = null;
+  if (Array.isArray(arg)) {
+    listingIds = arg;
+    force = true;
+  } else if (typeof arg === 'number') {
+    listingIds = [arg];
+    force = true;
+  } else if (arg && typeof arg === 'object') {
+    force = Boolean(arg.force);
+    if (Array.isArray(arg.listingIds)) {
+      listingIds = arg.listingIds;
+    }
+  }
+
   const summary = { updated: 0, failed: 0, pending: 0 };
   const warnings = [];
-  const listings = listingsToPrice(force);
+  const listings = listingsToPrice(force, listingIds);
   const missing = [];
 
-  if (!hasFinnhubKey()) {
-    if (listings.length > 0) warnings.push('No hay clave de Finnhub configurada (FINNHUB_API_KEY en .env): no se actualizan precios.');
-    missing.push(...listings);
-  } else {
-    for (let i = 0; i < listings.length; i++) {
-      const listing = listings[i];
+  for (let i = 0; i < listings.length; i++) {
+    const listing = listings[i];
+
+    // 1. Crypto -> Binance
+    if (isCryptoListing(listing)) {
       try {
-        const quote = await getQuote(listing.provider_symbol || listing.ticker);
-        recordApiCall('finnhub', 'quote', listing.ticker, quote ? 'ok' : 'empty');
-        if (quote) {
-          upsertPrice(listing, 'finnhub', quote);
+        const quote = await getBinanceQuote(listing.provider_symbol || listing.ticker);
+        recordApiCall('binance', 'quote', listing.ticker, quote ? 'ok' : 'empty');
+        if (quote && quote.price !== undefined && quote.price !== null) {
+          upsertPrice(listing, 'binance', quote);
           summary.updated++;
         } else {
-          missing.push(listing);
+          summary.failed++;
         }
       } catch (err) {
-        recordApiCall('finnhub', 'quote', listing.ticker, err instanceof ProviderError && err.status === 429 ? 'limit' : 'error');
+        recordApiCall('binance', 'quote', listing.ticker, err instanceof ProviderError && err.status === 429 ? 'limit' : 'error');
         if (err instanceof ProviderError && err.status === 429) {
           warnings.push(err.message);
-          summary.pending += listings.length - i;
-          break;
         }
+        summary.failed++;
+      }
+      continue;
+    }
+
+    // 2. CEDEAR or European / International ETF (.BA, .L) -> Yahoo Finance
+    if (isYahooListing(listing)) {
+      try {
+        const quote = await getYahooQuote(listing.provider_symbol || listing.ticker);
+        recordApiCall('yahoo', 'quote', listing.ticker, quote ? 'ok' : 'empty');
+        if (quote && quote.price !== undefined && quote.price !== null) {
+          upsertPrice(listing, 'yahoo', quote);
+          summary.updated++;
+        } else {
+          summary.failed++;
+        }
+      } catch (err) {
+        recordApiCall('yahoo', 'quote', listing.ticker, err instanceof ProviderError && err.status === 429 ? 'limit' : 'error');
+        if (err instanceof ProviderError && err.status === 429) {
+          warnings.push(err.message);
+        }
+        summary.failed++;
+      }
+      continue;
+    }
+
+    // 3. US Standard Equities -> Finnhub with fallback to Alpha Vantage
+    if (!hasFinnhubKey()) {
+      missing.push(listing);
+      continue;
+    }
+
+    try {
+      const quote = await getQuote(listing.provider_symbol || listing.ticker);
+      recordApiCall('finnhub', 'quote', listing.ticker, quote ? 'ok' : 'empty');
+      if (quote) {
+        upsertPrice(listing, 'finnhub', quote);
+        summary.updated++;
+      } else {
         missing.push(listing);
       }
+    } catch (err) {
+      recordApiCall('finnhub', 'quote', listing.ticker, err instanceof ProviderError && err.status === 429 ? 'limit' : 'error');
+      if (err instanceof ProviderError && err.status === 429) {
+        warnings.push(err.message);
+        summary.pending += (listings.length - i);
+        break;
+      }
+      missing.push(listing);
     }
+  }
+
+  if (!hasFinnhubKey() && missing.length > 0 && !warnings.some((w) => w.includes('Finnhub'))) {
+    warnings.push('No hay clave de Finnhub configurada (FINNHUB_API_KEY en .env): no se actualizan precios.');
   }
 
   if (force) {
     const seenIds = new Set(missing.map((l) => l.id));
     for (const intl of nonUsListingsToPrice()) {
-      if (!seenIds.has(intl.id)) missing.push(intl);
+      if (!seenIds.has(intl.id) && !isCryptoListing(intl) && !isYahooListing(intl)) {
+        missing.push(intl);
+      }
     }
   }
 

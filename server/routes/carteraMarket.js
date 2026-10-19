@@ -4,6 +4,8 @@ import { CURRENCIES, isValidDate, parseBoolInt, parseMoney, todayISO } from '../
 import { roundMoney } from '../utils/decimal.js';
 import { hasAlphaVantageKey } from '../services/marketData/alphavantage.js';
 import { refreshPrices, startFundamentalsRotation, getRefreshStatus } from '../services/carteraRefresh.js';
+import { getYahooAssetProfile } from '../services/marketData/yahooFinance.js';
+import { enqueueStatements, processQueue, getQueueStatus } from '../services/carteraQueue.js';
 
 const router = express.Router();
 
@@ -42,6 +44,61 @@ router.post('/refresh', async (req, res) => {
 router.get('/refresh/status', (req, res) => {
   try {
     res.json({ success: true, data: getRefreshStatus() });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// GET /api/cartera/market/queue/status
+router.get('/queue/status', (req, res) => {
+  try {
+    const queueStatus = getQueueStatus();
+    res.json({ success: true, data: queueStatus });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// POST /api/cartera/market/assets/:id/deep-dive
+router.post('/assets/:id/deep-dive', async (req, res) => {
+  try {
+    const assetId = Number(req.params.id);
+    if (!Number.isInteger(assetId) || assetId <= 0) {
+      return res.status(404).json({ success: false, error: 'Activo no encontrado.' });
+    }
+
+    const asset = db.prepare('SELECT id, ticker, description FROM cartera_assets WHERE id = ?').get(assetId);
+    if (!asset) {
+      return res.status(404).json({ success: false, error: 'Activo no encontrado.' });
+    }
+
+    let profile = null;
+    try {
+      profile = await getYahooAssetProfile(asset.ticker);
+    } catch {
+      profile = null;
+    }
+
+    let descriptionUpdated = false;
+    if (profile?.description && typeof profile.description === 'string' && profile.description.trim()) {
+      db.prepare("UPDATE cartera_assets SET description = ?, updated_at = datetime('now') WHERE id = ?")
+        .run(profile.description.trim(), assetId);
+      descriptionUpdated = true;
+    }
+
+    enqueueStatements(asset.ticker, 10);
+    processQueue().catch((err) => {
+      console.error('[carteraMarket] Error processing queue:', err?.message || err);
+    });
+
+    res.json({
+      success: true,
+      data: {
+        assetId,
+        descriptionUpdated: Boolean(descriptionUpdated || profile?.description),
+        queueStatus: getQueueStatus()
+      }
+    });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
