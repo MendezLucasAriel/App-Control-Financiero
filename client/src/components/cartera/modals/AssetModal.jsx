@@ -143,6 +143,9 @@ export default function AssetModal({ asset, categories = [], onClose, onSaved })
           if (refreshed.data.listings) {
             setListings(refreshed.data.listings);
           }
+          if (refreshed.data.description_alphavantage) {
+            setAvExpanded(true);
+          }
         }
         if (res.data?.queueStatus) {
           setQueueStatus(res.data.queueStatus);
@@ -152,11 +155,17 @@ export default function AssetModal({ asset, categories = [], onClose, onSaved })
             setQueueStatus(qRes.data);
           }
         }
+        let feedbackMessage;
+        if (res.data?.cached) {
+          feedbackMessage = res.data?.message || 'Datos actualizados con la información reciente (últimos 7 días) sin consumir consultas adicionales.';
+        } else if (res.data?.descriptionUpdated) {
+          feedbackMessage = 'Investigación completada: descripción cualitativa actualizada y balances encolados.';
+        } else {
+          feedbackMessage = 'Investigación iniciada: balances encolados para valuación DCF.';
+        }
         setDeepDiveFeedback({
           type: 'success',
-          message: res.data?.descriptionUpdated
-            ? 'Investigación completada: descripción cualitativa actualizada y balances encolados.'
-            : 'Investigación iniciada: balances encolados para valuación DCF.'
+          message: feedbackMessage
         });
         onSaved?.();
       } else {

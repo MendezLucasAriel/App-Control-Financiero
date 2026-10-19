@@ -1,20 +1,24 @@
 import { getMarketDb, saveRawApiResponse } from '../marketDb.js';
 import { db } from '../db.js';
 import {
+  getOverview as avGetOverview,
   getIncomeStatement as avGetIncomeStatement,
   getBalanceSheet as avGetBalanceSheet,
   getCashFlow as avGetCashFlow
 } from './marketData/alphavantage.js';
 import {
+  overviewToSnapshot,
   statementsToMetrics,
   buildAutoValuation,
   pickBestPrice,
   STATEMENTS_COLUMNS
 } from './carteraFundamentals.js';
+import { saveOverview } from './carteraRefresh.js';
 
 export const DEFAULT_DAILY_BUDGET = 25;
 export const DEFAULT_DELAY_MS = 15000;
 export const STATEMENT_ENDPOINTS = ['INCOME_STATEMENT', 'BALANCE_SHEET', 'CASH_FLOW'];
+export const DEEP_DIVE_ENDPOINTS = ['OVERVIEW', 'INCOME_STATEMENT', 'BALANCE_SHEET', 'CASH_FLOW'];
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -36,21 +40,29 @@ export function getCallsLast24h(provider = 'alphavantage') {
 
 export const getCallsToday = getCallsLast24h;
 
+function getQueueDb() {
+  const mdb = getMarketDb();
+  try {
+    mdb.exec('PRAGMA busy_timeout = 5000;');
+  } catch {}
+  return mdb;
+}
+
 // Count pending tasks in cartera_api_queue
 function getPendingCount() {
-  const marketDb = getMarketDb();
+  const marketDb = getQueueDb();
   const row = marketDb.prepare("SELECT COUNT(*) AS count FROM cartera_api_queue WHERE status = 'pending'").get();
   return row?.count ?? 0;
 }
 
-// Enqueue statement queries for a symbol (INCOME_STATEMENT, BALANCE_SHEET, CASH_FLOW)
-export function enqueueStatements(symbol, priority = 0) {
+// Enqueue statement or deep dive queries for a symbol
+export function enqueueStatements(symbol, priority = 0, { endpoints = STATEMENT_ENDPOINTS, force = false } = {}) {
   if (!symbol || typeof symbol !== 'string') {
     throw new Error('El símbolo es requerido');
   }
 
   const cleanSymbol = symbol.trim().toUpperCase();
-  const marketDb = getMarketDb();
+  const marketDb = getQueueDb();
 
   const existing = marketDb.prepare(`
     SELECT endpoint FROM cartera_api_queue
@@ -58,14 +70,49 @@ export function enqueueStatements(symbol, priority = 0) {
   `).all(cleanSymbol);
 
   const activeEndpoints = new Set(existing.map((r) => r.endpoint));
+
+  const recentCompletedEndpoints = new Set();
+  if (!force) {
+    const completedRows = marketDb.prepare(`
+      SELECT endpoint FROM cartera_api_queue
+      WHERE provider = 'alphavantage' AND symbol = ? AND status = 'completed'
+        AND executed_at >= datetime('now', '-7 days')
+    `).all(cleanSymbol);
+    for (const row of completedRows) {
+      recentCompletedEndpoints.add(row.endpoint);
+    }
+
+    if (endpoints.includes('OVERVIEW') && !recentCompletedEndpoints.has('OVERVIEW')) {
+      const asset = db.prepare(`
+        SELECT a.id
+        FROM cartera_assets a
+        JOIN cartera_listings l ON l.asset_id = a.id
+        WHERE l.ticker = ? OR l.provider_symbol = ?
+        LIMIT 1
+      `).get(cleanSymbol, cleanSymbol);
+
+      if (asset) {
+        const recentOverview = db.prepare(`
+          SELECT 1 FROM cartera_fundamentals
+          WHERE asset_id = ? AND kind = 'overview' AND source = 'alphavantage'
+            AND fetched_at >= datetime('now', '-7 days')
+          LIMIT 1
+        `).get(asset.id);
+        if (recentOverview) {
+          recentCompletedEndpoints.add('OVERVIEW');
+        }
+      }
+    }
+  }
+
   const insertStmt = marketDb.prepare(`
     INSERT INTO cartera_api_queue (provider, endpoint, symbol, priority, status)
     VALUES ('alphavantage', ?, ?, ?, 'pending')
   `);
 
   let enqueued = 0;
-  for (const endpoint of STATEMENT_ENDPOINTS) {
-    if (!activeEndpoints.has(endpoint)) {
+  for (const endpoint of endpoints) {
+    if (!activeEndpoints.has(endpoint) && (force || !recentCompletedEndpoints.has(endpoint))) {
       insertStmt.run(endpoint, cleanSymbol, Number(priority) || 0);
       enqueued++;
     }
@@ -74,13 +121,18 @@ export function enqueueStatements(symbol, priority = 0) {
   return {
     symbol: cleanSymbol,
     enqueued,
-    alreadyQueued: STATEMENT_ENDPOINTS.length - enqueued
+    alreadyQueued: endpoints.length - enqueued,
+    cached: enqueued === 0
   };
+}
+
+export function enqueueDeepDive(symbol, priority = 0, options = {}) {
+  return enqueueStatements(symbol, priority, { endpoints: DEEP_DIVE_ENDPOINTS, ...options });
 }
 
 // Return current queue status, counts and Alpha Vantage daily budget usage
 export function getQueueStatus() {
-  const marketDb = getMarketDb();
+  const marketDb = getQueueDb();
   const counts = marketDb.prepare(`
     SELECT
       COALESCE(SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END), 0) AS pendingCount,
@@ -155,14 +207,19 @@ let isProcessingQueue = false;
 
 // Process pending tasks in queue respecting daily budget and interval delay
 export async function processQueue({
+  symbol: targetSymbol = null,
+  symbols: targetSymbols = null,
   dailyBudget = DEFAULT_DAILY_BUDGET,
   delayMs = DEFAULT_DELAY_MS,
-  fetchers = {
+  fetchers = {}
+} = {}) {
+  const activeFetchers = {
+    getOverview: avGetOverview,
     getIncomeStatement: avGetIncomeStatement,
     getBalanceSheet: avGetBalanceSheet,
-    getCashFlow: avGetCashFlow
-  }
-} = {}) {
+    getCashFlow: avGetCashFlow,
+    ...fetchers
+  };
   if (isProcessingQueue) {
     return {
       paused: false,
@@ -176,7 +233,7 @@ export async function processQueue({
 
   isProcessingQueue = true;
   try {
-    const marketDb = getMarketDb();
+    const marketDb = getQueueDb();
     let currentCalls = getCallsLast24h('alphavantage');
 
     if (currentCalls >= dailyBudget) {
@@ -197,15 +254,26 @@ export async function processQueue({
     let lastStatementsCompleted = false;
     let lastValuationResult = null;
 
+    let symbolFilter = '';
+    let symbolParams = [];
+    if (targetSymbol) {
+      symbolFilter = 'AND symbol = ?';
+      symbolParams = [targetSymbol.trim().toUpperCase()];
+    } else if (Array.isArray(targetSymbols) && targetSymbols.length > 0) {
+      const cleanList = targetSymbols.map((s) => s.trim().toUpperCase());
+      symbolFilter = `AND symbol IN (${cleanList.map(() => '?').join(', ')})`;
+      symbolParams = cleanList;
+    }
+
     while (currentCalls < dailyBudget) {
       // Select next symbol with pending tasks ordered by priority DESC, id ASC
       const nextTarget = marketDb.prepare(`
         SELECT symbol, priority
         FROM cartera_api_queue
-        WHERE status = 'pending'
+        WHERE status = 'pending' ${symbolFilter}
         ORDER BY priority DESC, id ASC
         LIMIT 1
-      `).get();
+      `).get(...symbolParams);
 
       if (!nextTarget) {
         break;
@@ -241,9 +309,10 @@ export async function processQueue({
         `).run(task.id);
 
         let fetcher = null;
-        if (task.endpoint === 'INCOME_STATEMENT') fetcher = fetchers.getIncomeStatement;
-        else if (task.endpoint === 'BALANCE_SHEET') fetcher = fetchers.getBalanceSheet;
-        else if (task.endpoint === 'CASH_FLOW') fetcher = fetchers.getCashFlow;
+        if (task.endpoint === 'OVERVIEW') fetcher = activeFetchers.getOverview;
+        else if (task.endpoint === 'INCOME_STATEMENT') fetcher = activeFetchers.getIncomeStatement;
+        else if (task.endpoint === 'BALANCE_SHEET') fetcher = activeFetchers.getBalanceSheet;
+        else if (task.endpoint === 'CASH_FLOW') fetcher = activeFetchers.getCashFlow;
 
         if (!fetcher) {
           marketDb.prepare(`
@@ -309,6 +378,23 @@ export async function processQueue({
 
           taskResults[task.endpoint] = data;
           totalProcessedCount++;
+
+          if (task.endpoint === 'OVERVIEW') {
+            const asset = db.prepare(`
+              SELECT a.id, a.asset_class, a.sector, a.industry, a.description, a.description_alphavantage
+              FROM cartera_assets a
+              JOIN cartera_listings l ON l.asset_id = a.id
+              WHERE l.ticker = ? OR l.provider_symbol = ?
+              LIMIT 1
+            `).get(task.symbol, task.symbol);
+
+            if (asset && data) {
+              const snapshot = overviewToSnapshot(data);
+              if (snapshot) {
+                saveOverview(asset, snapshot, 'alphavantage');
+              }
+            }
+          }
         }
 
         if (currentCalls >= dailyBudget) {

@@ -5,7 +5,17 @@ import { roundMoney } from '../utils/decimal.js';
 import { hasAlphaVantageKey } from '../services/marketData/alphavantage.js';
 import { refreshPrices, startFundamentalsRotation, getRefreshStatus, backfillYahooAssetProfiles } from '../services/carteraRefresh.js';
 import { getYahooAssetProfile } from '../services/marketData/yahooFinance.js';
-import { enqueueStatements, processQueue, getQueueStatus } from '../services/carteraQueue.js';
+import { enqueueStatements, enqueueDeepDive, processQueue, getQueueStatus } from '../services/carteraQueue.js';
+import { getMarketDb } from '../marketDb.js';
+import { overviewToSnapshot, statementsToMetrics, STATEMENTS_COLUMNS } from '../services/carteraFundamentals.js';
+
+function getQueueDb() {
+  const mdb = getMarketDb();
+  try {
+    mdb.exec('PRAGMA busy_timeout = 5000;');
+  } catch {}
+  return mdb;
+}
 
 const router = express.Router();
 
@@ -146,7 +156,94 @@ router.post('/assets/:id/deep-dive', async (req, res) => {
         )
     `).run(assetId, assetId, assetId);
 
-    enqueueStatements(ticker, 10);
+    // If description_alphavantage is still null, sync from raw_api_responses if available
+    const checkRow = db.prepare('SELECT description_alphavantage FROM cartera_assets WHERE id = ?').get(assetId);
+    if (!checkRow?.description_alphavantage) {
+      try {
+        const marketDb = getQueueDb();
+        const rawOv = marketDb.prepare(`
+          SELECT payload_json FROM raw_api_responses
+          WHERE provider = 'alphavantage' AND symbol = ? AND endpoint = 'OVERVIEW'
+          ORDER BY id DESC LIMIT 1
+        `).get(ticker);
+        if (rawOv?.payload_json) {
+          const parsed = JSON.parse(rawOv.payload_json);
+          const snap = overviewToSnapshot(parsed);
+          if (snap?.description) {
+            db.prepare(`
+              UPDATE cartera_assets
+              SET description_alphavantage = ?,
+                  description = COALESCE(description, ?),
+                  updated_at = datetime('now')
+              WHERE id = ?
+            `).run(snap.description.slice(0, 4000), snap.description.slice(0, 2000), assetId);
+            descriptionUpdated = true;
+          }
+        }
+      } catch (err) {
+        console.error('[carteraMarket] Error sincronizando raw OVERVIEW:', err?.message);
+      }
+    }
+
+    const queueRes = enqueueDeepDive(ticker, 10);
+
+    if (queueRes.enqueued === 0) {
+      // Recalculate DCF valuation if not already in cartera_fundamentals
+      const existingStatements = db.prepare(`
+        SELECT id FROM cartera_fundamentals
+        WHERE asset_id = ? AND kind = 'statements'
+        ORDER BY fetched_at DESC LIMIT 1
+      `).get(assetId);
+
+      if (!existingStatements) {
+        try {
+          const marketDb = getQueueDb();
+          const rows = marketDb.prepare(`
+            SELECT endpoint, payload_json FROM raw_api_responses
+            WHERE provider = 'alphavantage' AND symbol = ?
+              AND endpoint IN ('INCOME_STATEMENT', 'BALANCE_SHEET', 'CASH_FLOW')
+            ORDER BY id DESC
+          `).all(ticker);
+
+          const byEndpoint = {};
+          for (const r of rows) {
+            if (!byEndpoint[r.endpoint]) {
+              try {
+                byEndpoint[r.endpoint] = JSON.parse(r.payload_json);
+              } catch {}
+            }
+          }
+
+          if (byEndpoint.INCOME_STATEMENT && byEndpoint.BALANCE_SHEET && byEndpoint.CASH_FLOW) {
+            const metrics = statementsToMetrics(
+              byEndpoint.INCOME_STATEMENT,
+              byEndpoint.BALANCE_SHEET,
+              byEndpoint.CASH_FLOW
+            );
+            const values = STATEMENTS_COLUMNS.map((c) => (metrics ? metrics[c] : null));
+            db.prepare(`
+              INSERT INTO cartera_fundamentals (asset_id, kind, source, ${STATEMENTS_COLUMNS.join(', ')})
+              VALUES (?, 'statements', 'alphavantage', ${STATEMENTS_COLUMNS.map(() => '?').join(', ')})
+            `).run(assetId, ...values);
+          }
+        } catch (err) {
+          console.error('[carteraMarket] Error recalculando statements desde cache:', err?.message);
+        }
+      }
+
+      return res.json({
+        success: true,
+        data: {
+          assetId,
+          cached: true,
+          enqueued: 0,
+          descriptionUpdated: Boolean(descriptionUpdated || profile?.description),
+          message: 'Datos actualizados con la información reciente (últimos 7 días) sin consumir consultas adicionales.',
+          queueStatus: getQueueStatus()
+        }
+      });
+    }
+
     if (!isTestRuntime()) {
       processQueue().catch((err) => {
         console.error('[carteraMarket] Error processing queue:', err?.message || err);
@@ -157,6 +254,8 @@ router.post('/assets/:id/deep-dive', async (req, res) => {
       success: true,
       data: {
         assetId,
+        cached: false,
+        enqueued: queueRes.enqueued,
         descriptionUpdated: Boolean(descriptionUpdated || profile?.description),
         queueStatus: getQueueStatus()
       }

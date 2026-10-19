@@ -295,7 +295,7 @@ function assetsDueForOverview() {
   `).all(`-${FUNDAMENTALS_TTL_DAYS} days`);
 }
 
-function saveOverview(asset, snapshot, source = 'alphavantage') {
+export function saveOverview(asset, snapshot, source = 'alphavantage') {
   withTransaction(() => {
     const values = OVERVIEW_COLUMNS.map((c) => (snapshot ? snapshot[c] : null));
     db.prepare(`

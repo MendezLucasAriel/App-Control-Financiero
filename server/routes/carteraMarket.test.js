@@ -37,6 +37,12 @@ async function req(baseUrl, method, path, body) {
   return { status: res.status, json: await res.json() };
 }
 
+function getTestMarketDb() {
+  const mdb = getMarketDb();
+  try { mdb.exec('PRAGMA busy_timeout = 5000;'); } catch {}
+  return mdb;
+}
+
 function cleanAll() {
   db.prepare("DELETE FROM cartera_api_calls WHERE symbol IN ('AAPL', 'MSFT', 'VRSN')").run();
   db.prepare("DELETE FROM cartera_fundamentals WHERE asset_id IN (SELECT asset_id FROM cartera_listings WHERE ticker IN ('AAPL', 'MSFT', 'VRSN'))").run();
@@ -44,7 +50,9 @@ function cleanAll() {
   db.prepare("DELETE FROM cartera_assets WHERE id IN (SELECT asset_id FROM cartera_listings WHERE ticker IN ('AAPL', 'MSFT', 'VRSN'))").run();
   db.prepare("DELETE FROM cartera_listings WHERE ticker IN ('AAPL', 'MSFT', 'VRSN')").run();
   try {
-    getMarketDb().prepare("DELETE FROM cartera_api_queue WHERE symbol IN ('AAPL', 'MSFT', 'VRSN')").run();
+    const mdb = getTestMarketDb();
+    mdb.prepare("DELETE FROM cartera_api_queue WHERE symbol IN ('AAPL', 'MSFT', 'VRSN')").run();
+    mdb.prepare("DELETE FROM raw_api_responses WHERE symbol IN ('AAPL', 'MSFT', 'VRSN')").run();
   } catch {
     // Ignore if table not yet initialized
   }
@@ -270,6 +278,7 @@ test('deep-dive endpoint validates asset existence and updates profile', async (
     assert.equal(ddRes.json.data.assetId, assetId);
     assert.equal(ddRes.json.data.descriptionUpdated, true);
     assert.ok(ddRes.json.data.queueStatus);
+    getTestMarketDb().prepare("UPDATE cartera_api_queue SET status = 'completed' WHERE symbol = 'AAPL'").run();
 
     // Verify description and description_yahoo updated in database
     const row = db.prepare('SELECT description, description_yahoo, description_alphavantage FROM cartera_assets WHERE id = ?').get(assetId);
@@ -293,6 +302,95 @@ test('deep-dive endpoint validates asset existence and updates profile', async (
     assert.equal(backfillRes.status, 200);
     assert.equal(backfillRes.json.success, true);
     assert.equal(typeof backfillRes.json.data.updatedCount, 'number');
+  } finally {
+    yahooFinance.quoteSummary = origSummary;
+    cleanAll();
+    await srv.close();
+  }
+});
+
+test('deep-dive endpoint respects 7-day cache and recalculates DCF from raw payloads', async () => {
+  cleanAll();
+  const srv = await createTestServer();
+  const origSummary = yahooFinance.quoteSummary;
+
+  try {
+    yahooFinance.quoteSummary = async () => null;
+
+    const created = await req(srv.baseUrl, 'POST', '/api/cartera/assets', {
+      ticker: 'MSFT',
+      exchange: 'NASDAQ',
+      currency: 'USD',
+      name: 'Microsoft Corporation',
+      asset_class: 'stock',
+      enrich: false
+    });
+    assert.equal(created.status, 201);
+    const assetId = created.json.data.id;
+    const listingId = created.json.data.listings[0].id;
+
+    // Set a price for valuation
+    await req(srv.baseUrl, 'PUT', `/api/cartera/market/listings/${listingId}/price`, { price: 400 });
+
+    const marketDb = getTestMarketDb();
+
+    // Mark all 4 deep dive endpoints as completed 2 days ago in cartera_api_queue
+    const endpoints = ['OVERVIEW', 'INCOME_STATEMENT', 'BALANCE_SHEET', 'CASH_FLOW'];
+    for (const ep of endpoints) {
+      marketDb.prepare(`
+        INSERT INTO cartera_api_queue (provider, endpoint, symbol, priority, status, executed_at)
+        VALUES ('alphavantage', ?, 'MSFT', 10, 'completed', datetime('now', '-2 days'))
+      `).run(ep);
+    }
+
+    // Insert raw responses for statements so DCF can be recalculated
+    marketDb.prepare(`
+      INSERT INTO raw_api_responses (provider, endpoint, symbol, payload_json, fetched_at)
+      VALUES ('alphavantage', 'INCOME_STATEMENT', 'MSFT', ?, datetime('now', '-2 days'))
+    `).run(JSON.stringify({
+      quarterlyReports: [
+        { fiscalDateEnding: '2025-06-30', totalRevenue: '64000000000', ebitda: '30000000000', netIncome: '22000000000', incomeTaxExpense: '4000000000', incomeBeforeTax: '26000000000' },
+        { fiscalDateEnding: '2025-03-31', totalRevenue: '61000000000', ebitda: '29000000000', netIncome: '21000000000', incomeTaxExpense: '4000000000', incomeBeforeTax: '25000000000' },
+        { fiscalDateEnding: '2024-12-31', totalRevenue: '62000000000', ebitda: '31000000000', netIncome: '23000000000', incomeTaxExpense: '4000000000', incomeBeforeTax: '27000000000' },
+        { fiscalDateEnding: '2024-09-30', totalRevenue: '58000000000', ebitda: '28000000000', netIncome: '20000000000', incomeTaxExpense: '4000000000', incomeBeforeTax: '24000000000' }
+      ]
+    }));
+
+    marketDb.prepare(`
+      INSERT INTO raw_api_responses (provider, endpoint, symbol, payload_json, fetched_at)
+      VALUES ('alphavantage', 'BALANCE_SHEET', 'MSFT', ?, datetime('now', '-2 days'))
+    `).run(JSON.stringify({
+      quarterlyReports: [
+        { fiscalDateEnding: '2025-06-30', totalAssets: '500000000000', totalLiabilities: '250000000000', totalShareholderEquity: '250000000000', cashAndCashEquivalentsAtCarryingValue: '80000000000', shortTermInvestments: '20000000000', shortTermDebt: '10000000000', longTermDebt: '60000000000', commonStockSharesOutstanding: '7400000000' }
+      ]
+    }));
+
+    marketDb.prepare(`
+      INSERT INTO raw_api_responses (provider, endpoint, symbol, payload_json, fetched_at)
+      VALUES ('alphavantage', 'CASH_FLOW', 'MSFT', ?, datetime('now', '-2 days'))
+    `).run(JSON.stringify({
+      quarterlyReports: [
+        { fiscalDateEnding: '2025-06-30', operatingCashflow: '30000000000', capitalExpenditures: '9000000000', paymentsForRepurchaseOfCommonStock: '5000000000' },
+        { fiscalDateEnding: '2025-03-31', operatingCashflow: '28000000000', capitalExpenditures: '8000000000', paymentsForRepurchaseOfCommonStock: '5000000000' },
+        { fiscalDateEnding: '2024-12-31', operatingCashflow: '27000000000', capitalExpenditures: '9000000000', paymentsForRepurchaseOfCommonStock: '5000000000' },
+        { fiscalDateEnding: '2024-09-30', operatingCashflow: '25000000000', capitalExpenditures: '9000000000', paymentsForRepurchaseOfCommonStock: '5000000000' }
+      ]
+    }));
+
+    // Call deep-dive
+    const res = await req(srv.baseUrl, 'POST', `/api/cartera/market/assets/${assetId}/deep-dive`);
+    assert.equal(res.status, 200);
+    assert.equal(res.json.success, true);
+    assert.equal(res.json.data.cached, true);
+    assert.equal(res.json.data.enqueued, 0);
+    assert.ok(res.json.data.message.includes('reciente'));
+
+    // Verify statements were recalculated and stored in cartera_fundamentals
+    const stmts = db.prepare("SELECT * FROM cartera_fundamentals WHERE asset_id = ? AND kind = 'statements'").get(assetId);
+    assert.ok(stmts);
+    assert.equal(stmts.source, 'alphavantage');
+    assert.equal(stmts.statements_period, '2025-06-30');
+    assert.equal(stmts.fcf_ttm, 75000000000); // 110B - 35B
   } finally {
     yahooFinance.quoteSummary = origSummary;
     cleanAll();

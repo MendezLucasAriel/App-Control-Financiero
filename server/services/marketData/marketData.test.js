@@ -6,9 +6,15 @@ import { normalizeGlobalQuote, avErrorFromBody } from './alphavantage.js';
 import { toBinancePair, normalizeBinanceQuote, getBinanceQuote } from './binance.js';
 import yahooFinance, { getYahooQuote, getYahooEtfProfile, getYahooAssetProfile } from './yahooFinance.js';
 import { calculateCedearParity, getCedearRatio } from '../cedearValuation.js';
-import { enqueueStatements, getQueueStatus, processQueue } from '../carteraQueue.js';
+import { enqueueStatements, enqueueDeepDive, DEEP_DIVE_ENDPOINTS, getQueueStatus, processQueue } from '../carteraQueue.js';
 import { getMarketDb } from '../../marketDb.js';
 import { db } from '../../db.js';
+
+function getTestMarketDb() {
+  const mdb = getMarketDb();
+  try { mdb.exec('PRAGMA busy_timeout = 5000;'); } catch {}
+  return mdb;
+}
 
 test('normalizeSearchResults keeps valid rows and renames fields', () => {
   const body = { count: 3, result: [
@@ -92,7 +98,7 @@ test('normalizeBinanceQuote formats numbers and as_of date', () => {
 
 test('getBinanceQuote fetches price and 24hr stats with mocks and saves to Data Lake', async () => {
   const originalFetch = globalThis.fetch;
-  const marketDb = getMarketDb();
+  const marketDb = getTestMarketDb();
 
   marketDb.prepare("DELETE FROM raw_api_responses WHERE provider = 'binance' AND symbol = 'BTC'").run();
 
@@ -176,7 +182,7 @@ test('getBinanceQuote handles provider error responses and invalid symbols', asy
 
 test('getYahooQuote parses quote and saves response to Data Lake', async () => {
   const origQuote = yahooFinance.quote;
-  const marketDb = getMarketDb();
+  const marketDb = getTestMarketDb();
   marketDb.prepare("DELETE FROM raw_api_responses WHERE provider = 'yahoo' AND symbol = 'VUAA.L'").run();
 
   try {
@@ -382,12 +388,14 @@ test('processQueue processes multiple symbols sequentially when budget is availa
     enqueueStatements('SYM2', 5);
 
     const statusBefore = getQueueStatus();
-    assert.equal(statusBefore.pendingTasks.length, 6);
-    assert.equal(statusBefore.pendingTasks[0].symbol, 'SYM1'); // Higher priority first
+    const symTasks = statusBefore.pendingTasks.filter((t) => t.symbol === 'SYM1' || t.symbol === 'SYM2');
+    assert.equal(symTasks.length, 6);
+    assert.equal(symTasks[0].symbol, 'SYM1'); // Higher priority first
 
     const mockFetcher = async () => ({ annualReports: [] });
     const initialCalls = getQueueStatus().callsToday;
     const res = await processQueue({
+      symbols: ['SYM1', 'SYM2'],
       dailyBudget: initialCalls + 10,
       delayMs: 0,
       fetchers: {
@@ -401,10 +409,105 @@ test('processQueue processes multiple symbols sequentially when budget is availa
     assert.equal(res.paused, false);
 
     const statusAfter = getQueueStatus();
-    assert.equal(statusAfter.pendingTasks.length, 0);
+    const remainingSymTasks = statusAfter.pendingTasks.filter((t) => t.symbol === 'SYM1' || t.symbol === 'SYM2');
+    assert.equal(remainingSymTasks.length, 0);
   } finally {
     marketDb.prepare("DELETE FROM cartera_api_queue WHERE symbol IN ('SYM1', 'SYM2')").run();
     db.prepare("DELETE FROM cartera_api_calls WHERE symbol IN ('SYM1', 'SYM2')").run();
+  }
+});
+
+test('enqueueDeepDive enqueues 4 endpoints and respects 7-day completed cache', () => {
+  const marketDb = getMarketDb();
+  marketDb.prepare("DELETE FROM cartera_api_queue WHERE symbol = 'DIVE_SYM'").run();
+
+  try {
+    assert.deepEqual(DEEP_DIVE_ENDPOINTS, ['OVERVIEW', 'INCOME_STATEMENT', 'BALANCE_SHEET', 'CASH_FLOW']);
+
+    // First time: enqueues 4 tasks
+    const res1 = enqueueDeepDive('DIVE_SYM', 5);
+    assert.equal(res1.symbol, 'DIVE_SYM');
+    assert.equal(res1.enqueued, 4);
+    assert.equal(res1.alreadyQueued, 0);
+    assert.equal(res1.cached, false);
+
+    // Second time while pending: 0 enqueued, 4 already queued, cached: true
+    const res2 = enqueueDeepDive('DIVE_SYM', 5);
+    assert.equal(res2.enqueued, 0);
+    assert.equal(res2.alreadyQueued, 4);
+    assert.equal(res2.cached, true);
+
+    // Simulate completion in last 7 days
+    marketDb.prepare("UPDATE cartera_api_queue SET status = 'completed', executed_at = datetime('now') WHERE symbol = 'DIVE_SYM'").run();
+
+    // Third time after completion: 0 enqueued because already completed in last 7 days
+    const res3 = enqueueDeepDive('DIVE_SYM', 5);
+    assert.equal(res3.enqueued, 0);
+    assert.equal(res3.cached, true);
+
+    // With force = true: re-enqueues 4 tasks despite recent completion
+    const res4 = enqueueDeepDive('DIVE_SYM', 5, { force: true });
+    assert.equal(res4.enqueued, 4);
+    assert.equal(res4.cached, false);
+  } finally {
+    marketDb.prepare("DELETE FROM cartera_api_queue WHERE symbol = 'DIVE_SYM'").run();
+  }
+});
+
+test('processQueue with OVERVIEW endpoint persists description_alphavantage and overview snapshot', async () => {
+  const marketDb = getMarketDb();
+  marketDb.prepare("DELETE FROM cartera_api_queue WHERE symbol = 'AV_TEST'").run();
+  db.prepare("DELETE FROM cartera_api_calls WHERE symbol = 'AV_TEST'").run();
+
+  // Create an asset for AV_TEST
+  const insertAsset = db.prepare("INSERT INTO cartera_assets (name, asset_class) VALUES ('Alpha Test Corp', 'stock')").run();
+  const assetId = Number(insertAsset.lastInsertRowid);
+  db.prepare("INSERT INTO cartera_listings (asset_id, ticker, exchange, currency, is_primary) VALUES (?, 'AV_TEST', 'NASDAQ', 'USD', 1)").run(assetId);
+
+  try {
+    enqueueDeepDive('AV_TEST', 10);
+
+    const mockOverview = async () => ({
+      Symbol: 'AV_TEST',
+      Description: 'Alpha Vantage qualitative business profile test.',
+      PERatio: '25.5',
+      Sector: 'Technology',
+      Industry: 'Consumer Electronics'
+    });
+
+    const mockStatements = async () => ({ annualReports: [] });
+
+    const initialCalls = getQueueStatus().callsToday;
+    const res = await processQueue({
+      symbol: 'AV_TEST',
+      dailyBudget: initialCalls + 10,
+      delayMs: 0,
+      fetchers: {
+        getOverview: mockOverview,
+        getIncomeStatement: mockStatements,
+        getBalanceSheet: mockStatements,
+        getCashFlow: mockStatements
+      }
+    });
+
+    assert.equal(res.processedCount, 4);
+
+    // Verify description_alphavantage was updated in cartera_assets
+    const row = db.prepare('SELECT description_alphavantage, sector, industry FROM cartera_assets WHERE id = ?').get(assetId);
+    assert.equal(row.description_alphavantage, 'Alpha Vantage qualitative business profile test.');
+    assert.equal(row.sector, 'Technology');
+    assert.equal(row.industry, 'Consumer Electronics');
+
+    // Verify snapshot was saved in cartera_fundamentals
+    const fRow = db.prepare("SELECT * FROM cartera_fundamentals WHERE asset_id = ? AND kind = 'overview' AND source = 'alphavantage'").get(assetId);
+    assert.ok(fRow);
+    assert.equal(fRow.pe_trailing, 25.5);
+  } finally {
+    marketDb.prepare("DELETE FROM cartera_api_queue WHERE symbol = 'AV_TEST'").run();
+    db.prepare("DELETE FROM cartera_api_calls WHERE symbol = 'AV_TEST'").run();
+    db.prepare('DELETE FROM cartera_fundamentals WHERE asset_id = ?').run(assetId);
+    db.prepare('DELETE FROM cartera_listings WHERE asset_id = ?').run(assetId);
+    db.prepare('DELETE FROM cartera_assets WHERE id = ?').run(assetId);
   }
 });
 
