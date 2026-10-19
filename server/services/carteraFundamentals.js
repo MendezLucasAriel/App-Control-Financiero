@@ -1,7 +1,7 @@
 // Pure helpers for Cartera prices, fundamentals and DCF/Multiples valuation (no db, no network).
 // Ratios (margins, ROE, ROIC, FCF yield, upside, growth rates) are fractions: 0.25 = 25 %.
 
-export const PRICE_SOURCES = ['finnhub', 'alphavantage', 'manual'];
+export const PRICE_SOURCES = ['finnhub', 'alphavantage', 'manual', 'binance', 'yahoo'];
 export const STATEMENTS_MAX_AGE_DAYS = 100;
 
 export const OVERVIEW_COLUMNS = [
