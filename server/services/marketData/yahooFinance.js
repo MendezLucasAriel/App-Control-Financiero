@@ -1,4 +1,25 @@
-import yahooFinance from 'yahoo-finance2';
+// Filter noisy internal deprecation & non-EU redirect warnings from yahoo-finance2
+const origWarn = console.warn;
+console.warn = function (...args) {
+  if (typeof args[0] === 'string' && args[0].includes('[yahoo-finance2] v2 is no longer maintained')) {
+    return;
+  }
+  return origWarn.apply(console, args);
+};
+
+const origError = console.error;
+console.error = function (...args) {
+  if (
+    typeof args[0] === 'string' &&
+    (args[0].includes('We expected a redirect to guce.yahoo.com') ||
+     args[0].includes("We'll try to continue anyway"))
+  ) {
+    return;
+  }
+  return origError.apply(console, args);
+};
+
+const { default: yahooFinance } = await import('yahoo-finance2');
 import { saveRawApiResponse } from '../../marketDb.js';
 import { ProviderError } from './providerError.js';
 
@@ -7,12 +28,7 @@ try {
   if (typeof yahooFinance?.suppressNotices === 'function') {
     yahooFinance.suppressNotices(['yahooSurvey']);
   }
-} catch {
-  // Ignore notice suppression failure
-}
-
-try {
-  yahooFinance.setGlobalConfig?.({
+  yahooFinance?.setGlobalConfig?.({
     logger: {
       info: () => {},
       warn: () => {},
@@ -21,7 +37,7 @@ try {
     }
   });
 } catch {
-  // Ignore config failure
+  // Ignore notice suppression failure
 }
 
 const DEFAULT_FETCH_OPTIONS = {

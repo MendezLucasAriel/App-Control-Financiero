@@ -213,7 +213,7 @@ export default function CarteraView() {
             </span>
           )}
           <span>
-            Alpha Vantage: {status.alphavantage_calls_today ?? status.alphavantage_calls_24h} de {status.alphavantage_budget} consultas usadas hoy (resetea 21:00 hs ART).
+            Alpha Vantage: {status.alphavantage_calls_today ?? status.alphavantage_calls_24h} de {status.alphavantage_budget} consultas usadas hoy {new Date().toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit' })} (Resetea a las 00:00 UTC, 21:00 hora Argentina).
           </span>
         </div>
       )}
