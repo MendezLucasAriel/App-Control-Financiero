@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Layers, RotateCcw, Loader2 } from 'lucide-react';
+import { Layers, RotateCcw, Loader2, AlertTriangle, X } from 'lucide-react';
 import { SegmentedControl, WarningBox, secondaryButtonClass } from '../common/ui';
-import { refreshCarteraMarket, fetchCarteraRefreshStatus } from '../../services/api';
+import { refreshCarteraMarket, fetchCarteraRefreshStatus, fetchCarteraQueueStatus } from '../../services/api';
 import CatalogView from './CatalogView';
 import WatchlistsView from './WatchlistsView';
 import OperationsView from './OperationsView.jsx';
@@ -15,6 +15,8 @@ export default function CarteraView() {
   const [refreshing, setRefreshing] = useState(false);
   const [status, setStatus] = useState(null);
   const [warnings, setWarnings] = useState([]);
+  const [queueStatus, setQueueStatus] = useState(null);
+  const [queueBannerDismissed, setQueueBannerDismissed] = useState(false);
   const pollRef = useRef(null);
 
   const stopPolling = useCallback(() => {
@@ -27,6 +29,18 @@ export default function CarteraView() {
   const mergeWarnings = useCallback((newList = []) => {
     if (!Array.isArray(newList) || newList.length === 0) return;
     setWarnings((prev) => Array.from(new Set([...prev, ...newList])));
+  }, []);
+
+  const loadQueueStatus = useCallback(async () => {
+    try {
+      const res = await fetchCarteraQueueStatus();
+      const data = res?.data ?? res;
+      if (data && typeof data === 'object') {
+        setQueueStatus(data);
+      }
+    } catch {
+      // Ignore transient errors fetching queue status
+    }
   }, []);
 
   const startPollingStatus = useCallback(() => {
@@ -45,13 +59,14 @@ export default function CarteraView() {
             stopPolling();
             mergeWarnings(res.data.warnings);
             setReloadToken((t) => t + 1);
+            loadQueueStatus();
           }
         }
       } catch {
         // Ignore transient polling errors
       }
     }, POLL_INTERVAL_MS);
-  }, [stopPolling, mergeWarnings]);
+  }, [stopPolling, mergeWarnings, loadQueueStatus]);
 
   const runRefresh = useCallback(async ({ force = false } = {}) => {
     setRefreshing(true);
@@ -70,16 +85,38 @@ export default function CarteraView() {
       // Handled silently if backend is unreachable
     } finally {
       setRefreshing(false);
+      loadQueueStatus();
     }
-  }, [mergeWarnings, startPollingStatus]);
+  }, [mergeWarnings, startPollingStatus, loadQueueStatus]);
 
   useEffect(() => {
     runRefresh({ force: false });
+    loadQueueStatus();
     return () => stopPolling();
-  }, [runRefresh, stopPolling]);
+  }, [runRefresh, stopPolling, loadQueueStatus]);
 
   return (
     <div className="space-y-6">
+      {!queueBannerDismissed && queueStatus?.isPaused && queueStatus?.pendingCount > 0 && (
+        <div className="border border-amber-500/30 bg-amber-500/10 text-amber-200 rounded-xl px-4 py-2.5 mb-4 text-xs flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400" />
+            <span>
+              Consultas de estados contables pausadas (cupo diario de Alpha Vantage alcanzado: 25/25). Hay {queueStatus.pendingCount} consultas en cola que se procesarán automáticamente al renovarse el cupo.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setQueueBannerDismissed(true)}
+            className="text-amber-300 hover:text-white transition-colors p-1 -mr-1 rounded shrink-0"
+            title="Descartar aviso"
+            aria-label="Descartar aviso"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
           <div className="flex items-center gap-3">
