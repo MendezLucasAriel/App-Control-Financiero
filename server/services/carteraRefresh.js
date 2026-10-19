@@ -35,7 +35,7 @@ export function recordApiCall(provider, endpoint, symbol, status) {
 export function alphaVantageCallsLast24h() {
   return db.prepare(`
     SELECT COUNT(*) AS n FROM cartera_api_calls
-    WHERE provider = 'alphavantage' AND called_at >= datetime('now', '-1 day')
+    WHERE provider = 'alphavantage' AND called_at >= datetime('now', 'start of day')
   `).get().n;
 }
 
@@ -408,13 +408,15 @@ export function startFundamentalsRotation() {
 }
 
 export function getRefreshStatus() {
+  const callsToday = alphaVantageCallsLast24h();
   return {
     running: rotation.running,
     started_at: rotation.started_at,
     finished_at: rotation.finished_at,
     updated: rotation.updated,
     warnings: [...rotation.warnings],
-    alphavantage_calls_24h: alphaVantageCallsLast24h(),
+    alphavantage_calls_today: callsToday,
+    alphavantage_calls_24h: callsToday,
     alphavantage_budget: AV_DAILY_BUDGET,
     has_finnhub_key: hasFinnhubKey(),
     has_alphavantage_key: hasAlphaVantageKey()

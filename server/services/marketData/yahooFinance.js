@@ -11,6 +11,19 @@ try {
   // Ignore notice suppression failure
 }
 
+try {
+  yahooFinance.setGlobalConfig?.({
+    logger: {
+      info: () => {},
+      warn: () => {},
+      error: (...args) => console.error(...args),
+      debug: () => {}
+    }
+  });
+} catch {
+  // Ignore config failure
+}
+
 const DEFAULT_FETCH_OPTIONS = {
   fetchOptions: {
     headers: {

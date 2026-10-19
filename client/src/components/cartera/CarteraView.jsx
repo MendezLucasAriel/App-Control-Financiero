@@ -213,7 +213,7 @@ export default function CarteraView() {
             </span>
           )}
           <span>
-            Alpha Vantage: {status.alphavantage_calls_24h} de {status.alphavantage_budget} consultas usadas en las últimas 24 h.
+            Alpha Vantage: {status.alphavantage_calls_today ?? status.alphavantage_calls_24h} de {status.alphavantage_budget} consultas usadas hoy (resetea 21:00 hs ART).
           </span>
         </div>
       )}
