@@ -20,7 +20,7 @@ Cuando se invoca `/atomic <solicitud o ruta de fase>` (o `/atomic continue`), la
 | :--- | :--- | :--- | :--- |
 | **Orquestador** | Claude **Opus** | Gemini **Pro / Argon** | Coordina el ciclo, presenta el plan al usuario y ejecuta `git commit` por tarea aprobada. |
 | **`explorer`** | Claude **Haiku** (`tools: Read, Grep, Glob` en `.claude/agents/explorer.md`) | Gemini **`flash` / `flash_lite`** (`enable_write_tools: false` o `research`, documentado en `.agents/subagents/explorer.md`) | Solo lectura. Busca en `MEMORY/architecture.md` y `PROJECT_INDEX.md` y devuelve coordenadas exactas (`archivo:LíneaInicio-LíneaFin`) en `< 40` líneas. |
-| **`planner`** | Claude **Opus / Sonnet** (`tools: Read, Grep, Glob, Write, Edit` en `.claude/agents/planner.md`) | Gemini **`pro`** (`enable_write_tools: true`, documentado en `.agents/subagents/planner.md`) | Diseña la cola de tareas atómicas (`T1..Tn`, máx 1–2 archivos por tarea) y escribe **únicamente** en `MEMORY/active_tasks.md`. |
+| **`planner`** | Claude **Opus / Sonnet** (`tools: Read, Grep, Glob, Write, Edit` en `.claude/agents/planner.md`) | Gemini **`pro`** (`enable_write_tools: true`, documentado en `.agents/subagents/planner.md`) | Diseña la cola de tareas atómicas (`T1..Tn`, máx 1–2 archivos por tarea), escribe en `MEMORY/active_tasks.md` y genera la carpeta de especificaciones de tareas en `docs/plan-*/<fase_carpeta>/` (`00_FASE_OVERVIEW.md` y `Ti_*.md`). |
 | **`implementer`** | Claude **Sonnet** (`tools: Read, Write, Edit, Grep, Glob` en `.claude/agents/implementer.md`) | Gemini **`pro` / `flash`** (`enable_write_tools: true`, documentado en `.agents/subagents/implementer.md`) | Ejecuta **una única tarea `Ti`** por invocación, leyendo y modificando solo los archivos y rangos permitidos para `Ti`. |
 | **`auditor`** | Claude **Sonnet** (`tools: Read, Grep, Bash` en `.claude/agents/auditor.md`) | Gemini **`flash`** (`enable_write_tools: true` en `.agents/subagents/auditor.md` para habilitar `run_command`, prohibido editar archivos) | Corre `git status -sb`, `git diff`, tests/build/lint según corresponda y emite veredicto binario: `STATUS: APPROVED` o `STATUS: REJECTED`. |
 
@@ -50,13 +50,17 @@ Cuando se invoca `/atomic <solicitud o ruta de fase>` (o `/atomic continue`), la
 
 ---
 
-### Etapa 2 — Planificación Atómica (`planner`) + FRENO DE APROBACIÓN
+### Etapa 2 — Planificación Atómica (`planner`) + Documentación Automática + FRENO DE APROBACIÓN
 
 1. Invocar al subagente **`planner`** pasándole el objetivo del usuario y el reporte de coordenadas devuelto por `explorer`.
 2. `planner` descompone el trabajo en tareas atómicas secuenciales (`T1`, `T2`, ..., `Tn`):
    - Cada tarea modifica como máximo **1 a 2 archivos** (ej. `T1`: migración/schema en `server/db.js`; `T2`: servicio/ruta + test; `T3`: API client + componente UI; `Tn`: actualizar `PROJECT_INDEX.md`).
-   - `planner` guarda la tabla completa en `MEMORY/active_tasks.md` con `Estado Global: PENDIENTE_APROBACION`.
-3. **FRENO OBLIGATORIO DE APROBACIÓN HUMANA**:
+3. **Paso de Documentación Automática de la Fragmentación**:
+   - `planner` crea la subcarpeta respectiva de la fase en `docs/plan-<modulo>/<FASE_NOMBRE>/` (ej: `docs/plan-cartera/C3B_mercados_adicionales_crypto_etf_cedear/`).
+   - Genera `00_FASE_OVERVIEW.md` con el resumen ejecutivo de la fase, objetivos, prerrequisitos, ramas y tabla secuencial de tareas.
+   - Genera los archivos individuales de especificación para cada tarea atómica: `Ti_<nombre_descriptivo>.md` conteniendo: Prerrequisitos, Archivos permitidos (acciones crear/modificar), Instrucciones detalladas de implementación, Criterios de verificación y Commit previsto.
+4. `planner` guarda la tabla completa en `MEMORY/active_tasks.md` con enlaces a cada especificación (`Ti_*.md`) y `Estado Global: PENDIENTE_APROBACION`.
+5. **FRENO OBLIGATORIO DE APROBACIÓN HUMANA**:
    - El Orquestador presenta al usuario la tabla de tareas atómicas propuesta en `MEMORY/active_tasks.md` y **detiene su turno inmediatamente**.
    - **Prohibido ejecutar `T1`** hasta que el usuario confirme explícitamente el plan (o indique ajustes).
 
