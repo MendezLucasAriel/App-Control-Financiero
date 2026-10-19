@@ -67,14 +67,21 @@ router.post('/assets/:id/deep-dive', async (req, res) => {
       return res.status(404).json({ success: false, error: 'Activo no encontrado.' });
     }
 
-    const asset = db.prepare('SELECT id, ticker, description FROM cartera_assets WHERE id = ?').get(assetId);
+    const asset = db.prepare('SELECT id, description FROM cartera_assets WHERE id = ?').get(assetId);
     if (!asset) {
       return res.status(404).json({ success: false, error: 'Activo no encontrado.' });
     }
 
+    const listing = db.prepare('SELECT ticker FROM cartera_listings WHERE asset_id = ? ORDER BY id ASC LIMIT 1').get(assetId);
+    const ticker = listing?.ticker;
+
+    if (!ticker) {
+      return res.status(400).json({ success: false, error: 'El activo no tiene un ticker asociado.' });
+    }
+
     let profile = null;
     try {
-      profile = await getYahooAssetProfile(asset.ticker);
+      profile = await getYahooAssetProfile(ticker);
     } catch {
       profile = null;
     }
@@ -86,7 +93,7 @@ router.post('/assets/:id/deep-dive', async (req, res) => {
       descriptionUpdated = true;
     }
 
-    enqueueStatements(asset.ticker, 10);
+    enqueueStatements(ticker, 10);
     processQueue().catch((err) => {
       console.error('[carteraMarket] Error processing queue:', err?.message || err);
     });

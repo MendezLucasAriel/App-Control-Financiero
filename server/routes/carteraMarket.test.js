@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
+import yahooFinance from 'yahoo-finance2';
 import { db } from '../db.js';
+import { getMarketDb } from '../marketDb.js';
 import carteraCatalogRouter from './carteraCatalog.js';
 import carteraWatchlistsRouter from './carteraWatchlists.js';
 import carteraMarketRouter from './carteraMarket.js';
@@ -41,6 +43,11 @@ function cleanAll() {
   db.prepare("DELETE FROM cartera_prices WHERE listing_id IN (SELECT id FROM cartera_listings WHERE ticker IN ('AAPL', 'MSFT', 'VRSN'))").run();
   db.prepare("DELETE FROM cartera_assets WHERE id IN (SELECT asset_id FROM cartera_listings WHERE ticker IN ('AAPL', 'MSFT', 'VRSN'))").run();
   db.prepare("DELETE FROM cartera_listings WHERE ticker IN ('AAPL', 'MSFT', 'VRSN')").run();
+  try {
+    getMarketDb().prepare("DELETE FROM cartera_api_queue WHERE symbol IN ('AAPL', 'MSFT', 'VRSN')").run();
+  } catch {
+    // Ignore if table not yet initialized
+  }
 }
 
 
@@ -177,3 +184,82 @@ test('fundamentals and DCF valuation read from database snapshots', async () => 
     await srv.close();
   }
 });
+
+test('queue status endpoint returns 200 with queue metrics', async () => {
+  const srv = await createTestServer();
+  try {
+    const res = await req(srv.baseUrl, 'GET', '/api/cartera/market/queue/status');
+    assert.equal(res.status, 200);
+    assert.equal(res.json.success, true);
+    const data = res.json.data;
+    assert.ok(data);
+    assert.equal(typeof data.pendingCount, 'number');
+    assert.equal(typeof data.processingCount, 'number');
+    assert.equal(typeof data.completedToday, 'number');
+    assert.equal(typeof data.callsLast24h, 'number');
+    assert.equal(typeof data.dailyBudget, 'number');
+    assert.equal(typeof data.isPaused, 'boolean');
+  } finally {
+    await srv.close();
+  }
+});
+
+test('deep-dive endpoint validates asset existence and updates profile', async () => {
+  cleanAll();
+  const srv = await createTestServer();
+  const origSummary = yahooFinance.quoteSummary;
+
+  try {
+    // 404 for non-existent asset
+    const notFoundRes = await req(srv.baseUrl, 'POST', '/api/cartera/market/assets/999999/deep-dive');
+    assert.equal(notFoundRes.status, 404);
+    assert.equal(notFoundRes.json.success, false);
+
+    // 400 for asset without ticker
+    const noTickerAsset = db.prepare("INSERT INTO cartera_assets (name, asset_class) VALUES ('Sin Ticker', 'stock')").run();
+    const noTickerRes = await req(srv.baseUrl, 'POST', `/api/cartera/market/assets/${noTickerAsset.lastInsertRowid}/deep-dive`);
+    assert.equal(noTickerRes.status, 400);
+    assert.equal(noTickerRes.json.success, false);
+    db.prepare('DELETE FROM cartera_assets WHERE id = ?').run(noTickerAsset.lastInsertRowid);
+
+    // Mock Yahoo quoteSummary for qualitative description
+    yahooFinance.quoteSummary = async (sym) => {
+      if (sym === 'AAPL') {
+        return {
+          assetProfile: {
+            longBusinessSummary: 'Apple Inc. designs, manufactures, and markets smartphones and personal computers.',
+            sector: 'Technology'
+          }
+        };
+      }
+      return null;
+    };
+
+    const created = await req(srv.baseUrl, 'POST', '/api/cartera/assets', {
+      ticker: 'AAPL',
+      exchange: 'NASDAQ',
+      currency: 'USD',
+      name: 'Apple Inc.',
+      asset_class: 'stock',
+      enrich: false
+    });
+    assert.equal(created.status, 201);
+    const assetId = created.json.data.id;
+
+    const ddRes = await req(srv.baseUrl, 'POST', `/api/cartera/market/assets/${assetId}/deep-dive`);
+    assert.equal(ddRes.status, 200);
+    assert.equal(ddRes.json.success, true);
+    assert.equal(ddRes.json.data.assetId, assetId);
+    assert.equal(ddRes.json.data.descriptionUpdated, true);
+    assert.ok(ddRes.json.data.queueStatus);
+
+    // Verify description updated in database
+    const row = db.prepare('SELECT description FROM cartera_assets WHERE id = ?').get(assetId);
+    assert.equal(row.description, 'Apple Inc. designs, manufactures, and markets smartphones and personal computers.');
+  } finally {
+    yahooFinance.quoteSummary = origSummary;
+    cleanAll();
+    await srv.close();
+  }
+});
+

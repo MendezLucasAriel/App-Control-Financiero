@@ -3,6 +3,12 @@ import assert from 'node:assert/strict';
 import { normalizeSearchResults, normalizeQuote } from './finnhub.js';
 import { pickFigi } from './openfigi.js';
 import { normalizeGlobalQuote, avErrorFromBody } from './alphavantage.js';
+import { toBinancePair, normalizeBinanceQuote, getBinanceQuote } from './binance.js';
+import yahooFinance, { getYahooQuote, getYahooEtfProfile, getYahooAssetProfile } from './yahooFinance.js';
+import { calculateCedearParity, getCedearRatio } from '../cedearValuation.js';
+import { enqueueStatements, getQueueStatus, processQueue } from '../carteraQueue.js';
+import { getMarketDb } from '../../marketDb.js';
+import { db } from '../../db.js';
 
 test('normalizeSearchResults keeps valid rows and renames fields', () => {
   const body = { count: 3, result: [
@@ -46,4 +52,322 @@ test('avErrorFromBody detects limit and unknown symbol messages', () => {
   assert.equal(avErrorFromBody({ 'Error Message': 'Invalid API call.' }).status, 400);
   assert.equal(avErrorFromBody({ Symbol: 'IBM' }), null);
 });
+
+/* -------------------------------------------------------------------------- */
+/*                                Binance Tests                               */
+/* -------------------------------------------------------------------------- */
+
+test('toBinancePair handles tickers and suffix normalization', () => {
+  assert.equal(toBinancePair('BTC'), 'BTCUSDT');
+  assert.equal(toBinancePair('eth'), 'ETHUSDT');
+  assert.equal(toBinancePair('SOLUSDT'), 'SOLUSDT');
+  assert.equal(toBinancePair('bnbbusd'), 'BNBBUSD');
+  assert.equal(toBinancePair('adausdc'), 'ADAUSDC');
+  assert.equal(toBinancePair(''), '');
+  assert.equal(toBinancePair(null), '');
+});
+
+test('normalizeBinanceQuote formats numbers and as_of date', () => {
+  const priceData = { price: '64500.50' };
+  const statsData = {
+    priceChange: '1200.00',
+    priceChangePercent: '1.9',
+    highPrice: '65000',
+    lowPrice: '63000',
+    volume: '15000'
+  };
+
+  const normalized = normalizeBinanceQuote(priceData, statsData);
+  assert.equal(normalized.price, 64500.5);
+  assert.equal(normalized.change, 1200);
+  assert.equal(normalized.change_percent, 1.9);
+  assert.equal(normalized.high, 65000);
+  assert.equal(normalized.low, 63000);
+  assert.equal(normalized.volume, 15000);
+  assert.ok(normalized.as_of);
+
+  assert.equal(normalizeBinanceQuote(null), null);
+  assert.equal(normalizeBinanceQuote({ price: 'invalid' }), null);
+});
+
+test('getBinanceQuote fetches price and 24hr stats with mocks and saves to Data Lake', async () => {
+  const originalFetch = globalThis.fetch;
+  const marketDb = getMarketDb();
+
+  marketDb.prepare("DELETE FROM raw_api_responses WHERE provider = 'binance' AND symbol = 'BTC'").run();
+
+  try {
+    globalThis.fetch = async (url) => {
+      const urlStr = String(url);
+      if (urlStr.includes('/ticker/price')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ symbol: 'BTCUSDT', price: '65000.00' })
+        };
+      }
+      if (urlStr.includes('/ticker/24hr')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            symbol: 'BTCUSDT',
+            priceChange: '1500.00',
+            priceChangePercent: '2.36',
+            highPrice: '66000.00',
+            lowPrice: '63500.00',
+            volume: '25000.12'
+          })
+        };
+      }
+      throw new Error(`Unexpected url: ${urlStr}`);
+    };
+
+    const quote = await getBinanceQuote('BTC');
+    assert.equal(quote.price, 65000);
+    assert.equal(quote.change, 1500);
+    assert.equal(quote.change_percent, 2.36);
+    assert.equal(quote.high, 66000);
+    assert.equal(quote.low, 63500);
+    assert.equal(quote.volume, 25000.12);
+    assert.ok(quote.as_of);
+
+    const rawPrice = marketDb.prepare(
+      "SELECT * FROM raw_api_responses WHERE provider = 'binance' AND symbol = 'BTC' AND endpoint = 'ticker/price' ORDER BY id DESC LIMIT 1"
+    ).get();
+    assert.ok(rawPrice);
+    assert.equal(JSON.parse(rawPrice.payload_json).price, '65000.00');
+
+    const rawStats = marketDb.prepare(
+      "SELECT * FROM raw_api_responses WHERE provider = 'binance' AND symbol = 'BTC' AND endpoint = 'ticker/24hr' ORDER BY id DESC LIMIT 1"
+    ).get();
+    assert.ok(rawStats);
+    assert.equal(JSON.parse(rawStats.payload_json).priceChange, '1500.00');
+  } finally {
+    globalThis.fetch = originalFetch;
+    marketDb.prepare("DELETE FROM raw_api_responses WHERE provider = 'binance' AND symbol = 'BTC'").run();
+  }
+});
+
+test('getBinanceQuote handles provider error responses and invalid symbols', async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => ({
+      ok: false,
+      status: 400,
+      json: async () => ({ code: -1121, msg: 'Invalid symbol.' })
+    });
+
+    await assert.rejects(async () => {
+      await getBinanceQuote('BADSYMBOL');
+    }, (err) => err.provider === 'binance' && err.status === 400);
+
+    await assert.rejects(async () => {
+      await getBinanceQuote('');
+    }, (err) => err.provider === 'binance' && err.status === 400);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+/* -------------------------------------------------------------------------- */
+/*                            Yahoo Finance Tests                             */
+/* -------------------------------------------------------------------------- */
+
+test('getYahooQuote parses quote and saves response to Data Lake', async () => {
+  const origQuote = yahooFinance.quote;
+  const marketDb = getMarketDb();
+  marketDb.prepare("DELETE FROM raw_api_responses WHERE provider = 'yahoo' AND symbol = 'VUAA.L'").run();
+
+  try {
+    yahooFinance.quote = async (sym) => {
+      if (sym === 'VUAA.L') {
+        return {
+          regularMarketPrice: 95.5,
+          currency: 'USD',
+          regularMarketChange: 1.25,
+          regularMarketChangePercent: 1.32,
+          regularMarketDayHigh: 96.0,
+          regularMarketDayLow: 94.8,
+          regularMarketVolume: 45000,
+          regularMarketTime: 1760472000000
+        };
+      }
+      return null;
+    };
+
+    const quote = await getYahooQuote('VUAA.L');
+    assert.equal(quote.price, 95.5);
+    assert.equal(quote.currency, 'USD');
+    assert.equal(quote.change, 1.25);
+    assert.equal(quote.change_percent, 1.32);
+    assert.equal(quote.high, 96.0);
+    assert.equal(quote.low, 94.8);
+    assert.equal(quote.volume, 45000);
+    assert.ok(quote.as_of);
+
+    const raw = marketDb.prepare(
+      "SELECT * FROM raw_api_responses WHERE provider = 'yahoo' AND symbol = 'VUAA.L' AND endpoint = 'quote' ORDER BY id DESC LIMIT 1"
+    ).get();
+    assert.ok(raw);
+    assert.equal(JSON.parse(raw.payload_json).regularMarketPrice, 95.5);
+  } finally {
+    yahooFinance.quote = origQuote;
+    marketDb.prepare("DELETE FROM raw_api_responses WHERE provider = 'yahoo' AND symbol = 'VUAA.L'").run();
+  }
+});
+
+test('getYahooEtfProfile extracts TER, AUM, category and family', async () => {
+  const origSummary = yahooFinance.quoteSummary;
+  try {
+    yahooFinance.quoteSummary = async (sym) => {
+      if (sym === 'VWRA.L') {
+        return {
+          fundProfile: {
+            feesExpensesInvestment: { annualReportExpenseRatio: 0.0022 },
+            categoryName: 'Global Equity',
+            family: 'Vanguard'
+          },
+          defaultKeyStatistics: {
+            totalAssets: 12500000000
+          }
+        };
+      }
+      return null;
+    };
+
+    const etf = await getYahooEtfProfile('VWRA.L');
+    assert.equal(etf.ter, 0.0022);
+    assert.equal(etf.aum, 12500000000);
+    assert.equal(etf.category, 'Global Equity');
+    assert.equal(etf.family, 'Vanguard');
+  } finally {
+    yahooFinance.quoteSummary = origSummary;
+  }
+});
+
+test('getYahooAssetProfile extracts qualitative business description', async () => {
+  const origSummary = yahooFinance.quoteSummary;
+  try {
+    yahooFinance.quoteSummary = async (sym) => {
+      if (sym === 'MSFT') {
+        return {
+          assetProfile: {
+            longBusinessSummary: 'Microsoft Corporation develops and supports software, services, devices and solutions.',
+            sector: 'Technology',
+            industry: 'Software—Infrastructure',
+            website: 'https://www.microsoft.com'
+          }
+        };
+      }
+      return null;
+    };
+
+    const profile = await getYahooAssetProfile('MSFT');
+    assert.equal(profile.description, 'Microsoft Corporation develops and supports software, services, devices and solutions.');
+    assert.equal(profile.sector, 'Technology');
+    assert.equal(profile.industry, 'Software—Infrastructure');
+    assert.equal(profile.website, 'https://www.microsoft.com');
+  } finally {
+    yahooFinance.quoteSummary = origSummary;
+  }
+});
+
+/* -------------------------------------------------------------------------- */
+/*                            CEDEAR Parity Tests                             */
+/* -------------------------------------------------------------------------- */
+
+test('calculateCedearParity computes theoretical price, implicit USD, parity and spread', () => {
+  const parity = calculateCedearParity({
+    cedearPriceArs: 14000,
+    underlyingPriceUsd: 180,
+    cclRate: 1200,
+    ratioCedear: 10,
+    ratioUnderlying: 1
+  });
+
+  // theoreticalPriceArs = (180 * 1200 * 1) / 10 = 21600.00
+  // implicitUsd = (14000 * 10) / (180 * 1) = 777.78
+  // parityPct = (14000 / 21600) * 100 = 64.81
+  // spreadPct = ((777.7777... - 1200) / 1200) * 100 = -35.19
+  assert.equal(parity.theoreticalPriceArs, 21600);
+  assert.equal(parity.implicitUsd, 777.78);
+  assert.equal(parity.parityPct, 64.81);
+  assert.equal(parity.spreadPct, -35.19);
+
+  assert.throws(() => calculateCedearParity({ cedearPriceArs: -10, underlyingPriceUsd: 100, cclRate: 1000, ratioCedear: 1 }), /inválidos/);
+  assert.throws(() => calculateCedearParity({ cedearPriceArs: 100, underlyingPriceUsd: 0, cclRate: 1000, ratioCedear: 1 }), /inválidos/);
+});
+
+test('getCedearRatio retrieves preloaded ratios and tolerates .BA suffix', () => {
+  const aaplRatio = getCedearRatio('AAPL');
+  assert.ok(aaplRatio);
+  assert.equal(aaplRatio.ticker, 'AAPL');
+  assert.ok(aaplRatio.ratioCedear > 0);
+  assert.ok(aaplRatio.ratioUnderlying > 0);
+
+  const aaplBaRatio = getCedearRatio('AAPL.BA');
+  assert.ok(aaplBaRatio);
+  assert.equal(aaplBaRatio.ticker, 'AAPL');
+
+  assert.equal(getCedearRatio('NONEXISTENT_CEDEAR'), null);
+});
+
+/* -------------------------------------------------------------------------- */
+/*                         Alpha Vantage Queue Tests                          */
+/* -------------------------------------------------------------------------- */
+
+test('enqueueStatements adds pending tasks without duplicates', () => {
+  const marketDb = getMarketDb();
+  marketDb.prepare("DELETE FROM cartera_api_queue WHERE symbol = 'TESTSYM'").run();
+
+  try {
+    const res1 = enqueueStatements('TESTSYM', 5);
+    assert.equal(res1.symbol, 'TESTSYM');
+    assert.equal(res1.enqueued, 3);
+    assert.equal(res1.alreadyQueued, 0);
+
+    const res2 = enqueueStatements('TESTSYM', 5);
+    assert.equal(res2.symbol, 'TESTSYM');
+    assert.equal(res2.enqueued, 0);
+    assert.equal(res2.alreadyQueued, 3);
+  } finally {
+    marketDb.prepare("DELETE FROM cartera_api_queue WHERE symbol = 'TESTSYM'").run();
+  }
+});
+
+test('queue halts when daily budget of 25 calls is reached and reports paused status', async () => {
+  const marketDb = getMarketDb();
+  marketDb.prepare("DELETE FROM cartera_api_queue WHERE symbol = 'BUDGETSYM'").run();
+  db.prepare("DELETE FROM cartera_api_calls WHERE symbol = 'BUDGETSYM'").run();
+
+  try {
+    enqueueStatements('BUDGETSYM', 1);
+
+    // Verify processQueue halts when dailyBudget is already met
+    const pausedRes = await processQueue({
+      dailyBudget: 0,
+      delayMs: 0
+    });
+    assert.equal(pausedRes.paused, true);
+    assert.equal(pausedRes.reason, 'DAILY_BUDGET_EXCEEDED');
+
+    // Simulate 25 calls in cartera_api_calls
+    for (let i = 0; i < 25; i++) {
+      db.prepare(`
+        INSERT INTO cartera_api_calls (provider, endpoint, symbol, status, called_at)
+        VALUES ('alphavantage', 'OVERVIEW', 'BUDGETSYM', 'ok', datetime('now'))
+      `).run();
+    }
+
+    const status = getQueueStatus();
+    assert.ok(status.callsLast24h >= 25);
+    assert.equal(status.isPaused, true);
+    assert.equal(status.pausedReason, 'DAILY_BUDGET_EXCEEDED');
+  } finally {
+    marketDb.prepare("DELETE FROM cartera_api_queue WHERE symbol = 'BUDGETSYM'").run();
+    db.prepare("DELETE FROM cartera_api_calls WHERE symbol = 'BUDGETSYM'").run();
+  }
+});
+
 
