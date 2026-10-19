@@ -324,7 +324,7 @@ test('getCedearRatio retrieves preloaded ratios and tolerates .BA suffix', () =>
 /* -------------------------------------------------------------------------- */
 
 test('enqueueStatements adds pending tasks without duplicates', () => {
-  const marketDb = getMarketDb();
+  const marketDb = getTestMarketDb();
   marketDb.prepare("DELETE FROM cartera_api_queue WHERE symbol = 'TESTSYM'").run();
 
   try {
@@ -343,7 +343,7 @@ test('enqueueStatements adds pending tasks without duplicates', () => {
 });
 
 test('queue halts when daily budget of 25 calls is reached and reports paused status', async () => {
-  const marketDb = getMarketDb();
+  const marketDb = getTestMarketDb();
   marketDb.prepare("DELETE FROM cartera_api_queue WHERE symbol = 'BUDGETSYM'").run();
   db.prepare("DELETE FROM cartera_api_calls WHERE symbol = 'BUDGETSYM'").run();
 
@@ -379,7 +379,7 @@ test('queue halts when daily budget of 25 calls is reached and reports paused st
 });
 
 test('processQueue processes multiple symbols sequentially when budget is available', async () => {
-  const marketDb = getMarketDb();
+  const marketDb = getTestMarketDb();
   marketDb.prepare("DELETE FROM cartera_api_queue WHERE symbol IN ('SYM1', 'SYM2')").run();
   db.prepare("DELETE FROM cartera_api_calls WHERE symbol IN ('SYM1', 'SYM2')").run();
 
@@ -418,7 +418,7 @@ test('processQueue processes multiple symbols sequentially when budget is availa
 });
 
 test('enqueueDeepDive enqueues 4 endpoints and respects 7-day completed cache', () => {
-  const marketDb = getMarketDb();
+  const marketDb = getTestMarketDb();
   marketDb.prepare("DELETE FROM cartera_api_queue WHERE symbol = 'DIVE_SYM'").run();
 
   try {
@@ -455,7 +455,7 @@ test('enqueueDeepDive enqueues 4 endpoints and respects 7-day completed cache', 
 });
 
 test('processQueue with OVERVIEW endpoint persists description_alphavantage and overview snapshot', async () => {
-  const marketDb = getMarketDb();
+  const marketDb = getTestMarketDb();
   marketDb.prepare("DELETE FROM cartera_api_queue WHERE symbol = 'AV_TEST'").run();
   db.prepare("DELETE FROM cartera_api_calls WHERE symbol = 'AV_TEST'").run();
 
