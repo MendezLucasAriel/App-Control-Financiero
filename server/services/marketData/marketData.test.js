@@ -362,6 +362,8 @@ test('queue halts when daily budget of 25 calls is reached and reports paused st
 
     const status = getQueueStatus();
     assert.ok(status.callsLast24h >= 25);
+    assert.equal(status.callsToday, status.callsLast24h);
+    assert.ok(Array.isArray(status.pendingTasks));
     assert.equal(status.isPaused, true);
     assert.equal(status.pausedReason, 'DAILY_BUDGET_EXCEEDED');
   } finally {
@@ -369,5 +371,42 @@ test('queue halts when daily budget of 25 calls is reached and reports paused st
     db.prepare("DELETE FROM cartera_api_calls WHERE symbol = 'BUDGETSYM'").run();
   }
 });
+
+test('processQueue processes multiple symbols sequentially when budget is available', async () => {
+  const marketDb = getMarketDb();
+  marketDb.prepare("DELETE FROM cartera_api_queue WHERE symbol IN ('SYM1', 'SYM2')").run();
+  db.prepare("DELETE FROM cartera_api_calls WHERE symbol IN ('SYM1', 'SYM2')").run();
+
+  try {
+    enqueueStatements('SYM1', 10);
+    enqueueStatements('SYM2', 5);
+
+    const statusBefore = getQueueStatus();
+    assert.equal(statusBefore.pendingTasks.length, 6);
+    assert.equal(statusBefore.pendingTasks[0].symbol, 'SYM1'); // Higher priority first
+
+    const mockFetcher = async () => ({ annualReports: [] });
+    const initialCalls = getQueueStatus().callsToday;
+    const res = await processQueue({
+      dailyBudget: initialCalls + 10,
+      delayMs: 0,
+      fetchers: {
+        getIncomeStatement: mockFetcher,
+        getBalanceSheet: mockFetcher,
+        getCashFlow: mockFetcher
+      }
+    });
+
+    assert.equal(res.processedCount, 6);
+    assert.equal(res.paused, false);
+
+    const statusAfter = getQueueStatus();
+    assert.equal(statusAfter.pendingTasks.length, 0);
+  } finally {
+    marketDb.prepare("DELETE FROM cartera_api_queue WHERE symbol IN ('SYM1', 'SYM2')").run();
+    db.prepare("DELETE FROM cartera_api_calls WHERE symbol IN ('SYM1', 'SYM2')").run();
+  }
+});
+
 
 

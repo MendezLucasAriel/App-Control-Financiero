@@ -13,7 +13,7 @@ import {
 } from './carteraFundamentals.js';
 
 export const DEFAULT_DAILY_BUDGET = 25;
-export const DEFAULT_DELAY_MS = 2500;
+export const DEFAULT_DELAY_MS = 15000;
 export const STATEMENT_ENDPOINTS = ['INCOME_STATEMENT', 'BALANCE_SHEET', 'CASH_FLOW'];
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -25,14 +25,16 @@ export function recordApiCall(provider, endpoint, symbol, status) {
   db.prepare("DELETE FROM cartera_api_calls WHERE called_at < datetime('now', '-7 days')").run();
 }
 
-// Get the number of API calls made to a provider in the last 24 hours
+// Get the number of API calls made to a provider today (since UTC 00:00)
 export function getCallsLast24h(provider = 'alphavantage') {
   const row = db.prepare(`
     SELECT COUNT(*) AS count FROM cartera_api_calls
-    WHERE provider = ? AND called_at >= datetime('now', '-1 day')
+    WHERE provider = ? AND called_at >= datetime('now', 'start of day')
   `).get(provider);
   return row?.count ?? 0;
 }
+
+export const getCallsToday = getCallsLast24h;
 
 // Count pending tasks in cartera_api_queue
 function getPendingCount() {
@@ -83,11 +85,18 @@ export function getQueueStatus() {
     SELECT
       COALESCE(SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END), 0) AS pendingCount,
       COALESCE(SUM(CASE WHEN status = 'processing' THEN 1 ELSE 0 END), 0) AS processingCount,
-      COALESCE(SUM(CASE WHEN status = 'completed' AND executed_at >= date('now', 'start of day') THEN 1 ELSE 0 END), 0) AS completedToday,
+      COALESCE(SUM(CASE WHEN status = 'completed' AND executed_at >= datetime('now', 'start of day') THEN 1 ELSE 0 END), 0) AS completedToday,
       COALESCE(SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END), 0) AS completedTotal,
       COALESCE(SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END), 0) AS failedCount
     FROM cartera_api_queue
   `).get() || { pendingCount: 0, processingCount: 0, completedToday: 0, completedTotal: 0, failedCount: 0 };
+
+  const pendingTasks = marketDb.prepare(`
+    SELECT id, symbol, endpoint, priority, status, attempts, error_message, created_at
+    FROM cartera_api_queue
+    WHERE status IN ('pending', 'processing')
+    ORDER BY priority DESC, id ASC
+  `).all();
 
   const callsLast24h = getCallsLast24h('alphavantage');
   const dailyBudget = DEFAULT_DAILY_BUDGET;
@@ -98,9 +107,11 @@ export function getQueueStatus() {
     processingCount: Number(counts.processingCount || 0),
     completedToday: Number(counts.completedToday || 0),
     callsLast24h,
+    callsToday: callsLast24h,
     dailyBudget,
     isPaused,
-    pausedReason: isPaused ? 'DAILY_BUDGET_EXCEEDED' : null
+    pausedReason: isPaused ? 'DAILY_BUDGET_EXCEEDED' : null,
+    pendingTasks
   };
 }
 
@@ -140,6 +151,8 @@ function persistStatementsSnapshot(symbol, metrics) {
   return { asset_id: asset.id, valuation };
 }
 
+let isProcessingQueue = false;
+
 // Process pending tasks in queue respecting daily budget and interval delay
 export async function processQueue({
   dailyBudget = DEFAULT_DAILY_BUDGET,
@@ -150,201 +163,230 @@ export async function processQueue({
     getCashFlow: avGetCashFlow
   }
 } = {}) {
-  const marketDb = getMarketDb();
-  let currentCalls = getCallsLast24h('alphavantage');
-
-  if (currentCalls >= dailyBudget) {
-    return {
-      paused: true,
-      pendingCount: getPendingCount(),
-      callsLast24h: currentCalls,
-      processedCount: 0,
-      reason: 'DAILY_BUDGET_EXCEEDED'
-    };
-  }
-
-  // Select next symbol with pending tasks ordered by priority DESC, id ASC
-  const nextTarget = marketDb.prepare(`
-    SELECT symbol, priority
-    FROM cartera_api_queue
-    WHERE status = 'pending'
-    ORDER BY priority DESC, id ASC
-    LIMIT 1
-  `).get();
-
-  if (!nextTarget) {
+  if (isProcessingQueue) {
     return {
       paused: false,
-      pendingCount: 0,
-      callsLast24h: currentCalls,
+      alreadyRunning: true,
+      pendingCount: getPendingCount(),
+      callsLast24h: getCallsLast24h('alphavantage'),
+      callsToday: getCallsLast24h('alphavantage'),
       processedCount: 0
     };
   }
 
-  const symbol = nextTarget.symbol;
-  const pendingTasks = marketDb.prepare(`
-    SELECT *
-    FROM cartera_api_queue
-    WHERE symbol = ? AND status = 'pending'
-    ORDER BY id ASC
-  `).all(symbol);
-
-  let processedCount = 0;
-  const taskResults = {};
-
-  for (let i = 0; i < pendingTasks.length; i++) {
-    const task = pendingTasks[i];
+  isProcessingQueue = true;
+  try {
+    const marketDb = getMarketDb();
+    let currentCalls = getCallsLast24h('alphavantage');
 
     if (currentCalls >= dailyBudget) {
       return {
         paused: true,
-        symbol,
         pendingCount: getPendingCount(),
         callsLast24h: currentCalls,
-        processedCount,
+        callsToday: currentCalls,
+        processedCount: 0,
         reason: 'DAILY_BUDGET_EXCEEDED'
       };
     }
 
-    // Mark task as processing
-    marketDb.prepare(`
-      UPDATE cartera_api_queue
-      SET status = 'processing', attempts = attempts + 1
-      WHERE id = ?
-    `).run(task.id);
+    let totalProcessedCount = 0;
+    let lastSymbol = null;
+    let isPaused = false;
+    let pausedReason = null;
+    let lastStatementsCompleted = false;
+    let lastValuationResult = null;
 
-    let fetcher = null;
-    if (task.endpoint === 'INCOME_STATEMENT') fetcher = fetchers.getIncomeStatement;
-    else if (task.endpoint === 'BALANCE_SHEET') fetcher = fetchers.getBalanceSheet;
-    else if (task.endpoint === 'CASH_FLOW') fetcher = fetchers.getCashFlow;
+    while (currentCalls < dailyBudget) {
+      // Select next symbol with pending tasks ordered by priority DESC, id ASC
+      const nextTarget = marketDb.prepare(`
+        SELECT symbol, priority
+        FROM cartera_api_queue
+        WHERE status = 'pending'
+        ORDER BY priority DESC, id ASC
+        LIMIT 1
+      `).get();
 
-    if (!fetcher) {
-      marketDb.prepare(`
-        UPDATE cartera_api_queue
-        SET status = 'failed', executed_at = datetime('now'), error_message = ?
-        WHERE id = ?
-      `).run(`Endpoint desconocido: ${task.endpoint}`, task.id);
-      continue;
-    }
+      if (!nextTarget) {
+        break;
+      }
 
-    let data = null;
-    let success = false;
+      const symbol = nextTarget.symbol;
+      lastSymbol = symbol;
 
-    try {
-      data = await fetcher(task.symbol);
-      success = true;
-    } catch (err) {
-      const isRateLimit = Boolean(
-        err.status === 429 ||
-        err.message?.includes('429') ||
-        err.message?.includes('call frequency') ||
-        err.message?.includes('rate limit') ||
-        err.message?.includes('límite') ||
-        err.message?.includes('limite')
-      );
-      const callStatus = isRateLimit ? 'limit' : 'error';
-      recordApiCall('alphavantage', task.endpoint, task.symbol, callStatus);
-      currentCalls++;
+      const pendingTasks = marketDb.prepare(`
+        SELECT *
+        FROM cartera_api_queue
+        WHERE symbol = ? AND status = 'pending'
+        ORDER BY id ASC
+      `).all(symbol);
 
-      if (isRateLimit) {
+      const taskResults = {};
+      let hitRateLimit = false;
+
+      for (let i = 0; i < pendingTasks.length; i++) {
+        const task = pendingTasks[i];
+
+        if (currentCalls >= dailyBudget) {
+          isPaused = true;
+          pausedReason = 'DAILY_BUDGET_EXCEEDED';
+          break;
+        }
+
+        // Mark task as processing
         marketDb.prepare(`
           UPDATE cartera_api_queue
-          SET status = 'pending', executed_at = datetime('now'), error_message = ?
+          SET status = 'processing', attempts = attempts + 1
           WHERE id = ?
-        `).run('En pausa por límite de tasa (429)', task.id);
+        `).run(task.id);
 
-        return {
-          paused: true,
-          symbol,
-          pendingCount: getPendingCount(),
-          callsLast24h: currentCalls,
-          processedCount,
-          reason: 'RATE_LIMIT'
-        };
-      }
+        let fetcher = null;
+        if (task.endpoint === 'INCOME_STATEMENT') fetcher = fetchers.getIncomeStatement;
+        else if (task.endpoint === 'BALANCE_SHEET') fetcher = fetchers.getBalanceSheet;
+        else if (task.endpoint === 'CASH_FLOW') fetcher = fetchers.getCashFlow;
 
-      marketDb.prepare(`
-        UPDATE cartera_api_queue
-        SET status = 'failed', executed_at = datetime('now'), error_message = ?
-        WHERE id = ?
-      `).run(err.message || 'Error al invocar API', task.id);
+        if (!fetcher) {
+          marketDb.prepare(`
+            UPDATE cartera_api_queue
+            SET status = 'failed', executed_at = datetime('now'), error_message = ?
+            WHERE id = ?
+          `).run(`Endpoint desconocido: ${task.endpoint}`, task.id);
+          continue;
+        }
 
-      processedCount++;
-      continue;
-    }
+        let data = null;
+        let success = false;
 
-    if (success) {
-      saveRawApiResponse('alphavantage', task.endpoint, task.symbol, data);
-      recordApiCall('alphavantage', task.endpoint, task.symbol, 'ok');
-      currentCalls++;
+        try {
+          data = await fetcher(task.symbol);
+          success = true;
+        } catch (err) {
+          const isRateLimit = Boolean(
+            err.status === 429 ||
+            err.message?.includes('429') ||
+            err.message?.includes('call frequency') ||
+            err.message?.includes('rate limit') ||
+            err.message?.includes('límite') ||
+            err.message?.includes('limite')
+          );
+          const callStatus = isRateLimit ? 'limit' : 'error';
+          recordApiCall('alphavantage', task.endpoint, task.symbol, callStatus);
+          currentCalls++;
 
-      marketDb.prepare(`
-        UPDATE cartera_api_queue
-        SET status = 'completed', executed_at = datetime('now'), error_message = NULL
-        WHERE id = ?
-      `).run(task.id);
+          if (isRateLimit) {
+            marketDb.prepare(`
+              UPDATE cartera_api_queue
+              SET status = 'pending', executed_at = datetime('now'), error_message = ?
+              WHERE id = ?
+            `).run('En pausa por límite de tasa (429)', task.id);
 
-      taskResults[task.endpoint] = data;
-      processedCount++;
-    }
-
-    // Wait before executing next call if more tasks remain
-    if (i < pendingTasks.length - 1 && delayMs > 0) {
-      await sleep(delayMs);
-    }
-  }
-
-  // Check if all 3 statements are completed for this symbol
-  const completedRows = marketDb.prepare(`
-    SELECT endpoint
-    FROM cartera_api_queue
-    WHERE symbol = ? AND provider = 'alphavantage' AND status = 'completed'
-      AND endpoint IN ('INCOME_STATEMENT', 'BALANCE_SHEET', 'CASH_FLOW')
-  `).all(symbol);
-
-  const completedEndpoints = new Set(completedRows.map((r) => r.endpoint));
-  const statementsCompleted = STATEMENT_ENDPOINTS.every((ep) => completedEndpoints.has(ep));
-
-  let valuationResult = null;
-  if (statementsCompleted) {
-    // Retrieve latest raw payloads for any statements not in memory
-    for (const endpoint of STATEMENT_ENDPOINTS) {
-      if (!taskResults[endpoint]) {
-        const rawRow = marketDb.prepare(`
-          SELECT payload_json
-          FROM raw_api_responses
-          WHERE provider = 'alphavantage' AND symbol = ? AND endpoint = ?
-          ORDER BY id DESC
-          LIMIT 1
-        `).get(symbol, endpoint);
-
-        if (rawRow?.payload_json) {
-          try {
-            taskResults[endpoint] = JSON.parse(rawRow.payload_json);
-          } catch {
-            taskResults[endpoint] = null;
+            hitRateLimit = true;
+            isPaused = true;
+            pausedReason = 'RATE_LIMIT';
+            break;
           }
+
+          marketDb.prepare(`
+            UPDATE cartera_api_queue
+            SET status = 'failed', executed_at = datetime('now'), error_message = ?
+            WHERE id = ?
+          `).run(err.message || 'Error al invocar API', task.id);
+
+          totalProcessedCount++;
+          continue;
+        }
+
+        if (success) {
+          saveRawApiResponse('alphavantage', task.endpoint, task.symbol, data);
+          recordApiCall('alphavantage', task.endpoint, task.symbol, 'ok');
+          currentCalls++;
+
+          marketDb.prepare(`
+            UPDATE cartera_api_queue
+            SET status = 'completed', executed_at = datetime('now'), error_message = NULL
+            WHERE id = ?
+          `).run(task.id);
+
+          taskResults[task.endpoint] = data;
+          totalProcessedCount++;
+        }
+
+        if (currentCalls >= dailyBudget) {
+          isPaused = true;
+          pausedReason = 'DAILY_BUDGET_EXCEEDED';
+          break;
+        }
+
+        // Wait before executing next call if more tasks remain in queue
+        const hasMorePending = Boolean(
+          marketDb.prepare("SELECT 1 FROM cartera_api_queue WHERE status = 'pending' LIMIT 1").get()
+        );
+        if (hasMorePending && delayMs > 0) {
+          await sleep(delayMs);
         }
       }
+
+      // Check if all 3 statements are completed for this symbol
+      const completedRows = marketDb.prepare(`
+        SELECT endpoint
+        FROM cartera_api_queue
+        WHERE symbol = ? AND provider = 'alphavantage' AND status = 'completed'
+          AND endpoint IN ('INCOME_STATEMENT', 'BALANCE_SHEET', 'CASH_FLOW')
+      `).all(symbol);
+
+      const completedEndpoints = new Set(completedRows.map((r) => r.endpoint));
+      const statementsCompleted = STATEMENT_ENDPOINTS.every((ep) => completedEndpoints.has(ep));
+      lastStatementsCompleted = statementsCompleted;
+
+      if (statementsCompleted) {
+        // Retrieve latest raw payloads for any statements not in memory
+        for (const endpoint of STATEMENT_ENDPOINTS) {
+          if (!taskResults[endpoint]) {
+            const rawRow = marketDb.prepare(`
+              SELECT payload_json
+              FROM raw_api_responses
+              WHERE provider = 'alphavantage' AND symbol = ? AND endpoint = ?
+              ORDER BY id DESC
+              LIMIT 1
+            `).get(symbol, endpoint);
+
+            if (rawRow?.payload_json) {
+              try {
+                taskResults[endpoint] = JSON.parse(rawRow.payload_json);
+              } catch {
+                taskResults[endpoint] = null;
+              }
+            }
+          }
+        }
+
+        if (taskResults.INCOME_STATEMENT && taskResults.BALANCE_SHEET && taskResults.CASH_FLOW) {
+          const metrics = statementsToMetrics(
+            taskResults.INCOME_STATEMENT,
+            taskResults.BALANCE_SHEET,
+            taskResults.CASH_FLOW
+          );
+          lastValuationResult = persistStatementsSnapshot(symbol, metrics);
+        }
+      }
+
+      if (hitRateLimit || isPaused) {
+        break;
+      }
     }
 
-    if (taskResults.INCOME_STATEMENT && taskResults.BALANCE_SHEET && taskResults.CASH_FLOW) {
-      const metrics = statementsToMetrics(
-        taskResults.INCOME_STATEMENT,
-        taskResults.BALANCE_SHEET,
-        taskResults.CASH_FLOW
-      );
-      valuationResult = persistStatementsSnapshot(symbol, metrics);
-    }
+    return {
+      symbol: lastSymbol,
+      processedCount: totalProcessedCount,
+      pendingCount: getPendingCount(),
+      callsLast24h: currentCalls,
+      callsToday: currentCalls,
+      paused: isPaused || currentCalls >= dailyBudget,
+      reason: pausedReason || (currentCalls >= dailyBudget ? 'DAILY_BUDGET_EXCEEDED' : null),
+      statementsCompleted: lastStatementsCompleted,
+      valuationResult: lastValuationResult
+    };
+  } finally {
+    isProcessingQueue = false;
   }
-
-  return {
-    symbol,
-    processedCount,
-    pendingCount: getPendingCount(),
-    callsLast24h: currentCalls,
-    paused: currentCalls >= dailyBudget,
-    statementsCompleted,
-    valuationResult
-  };
 }

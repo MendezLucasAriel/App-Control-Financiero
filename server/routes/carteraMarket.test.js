@@ -197,8 +197,26 @@ test('queue status endpoint returns 200 with queue metrics', async () => {
     assert.equal(typeof data.processingCount, 'number');
     assert.equal(typeof data.completedToday, 'number');
     assert.equal(typeof data.callsLast24h, 'number');
+    assert.equal(typeof data.callsToday, 'number');
+    assert.ok(Array.isArray(data.pendingTasks));
     assert.equal(typeof data.dailyBudget, 'number');
     assert.equal(typeof data.isPaused, 'boolean');
+  } finally {
+    await srv.close();
+  }
+});
+
+test('queue retry endpoint returns 200 with queueStatus and success message', async () => {
+  const srv = await createTestServer();
+  try {
+    const res = await req(srv.baseUrl, 'POST', '/api/cartera/market/queue/retry');
+    assert.equal(res.status, 200);
+    assert.equal(res.json.success, true);
+    assert.equal(res.json.data.message, 'Procesamiento de cola iniciado.');
+    assert.ok(res.json.data.queueStatus);
+    assert.equal(typeof res.json.data.queueStatus.pendingCount, 'number');
+    assert.equal(typeof res.json.data.queueStatus.callsToday, 'number');
+    assert.ok(Array.isArray(res.json.data.queueStatus.pendingTasks));
   } finally {
     await srv.close();
   }

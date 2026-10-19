@@ -470,6 +470,10 @@ export async function fetchCarteraQueueStatus() {
   const res = await fetch(`${API_BASE}/cartera/market/queue/status`);
   return res.json();
 }
+export async function retryCarteraQueue() {
+  const res = await fetch(`${API_BASE}/cartera/market/queue/retry`, { method: 'POST' });
+  return res.json();
+}
 
 
 // ---------------- Cartera: trades and positions (C3) ----------------

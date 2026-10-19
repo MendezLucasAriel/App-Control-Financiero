@@ -1,10 +1,16 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Layers, RotateCcw, Loader2, AlertTriangle, X } from 'lucide-react';
 import { SegmentedControl, WarningBox, secondaryButtonClass } from '../common/ui';
-import { refreshCarteraMarket, fetchCarteraRefreshStatus, fetchCarteraQueueStatus } from '../../services/api';
+import {
+  refreshCarteraMarket,
+  fetchCarteraRefreshStatus,
+  fetchCarteraQueueStatus,
+  retryCarteraQueue
+} from '../../services/api';
 import CatalogView from './CatalogView';
 import WatchlistsView from './WatchlistsView';
 import OperationsView from './OperationsView.jsx';
+import QueueModal from './modals/QueueModal.jsx';
 
 const POLL_INTERVAL_MS = 5000;
 const MAX_POLL_DURATION_MS = 5 * 60 * 1000;
@@ -17,6 +23,8 @@ export default function CarteraView() {
   const [warnings, setWarnings] = useState([]);
   const [queueStatus, setQueueStatus] = useState(null);
   const [queueBannerDismissed, setQueueBannerDismissed] = useState(false);
+  const [showQueueModal, setShowQueueModal] = useState(false);
+  const [retryingQueue, setRetryingQueue] = useState(false);
   const pollRef = useRef(null);
 
   const stopPolling = useCallback(() => {
@@ -89,6 +97,18 @@ export default function CarteraView() {
     }
   }, [mergeWarnings, startPollingStatus, loadQueueStatus]);
 
+  const handleRetryQueue = useCallback(async () => {
+    setRetryingQueue(true);
+    try {
+      await retryCarteraQueue();
+      await loadQueueStatus();
+    } catch {
+      // Handled silently
+    } finally {
+      setRetryingQueue(false);
+    }
+  }, [loadQueueStatus]);
+
   useEffect(() => {
     runRefresh({ force: false });
     loadQueueStatus();
@@ -97,23 +117,47 @@ export default function CarteraView() {
 
   return (
     <div className="space-y-6">
-      {!queueBannerDismissed && queueStatus?.isPaused && queueStatus?.pendingCount > 0 && (
-        <div className="border border-amber-500/30 bg-amber-500/10 text-amber-200 rounded-xl px-4 py-2.5 mb-4 text-xs flex items-center justify-between gap-3">
+      {!queueBannerDismissed && queueStatus?.pendingCount > 0 && (
+        <div className="border border-amber-500/30 bg-amber-500/10 text-amber-200 rounded-xl px-4 py-2.5 mb-4 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400" />
             <span>
-              Consultas de estados contables pausadas (cupo diario de Alpha Vantage alcanzado: 25/25). Hay {queueStatus.pendingCount} consultas en cola que se procesarán automáticamente al renovarse el cupo.
+              {queueStatus?.isPaused
+                ? `Consultas de balances pausadas por cupo diario (${queueStatus.callsToday ?? queueStatus.callsLast24h ?? 0}/${queueStatus.dailyBudget ?? 25}). Hay ${queueStatus.pendingCount} ${queueStatus.pendingCount === 1 ? 'consulta pendiente' : 'consultas pendientes'} en cola.`
+                : `Hay ${queueStatus.pendingCount} ${queueStatus.pendingCount === 1 ? 'consulta de balances pendiente' : 'consultas de balances pendientes'} en cola (${queueStatus.callsToday ?? queueStatus.callsLast24h ?? 0}/${queueStatus.dailyBudget ?? 25} usadas hoy).`}
             </span>
           </div>
-          <button
-            type="button"
-            onClick={() => setQueueBannerDismissed(true)}
-            className="text-amber-300 hover:text-white transition-colors p-1 -mr-1 rounded shrink-0"
-            title="Descartar aviso"
-            aria-label="Descartar aviso"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
+            <button
+              type="button"
+              onClick={() => setShowQueueModal(true)}
+              className="text-amber-300 hover:text-white underline text-xs font-medium"
+            >
+              Ver pendientes
+            </button>
+            <button
+              type="button"
+              onClick={handleRetryQueue}
+              disabled={retryingQueue}
+              className="inline-flex items-center gap-1 bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/40 rounded-lg px-2.5 py-1 text-xs font-medium transition disabled:opacity-50"
+            >
+              {retryingQueue ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <RotateCcw className="w-3.5 h-3.5" />
+              )}
+              <span>Reintentar pendientes</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setQueueBannerDismissed(true)}
+              className="text-amber-300 hover:text-white transition-colors p-1 -mr-1 rounded shrink-0"
+              title="Descartar aviso"
+              aria-label="Descartar aviso"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       )}
 
@@ -179,6 +223,14 @@ export default function CarteraView() {
       {view === 'catalog' && <CatalogView reloadToken={reloadToken} />}
       {view === 'watchlists' && <WatchlistsView reloadToken={reloadToken} />}
       {view === 'operations' && <OperationsView reloadToken={reloadToken} />}
+
+      {showQueueModal && (
+        <QueueModal
+          queueStatus={queueStatus}
+          onClose={() => setShowQueueModal(false)}
+          onRetried={loadQueueStatus}
+        />
+      )}
     </div>
   );
 }

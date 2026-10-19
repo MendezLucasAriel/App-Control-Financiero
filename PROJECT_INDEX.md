@@ -193,6 +193,7 @@ Control-Financiero-AntiGravity/
         │       └── modals/         # Modales de operaciones financieras de inversión
         │           ├── AssetModal.jsx  # Alta y edición de instrumentos financieros
         │           ├── PriceUpdateModal.jsx # Actualización manual de cotizaciones de activos
+        │           ├── QueueModal.jsx  # Visualización de consultas de balances en cola y reintento manual
         │           ├── StrategyModal.jsx # Creación y edición de estrategias con editor interactivo de asignaciones y barra de suma
         │           ├── TradeModal.jsx  # Compra y venta de activos con preview de PPP y validación de liquidez
         │           └── YieldModal.jsx  # Registro de rentas/dividendos con retención e ingreso espejo
@@ -431,7 +432,8 @@ Base de datos SQLite secundaria e independiente (`data/market_fundamentals.db`),
 ### O. Cartera: Mercado, Cotizaciones y Fundamentales (`server/routes/carteraMarket.js`)
 - `POST /api/cartera/market/refresh`: Refresca cotizaciones de listings primarios según su clase de activo mediante proveedores desacoplados (Finnhub para acciones US, Binance para criptomonedas, Yahoo Finance para ETFs/CEDEARs; respetando TTL de 15 minutos y `force=1` para forzar refresco) y procesa la cola de fundamentales en segundo plano.
 - `GET /api/cartera/market/refresh/status`: Consulta el estado en tiempo real del servicio de mercado (si la rotación está en ejecución, timestamp del último refresco, ítems pendientes/actualizados/fallidos, advertencias y llamadas consumidas a Alpha Vantage en las últimas 24 horas).
-- `GET /api/cartera/market/queue/status`: Consulta el estado de la cola persistente de consultas de fundamentales (`cartera_api_queue`): cantidad de tareas pendientes, completadas y fallidas, llamadas consumidas en las últimas 24 horas, cupo diario (25) e indicador de pausa (`isPaused`).
+- `GET /api/cartera/market/queue/status`: Consulta el estado de la cola persistente de consultas de fundamentales (`cartera_api_queue`): tareas pendientes (`pendingCount`), en proceso (`processingCount`), completadas hoy (`completedToday`), lista detallada de tareas (`pendingTasks`), llamadas consumidas hoy desde 00:00 UTC (`callsToday`), cupo diario (25) e indicador de pausa (`isPaused`).
+- `POST /api/cartera/market/queue/retry`: Dispara el procesamiento manual en segundo plano de las tareas pendientes de la cola de Alpha Vantage y responde con el estado de la cola.
 - `POST /api/cartera/market/assets/:id/deep-dive`: Dispara una investigación exhaustiva del activo: descarga el perfil cualitativo (descripción del negocio) desde Yahoo Finance actualizando el activo si no poseía una, y encola con alta prioridad (`priority=10`) la obtención de sus estados contables trimestrales en la cola persistente de Alpha Vantage.
 - `PUT /api/cartera/market/listings/:id/price`: Carga o actualiza una cotización manual (`source='manual'`) para un listing con fecha opcional (`as_of`), redondeada según la divisa del listing.
 - `DELETE /api/cartera/market/listings/:id/price`: Elimina la cotización manual de un listing, restituyendo la visibilidad de la última cotización provista por API externa si existiera.

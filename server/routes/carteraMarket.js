@@ -59,6 +59,24 @@ router.get('/queue/status', (req, res) => {
   }
 });
 
+// POST /api/cartera/market/queue/retry
+router.post('/queue/retry', (req, res) => {
+  try {
+    processQueue().catch((err) => {
+      console.error('[carteraMarket] Error processing queue on retry:', err?.message || err);
+    });
+    res.json({
+      success: true,
+      data: {
+        message: 'Procesamiento de cola iniciado.',
+        queueStatus: getQueueStatus()
+      }
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 // POST /api/cartera/market/assets/:id/deep-dive
 router.post('/assets/:id/deep-dive', async (req, res) => {
   try {
