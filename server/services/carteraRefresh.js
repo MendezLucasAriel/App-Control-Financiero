@@ -12,7 +12,7 @@ import {
   statementsToMetrics, needsStatements
 } from './carteraFundamentals.js';
 import { getBinanceQuote } from './marketData/binance.js';
-import { getYahooQuote } from './marketData/yahooFinance.js';
+import { getYahooQuote, getYahooAssetProfile } from './marketData/yahooFinance.js';
 
 export const PRICE_TTL_MINUTES = 15;
 export const PRICE_BATCH_LIMIT = 50;
@@ -310,6 +310,17 @@ function saveOverview(asset, snapshot, source = 'alphavantage') {
           updated_at = datetime('now')
         WHERE id = ?
       `).run(snapshot.sector, snapshot.industry, snapshot.description ? snapshot.description.slice(0, 2000) : null, asset.id);
+
+      if (source === 'alphavantage' && snapshot?.description) {
+        db.prepare(`
+          UPDATE cartera_assets SET
+            description_alphavantage = COALESCE(?, description_alphavantage),
+            sector = COALESCE(sector, ?),
+            industry = COALESCE(industry, ?),
+            updated_at = datetime('now')
+          WHERE id = ?
+        `).run(snapshot.description ? snapshot.description.slice(0, 4000) : null, snapshot.sector, snapshot.industry, asset.id);
+      }
     }
   });
 }
@@ -408,4 +419,46 @@ export function getRefreshStatus() {
     has_finnhub_key: hasFinnhubKey(),
     has_alphavantage_key: hasAlphaVantageKey()
   };
+}
+
+// Backfill qualitative descriptions for active assets missing Yahoo profile
+export async function backfillYahooAssetProfiles() {
+  try {
+    const pending = db.prepare(`
+      SELECT a.id, l.ticker
+      FROM cartera_assets a
+      JOIN cartera_listings l ON l.asset_id = a.id AND l.is_primary = 1
+      WHERE a.is_active = 1 AND a.description_yahoo IS NULL
+    `).all();
+
+    if (pending.length === 0) return 0;
+
+    let updatedCount = 0;
+    for (const item of pending) {
+      try {
+        const profile = await getYahooAssetProfile(item.ticker);
+        if (profile?.description && typeof profile.description === 'string' && profile.description.trim()) {
+          const desc = profile.description.trim();
+          const sectorVal = profile.sector && typeof profile.sector === 'string' ? profile.sector.trim() : null;
+          const industryVal = profile.industry && typeof profile.industry === 'string' ? profile.industry.trim() : null;
+          db.prepare(`
+            UPDATE cartera_assets
+            SET description_yahoo = ?,
+                description = COALESCE(description, ?),
+                sector = COALESCE(sector, ?),
+                industry = COALESCE(industry, ?),
+                updated_at = datetime('now')
+            WHERE id = ?
+          `).run(desc, desc, sectorVal, industryVal, item.id);
+          updatedCount++;
+        }
+      } catch (err) {
+        console.warn(`[backfillYahoo] No se pudo obtener perfil para ${item.ticker}:`, err?.message);
+      }
+    }
+    return updatedCount;
+  } catch (err) {
+    console.error('[backfillYahoo] Error en backfill de perfiles:', err?.message);
+    return 0;
+  }
 }

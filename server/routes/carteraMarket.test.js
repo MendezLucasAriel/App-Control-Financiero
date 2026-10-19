@@ -271,9 +271,28 @@ test('deep-dive endpoint validates asset existence and updates profile', async (
     assert.equal(ddRes.json.data.descriptionUpdated, true);
     assert.ok(ddRes.json.data.queueStatus);
 
-    // Verify description updated in database
-    const row = db.prepare('SELECT description FROM cartera_assets WHERE id = ?').get(assetId);
+    // Verify description and description_yahoo updated in database
+    const row = db.prepare('SELECT description, description_yahoo, description_alphavantage FROM cartera_assets WHERE id = ?').get(assetId);
     assert.equal(row.description, 'Apple Inc. designs, manufactures, and markets smartphones and personal computers.');
+    assert.equal(row.description_yahoo, 'Apple Inc. designs, manufactures, and markets smartphones and personal computers.');
+
+    // Simulate Alpha Vantage overview arrival and test synchronization
+    db.prepare(`
+      INSERT INTO cartera_fundamentals (asset_id, kind, source, description, fetched_at)
+      VALUES (?, 'overview', 'alphavantage', 'Apple Overview from Alpha Vantage.', datetime('now'))
+    `).run(assetId);
+
+    const ddRes2 = await req(srv.baseUrl, 'POST', `/api/cartera/market/assets/${assetId}/deep-dive`);
+    assert.equal(ddRes2.status, 200);
+
+    const rowAfter = db.prepare('SELECT description_alphavantage FROM cartera_assets WHERE id = ?').get(assetId);
+    assert.equal(rowAfter.description_alphavantage, 'Apple Overview from Alpha Vantage.');
+
+    // Test backfill-profiles endpoint
+    const backfillRes = await req(srv.baseUrl, 'POST', '/api/cartera/market/backfill-profiles');
+    assert.equal(backfillRes.status, 200);
+    assert.equal(backfillRes.json.success, true);
+    assert.equal(typeof backfillRes.json.data.updatedCount, 'number');
   } finally {
     yahooFinance.quoteSummary = origSummary;
     cleanAll();

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
+import yahooFinance from 'yahoo-finance2';
 import { db, initDatabase } from '../db.js';
 import carteraCatalogRouter from './carteraCatalog.js';
 
@@ -313,6 +314,69 @@ test('POST /api/cartera/assets accepts and validates default_account_id', async 
     }
     if (bankAccId) {
       db.prepare('DELETE FROM accounts WHERE id = ?').run(bankAccId);
+    }
+  }
+});
+
+test('POST /api/cartera/assets enriches with Yahoo Finance profile and PUT updates multi-source descriptions', async () => {
+  const origSummary = yahooFinance.quoteSummary;
+  let assetId = null;
+
+  try {
+    yahooFinance.quoteSummary = async (sym) => {
+      if (sym === 'YHOOTEST') {
+        return {
+          assetProfile: {
+            longBusinessSummary: 'Empresa de prueba para perfil de Yahoo.',
+            sector: 'Technology',
+            industry: 'Software'
+          }
+        };
+      }
+      return null;
+    };
+
+    const res = await fetch(`${baseUrl}/assets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ticker: 'YHOOTEST',
+        exchange: 'BCBA',
+        currency: 'ARS',
+        name: 'Yahoo Test Corp',
+        asset_class: 'stock',
+        enrich: true
+      })
+    });
+    assert.equal(res.status, 201);
+    const body = await res.json();
+    assert.equal(body.success, true);
+    assetId = body.data.id;
+    assert.equal(body.data.description_yahoo, 'Empresa de prueba para perfil de Yahoo.');
+    assert.equal(body.data.description, 'Empresa de prueba para perfil de Yahoo.');
+    assert.equal(body.data.sector, 'Technology');
+    assert.equal(body.data.industry, 'Software');
+
+    // Update with PUT /assets/:id including description_alphavantage and custom description
+    const putRes = await fetch(`${baseUrl}/assets/${assetId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        description: 'Mi síntesis manual personalizada.',
+        description_alphavantage: 'Descripción proveniente de Alpha Vantage.'
+      })
+    });
+    assert.equal(putRes.status, 200);
+    const putBody = await putRes.json();
+    assert.equal(putBody.success, true);
+    assert.equal(putBody.data.description, 'Mi síntesis manual personalizada.');
+    assert.equal(putBody.data.description_yahoo, 'Empresa de prueba para perfil de Yahoo.');
+    assert.equal(putBody.data.description_alphavantage, 'Descripción proveniente de Alpha Vantage.');
+  } finally {
+    yahooFinance.quoteSummary = origSummary;
+    if (assetId) {
+      db.prepare('DELETE FROM cartera_listings WHERE asset_id = ?').run(assetId);
+      db.prepare('DELETE FROM cartera_assets WHERE id = ?').run(assetId);
     }
   }
 });

@@ -9,7 +9,8 @@ export const OVERVIEW_COLUMNS = [
   'roe', 'gross_margin', 'operating_margin', 'net_margin',
   'revenue_growth_yoy', 'earnings_growth_yoy', 'dividend_yield', 'week_52_high', 'week_52_low',
   'market_cap', 'analyst_target', 'target_currency',
-  'rec_strong_buy', 'rec_buy', 'rec_hold', 'rec_sell', 'rec_strong_sell', 'latest_quarter'
+  'rec_strong_buy', 'rec_buy', 'rec_hold', 'rec_sell', 'rec_strong_sell', 'latest_quarter',
+  'description'
 ];
 
 export const STATEMENTS_COLUMNS = [

@@ -1,9 +1,9 @@
 import express from 'express';
-import { db } from '../db.js';
+import { db, isTestRuntime } from '../db.js';
 import { CURRENCIES, isValidDate, parseBoolInt, parseMoney, todayISO } from '../utils/validation.js';
 import { roundMoney } from '../utils/decimal.js';
 import { hasAlphaVantageKey } from '../services/marketData/alphavantage.js';
-import { refreshPrices, startFundamentalsRotation, getRefreshStatus } from '../services/carteraRefresh.js';
+import { refreshPrices, startFundamentalsRotation, getRefreshStatus, backfillYahooAssetProfiles } from '../services/carteraRefresh.js';
 import { getYahooAssetProfile } from '../services/marketData/yahooFinance.js';
 import { enqueueStatements, processQueue, getQueueStatus } from '../services/carteraQueue.js';
 
@@ -62,9 +62,11 @@ router.get('/queue/status', (req, res) => {
 // POST /api/cartera/market/queue/retry
 router.post('/queue/retry', (req, res) => {
   try {
-    processQueue().catch((err) => {
-      console.error('[carteraMarket] Error processing queue on retry:', err?.message || err);
-    });
+    if (!isTestRuntime()) {
+      processQueue().catch((err) => {
+        console.error('[carteraMarket] Error processing queue on retry:', err?.message || err);
+      });
+    }
     res.json({
       success: true,
       data: {
@@ -106,9 +108,18 @@ router.post('/assets/:id/deep-dive', async (req, res) => {
     }
 
     let descriptionUpdated = false;
-    if (profile?.description && typeof profile.description === 'string' && profile.description.trim()) {
-      db.prepare("UPDATE cartera_assets SET description = ?, updated_at = datetime('now') WHERE id = ?")
-        .run(profile.description.trim(), assetId);
+    const yahooDesc = profile?.description && typeof profile.description === 'string' && profile.description.trim()
+      ? profile.description.trim()
+      : null;
+
+    if (yahooDesc) {
+      db.prepare(`
+        UPDATE cartera_assets
+        SET description_yahoo = ?,
+            description = COALESCE(description, ?),
+            updated_at = datetime('now')
+        WHERE id = ?
+      `).run(yahooDesc, yahooDesc, assetId);
       descriptionUpdated = true;
     }
 
@@ -119,10 +130,28 @@ router.post('/assets/:id/deep-dive', async (req, res) => {
         .run(sectorVal, industryVal, assetId);
     }
 
+    // Sync Alpha Vantage qualitative description if present in cartera_fundamentals
+    db.prepare(`
+      UPDATE cartera_assets
+      SET description_alphavantage = COALESCE(description_alphavantage, (
+        SELECT description FROM cartera_fundamentals
+        WHERE asset_id = ? AND kind = 'overview' AND source = 'alphavantage' AND description IS NOT NULL
+        ORDER BY fetched_at DESC, id DESC LIMIT 1
+      )),
+      updated_at = datetime('now')
+      WHERE id = ?
+        AND EXISTS (
+          SELECT 1 FROM cartera_fundamentals
+          WHERE asset_id = ? AND kind = 'overview' AND source = 'alphavantage' AND description IS NOT NULL
+        )
+    `).run(assetId, assetId, assetId);
+
     enqueueStatements(ticker, 10);
-    processQueue().catch((err) => {
-      console.error('[carteraMarket] Error processing queue:', err?.message || err);
-    });
+    if (!isTestRuntime()) {
+      processQueue().catch((err) => {
+        console.error('[carteraMarket] Error processing queue:', err?.message || err);
+      });
+    }
 
     res.json({
       success: true,
@@ -204,6 +233,24 @@ router.delete('/listings/:id/price', (req, res) => {
       return res.status(404).json({ success: false, error: 'No había precio manual para esta cotización.' });
     }
     res.json({ success: true, data: { listing_id: listingId } });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// POST /api/cartera/market/backfill-profiles
+router.post('/backfill-profiles', async (req, res) => {
+  try {
+    const updatedCount = await backfillYahooAssetProfiles();
+    res.json({
+      success: true,
+      data: {
+        updatedCount,
+        message: updatedCount > 0
+          ? `Se actualizaron las descripciones de Yahoo Finance para ${updatedCount} activo(s).`
+          : 'Todos los activos activos ya cuentan con descripción de Yahoo Finance.'
+      }
+    });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }

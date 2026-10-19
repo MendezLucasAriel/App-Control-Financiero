@@ -70,6 +70,7 @@ Fase C3B de Cartera (`docs/plan-cartera/C3B_mercados_adicionales_crypto_etf_cede
 | `T7` | `[x]` | `pro` / `flash` | [`T7_tests_mercado_y_cola.md`](../docs/plan-cartera/C3B_mercados_adicionales_crypto_etf_cedear/T7_tests_mercado_y_cola.md) | Tests unitarios y con mocks en `server/services/marketData/marketData.test.js` (Binance, Yahoo Finance, paridad CEDEARs, corte a 25 en cola) y tests HTTP en `server/routes/carteraMarket.test.js` (deep-dive y queue status) | `server/services/marketData/marketData.test.js:L30-L100`, `server/routes/carteraMarket.test.js:L100-L200` | `npm test` en verde; todas las nuevas suites pasando | `test(cartera-c3b): T7 tests unitarios y de integracion` |
 | `T8` | `[x]` | `flash` / `flash` | [`T8_documentacion.md`](../docs/plan-cartera/C3B_mercados_adicionales_crypto_etf_cedear/T8_documentacion.md) | Actualizar `PROJECT_INDEX.md` documentando Data Lake, conectores Binance/Yahoo, cola de Alpha Vantage, ratios CEDEAR y endpoints de mercado; y registrar fase C3B en `docs/plan-cartera/00_FLUJO_DE_TRABAJO.md` | `PROJECT_INDEX.md`, `docs/plan-cartera/00_FLUJO_DE_TRABAJO.md:L50-L65` | `npm test`, `npm run build` y `npm --prefix client run lint` en verde | `docs(cartera-c3b): T8 actualizar PROJECT_INDEX y flujo de trabajo` |
 | `T9` | `[x]` | `pro` / `flash` | [`T9_gestion_cola_alpha_vantage_y_reintentos.md`](../docs/plan-cartera/C3B_mercados_adicionales_crypto_etf_cedear/T9_gestion_cola_alpha_vantage_y_reintentos.md) | Ajuste de delay preventivo a 15s, presupuesto a 00:00 UTC, procesamiento multi-símbolo, endpoint `POST /queue/retry`, `QueueModal.jsx` y banner con reintento | `server/services/carteraQueue.js`, `server/routes/carteraMarket.js`, `server/routes/carteraMarket.test.js`, `server/services/marketData/marketData.test.js`, `client/src/services/api.js`, `client/src/components/cartera/modals/QueueModal.jsx`, `client/src/components/cartera/CarteraView.jsx`, `PROJECT_INDEX.md`, `docs/plan-cartera/C3B_mercados_adicionales_crypto_etf_cedear/T9_gestion_cola_alpha_vantage_y_reintentos.md` | `npm test` (262 tests), `npm run build` y `npm --prefix client run lint` en verde | `feat(cartera-c3b): T9 gestion de cola alpha vantage, delay 15s y ui de reintentos` |
+| `T10` | `[x]` | `pro` / `flash` | [`T10_perfiles_multi_fuente_yahoo_alphavantage.md`](../docs/plan-cartera/C3B_mercados_adicionales_crypto_etf_cedear/T10_perfiles_multi_fuente_yahoo_alphavantage.md) | Soporte multi-fuente de perfiles cualitativos (Yahoo, Alpha Vantage y manual), enriquecimiento en alta y deep-dive, sincronización en saveOverview, backfill inicial y UI interactiva en AssetModal | `server/db.js`, `server/routes/carteraCatalog.js`, `server/routes/carteraMarket.js`, `server/services/carteraRefresh.js`, `server/services/carteraFundamentals.js`, `server/index.js`, `client/src/components/cartera/modals/AssetModal.jsx`, `server/routes/carteraCatalog.test.js`, `server/routes/carteraMarket.test.js` | `npm test`, `npm run build` y `npm --prefix client run lint` en verde | `feat(cartera-c3b): T10 perfiles cualitativos multi-fuente yahoo alphavantage y manual` |
 
 ---
 
@@ -89,23 +90,5 @@ Fase C3B de Cartera (`docs/plan-cartera/C3B_mercados_adicionales_crypto_etf_cede
   - `T7` (`8463fe7`): Cobertura completa de tests unitarios y de integración (260 tests pasando).
   - `T8` (`5060f30`): Documentación en `PROJECT_INDEX.md`, `00_FLUJO_DE_TRABAJO.md` y memoria.
   - `fix` (`48f6dd4`): Unificación de presupuesto a 25 y reversión a pending en 429.
-  - `T9` (`1055dc2`): Delay 15s, corte a 00:00 UTC, procesamiento multi-símbolo, endpoint `/queue/retry`, `QueueModal.jsx` y documentación.
-  - `fix` (`953fead`): Fix de User-Agent en `yahooFinance.js` para evitar 429 en descarga de perfil cualitativo.
-
----
-
-## 5. Pendientes y Mejoras para la Próxima Sesión (Perfil Cualitativo y Fuentes)
-
-> Documentado según requerimiento del usuario (`2026-10-19`) para retomar mañana:
-
-1. **Carga automática de perfil de Yahoo Finance al crear el activo**:
-   - Como Yahoo Finance no tiene la restricción estricta de cupo diario (25/día) que tiene Alpha Vantage, al dar de alta un activo (`POST /api/cartera/assets` o desde el buscador/catálogo), disparar automáticamente `getYahooAssetProfile(ticker)`.
-   - Si Yahoo encuentra el activo, pre-completar automáticamente `description`, `sector` e `industry` desde el momento del alta.
-
-2. **Diferenciación de fuentes en el Perfil (`Yahoo Finance` vs `Alpha Vantage Overview` vs `Manual`)**:
-   - Dentro del Perfil del activo (`AssetModal.jsx` y base de datos), permitir almacenar y visualizar las distintas fuentes de información:
-     - **Yahoo Finance**: Descripción general del negocio (cargada al crear el activo o actualizada bajo demanda).
-     - **Alpha Vantage (`OVERVIEW`)**: Resumen financiero e industria oficial de Alpha Vantage, descargado exclusivamente al ejecutar la **"Investigación exhaustiva"** (Deep Dive) en conjunto con los estados contables (`INCOME_STATEMENT`, `BALANCE_SHEET`, `CASH_FLOW`).
-     - **Descripción / Tesis Manual**: Descripción o notas propias del usuario, siempre preservadas sin que ninguna API las sobreescriba.
-   - En la pestaña "Perfil" de la UI, mostrar selector o bloques diferenciados según la fuente disponible.
+  - `T9`: Delay 15s, corte a 00:00 UTC, procesamiento multi-símbolo, endpoint `/queue/retry`, `QueueModal.jsx` y documentación.
 
