@@ -553,6 +553,26 @@ export function initDatabase() {
       FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE RESTRICT
     );
     CREATE INDEX IF NOT EXISTS idx_cartera_trades_position ON cartera_trades(listing_id, account_id, date, id);
+
+    CREATE TABLE IF NOT EXISTS cartera_cedear_ratios (
+      ticker TEXT PRIMARY KEY,
+      underlying_ticker TEXT NOT NULL,
+      ratio_cedear INTEGER NOT NULL,
+      ratio_underlying INTEGER NOT NULL DEFAULT 1,
+      updated_at TEXT DEFAULT (datetime('now'))
+    );
+
+    INSERT OR IGNORE INTO cartera_cedear_ratios (ticker, underlying_ticker, ratio_cedear, ratio_underlying) VALUES
+      ('AAPL', 'AAPL', 10, 1),
+      ('SPY', 'SPY', 20, 1),
+      ('QQQ', 'QQQ', 20, 1),
+      ('MELI', 'MELI', 60, 1),
+      ('NVDA', 'NVDA', 8, 1),
+      ('MSFT', 'MSFT', 30, 1),
+      ('KO', 'KO', 5, 1),
+      ('AMZN', 'AMZN', 144, 1),
+      ('GOOGL', 'GOOGL', 58, 1),
+      ('TSLA', 'TSLA', 15, 1);
   `);
 
   // Cartera: default platform / account per listing (C3.1)
