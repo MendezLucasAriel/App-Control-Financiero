@@ -51,7 +51,7 @@ CREATE TABLE IF NOT EXISTS ejemplo (
   ```
 - **Esquemas / Variables de Retorno:** [Estructura del payload, constantes]
 - **Alertas Técnicas para el Diseñador:** [Casos borde, tipos, bloqueos]
-- **Telemetría:** [Tokens: In=X | Cache=Y | Out=Z | Tiempo=Ws | Costo Est.=$U]
+- **METRICAS:** [Tokens: In=... | Cache=... | Out=... | Tiempo=...s | Costo Est.=$...]
 ```
 
 ---
@@ -86,7 +86,7 @@ CREATE TABLE IF NOT EXISTS ejemplo (
 - **Resultado de Smoke Test Local:** [Comando ejecutado y resultado]
 - **Verificación de Invariantes:** [Sin rutas hardcodeadas, sin float para dinero, withTransaction síncrono]
 - **Alertas / Casos Borde para el Auditor:** [Ninguno / Detalle específico]
-- **Telemetría:** [Tokens: In=X | Cache=Y | Out=Z | Tiempo=Ws]
+- **METRICAS:** [Tokens: In=... | Cache=... | Out=... | Tiempo=...s]
 ```
 
 ---
@@ -99,7 +99,7 @@ STATUS: [APPROVED | REJECTED]
 TAREA: [Ti]
 ARCHIVOS_AUDITADOS: [Lista de archivos validados contra alcance LX-LY]
 TESTS_EJECUTADOS: [Comando y resultado del smoke test]
-TELEMETRIA: [Tokens: In=X | Cache=Y | Out=Z | Tiempo=Ws]
+TELEMETRIA: [Tokens: In=... | Cache=... | Out=... | Tiempo=...s]
 DETALLE_FALLA (Solo si REJECTED):
 - Archivo:Línea: `ruta/archivo.js:L45`
 - Causa: [Motivo exacto de la falla o regresión]
@@ -210,6 +210,8 @@ Iniciamos la ejecución de la fase documentada en `<ruta_carpeta_plan>`. La arqu
 | `auditor_T1` | Fast-Check | `pro` | 1.200 | 1.100 | 150 | 1.1s | $0.0055 |
 | **TOTAL FASE** | — | — | **28.200** | **7.400** | **3.750** | **26.7s** | **$0.0462 USD** |
 
+- **Eficiencia de Prompt Caching (Cache Hit %):** ~20.8%
+- **Costo Total Proyectado:** $0.0462 USD
 - **Ahorro Estimado vs Monolito:** ~81% en tokens | ~95% en costo USD.
 
 ## 4. Desvíos, Correcciones y Decisiones Técnicas
