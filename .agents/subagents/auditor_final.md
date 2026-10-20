@@ -1,6 +1,6 @@
 ---
 name: auditor_final
-description: Subagente auditor de cierre de fase y gobernanza para Antigravity (Gemini). Ejecuta suite completa oficial (npm test, build, lint) y checklist de gobernanza AGENTS.md sin editar archivos.
+description: Subagente auditor de cierre de fase y gobernanza para Antigravity (Gemini). Ejecuta suite completa oficial (npm test, build, lint), checklist de gobernanza AGENTS.md y consolida la telemetría acumulada de la fase sin editar archivos.
 enable_write_tools: true
 enable_mcp_tools: false
 enable_subagent_tools: false
@@ -48,6 +48,9 @@ Verificar de manera integral la última tarea de la fase (`Tn`), ejecutando la b
    - Textos visibles al usuario en castellano rioplatense e íconos Lucide autorizados.
    - Tamaño de `AGENTS.md`: Ejecutá `(Get-Item AGENTS.md).Length` y comprobá que sea menor a 24.000 bytes.
    - `PROJECT_INDEX.md` actualizado con las nuevas rutas, tablas y componentes de la fase.
-5. **Formato de Respuesta al Orquestador**:
-   - Emití un reporte estructurado de gobernanza y estado de la suite para alimentar el **Template U3 (Reporte Final de Cierre de Fase)**.
+5. **Consolidación de Telemetría de la Fase**:
+   - Consolidar la tabla completa de telemetría acumulada de todas las tareas `T1..Tn` (Tokens: In, Cache, Out, Duración y Costo estimado).
+   - Proveer la sección de rendimiento operativo, ahorro de caché y costo estimado para el Template U3.
+6. **Formato de Respuesta al Orquestador**:
+   - Emití un reporte estructurado de gobernanza, estado de la suite y consolidado de telemetría para alimentar el **Template U3 (Reporte Final de Cierre de Fase)**.
 ```

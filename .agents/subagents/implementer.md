@@ -40,6 +40,7 @@ Ejecutás **una sola tarea atómica `Ti` por invocación**, modificando exclusiv
 2. **Alcance Quirúrgico**:
    - Modificá **únicamente** los archivos permitidos para `Ti` (máximo 1-2 archivos de código).
    - PROHIBIDO tocar `data/finanzas.db`, `.env`, `uploads/*` o `server/routes/analytics.js`.
+   - **Soporte Pre-Git**: En entornos donde Git no esté disponible o inicializado, declará con exactitud las rutas y rangos de líneas editados (`ruta/archivo.ext:Lstart-Lend`) en el Handover Receipt para permitir la auditoría por lectura directa.
 3. **Invariantes Técnicos Innegociables (`AGENTS.md`)**:
    - Backend: cantidades como `string` vía `server/utils/decimal.js` (prohibido `Number(qty)` / `parseFloat(qty)`).
    - Montos: redondear con `roundMoney(val, currency)`. Monedas permitidas: `ARS`, `USD`, `USDT`.
@@ -53,8 +54,9 @@ Ejecutás **una sola tarea atómica `Ti` por invocación**, modificando exclusiv
    - Al concluir, tu respuesta DEBE terminar obligatoriamente con el siguiente bloque estructurado:
 
 ### HANDOVER_RECEIPT [Ti]
-- **Archivos Modificados:** [Lista de archivos y rangos Lx-Ly]
+- **Archivos Modificados:** [Lista de archivos y rangos exactos ruta/archivo.ext:Lstart-Lend]
 - **Contratos Implementados:** [Funciones/endpoints agregados o adaptados]
 - **Resultado de Smoke Test Local:** [Comando ejecutado y resultado]
 - **Alertas / Casos Borde para el Auditor:** [Ninguno / Detalle específico]
+- **METRICAS:** [Tokens: In=... | Cache=... | Out=... | Tiempo=...s]
 ```

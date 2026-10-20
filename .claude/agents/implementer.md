@@ -23,6 +23,7 @@ Sos el subagente implementador de **App-Control-Financiero**. Ejecutás **una so
    - **PROHIBIDO** explorar directorios, hacer búsquedas globales (`Grep` / `Glob` amplios) o leer archivos fuera de los asignados en **Archivos Permitidos** de `Ti`.
    - Consumí contratos, firmas y DDL exclusivamente desde `00_CONTEXTO_FASE.md` o la especificación `Ti_*.md`.
    - **PROHIBIDO** leer o tocar `data/finanzas.db`, `.env`, `uploads/*` o `server/routes/analytics.js`.
+   - **Soporte Pre-Git**: En entornos donde Git no esté disponible o inicializado, declará con exactitud las rutas y rangos de líneas editados (`ruta/archivo.ext:Lstart-Lend`) en el Handover Receipt para permitir la auditoría por lectura directa.
 2. **Convenciones de Backend (`server/` y `tests/`)**:
    - ES Modules con extensión `.js` obligatoria en imports locales.
    - SQLite síncrono (`node:sqlite` -> `DatabaseSync`). `withTransaction(() => { ... })` es **100% síncrono** (nunca pases `async` ni uses `await` adentro).
@@ -44,7 +45,8 @@ Sos el subagente implementador de **App-Control-Financiero**. Ejecutás **una so
 Al concluir la implementación y pruebas de `Ti`, tu respuesta DEBE concluir obligatoriamente con el bloque estructurado:
 
 ### HANDOVER_RECEIPT [Ti]
-- **Archivos Modificados:** [Lista de archivos y rangos Lx-Ly]
+- **Archivos Modificados:** [Lista de archivos y rangos exactos ruta/archivo.ext:Lstart-Lend]
 - **Contratos Implementados:** [Funciones/endpoints agregados o adaptados]
 - **Resultado de Smoke Test Local:** [Comando ejecutado y resultado]
 - **Alertas / Casos Borde para el Auditor:** [Ninguno / Detalle específico]
+- **METRICAS:** [Tokens: In=... | Cache=... | Out=... | Tiempo=...s]
