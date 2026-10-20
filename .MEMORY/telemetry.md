@@ -32,6 +32,29 @@ Precios oficiales estándar de referencia por millón de tokens (USD / 1M tokens
 
 ## 2. Registro Acumulativo por Plan
 
+### Plan Activo: `cartera_c4` (`docs/plan-cartera/C4_importador_ibkr`)
+
+- **Estado:** EN_PROGRESO (Etapa 2 - Co-Diseño y Spike T1)
+- **Fecha Inicio:** 2026-10-20
+- **Herramienta / Entorno:** Antigravity (Gemini Flash / Pro)
+
+| Agente / Instancia | Rol | Modelo | Tokens In | Cache In | Tokens Out | Tiempo (s) | Costo Est. USD |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| `scout_1` (csvParser + decimal) | scout | `flash` | 1.850 | 0 | 480 | 3.2s | $0.00028 |
+| `scout_2` (validation + ledger) | scout | `flash` | 1.250 | 0 | 380 | 2.1s | $0.00021 |
+| `scout_3` (positions + queries) | scout | `flash` | 2.100 | 0 | 390 | 2.5s | $0.00027 |
+| `scout_4` (catalog + trades) | scout | `flash` | 3.200 | 0 | 380 | 3.2s | $0.00035 |
+| `scout_5` (import + api) | scout | `flash` | 1.950 | 0 | 380 | 3.2s | $0.00026 |
+| `scout_6` (UI views + modal) | scout | `flash` | 1.250 | 0 | 380 | 2.1s | $0.00021 |
+| `scout_7` (db migrations) | scout | `flash` | 2.100 | 0 | 410 | 2.8s | $0.00028 |
+| `designer_lead` | designer_lead | `pro` | 5.500 | 3.800 | 950 | 10.5s | $0.01281 |
+| `implementer_T2` | implementer | `flash` | 12.400 | 0 | 1.150 | 55.0s | $0.00128 |
+| `implementer_T3` | implementer | `flash` | 4.800 | 18.500 | 1.550 | 25.0s | $0.00117 |
+| `auditor_T3` | auditor_intermediate | `flash` | 15.200 | 28.500 | 950 | 72.0s | $0.00196 |
+| **TOTAL PARCIAL C4** | — | — | **51.600** | **50.800** | **7.400** | **181.6s** | **$0.01908 USD** |
+
+---
+
 ### Plan Activo: `atomic_v5` (`docs/atomic_(skill)`)
 
 - **Estado:** EN_PROGRESO

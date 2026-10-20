@@ -9,6 +9,9 @@ data/*.db-journal
 data/*.sqlite
 data/*.sqlite-journal
 data/*.sqlite3
+data/*.csv
+data/*.json
+data/*.xlsx
 !data/.gitkeep
 
 # Comprobantes y fotos de facturas subidas
