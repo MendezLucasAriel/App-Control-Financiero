@@ -20,7 +20,7 @@ Cuando el usuario invoca `/atomic <solicitud o ruta de fase>` (o `/atomic contin
 | :--- | :--- | :--- | :--- |
 | **Orquestador** | Gemini **Pro / Argon** | Claude **Opus** | Registra subagentes con `define_subagent`, coordina las etapas, pide aprobación humana y ejecuta `git commit` por tarea aprobada. |
 | **`explorer`** | Gemini **`flash` / `flash_lite`** (`enable_write_tools: false` o subagente `research`, documentado en `.agents/subagents/explorer.md`) | Claude **Haiku** (`Read, Grep, Glob` en `.claude/agents/explorer.md`) | Solo lectura. Consulta `MEMORY/architecture.md` y `PROJECT_INDEX.md` y devuelve coordenadas exactas (`archivo:LíneaInicio-LíneaFin`) en `< 40` líneas. |
-| **`planner`** | Gemini **`pro`** (`enable_write_tools: true`, documentado en `.agents/subagents/planner.md`) | Claude **Opus / Sonnet** (`.claude/agents/planner.md`) | Diseña la cola de tareas atómicas (`T1..Tn`, máx 1–2 archivos por tarea) y escribe **únicamente** en `MEMORY/active_tasks.md`. |
+| **`planner`** | Gemini **`pro`** (`enable_write_tools: true`, documentado en `.agents/subagents/planner.md`) | Claude **Opus / Sonnet** (`.claude/agents/planner.md`) | Diseña la cola de tareas atómicas (`T1..Tn`, máx 1–2 archivos por tarea), escribe en `MEMORY/active_tasks.md` y genera la carpeta de especificaciones de tareas en `docs/plan-*/<fase_carpeta>/` (`00_FASE_OVERVIEW.md` y `Ti_*.md`). |
 | **`implementer`** | Gemini **`pro` / `flash`** (`enable_write_tools: true`, documentado en `.agents/subagents/implementer.md`) | Claude **Sonnet** (`.claude/agents/implementer.md`) | Ejecuta **una única tarea `Ti`** por invocación, leyendo y modificando solo los archivos y rangos permitidos para `Ti`. |
 | **`auditor`** | Gemini **`flash`** (`enable_write_tools: true` en `.agents/subagents/auditor.md` para habilitar `run_command`, prohibido editar archivos) | Claude **Sonnet** (`Read, Grep, Bash` en `.claude/agents/auditor.md`) | Ejecuta `git status -sb`, `git diff`, tests/build/lint según corresponda y emite veredicto binario: `STATUS: APPROVED` o `STATUS: REJECTED`. |
 
@@ -62,11 +62,16 @@ Cuando el usuario invoca `/atomic <solicitud o ruta de fase>` (o `/atomic contin
 
 ---
 
-### Etapa 2 — Planificación Atómica (`planner`) + FRENO DE APROBACIÓN
+### Etapa 2 — Planificación Atómica (`planner`) + Documentación Automática + FRENO DE APROBACIÓN
 
 1. Invocar a **`planner`** vía `invoke_subagent` (`Model: 'pro'`) con el objetivo y el mapa de coordenadas entregado por `explorer`.
-2. `planner` escribe la cola de tareas atómicas (`T1..Tn`, máximo 1–2 archivos por tarea, asignando en la columna **`Modelo`** el tier `'flash'` o `'pro'` para `implementer` según la dificultad de cada `Ti`, y cerrando siempre con la actualización de `PROJECT_INDEX.md`) en `MEMORY/active_tasks.md` con `Estado Global: PENDIENTE_APROBACION`.
-3. **FRENO OBLIGATORIO DE APROBACIÓN HUMANA**:
+2. `planner` diseña la cola de tareas atómicas (`T1..Tn`, máximo 1–2 archivos por tarea, asignando en la columna **`Modelo`** el tier `'flash'` o `'pro'` para `implementer` según la dificultad de cada `Ti`, y cerrando siempre con la actualización de `PROJECT_INDEX.md`).
+3. **Paso de Documentación Automática de la Fragmentación**:
+   - `planner` crea la subcarpeta respectiva de la fase en `docs/plan-<modulo>/<FASE_NOMBRE>/` (ej: `docs/plan-cartera/C3B_mercados_adicionales_crypto_etf_cedear/`).
+   - Genera `00_FASE_OVERVIEW.md` con el resumen ejecutivo de la fase, objetivos, prerrequisitos, ramas y tabla secuencial de tareas.
+   - Genera los archivos individuales de especificación para cada tarea atómica: `Ti_<nombre_descriptivo>.md` conteniendo: Prerrequisitos, Archivos permitidos (acciones crear/modificar), Instrucciones detalladas de implementación, Criterios de verificación y Commit previsto.
+4. `planner` escribe la cola de tareas atómicas en `MEMORY/active_tasks.md` con enlaces a cada especificación (`Ti_*.md`) y `Estado Global: PENDIENTE_APROBACION`.
+5. **FRENO OBLIGATORIO DE APROBACIÓN HUMANA**:
    - Mostrar al usuario la tabla de tareas atómicas propuestas en `MEMORY/active_tasks.md` y **detener la ejecución inmediatamente** (terminar el turno sin llamar a más herramientas) hasta recibir confirmación humana.
 
 ---

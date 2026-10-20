@@ -6,7 +6,9 @@ import path from 'node:path';
 // Runs the backend test suite against a throwaway SQLite file, never data/finanzas.db.
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'finanzas-test-'));
 const dbPath = path.join(tmpDir, 'finanzas.test.db');
+const marketDbPath = path.join(tmpDir, 'test-market.db');
 process.env.FINANZAS_DB_PATH = dbPath;
+process.env.MARKET_DB_PATH = marketDbPath;
 process.env.NODE_ENV = 'test';
 
 // Create the schema once, before the test files run in parallel.
@@ -29,7 +31,12 @@ db.close();
 
 const result = spawnSync(process.execPath, ['--test', 'server/**/*.test.js'], {
   stdio: 'inherit',
-  env: { ...process.env, FINANZAS_DB_PATH: dbPath, NODE_ENV: 'test' }
+  env: {
+    ...process.env,
+    FINANZAS_DB_PATH: dbPath,
+    MARKET_DB_PATH: marketDbPath,
+    NODE_ENV: 'test'
+  }
 });
 
 fs.rmSync(tmpDir, { recursive: true, force: true });
