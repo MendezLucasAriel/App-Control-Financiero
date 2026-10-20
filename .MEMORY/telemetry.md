@@ -2,6 +2,7 @@
 
 > Registro acumulativo de consumo de tokens (Input, Cache Hit, Output), tiempos de respuesta y costos operativos estimados por agente, fase y plan.
 > Compatible con Google Antigravity (Gemini 2.5 / 3.0 / 3.8) y Claude Code (Haiku, Sonnet, Opus).
+> **Regla de Medición de Tiempo (Wall-Clock Real):** Los modelos de lenguaje no poseen reloj de sistema y alucinan estimaciones subjetivas (ej. 38s). El **Orquestador** es el responsable exclusivo de capturar el tiempo real de pared ($\Delta t = t_{\text{fin}} - t_{\text{inicio}}$) de cada subagente a través del reloj de sistema o timestamps del entorno (ej. `Worked for 12m` = `720s`), registrando la métrica real observada.
 
 ---
 
@@ -51,7 +52,11 @@ Precios oficiales estándar de referencia por millón de tokens (USD / 1M tokens
 | `implementer_T2` | implementer | `flash` | 12.400 | 0 | 1.150 | 55.0s | $0.00128 |
 | `implementer_T3` | implementer | `flash` | 4.800 | 18.500 | 1.550 | 25.0s | $0.00117 |
 | `auditor_T3` | auditor_intermediate | `flash` | 15.200 | 28.500 | 950 | 72.0s | $0.00196 |
-| **TOTAL PARCIAL C4** | — | — | **51.600** | **50.800** | **7.400** | **181.6s** | **$0.01908 USD** |
+| `implementer_T4` | implementer | `pro` | 1.850 | 0 | 1.320 | 720.0s (12m) | $0.00891 |
+| `auditor_T4` | auditor_intermediate | `flash` | 1.850 | 0 | 480 | 25.0s | $0.00028 |
+| `implementer_T5` | implementer | `flash` | 1.650 | 0 | 480 | 14.0s | $0.00027 |
+| `auditor_T5` | auditor_intermediate | `flash` | 16.500 | 0 | 850 | 85.0s | $0.00149 |
+| **TOTAL PARCIAL C4** | — | — | **73.450** | **50.800** | **10.530** | **1.025.6s (17.1m)** | **$0.03003 USD** |
 
 ---
 
