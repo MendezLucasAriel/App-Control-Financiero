@@ -1,16 +1,16 @@
 ---
 name: atomic
 description: >-
-  Ejecuta el flujo de trabajo por Tareas Atómicas con Aislamiento de Contexto
-  (MEMORY/, explorer, planner, implementer, auditor) para optimizar el consumo
-  de tokens y garantizar la calidad en cada paso.
+  Ejecuta el flujo de trabajo por Tareas Atómicas con Aislamiento de Contexto v2
+  (MEMORY/, explorer, designer_lead, designer_reviewer, implementer, auditor_intermediate, auditor_final)
+  con auditoría condicional por dificultad y Circuit Breaker fail-fast.
 ---
 
-# Flujo de Orquestación por Tareas Atómicas (`/atomic` — Antigravity / Gemini)
+# Flujo de Orquestación por Tareas Atómicas (`/atomic` v2 — Antigravity / Gemini)
 
 Cuando el usuario invoca `/atomic <solicitud o ruta de fase>` (o `/atomic continue`), el agente principal actúa **exclusivamente como Orquestador de Estado**.
 
-> **Regla de Oro de Aislamiento de Contexto:** El Orquestador **NUNCA** lee archivos largos de `server/`, `client/` o `tests/`, ni edita código de negocio directamente. Toda exploración, planificación, implementación y auditoría se delega a subagentes con contexto aislado usando `MEMORY/architecture.md` y `MEMORY/active_tasks.md` como memoria compartida.
+> **Regla de Oro de Aislamiento de Contexto:** El Orquestador **NUNCA** lee archivos largos de `server/`, `client/` o `tests/`, ni edita código de negocio directamente. Toda exploración, co-diseño, implementación y auditoría se delega a subagentes con contexto limpio, comunicándose mediante `00_CONTEXTO_FASE.md`, `MEMORY/architecture.md` y `MEMORY/active_tasks.md`.
 
 ---
 
@@ -18,90 +18,114 @@ Cuando el usuario invoca `/atomic <solicitud o ruta de fase>` (o `/atomic contin
 
 | Rol | Antigravity / Gemini (`.agents/subagents/*.md`) | Claude Code (`.claude/agents/*.md`) | Permisos y Responsabilidad |
 | :--- | :--- | :--- | :--- |
-| **Orquestador** | Gemini **Pro / Argon** | Claude **Opus** | Registra subagentes con `define_subagent`, coordina las etapas, pide aprobación humana y ejecuta `git commit` por tarea aprobada. |
-| **`explorer`** | Gemini **`flash` / `flash_lite`** (`enable_write_tools: false` o subagente `research`, documentado en `.agents/subagents/explorer.md`) | Claude **Haiku** (`Read, Grep, Glob` en `.claude/agents/explorer.md`) | Solo lectura. Consulta `MEMORY/architecture.md` y `PROJECT_INDEX.md` y devuelve coordenadas exactas (`archivo:LíneaInicio-LíneaFin`) en `< 40` líneas. |
-| **`planner`** | Gemini **`pro`** (`enable_write_tools: true`, documentado en `.agents/subagents/planner.md`) | Claude **Opus / Sonnet** (`.claude/agents/planner.md`) | Diseña la cola de tareas atómicas (`T1..Tn`, máx 1–2 archivos por tarea), escribe en `MEMORY/active_tasks.md` y genera la carpeta de especificaciones de tareas en `docs/plan-*/<fase_carpeta>/` (`00_FASE_OVERVIEW.md` y `Ti_*.md`). |
-| **`implementer`** | Gemini **`pro` / `flash`** (`enable_write_tools: true`, documentado en `.agents/subagents/implementer.md`) | Claude **Sonnet** (`.claude/agents/implementer.md`) | Ejecuta **una única tarea `Ti`** por invocación, leyendo y modificando solo los archivos y rangos permitidos para `Ti`. |
-| **`auditor`** | Gemini **`flash`** (`enable_write_tools: true` en `.agents/subagents/auditor.md` para habilitar `run_command`, prohibido editar archivos) | Claude **Sonnet** (`Read, Grep, Bash` en `.claude/agents/auditor.md`) | Ejecuta `git status -sb`, `git diff`, tests/build/lint según corresponda y emite veredicto binario: `STATUS: APPROVED` o `STATUS: REJECTED`. |
+| **Orquestador** | Gemini **Pro / Argon** | Claude **Opus** | Gestiona el ciclo de vida, solicita aprobación humana, ejecuta commits atómicos y gestiona el Circuit Breaker. |
+| **Scout / Indexador (`explorer`)** | Gemini **`flash` / `flash_lite`** (`enable_write_tools: false`, documentado en `.agents/subagents/explorer.md`) | Claude **Haiku** (`tools: Read, Grep, Glob` en `.claude/agents/explorer.md`) | Solo lectura. Releva contratos, DDL y componentes, generando `00_CONTEXTO_FASE.md` (Template M1). |
+| **Diseñador Principal (`designer_lead`)** | Gemini **`pro`** (`enable_write_tools: true`, documentado en `.agents/subagents/designer_lead.md`) | Claude **Opus / Sonnet** (`tools: Read, Grep, Glob, Write, Edit` en `.claude/agents/designer_lead.md`) | Diseña `T1..Tn` (máx 1–2 archivos), clasifica dificultad (`Baja`/`Media`/`Alta`), asigna modelo del implementador (`flash`/`pro`), genera fichas `Ti_*.md` y actualiza `MEMORY/active_tasks.md`. |
+| **Diseñador Crítico (`designer_reviewer`)** | Gemini **`pro`** (`enable_write_tools: false`, documentado en `.agents/subagents/designer_reviewer.md`) | Claude **Sonnet** (`tools: Read, Grep, Glob` en `.claude/agents/designer_reviewer.md`) | Solo lectura. En fases de alta complejidad, desafía casos borde, invariantes de `AGENTS.md` y particiones antes del freno humano. |
+| **Implementador Atómico (`implementer`)** | Gemini **`flash` o `pro`** (según `Ti`, documentado en `.agents/subagents/implementer.md`) | Claude **Sonnet** (`tools: Read, Edit, Write` en `.claude/agents/implementer.md`) | Ejecuta **una sola tarea `Ti`** por invocación con contexto limpio, sin explorar el repositorio, y emite el `HANDOVER_RECEIPT` (Template M3). |
+| **Auditor Intermedio (`auditor_intermediate`)** | Gemini **`flash`** (`enable_write_tools: true` para `run_command`, documentado en `.agents/subagents/auditor_intermediate.md`) | Claude **Sonnet** (`tools: Read, Grep, Bash` en `.claude/agents/auditor_intermediate.md`) | Audita tareas `Media/Alta`: git diff, handover receipt y smoke tests. Ante 2 rechazos consecutivos activa el Circuit Breaker. |
+| **Auditor Final (`auditor_final`)** | Gemini **`flash`** (`enable_write_tools: true` para `run_command`, documentado en `.agents/subagents/auditor_final.md`) | Claude **Sonnet** (`tools: Read, Grep, Bash` en `.claude/agents/auditor_final.md`) | Cierre de fase en `Tn`. Suite oficial completa (`npm test`, `build`, `lint`) + Checklist de Gobernanza de `AGENTS.md`. |
 
-### Exigencias Clave en Antigravity (Lecciones Aprendidas en Producción)
+### Exigencias Clave en Antigravity
 
-1. **Ubicación obligatoria en `.agents/subagents/*.md` (NUNCA `.agents/agents/*.md`)**:
-   - Los templates de subagentes para Antigravity se guardan en `.agents/subagents/*.md` y el Orquestador los registra dinámicamente en la sesión mediante `define_subagent`:
-     - `explorer`: `enable_write_tools: false`
-     - `planner`: `enable_write_tools: true` (para poder escribir en `MEMORY/active_tasks.md`)
-     - `implementer`: `enable_write_tools: true` (para editar los archivos de la tarea `Ti`)
-     - `auditor`: `enable_write_tools: true` (necesario en Antigravity para habilitar `run_command`, con prohibición por prompt de editar archivos)
-   - **Importante**: Nunca guardar archivos en `.agents/agents/*.md`, porque el cargador estático de `.agents/agents/` en Antigravity pisa los subagentes dinámicos en caché y los deja en modo solo lectura (sin `write_to_file`, `replace_file_content` ni `run_command`).
-2. **Parámetro `Model` en `invoke_subagent` (Autorización Explícita Permanente del Usuario)**:
-   - El usuario solicita y autoriza explícitamente seleccionar el tier de modelo específico en `invoke_subagent` según el rol del subagente y la complejidad de cada tarea `Ti` (en lugar de usar `'inherit'` para todo):
-     - **`explorer`**: `Model: 'flash'` (o `'flash_lite'`).
-     - **`planner`**: `Model: 'pro'`.
-     - **`auditor`**: `Model: 'flash'`.
-     - **`implementer`**: Usar el tier (`'flash'` o `'pro'`) indicado en la columna **`Modelo`** de la tarea `Ti` dentro de `MEMORY/active_tasks.md` (`'flash'` para tareas mecánicas, de cableado o con código de referencia directo; `'pro'` para lógica algorítmica/financiera densa, orquestación asíncrona/colas, suites complejas de tests o componentes UI extensos).
+1. **Ubicación en `.agents/subagents/*.md` (NUNCA `.agents/agents/*.md`)**:
+   - Los manifiestos para `define_subagent` se alojan exclusivamente en `.agents/subagents/*.md`. El cargador nativo de `.agents/agents/` bloquea herramientas de escritura (`write_file`, `edit_file`, `run_command`) dejando los agentes en modo solo lectura.
+2. **Autorización Explícita de Parámetro `Model` en `invoke_subagent`**:
+   - Pasar siempre el tier asignado en lugar de `'inherit'`:
+     - `explorer`: `Model: 'flash'`
+     - `designer_lead` / `designer_reviewer`: `Model: 'pro'`
+     - `implementer`: `Model: 'flash'` o `'pro'` según la columna `Modelo` de `Ti` en `MEMORY/active_tasks.md`
+     - `auditor_intermediate` / `auditor_final`: `Model: 'flash'`
 
 ---
 
-## 2. Las 4 Etapas del Ciclo `/atomic`
+## 2. Las 4 Etapas del Ciclo `/atomic` v2
+
+```mermaid
+flowchart TD
+    E0["Etapa 0: Sincronización y Continuación"] --> CheckRes{"¿Continuar fase pendiente?"}
+    CheckRes -- "Sí (EN_PROGRESO)" --> E3["Etapa 3: Bucle Atómico Ti"]
+    CheckRes -- "No" --> E1["Etapa 1: Scout e Indexación (explorer)"]
+    E1 --> E2["Etapa 2: Co-Diseño y Freno Humano"]
+    E2 --> Freno{"FRENO HUMANO: Template U1"}
+    Freno -- "Aprobado" --> E3
+    E3 --> CheckFin{"¿Última tarea Tn?"}
+    CheckFin -- "No" --> E3
+    CheckFin -- "Sí" --> E4["Etapa 4: Cierre Integral y Gobernanza (auditor_final)"]
+```
 
 ### Etapa 0 — Sincronización de Memoria y Continuación (`/atomic continue`)
 
 1. Leer `MEMORY/architecture.md` y `MEMORY/active_tasks.md`.
-2. Asegurar que los 4 subagentes (`explorer`, `planner`, `implementer`, `auditor`) estén registrados en la sesión vía `define_subagent` tomando sus instrucciones de `.agents/subagents/*.md`.
+2. Registrar en la sesión los subagentes vía `define_subagent` tomando sus especificaciones de `.agents/subagents/*.md`.
 3. **Modo Continuación (`/atomic continue` o estado `EN_PROGRESO`)**:
-   - Si `MEMORY/active_tasks.md` está en `EN_PROGRESO` con tareas pendientes (`[ ]`) o en curso (`[/]`), retomar directamente desde la primera tarea `[/]` o `[ ]` en la **Etapa 3**, sin re-explorar ni re-planificar (ideal tras `/compact` o al abrir una nueva conversación en Antigravity).
-4. Si `MEMORY/active_tasks.md` está en `INACTIVO` o se solicita un nuevo requerimiento, avanzar a la **Etapa 1**.
+   - Si `MEMORY/active_tasks.md` está en `EN_PROGRESO` con tareas pendientes (`[ ]`) o en curso (`[/]`), retomar directamente desde la primera tarea en la **Etapa 3**, sin re-explorar ni re-planificar.
+4. Si `MEMORY/active_tasks.md` está en `INACTIVO` o se inicia una nueva fase, avanzar a la **Etapa 1**.
 
 ---
 
-### Etapa 1 — Reconocimiento Quirúrgico (`explorer`)
+### Etapa 1 — Scout e Indexación de Contexto (`explorer`)
 
-1. **Prohibido** que el Orquestador lea archivos largos de `server/`, `client/` o `tests/`.
-2. Invocar a **`explorer`** vía `invoke_subagent` pasándole el requerimiento del usuario o el archivo de fase (`docs/plan-cartera/...` o `docs/plan-inversiones/...`).
-3. Recibir el mapa de coordenadas exactas (`< 40` líneas) con rutas y rangos de líneas (`L10-L85`).
-
----
-
-### Etapa 2 — Planificación Atómica (`planner`) + Documentación Automática + FRENO DE APROBACIÓN
-
-1. Invocar a **`planner`** vía `invoke_subagent` (`Model: 'pro'`) con el objetivo y el mapa de coordenadas entregado por `explorer`.
-2. `planner` diseña la cola de tareas atómicas (`T1..Tn`, máximo 1–2 archivos por tarea, asignando en la columna **`Modelo`** el tier `'flash'` o `'pro'` para `implementer` según la dificultad de cada `Ti`, y cerrando siempre con la actualización de `PROJECT_INDEX.md`).
-3. **Paso de Documentación Automática de la Fragmentación**:
-   - `planner` crea la subcarpeta respectiva de la fase en `docs/plan-<modulo>/<FASE_NOMBRE>/` (ej: `docs/plan-cartera/C3B_mercados_adicionales_crypto_etf_cedear/`).
-   - Genera `00_FASE_OVERVIEW.md` con el resumen ejecutivo de la fase, objetivos, prerrequisitos, ramas y tabla secuencial de tareas.
-   - Genera los archivos individuales de especificación para cada tarea atómica: `Ti_<nombre_descriptivo>.md` conteniendo: Prerrequisitos, Archivos permitidos (acciones crear/modificar), Instrucciones detalladas de implementación, Criterios de verificación y Commit previsto.
-4. `planner` escribe la cola de tareas atómicas en `MEMORY/active_tasks.md` con enlaces a cada especificación (`Ti_*.md`) y `Estado Global: PENDIENTE_APROBACION`.
-5. **FRENO OBLIGATORIO DE APROBACIÓN HUMANA**:
-   - Mostrar al usuario la tabla de tareas atómicas propuestas en `MEMORY/active_tasks.md` y **detener la ejecución inmediatamente** (terminar el turno sin llamar a más herramientas) hasta recibir confirmación humana.
+1. **Aislamiento**: El Orquestador no debe escanear archivos extensos de código.
+2. Invocar a **`explorer`** (`Model: 'flash'`) con el requerimiento o la ruta del plan de fase.
+3. `explorer` releva contratos, esquemas DDL y componentes clave, generando `docs/plan-<modulo>/<FASE>/00_CONTEXTO_FASE.md` según el Template M1 de `docs/atomic_v2/00_SISTEMA_MULTI_AGENTE_ATOMIC_V2.md`.
+4. El Orquestador confirma la recepción del contexto sintetizado (< 30 líneas).
 
 ---
 
-### Etapa 3 — Bucle de Ejecución de Una Sola Tarea a la Vez (`implementer` → `auditor` → Commit)
+### Etapa 2 — Co-Diseño Atómico y Freno Humano (`designer_lead` + `designer_reviewer`)
+
+1. Invocar a **`designer_lead`** (`Model: 'pro'`) con `00_CONTEXTO_FASE.md`.
+2. `designer_lead` diseña la fragmentación `T1..Tn`:
+   - Máximo 1–2 archivos de código por tarea.
+   - Clasificación explícita de `Dificultad` (`Baja`, `Media`, `Alta`).
+   - Asignación de `Modelo` (`flash` o `pro`) para cada `Ti`.
+   - Generación de `00_FASE_OVERVIEW.md` y fichas individuales `Ti_*.md` (Template M2) en `docs/plan-<modulo>/<FASE>/`.
+   - Registro en `MEMORY/active_tasks.md` con `Estado Global: PENDIENTE_APROBACION`.
+3. **Desafío Crítico (Fases de Alta Complejidad)**:
+   - En fases con cambios DDL, colas asíncronas o motores de valuación, invocar a **`designer_reviewer`** (`Model: 'pro'`) para desafiar casos borde e invariantes de `AGENTS.md`.
+4. **FRENO OBLIGATORIO DE APROBACIÓN HUMANA**:
+   - Presentar al usuario el **Template U1 (Freno de Aprobación Humana)** conteniendo tabla resumen y detalle de alcance por tarea.
+   - **DETENER la ejecución inmediatamente** (terminar turno) esperando respuesta explícita ("Aprobado").
+
+---
+
+### Etapa 3 — Bucle Quirúrgico `Ti` con Auditoría Condicional y Circuit Breaker
 
 Por cada tarea `Ti` pendiente (`[ ]`) en `MEMORY/active_tasks.md`:
 
-1. **Marcar en progreso**: Actualizar el estado de `Ti` a `[/]` en `MEMORY/active_tasks.md`.
-2. **Implementar `Ti` (`implementer`)**:
-   - Invocar a **`implementer`** vía `invoke_subagent` usando el `Model` (`'flash'` o `'pro'`) especificado para `Ti` en `MEMORY/active_tasks.md`, **exclusivamente** para ejecutar `Ti` (pasándole solo los `Archivos Permitidos` y rangos de líneas de `Ti` en un contexto limpio).
-3. **Auditar `Ti` (`auditor`)**:
-   - Invocar a **`auditor`** vía `invoke_subagent` (`Model: 'flash'`) para validar `Ti`.
-   - `auditor` ejecuta en PowerShell 5.1 (**sin usar `&&`**, encadenando con `;`):
-     - `git status -sb` y `git diff` (verifica que solo se modificaron los `Archivos Permitidos` de `Ti` y que jamás se tocaron `data/finanzas.db`, `.env` ni `server/routes/analytics.js`).
-     - Reglas de `AGENTS.md` (`decimal.js`, `roundMoney`, `withTransaction` síncrono, `formatCurrency` intacto, íconos permitidos, textos visibles en castellano rioplatense).
-     - `npm test` si `Ti` tocó `server/` o `tests/`.
-     - `npm run build ; npm --prefix client run lint` si `Ti` tocó `client/`.
-4. **Procesar veredicto de `auditor`**:
-   - **Si `REJECTED`**: Re-invocar a **`implementer`** con el error puntual (`FILE:LINE`) reportado por `auditor` y volver a auditar (máximo **2 reintentos**; si persiste, frenar y consultar al usuario).
+1. **Marcar en progreso**: Actualizar `Ti` a `[/]` en `MEMORY/active_tasks.md`.
+2. **Implementación Aislada (`implementer`)**:
+   - Invocar a **`implementer`** usando el `Model` (`'flash'` o `'pro'`) asignado a `Ti`.
+   - `implementer` consume solo `00_CONTEXTO_FASE.md` y `Ti_*.md`, modifica solo los archivos permitidos y concluye emitiendo obligatoriamente el `HANDOVER_RECEIPT [Ti]` (Template M3).
+3. **Auditoría Condicional por Dificultad**:
+   - **Si `Dificultad == 'Baja'` (Fast-Check del Orquestador)**:
+     - El Orquestador ejecuta `git status -sb` y revisa que solo se hayan modificado los archivos permitidos de `Ti`.
+     - Omitir llamada a subagente auditor para ahorrar tokens y latencia.
+   - **Si `Dificultad in ['Media', 'Alta']` (Auditoría Formal)**:
+     - Invocar a **`auditor_intermediate`** (`Model: 'flash'`).
+     - `auditor_intermediate` corre `git status`, `git diff`, verifica invariantes y ejecuta smoke tests de la tarea en PowerShell 5.1 (sin operador `&&`).
+     - Emite veredicto según Template M4 (`STATUS: APPROVED` o `STATUS: REJECTED`).
+4. **Resolución de Veredicto y Protocolo Circuit Breaker**:
+   - **Si `REJECTED` (Intento 1)**: Re-invocar a `implementer` con el detalle exacto de la falla (`archivo:línea`) para corrección quirúrgica.
+   - **Si `REJECTED` (Intento 2 consecutivo — CIRCUIT BREAKER ACTIVADO)**:
+     - El flujo se congela determinísticamente.
+     - El Orquestador emite de inmediato el **Template U2 (Alerta de Parada de Emergencia — Circuit Breaker)** proponiendo las Opciones A (Recomendada), B (Desvío viable) y C (Rollback/Re-partición), y detiene la ejecución a la espera de instrucciones del usuario.
    - **Si `APPROVED`**:
-     1. Marcar `Ti` como `[x]` en `MEMORY/active_tasks.md`.
-     2. Hacer el commit de `Ti` con `git add <rutas_explicitas_de_Ti> ; git commit -m "<mensaje_previsto_de_Ti>"` (**sin incluir `MEMORY/active_tasks.md` en commits intermedios**).
+     - Marcar `Ti` como `[x]` en `MEMORY/active_tasks.md`.
+     - Ejecutar commit atómico con rutas explícitas:
+       `git add <archivos_permitidos_Ti> ; git commit -m "<mensaje_previsto_Ti>"`
+       *(No incluir `MEMORY/active_tasks.md` en commits intermedios).*
 
 ---
 
-### Etapa 4 — Cierre y Limpieza de Memoria
+### Etapa 4 — Cierre Integral de Calidad y Gobernanza (`auditor_final` en `Tn`)
 
-Tras completar y auditar la última tarea `Tn` (`PROJECT_INDEX.md` actualizado y `MEMORY/architecture.md` actualizado si cambió la estructura base):
+Al finalizar la última tarea `Tn` (que actualiza `PROJECT_INDEX.md`):
 
-1. Correr la verificación final completa en PowerShell 5.1:
-   - `npm test ; npm run build ; npm --prefix client run lint`
-2. Restablecer `MEMORY/active_tasks.md` a su plantilla limpia (`Estado Global: INACTIVO`), incluirlo en el commit final de `Tn` y entregar el **Reporte Final** al usuario.
+1. Invocar a **`auditor_final`** (`Model: 'flash'`).
+2. `auditor_final` ejecuta la batería de verificación oficial:
+   `npm test ; npm run build ; npm --prefix client run lint`
+3. Audita el checklist de gobernanza de `AGENTS.md` (archivo `server/routes/analytics.js` intacto, `data/finanzas.db` y `.env` no rastreados, cantidades con `decimal.js`, `withTransaction` síncrono, sin seeds automáticos, tamaño de `AGENTS.md` < 24.000 bytes).
+4. Restablecer `MEMORY/active_tasks.md` a `Estado Global: INACTIVO` e incluirlo en el commit de cierre de `Tn`.
+5. El Orquestador entrega al usuario el **Template U3 (Reporte Final de Cierre de Fase)** documentando tareas completadas, resultados de suite, desvíos y decisiones técnicas.
