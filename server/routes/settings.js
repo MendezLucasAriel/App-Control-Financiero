@@ -5,7 +5,7 @@ const router = Router();
 
 // Tables of the "patrimonio" module in parent -> child order (insert order).
 // Later phases append their tables to this list.
-const PATRIMONIO_TABLES = ['accounts', 'fx_rates', 'account_transfers', 'currency_conversions', 'account_movements', 'investment_assets', 'asset_trades', 'asset_yields', 'investment_strategies', 'strategy_allocations', 'payment_method_accounts', 'cartera_categories', 'cartera_assets', 'cartera_listings', 'cartera_watchlists', 'cartera_watchlist_items', 'cartera_prices', 'cartera_fundamentals', 'cartera_trades'];
+const PATRIMONIO_TABLES = ['accounts', 'fx_rates', 'account_transfers', 'currency_conversions', 'account_movements', 'investment_assets', 'asset_trades', 'asset_yields', 'investment_strategies', 'strategy_allocations', 'payment_method_accounts', 'cartera_categories', 'cartera_assets', 'cartera_listings', 'cartera_watchlists', 'cartera_watchlist_items', 'cartera_prices', 'cartera_fundamentals', 'cartera_import_batches', 'cartera_trades'];
 
 import { restartTelegramBot, getTelegramBotStatus, testTelegramToken } from '../services/telegramBot.js';
 import { diagnoseWhisper, getWhisperConfig } from '../services/whisperService.js';
@@ -157,7 +157,7 @@ router.get('/backup', (req, res) => {
     }
 
     const backupData = {
-      version: '1.8',
+      version: '1.9',
       exported_at: new Date().toISOString(),
       categories,
       subdivisions,

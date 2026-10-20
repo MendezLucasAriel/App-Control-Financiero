@@ -540,6 +540,17 @@ export function initDatabase() {
     );
     CREATE INDEX IF NOT EXISTS idx_cartera_api_calls_lookup ON cartera_api_calls(provider, called_at);
 
+    CREATE TABLE IF NOT EXISTS cartera_import_batches (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      source TEXT NOT NULL,
+      file_name TEXT,
+      rows_total INTEGER NOT NULL DEFAULT 0,
+      rows_new INTEGER NOT NULL DEFAULT 0,
+      rows_duplicate INTEGER NOT NULL DEFAULT 0,
+      rows_skipped INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT DEFAULT (datetime('now'))
+    );
+
     CREATE TABLE IF NOT EXISTS cartera_trades (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       listing_id INTEGER NOT NULL,
@@ -600,6 +611,14 @@ export function initDatabase() {
         WHERE asset_id = cartera_assets.id AND kind = 'overview' AND source = 'alphavantage' AND description IS NOT NULL
       );
   `);
+
+  // Cartera: IBKR importer batches & trade source tracking (C4)
+  addColumnIfMissing('cartera_listings', 'ibkr_conid', 'TEXT');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_cartera_listings_ibkr_conid ON cartera_listings(ibkr_conid) WHERE ibkr_conid IS NOT NULL;');
+  addColumnIfMissing('cartera_trades', 'source', "TEXT NOT NULL DEFAULT 'manual'");
+  addColumnIfMissing('cartera_trades', 'external_id', 'TEXT');
+  addColumnIfMissing('cartera_trades', 'batch_id', 'INTEGER REFERENCES cartera_import_batches(id) ON DELETE SET NULL');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_cartera_trades_external ON cartera_trades(source, external_id) WHERE external_id IS NOT NULL;');
 
   seedInitialData();
 }
