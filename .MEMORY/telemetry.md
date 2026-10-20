@@ -40,7 +40,7 @@ Precios oficiales estándar de referencia por millón de tokens (USD / 1M tokens
 
 | Agente / Instancia | Rol | Modelo | Tokens In | Cache In | Tokens Out | Tiempo (s) | Costo Est. USD |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| `scout_T0` | explorer | `flash` | 7.500 | 0 | 420 | 3.8s | $0.00069 |
+| `scout_T0` | scout | `flash` | 7.500 | 0 | 420 | 3.8s | $0.00069 |
 | `designer_lead` | designer_lead | `pro` | 5.200 | 4.800 | 2.100 | 11.2s | $0.01850 |
 | `implementer_T1` | implementer | `flash` | 4.100 | 3.200 | 1.150 | 7.4s | $0.00071 |
 | `auditor_T1` | auditor_intermediate | `flash` | 2.800 | 2.500 | 380 | 3.1s | $0.00037 |

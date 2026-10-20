@@ -9,7 +9,7 @@
 
 ### Template M1: Contexto Sintetizado de Fase (`00_CONTEXTO_FASE.md`)
 *Ubicación: `<CARPETA_PLAN>/00_CONTEXTO_FASE.md` (Co-localizado en la carpeta del plan).*  
-*Generado por los scouts cuantitativos (`explorer`). Prohibido escanear el repositorio fuera de este contexto.*
+*Generado por los scouts cuantitativos (`scout`). Prohibido escanear el repositorio fuera de este contexto.*
 
 ```markdown
 # CONTEXTO SINTETIZADO: [FASE / PLAN]
@@ -40,7 +40,7 @@ CREATE TABLE IF NOT EXISTS ejemplo (
 ---
 
 ### Template M1.1: Recibo de Lote de Scout (`SCOUT_BATCH_RECEIPT`)
-*Emitido por cada instancia de `explorer` al relevar un lote de máximo 2 archivos (o 1 si > 30 KB).*
+*Emitido por cada instancia de `scout` al relevar un lote de máximo 2 archivos (o 1 si > 30 KB).*
 
 ```markdown
 ### SCOUT_BATCH_RECEIPT [Lote / Archivos Asignados]

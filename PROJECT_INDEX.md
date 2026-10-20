@@ -1,4 +1,4 @@
-# Índice Jerárquico y Mapa de Arquitectura del Proyecto 🗺️📌
+﻿# Índice Jerárquico y Mapa de Arquitectura del Proyecto 🗺️📌
 
 > **⚠️ PROTOCOLO OBLIGATORIO DE MANTENIMIENTO PARA LA IA (Antigravity):**
 > Este documento es la fuente de verdad arquitectónica del proyecto. Cada vez que desarrollemos o modifiquemos una funcionalidad, agreguemos endpoints, creemos componentes o alteremos el esquema de base de datos, **la IA DEBE actualizar este archivo** para mantener sincronizado el mapa de navegación rápido y evitar inspecciones de carpetas innecesarias o pérdida de contexto entre sesiones.
@@ -16,20 +16,25 @@ Control-Financiero-AntiGravity/
 ├── PROJECT_INDEX.md                # [ESTE ARCHIVO] Mapa jerárquico técnico y contexto de arquitectura para IA
 ├── AGENTS.md                       # Reglas obligatorias para agentes de IA (Antigravity y Claude Code)
 ├── CLAUDE.md                       # Configuración del Orquestador Puro para Claude Code y flujo /atomic
-├── MEMORY/                         # Memoria persistente para aislamiento de contexto entre sesiones
-│   ├── architecture.md             # Resumen ejecutivo de alta densidad del stack, módulos e invariantes
-│   └── active_tasks.md             # Cola de seguimiento de tareas atómicas y coordenadas de exploración
+├── .MEMORY/                        # Memoria persistente y dashboard multiruta para aislamiento de contexto (/atomic v5)
+│   ├── architecture.md             # Resumen ejecutivo de alta densidad del stack, módulos e invariantes (< 120 líneas)
+│   ├── templates.md                # Catálogo canónico oficial de los 9 contratos canónicos (M1..M4 y U1..U3)
+│   ├── telemetry.md                # Registro persistente de métricas (Tokens In/Cache/Out, tiempos, costos, Cache Hit %)
+│   └── active_tasks.md             # Dashboard multiruta que indexa y resuelve planes en progreso y completados
 ├── .claude/                        # Configuración nativa de subagentes y skills para Claude Code
-│   ├── agents/                     # Subagentes especializados (explorer, designer_lead, designer_reviewer, implementer, auditor_intermediate, auditor_final)
-│   └── skills/atomic/SKILL.md      # Skill /atomic v2 para ciclo de tareas atómicas en Claude Code
+│   ├── agents/                     # Subagentes especializados (scout, designer_lead, designer_reviewer, implementer, auditor_intermediate, auditor_final)
+│   └── skills/atomic/SKILL.md      # Skill /atomic v5 para ciclo de tareas atómicas en Claude Code
 ├── .agents/                        # Customizaciones de workspace para Google Antigravity (Gemini)
-│   ├── subagents/                  # Plantillas de define_subagent (explorer, designer_lead, designer_reviewer, implementer, auditor_intermediate, auditor_final)
-│   └── skills/atomic/SKILL.md      # Skill /atomic v2 descubrible automáticamente en Antigravity
+│   ├── subagents/                  # Plantillas de define_subagent (scout, designer_lead, designer_reviewer, implementer, auditor_intermediate, auditor_final)
+│   └── skills/atomic/SKILL.md      # Skill /atomic v5 descubrible automáticamente en Antigravity
 ├── docs/                           # Especificaciones, planes y arquitectura de módulos
-│   ├── atomic_v2/                  # Arquitectura del Sistema Multi-Agente Híbrido v2 y especificaciones de tareas
-│   │   ├── 00_SISTEMA_MULTI_AGENTE_ATOMIC_V2.md # Documento maestro de arquitectura, templates y gobernanza
-│   │   ├── GUIA_IMPLEMENTACION_DESDE_CERO.md    # Guía autocontenida para exportar e implementar el sistema desde 0
-│   │   └── tasks/                  # Tareas atómicas de infraestructura T1..T6
+│   ├── atomic_(skill)/             # Infraestructura y documentación definitiva del framework /atomic v5
+│   │   ├── v5_GUIA_ATOMIC.md       # Guía definitiva v5 completa, autocontenida y lista para turn-key en cualquier repositorio
+│   │   ├── v5_PLAN_SISTEMA_MULTI_AGENTE_ATOMIC.md # Plan de arquitectura e ingeniería del framework v5
+│   │   ├── v5_plan_tasks.md        # Cola de tareas de infraestructura v5 y bitácora de ejecución
+│   │   ├── tasks_v5/               # Tareas atómicas de infraestructura T1..T7
+│   │   ├── v2_SISTEMA_MULTI_AGENTE_ATOMIC.md # Documento histórico de arquitectura v2
+│   │   └── tasks_v2/               # Tareas atómicas históricas v2 (T1..T6)
 │   ├── plan-cartera/               # Plan de implementación modular del nuevo módulo Cartera de Inversiones
 │   └── plan-inversiones/           # Planes y especificaciones del módulo previo
 ├── SECURITY_AUDIT.md               # Informe de auditoría de seguridad, vulnerabilidades y plan de mitigación
@@ -506,14 +511,15 @@ Base de datos SQLite secundaria e independiente (`data/market_fundamentals.db`),
 
 ---
 
-## 6. 🤖 Sistema Multi-Agente Híbrido (`/atomic` v2)
+## 6. 🤖 Sistema Multi-Agente Híbrido (`/atomic` v5)
 
-- **Documento Maestro**: `docs/atomic_v2/00_SISTEMA_MULTI_AGENTE_ATOMIC_V2.md`
-- **Especificaciones de Tareas de Infraestructura**: `docs/atomic_v2/tasks/` (`T1` a `T6`)
+- **Guía Definitiva Autocontenida**: `docs/atomic_(skill)/v5_GUIA_ATOMIC.md`
+- **Plan Maestro de Infraestructura**: `docs/atomic_(skill)/v5_PLAN_SISTEMA_MULTI_AGENTE_ATOMIC.md`
+- **Seguimiento y Tareas de Infraestructura**: `docs/atomic_(skill)/v5_plan_tasks.md` y `docs/atomic_(skill)/tasks_v5/` (`T1` a `T7`)
 - **Topología de Subagentes Especializados**:
-  - `explorer`: Scout / Indexador Liviano de Contexto (`flash` / `haiku`, solo lectura). Extrae contratos y DDL en `00_CONTEXTO_FASE.md`.
-  - `designer_lead`: Diseñador Principal y Arquitecto (`pro` / `opus` o `sonnet`). Descompone en `T1..Tn` y clasifica dificultad/modelo.
-  - `designer_reviewer`: Revisor Crítico de Arquitectura e Invariantes (`pro` / `sonnet`, solo lectura). Desafía casos borde en fases complejas.
-  - `implementer`: Implementador Quirúrgico Atómico (`flash` / `pro` según `Ti`, `sonnet`). Contexto limpio y `HANDOVER_RECEIPT` obligatorio.
+  - `scout`: Scout Cuantitativo en Micro-Lotes $\le 2$ archivos (`flash` / `haiku`, solo lectura). Extrae firmas, esquemas y alertas en `SCOUT_BATCH_RECEIPT` (M1.1, < 40 líneas).
+  - `designer_lead`: Diseñador Principal y Arquitecto (`pro` / `opus` o `sonnet`). Diseña arquitectura conceptual (U1), fragmenta `T1..Tn` (máx 1-2 archivos) y emite Prompt de Traspaso (U1.5).
+  - `designer_reviewer`: Revisor Crítico de Arquitectura e Invariantes (`pro` / `sonnet`, solo lectura). Desafía casos borde en fases complejas antes del freno humano.
+  - `implementer`: Implementador Quirúrgico Atómico (`flash` / `pro` según `Ti`, `sonnet`). Ejecuta una sola tarea en contexto virgen y emite obligatoriamente `HANDOVER_RECEIPT [Ti]`.
   - `auditor_intermediate`: Auditor Intermedio para tareas Media/Alta con protocolo Circuit Breaker (Fail-Fast ante 2 rechazos consecutivos).
-  - `auditor_final`: Auditor de Cierre de Fase (`Tn`) con suite completa (`npm test`, `build`, `lint`) y checklist de gobernanza de `AGENTS.md`.
+  - `auditor_final`: Auditor de Cierre de Fase (`Tn`) con suite completa (`npm test`, `build`, `lint`), checklist de gobernanza y consolidación de telemetría en `telemetry.md`.

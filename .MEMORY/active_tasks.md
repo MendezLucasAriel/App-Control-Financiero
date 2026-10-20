@@ -50,7 +50,7 @@ Para erradicar el cuello de botella de contexto global y permitir la ejecución 
 Para maximizar el ahorro de tokens (~80%) y garantizar cero degradación cognitiva o alucinaciones:
 
 1. **Chat 1 — Fase de Scouting y Co-Diseño:**
-   - Intervienen `explorer` (scouts cuantitativos $\le 2$ archivos) y `designer_lead`.
+   - Intervienen `scout` (scouts cuantitativos $\le 2$ archivos) y `designer_lead`.
    - Se genera `00_CONTEXTO_FASE.md` y se particionan las tareas en `plan_tasks.md` y `<carpeta>/tasks/Ti_*.md`.
    - Concluye obligatoriamente emitiendo el **Template U1.5 (Prompt de Traspaso Canónico)**.
 2. **Chat 2 — Fase de Ejecución e Implementación Atómica:**

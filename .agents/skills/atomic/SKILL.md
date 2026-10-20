@@ -19,7 +19,7 @@ Cuando el usuario invoca `/atomic <ruta_carpeta_plan>` (o `/atomic continue [rut
 | Rol | Antigravity / Gemini (`.agents/subagents/*.md`) | Claude Code (`.claude/agents/*.md`) | Permisos y Responsabilidad |
 | :--- | :--- | :--- | :--- |
 | **Orquestador** | Gemini **Pro / Argon** | Claude **Opus** | Coordina el ciclo de vida, gestiona planes multiruta, emite templates U1/U1.5/U2/U3, ejecuta commits atómicos y gestiona el Circuit Breaker. |
-| **Scout Cuantitativo (`explorer`)** | Gemini **`flash`** (`enable_write_tools: false`, en `.agents/subagents/explorer.md`) | Claude **Haiku** (`tools: Read, Grep, Glob` en `.claude/agents/explorer.md`) | Solo lectura en micro-lotes ($\le 2$ archivos o 1 si > 30 KB). Extrae firmas y DDL emitiendo `SCOUT_BATCH_RECEIPT` (< 40 líneas). |
+| **Scout Cuantitativo (`scout`)** | Gemini **`flash`** (`enable_write_tools: false`, en `.agents/subagents/scout.md`) | Claude **Haiku** (`tools: Read, Grep, Glob` en `.claude/agents/scout.md`) | Solo lectura en micro-lotes ($\le 2$ archivos o 1 si > 30 KB). Extrae firmas y DDL emitiendo `SCOUT_BATCH_RECEIPT` (< 40 líneas). |
 | **Diseñador Principal (`designer_lead`)** | Gemini **`pro`** (`enable_write_tools: true`, en `.agents/subagents/designer_lead.md`) | Claude **Opus / Sonnet** (`tools: Read, Grep, Glob, Write, Edit` en `.claude/agents/designer_lead.md`) | Diseña arquitectura (U1), fragmenta `T1..Tn`, genera fichas `Ti_*.md` en `<CARPETA_PLAN>/tasks/`, cola `plan_tasks.md` y emite Prompt de Traspaso (U1.5). |
 | **Diseñador Crítico (`designer_reviewer`)** | Gemini **`pro`** (`enable_write_tools: false`, en `.agents/subagents/designer_reviewer.md`) | Claude **Sonnet** (`tools: Read, Grep, Glob` en `.claude/agents/designer_reviewer.md`) | Solo lectura. En fases de alta complejidad, desafía casos borde, invariantes de `AGENTS.md` y particiones antes del freno humano. |
 | **Implementador Atómico (`implementer`)** | Gemini **`flash` o `pro`** (según `Ti`, en `.agents/subagents/implementer.md`) | Claude **Sonnet** (`tools: Read, Edit, Write` en `.claude/agents/implementer.md`) | Ejecuta **una sola tarea `Ti`** por invocación en contexto limpio, sin explorar el repositorio, y emite `HANDOVER_RECEIPT` con telemetría. |
@@ -31,7 +31,7 @@ Cuando el usuario invoca `/atomic <ruta_carpeta_plan>` (o `/atomic continue [rut
    - Los manifiestos para `define_subagent` se alojan exclusivamente en `.agents/subagents/*.md`. El cargador nativo de `.agents/agents/` desactiva herramientas de escritura en subagentes (`write_file`, `edit_file`, `run_command`).
 2. **Autorización Explícita de Parámetro `Model` en `invoke_subagent`**:
    - Pasar siempre el tier asignado en lugar de `'inherit'`:
-     - `explorer`: `Model: 'flash'`
+     - `scout`: `Model: 'flash'`
      - `designer_lead` / `designer_reviewer`: `Model: 'pro'`
      - `implementer`: `Model: 'flash'` o `'pro'` según la columna `Modelo` de `Ti` en `plan_tasks.md`
      - `auditor_intermediate` / `auditor_final`: `Model: 'flash'`
@@ -63,7 +63,7 @@ Cada plan mantiene sus artefactos **exclusivamente dentro de su carpeta document
 flowchart TD
     E0["Etapa 0: Sincronización Multiruta y Continuación"] --> CheckRes{"¿Continuar ejecución?"}
     CheckRes -- "Sí (/atomic continue)" --> E3["Etapa 3: Bucle Atómico Ti (Chat 2)"]
-    CheckRes -- "No (Nuevo Plan)" --> E1["Etapa 1: Scouts Cuantitativos (explorer)"]
+    CheckRes -- "No (Nuevo Plan)" --> E1["Etapa 1: Scouts Cuantitativos (scout)"]
     E1 --> E2["Etapa 2: Co-Diseño Conceptual y Handoff (Chat 1)"]
     E2 --> FrenoU1{"FRENO HUMANO: Template U1"}
     FrenoU1 -- "Aprobado" --> Frag["Fragmentación Ti + Template U1.5"]
@@ -94,8 +94,8 @@ flowchart TD
    - Identificar los $N$ archivos relevantes para el plan o fase.
    - Dividir en $S = \lceil N / 2 \rceil$ lotes de máximo 2 archivos por scout.
    - Si un archivo supera los 30 KB, asignarle un scout exclusivo de 1 solo archivo con instrucción estricta de lectura parcial (`StartLine`/`EndLine`).
-3. **Despacho Cuantitativo (`explorer` con `Model: 'flash'`):**
-   - Invocar cada instancia de `explorer` asignándole su lote específico.
+3. **Despacho Cuantitativo (`scout` con `Model: 'flash'`):**
+   - Invocar cada instancia de `scout` asignándole su lote específico.
    - Cada scout emite el recibo canónico `### SCOUT_BATCH_RECEIPT` (Template M1.1) en `< 40` líneas con firmas, DDL, alertas y telemetría.
 4. **Ensamble Co-localizado:**
    - El Orquestador ensambla los recibos en `<CARPETA_PLAN>/00_CONTEXTO_FASE.md` (Template M1).
