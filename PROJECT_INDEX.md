@@ -20,11 +20,17 @@ Control-Financiero-AntiGravity/
 │   ├── architecture.md             # Resumen ejecutivo de alta densidad del stack, módulos e invariantes
 │   └── active_tasks.md             # Cola de seguimiento de tareas atómicas y coordenadas de exploración
 ├── .claude/                        # Configuración nativa de subagentes y skills para Claude Code
-│   ├── agents/                     # Subagentes especializados (explorer, planner, implementer, auditor)
-│   └── skills/atomic/SKILL.md      # Skill /atomic para ciclo de tareas atómicas en Claude Code
+│   ├── agents/                     # Subagentes especializados (explorer, designer_lead, designer_reviewer, implementer, auditor_intermediate, auditor_final)
+│   └── skills/atomic/SKILL.md      # Skill /atomic v2 para ciclo de tareas atómicas en Claude Code
 ├── .agents/                        # Customizaciones de workspace para Google Antigravity (Gemini)
-│   ├── subagents/                  # Plantillas de define_subagent (explorer, planner, implementer, auditor)
-│   └── skills/atomic/SKILL.md      # Skill /atomic descubrible automáticamente en Antigravity
+│   ├── subagents/                  # Plantillas de define_subagent (explorer, designer_lead, designer_reviewer, implementer, auditor_intermediate, auditor_final)
+│   └── skills/atomic/SKILL.md      # Skill /atomic v2 descubrible automáticamente en Antigravity
+├── docs/                           # Especificaciones, planes y arquitectura de módulos
+│   ├── atomic_v2/                  # Arquitectura del Sistema Multi-Agente Híbrido v2 y especificaciones de tareas
+│   │   ├── 00_SISTEMA_MULTI_AGENTE_ATOMIC_V2.md # Documento maestro de arquitectura, templates y gobernanza
+│   │   └── tasks/                  # Tareas atómicas de infraestructura T1..T6
+│   ├── plan-cartera/               # Plan de implementación modular del nuevo módulo Cartera de Inversiones
+│   └── plan-inversiones/           # Planes y especificaciones del módulo previo
 ├── SECURITY_AUDIT.md               # Informe de auditoría de seguridad, vulnerabilidades y plan de mitigación
 ├── DEPENDENCIES.md                 # Catálogo detallado de librerías, versiones validadas y guía de instalación
 ├── GUIA_WHISPER.md                 # Guía paso a paso y comandos para instalar Whisper.cpp y modelos en cualquier ruta de Windows
@@ -496,3 +502,17 @@ Base de datos SQLite secundaria e independiente (`data/market_fundamentals.db`),
   - Tests backend: `npm test` (`node:test` nativo sobre una base SQLite temporal aislada gestionada por `server/scripts/run-tests.js`; nunca modifica `data/finanzas.db`).
   - Reseteo y siembra de base para dev/testing: `npm run db:seed-dev` (resetea y puebla datos limpios y realistas para Patrimonio, Inversiones y Estrategias en `data/finanzas.db`).
   - La carpeta estática compilada se sirve automáticamente desde `client/dist` en el backend.
+
+---
+
+## 6. 🤖 Sistema Multi-Agente Híbrido (`/atomic` v2)
+
+- **Documento Maestro**: `docs/atomic_v2/00_SISTEMA_MULTI_AGENTE_ATOMIC_V2.md`
+- **Especificaciones de Tareas de Infraestructura**: `docs/atomic_v2/tasks/` (`T1` a `T6`)
+- **Topología de Subagentes Especializados**:
+  - `explorer`: Scout / Indexador Liviano de Contexto (`flash` / `haiku`, solo lectura). Extrae contratos y DDL en `00_CONTEXTO_FASE.md`.
+  - `designer_lead`: Diseñador Principal y Arquitecto (`pro` / `opus` o `sonnet`). Descompone en `T1..Tn` y clasifica dificultad/modelo.
+  - `designer_reviewer`: Revisor Crítico de Arquitectura e Invariantes (`pro` / `sonnet`, solo lectura). Desafía casos borde en fases complejas.
+  - `implementer`: Implementador Quirúrgico Atómico (`flash` / `pro` según `Ti`, `sonnet`). Contexto limpio y `HANDOVER_RECEIPT` obligatorio.
+  - `auditor_intermediate`: Auditor Intermedio para tareas Media/Alta con protocolo Circuit Breaker (Fail-Fast ante 2 rechazos consecutivos).
+  - `auditor_final`: Auditor de Cierre de Fase (`Tn`) con suite completa (`npm test`, `build`, `lint`) y checklist de gobernanza de `AGENTS.md`.
