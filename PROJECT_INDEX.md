@@ -28,6 +28,7 @@ Control-Financiero-AntiGravity/
 ├── docs/                           # Especificaciones, planes y arquitectura de módulos
 │   ├── atomic_v2/                  # Arquitectura del Sistema Multi-Agente Híbrido v2 y especificaciones de tareas
 │   │   ├── 00_SISTEMA_MULTI_AGENTE_ATOMIC_V2.md # Documento maestro de arquitectura, templates y gobernanza
+│   │   ├── GUIA_IMPLEMENTACION_DESDE_CERO.md    # Guía autocontenida para exportar e implementar el sistema desde 0
 │   │   └── tasks/                  # Tareas atómicas de infraestructura T1..T6
 │   ├── plan-cartera/               # Plan de implementación modular del nuevo módulo Cartera de Inversiones
 │   └── plan-inversiones/           # Planes y especificaciones del módulo previo
