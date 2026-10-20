@@ -58,11 +58,10 @@ export default function QueueModal({ queueStatus, onClose, onRetried }) {
       <div className="space-y-4">
         {error && <ErrorBox message={error} />}
 
-        <div className={`rounded-xl p-3 text-xs border flex items-start gap-2.5 ${
-          isPaused
-            ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
-            : 'bg-slate-800/80 border-slate-700/60 text-slate-300'
-        }`}>
+        <div className={`rounded-xl p-3 text-xs border flex items-start gap-2.5 ${isPaused
+          ? 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+          : 'bg-slate-800/80 border-slate-700/60 text-slate-300'
+          }`}>
           {isPaused ? (
             <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400 mt-0.5" />
           ) : (
@@ -70,12 +69,12 @@ export default function QueueModal({ queueStatus, onClose, onRetried }) {
           )}
           <div className="space-y-1">
             <p className="font-semibold text-slate-100">
-              {callsToday}/{dailyBudget} consultas usadas hoy; se reinicia a las 21:00 hs ART / 00:00 UTC
+              {callsToday}/{dailyBudget} consultas usadas hoy {new Date().toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit' })}; se reinicia a las 00:00 Eastern Time / 01:00 hs Argentina
             </p>
             <p className="text-slate-400">
               {isPaused
                 ? 'El cupo gratuito de Alpha Vantage fue alcanzado. Las consultas pendientes se procesarán automáticamente al reiniciar la ventana diaria.'
-                : 'La cola procesa balances secuencialmente con un delay preventivo de 15s para no superar el límite de 5 llamadas por minuto.'}
+                : 'La cola procesa balances secuencialmente con un delay preventivo de 15 segundos para no superar el límite de 5 llamadas por minuto.'}
             </p>
           </div>
         </div>
@@ -115,11 +114,10 @@ export default function QueueModal({ queueStatus, onClose, onRetried }) {
                         </span>
                         <span className="text-slate-200 font-medium">{endpointLabel}</span>
                         <span
-                          className={`text-[10px] px-2 py-0.5 rounded-full uppercase tracking-wider font-semibold ${
-                            isProcessing
-                              ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30'
-                              : 'bg-slate-700 text-slate-300'
-                          }`}
+                          className={`text-[10px] px-2 py-0.5 rounded-full uppercase tracking-wider font-semibold ${isProcessing
+                            ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30'
+                            : 'bg-slate-700 text-slate-300'
+                            }`}
                         >
                           {isProcessing ? 'Procesando' : 'En espera'}
                         </span>

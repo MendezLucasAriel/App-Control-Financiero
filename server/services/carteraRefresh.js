@@ -13,6 +13,7 @@ import {
 } from './carteraFundamentals.js';
 import { getBinanceQuote } from './marketData/binance.js';
 import { getYahooQuote, getYahooAssetProfile } from './marketData/yahooFinance.js';
+import { getStartOfEasternDay } from './carteraQueue.js';
 
 export const PRICE_TTL_MINUTES = 15;
 export const PRICE_BATCH_LIMIT = 50;
@@ -33,10 +34,11 @@ export function recordApiCall(provider, endpoint, symbol, status) {
 }
 
 export function alphaVantageCallsLast24h() {
+  const startOfEasternDay = getStartOfEasternDay();
   return db.prepare(`
     SELECT COUNT(*) AS n FROM cartera_api_calls
-    WHERE provider = 'alphavantage' AND called_at >= datetime('now', 'start of day')
-  `).get().n;
+    WHERE provider = 'alphavantage' AND called_at >= ?
+  `).get(startOfEasternDay).n;
 }
 
 const budgetLeft = () => Math.max(0, AV_DAILY_BUDGET - alphaVantageCallsLast24h());

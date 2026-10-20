@@ -29,12 +29,35 @@ export function recordApiCall(provider, endpoint, symbol, status) {
   db.prepare("DELETE FROM cartera_api_calls WHERE called_at < datetime('now', '-7 days')").run();
 }
 
-// Get the number of API calls made to a provider today (since UTC 00:00)
+// Return the UTC timestamp ('YYYY-MM-DD HH:MM:SS') for 00:00:00 Eastern Time of refDate
+export function getStartOfEasternDay(refDate = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/New_York',
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: 'numeric',
+    second: 'numeric',
+    hour12: false
+  }).formatToParts(refDate);
+  const map = {};
+  for (const p of parts) map[p.type] = p.value;
+  const h = parseInt(map.hour, 10) % 24;
+  const min = parseInt(map.minute, 10);
+  const s = parseInt(map.second, 10);
+  const msSinceMidnight = ((h * 60 + min) * 60 + s) * 1000 + refDate.getMilliseconds();
+  const startUtc = new Date(refDate.getTime() - msSinceMidnight);
+  return startUtc.toISOString().replace('T', ' ').slice(0, 19);
+}
+
+// Get the number of API calls made to a provider today (since Eastern Time 00:00)
 export function getCallsLast24h(provider = 'alphavantage') {
+  const startOfEasternDay = getStartOfEasternDay();
   const row = db.prepare(`
     SELECT COUNT(*) AS count FROM cartera_api_calls
-    WHERE provider = ? AND called_at >= datetime('now', 'start of day')
-  `).get(provider);
+    WHERE provider = ? AND called_at >= ?
+  `).get(provider, startOfEasternDay);
   return row?.count ?? 0;
 }
 

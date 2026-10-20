@@ -6,7 +6,7 @@ import { normalizeGlobalQuote, avErrorFromBody } from './alphavantage.js';
 import { toBinancePair, normalizeBinanceQuote, getBinanceQuote } from './binance.js';
 import yahooFinance, { getYahooQuote, getYahooEtfProfile, getYahooAssetProfile } from './yahooFinance.js';
 import { calculateCedearParity, getCedearRatio } from '../cedearValuation.js';
-import { enqueueStatements, enqueueDeepDive, DEEP_DIVE_ENDPOINTS, getQueueStatus, processQueue } from '../carteraQueue.js';
+import { enqueueStatements, enqueueDeepDive, DEEP_DIVE_ENDPOINTS, getQueueStatus, processQueue, getStartOfEasternDay } from '../carteraQueue.js';
 import { getMarketDb } from '../../marketDb.js';
 import { db } from '../../db.js';
 
@@ -322,6 +322,19 @@ test('getCedearRatio retrieves preloaded ratios and tolerates .BA suffix', () =>
 /* -------------------------------------------------------------------------- */
 /*                         Alpha Vantage Queue Tests                          */
 /* -------------------------------------------------------------------------- */
+
+test('getStartOfEasternDay returns valid YYYY-MM-DD HH:MM:SS string for America/New_York midnight', () => {
+  const current = getStartOfEasternDay();
+  assert.match(current, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+
+  // Summer time (EDT, UTC-4): 00:00 EDT is 04:00 UTC
+  const summerDate = new Date('2026-10-20T15:30:00.000Z');
+  assert.equal(getStartOfEasternDay(summerDate), '2026-10-20 04:00:00');
+
+  // Winter time (EST, UTC-5): 00:00 EST is 05:00 UTC
+  const winterDate = new Date('2026-01-15T15:30:00.000Z');
+  assert.equal(getStartOfEasternDay(winterDate), '2026-01-15 05:00:00');
+});
 
 test('enqueueStatements adds pending tasks without duplicates', () => {
   const marketDb = getTestMarketDb();
