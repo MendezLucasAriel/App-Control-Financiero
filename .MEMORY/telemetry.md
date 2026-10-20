@@ -41,22 +41,22 @@ Precios oficiales estándar de referencia por millón de tokens (USD / 1M tokens
 
 | Agente / Instancia | Rol | Modelo | Tokens In | Cache In | Tokens Out | Tiempo (s) | Costo Est. USD |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| `scout_1` (csvParser + decimal) | scout | `flash` | 1.850 | 0 | 480 | 3.2s | $0.00028 |
-| `scout_2` (validation + ledger) | scout | `flash` | 1.250 | 0 | 380 | 2.1s | $0.00021 |
-| `scout_3` (positions + queries) | scout | `flash` | 2.100 | 0 | 390 | 2.5s | $0.00027 |
-| `scout_4` (catalog + trades) | scout | `flash` | 3.200 | 0 | 380 | 3.2s | $0.00035 |
-| `scout_5` (import + api) | scout | `flash` | 1.950 | 0 | 380 | 3.2s | $0.00026 |
-| `scout_6` (UI views + modal) | scout | `flash` | 1.250 | 0 | 380 | 2.1s | $0.00021 |
-| `scout_7` (db migrations) | scout | `flash` | 2.100 | 0 | 410 | 2.8s | $0.00028 |
-| `designer_lead` | designer_lead | `pro` | 5.500 | 3.800 | 950 | 10.5s | $0.01281 |
-| `implementer_T2` | implementer | `flash` | 12.400 | 0 | 1.150 | 55.0s | $0.00128 |
-| `implementer_T3` | implementer | `flash` | 4.800 | 18.500 | 1.550 | 25.0s | $0.00117 |
-| `auditor_T3` | auditor_intermediate | `flash` | 15.200 | 28.500 | 950 | 72.0s | $0.00196 |
-| `implementer_T4` | implementer | `pro` | 1.850 | 0 | 1.320 | 720.0s (12m) | $0.00891 |
-| `auditor_T4` | auditor_intermediate | `flash` | 1.850 | 0 | 480 | 25.0s | $0.00028 |
-| `implementer_T5` | implementer | `flash` | 1.650 | 0 | 480 | 14.0s | $0.00027 |
-| `auditor_T5` | auditor_intermediate | `flash` | 16.500 | 0 | 850 | 85.0s | $0.00149 |
-| **TOTAL PARCIAL C4** | — | — | **73.450** | **50.800** | **10.530** | **1.025.6s (17.1m)** | **$0.03003 USD** |
+| `scout_1` (csvParser + decimal) | scout | `flash` | 1.850 | 0 | 480 | 27s | $0.00028 |
+| `scout_2` (validation + ledger) | scout | `flash` | 1.250 | 0 | 380 | 29s | $0.00021 |
+| `scout_3` (positions + queries) | scout | `flash` | 2.100 | 0 | 390 | 35s | $0.00027 |
+| `scout_4` (catalog + trades) | scout | `flash` | 3.200 | 0 | 380 | 46s | $0.00035 |
+| `scout_5` (import + api) | scout | `flash` | 1.950 | 0 | 380 | 29s | $0.00026 |
+| `scout_6` (UI views + modal) | scout | `flash` | 1.250 | 0 | 380 | 30s | $0.00021 |
+| `scout_7` (db migrations) | scout | `flash` | 2.100 | 0 | 410 | 54s | $0.00028 |
+| `designer_lead` (co-diseño U1) | designer_lead | `pro` | 5.500 | 3.800 | 950 | 53s | $0.01281 |
+| `implementer_T2` | implementer | `flash` | 12.400 | 0 | 1.150 | 254s (4m 14s) | $0.00128 |
+| `implementer_T3` | implementer | `flash` | 4.800 | 18.500 | 1.550 | 625s (10m 25s) | $0.00117 |
+| `auditor_T3` | auditor_intermediate | `flash` | 15.200 | 28.500 | 950 | 85s (1m 25s) | $0.00196 |
+| `implementer_T4` | implementer | `pro` | 1.850 | 0 | 1.320 | 744s (12m 24s) | $0.00891 |
+| `auditor_T4` | auditor_intermediate | `flash` | 1.850 | 0 | 480 | 44s | $0.00028 |
+| `implementer_T5` | implementer | `flash` | 1.650 | 0 | 480 | 184s (3m 04s) | $0.00027 |
+| `auditor_T5` | auditor_intermediate | `flash` | 16.500 | 0 | 850 | 95s (1m 35s) | $0.00149 |
+| **TOTAL PARCIAL C4** | — | — | **73.450** | **50.800** | **10.530** | **2.334s (38,9m)** | **$0.03003 USD** |
 
 ---
 
