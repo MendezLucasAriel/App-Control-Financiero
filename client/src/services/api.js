@@ -506,3 +506,10 @@ export async function fetchRunway(params = {}) {
   return res.json();
 }
 
+// ---------------- Pacing de Gasto (Ritmo y Predicción) ----------------
+export async function fetchPacing(params = {}) {
+  const res = await fetch(`${API_BASE}/pacing${buildQuery(params)}`);
+  return res.json();
+}
+
+
