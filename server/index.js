@@ -25,6 +25,7 @@ import carteraWatchlistsRouter from './routes/carteraWatchlists.js';
 import carteraMarketRouter from './routes/carteraMarket.js';
 import carteraTradesRouter from './routes/carteraTrades.js';
 import runwayRouter from './routes/runway.js';
+import pacingRouter from './routes/pacing.js';
 import { startTelegramBot } from './services/telegramBot.js';
 import { registerAssetValuationProvider } from './services/assetValuation.js';
 import { loadCarteraPositions } from './services/carteraQueries.js';
@@ -92,6 +93,7 @@ app.use('/api/cartera/watchlists', carteraWatchlistsRouter);
 app.use('/api/cartera', carteraTradesRouter);
 app.use('/api/cartera', carteraCatalogRouter);
 app.use('/api/runway', runwayRouter);
+app.use('/api/pacing', pacingRouter);
 
 // Health check
 app.get('/api/health', (req, res) => {
