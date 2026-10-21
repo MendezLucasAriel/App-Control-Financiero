@@ -1,8 +1,8 @@
 # Cola de Tareas Atómicas y Estado de Ejecución (`active_tasks.md`)
 
-- **Objetivo Activo**: Plataforma preferida en alta de activos y limpieza de etiquetas de cuentas (C3.2)
-- **Rama Activa**: `feat/cartera-c3-trades`
-- **Estado Global**: `INACTIVO`
+- **Objetivo Activo**: Rediseño y simplificación de CapitalProjectionCard (Control de Capital) con Indicador de Solvencia
+- **Rama Activa**: `feat/cartera_de_inversiones_v2`
+- **Estado Global**: `PENDIENTE_APROBACION`
 
 > **Instrucciones de Uso (`/atomic` y `/atomic continue`)**:
 > - Invoque `/atomic <objetivo>` para iniciar un nuevo ciclo: el Orquestador delegará en `explorer` la recolección de coordenadas, luego en `planner` la partición en tareas atómicas `T1..Tn`, y ejecutará secuencialmente cada `Ti` (`implementer` → `auditor` → commit atómico).
@@ -13,41 +13,45 @@
 
 ## 1. Contexto General del Objetivo
 
-Extensión C3.2 solicitada por el usuario para completar la experiencia de plataforma preferida y resolver bugs de etiquetas:
-1. **Asignación en alta de activo (`AssetSearchModal.jsx`)**: En el Paso 2 (formulario de confirmación), permitir asociar opcionalmente una plataforma preferida (`default_account_id`) al crear el activo/listing, sin tener que esperar a crearlo y luego editarlo en `AssetModal.jsx`.
-2. **Corrección de etiquetas `(undefined)` / `()` en selectores de cuentas**:
-   - `accounts` en esta aplicación es multimoneda (no posee columna `currency`).
-   - `TradeModal.jsx` y `AssetModal.jsx` mostraban `${name} (${currency})`, produciendo `${name} (undefined)` o `${name} ()`.
-   - Se unifica a mostrar limpiamente `${name}`.
-3. **Backend (`POST /api/cartera/assets`)**: Aceptar y validar `default_account_id` para asignarlo a la cotización inicial creada en `cartera_listings`.
+Rediseño integral y simplificación de la tarjeta de Control de Capital (`client/src/components/CapitalProjectionCard.jsx`) para eliminar la sobrecarga cognitiva y concentrar la UI en respuestas accionables directas:
+1. **Eliminar la sobrecarga**:
+   - Supresión de los 3 modos abstractos (`runway`, `with_salary`, `realistic`) y sus botones de alternancia.
+   - Eliminación de inputs manuales forzados de sueldo base y gastos teóricos (y sus modales/modos de edición).
+   - Eliminación de la calculadora apretada de meta de ahorro y barra de progreso superflua.
+   - Eliminación del cronograma detallado de meses expandibles con tabla gigante de hasta 12 meses.
+2. **Enfoque en las 5 Respuestas Clave**:
+   - **Dinero Disponible Hoy**: Saldo líquido real actual en mano y cuentas bancarias/billeteras (`current_balance`).
+   - **Compromisos Inmediatos**: Suma consolidada de pendientes de este mes (`pending_current_month`: fijos + cuotas impagas) más fijos y cuotas del mes entrante (`nextMonthProj.total_commitments`), con desglose visual claro y acceso directo a Compromisos (`fixed-expenses`).
+   - **Colchón / Plata Libre Real**: Margen de seguridad estricto sin contar ingresos futuros adicionales (`end_of_current_month_balance - nextMonthCommitments`), mostrando cuánto dinero libre queda en mano tras honrar los compromisos inmediatos.
+   - **Indicador de Solvencia / Semáforo**:
+     - *Verde (Solvente / Holgado)*: Colchón positivo y ahorro proyectado saludable.
+     - *Ámbar (Ajustado)*: Colchón positivo pero ajustado o ritmo de ahorro neutro.
+     - *Rojo (Compromisos Superan Saldo / Déficit)*: Colchón negativo o compromisos mayores a la liquidez actual.
+     - Acompañado de diagnóstico y mensaje en castellano rioplatense.
+   - **Predicción Inteligente a 3 y 6 Meses**: Cálculo automático basado en el ritmo histórico real (usando el modo `realistic` del backend de forma transparente) con selector ágil de horizonte (`3 meses` / `6 meses`) y gráfico estilizado `AreaChart` de evolución proyectada del capital vs compromisos.
+3. **Invariante Backend**: No modificar `server/routes/analytics.js` (AGENTS.md §3).
 
 ---
 
 ## 2. Mapa de Coordenadas Recolectado
 
-- `server/routes/carteraCatalog.js:L90-L190` — Handler de `POST /api/cartera/assets` donde se recibe el payload y se inserta en `cartera_listings`.
-- `server/routes/carteraCatalog.test.js:L80-L160` — Suite de tests para alta de activos en el catálogo.
-- `client/src/components/cartera/modals/AssetSearchModal.jsx:L1-L260` — Modal de búsqueda y confirmación de alta de activos (Paso 2).
-- `client/src/components/cartera/modals/TradeModal.jsx:L100-L120` — Mapeo de `accountOptions` con `${a.currency}`.
-- `client/src/components/cartera/modals/AssetModal.jsx:L790-L805` — Renderizado de opciones de cuentas con `{acc.currency}`.
-- `PROJECT_INDEX.md` — Documentación del endpoint y frontend.
+- `client/src/components/CapitalProjectionCard.jsx:L1-L961` — Componente a rediseñar y simplificar completamente.
+- `client/src/components/DashboardView.jsx:L316-L322` — Consumo de `CapitalProjectionCard` (props: `currentMonth`, `currency`, `onNavigateToTab`, `refreshKey`).
+- `client/src/services/api.js:L220-L237` — Helper `fetchCapitalProjection(params)` (soporta `month`, `currency`, `months_ahead`, `mode: 'realistic'`).
+- `PROJECT_INDEX.md:L142, L302-L308` — Documentación del componente y del endpoint de proyección.
 
 ---
 
-## 3. Cola de Tareas Atómicas (`T11.1..T11.3` para Fase C3.2)
+## 3. Cola de Tareas Atómicas (`T1..T2`)
 
 | ID | Estado | Modelo (`implementer` / `auditor`) | Archivo de Sub-plan / Fase | Descripción de la Tarea Atómica | Archivos Permitidos (`LX-LY`) | Criterio de Verificación | Commit Previsto |
 | :--- | :---: | :---: | :--- | :--- | :--- | :--- | :--- |
-| `T11.1` | `[x]` | `flash` / `flash` | `C3.2 §T11.1` | Soporte de `default_account_id` en `POST /api/cartera/assets` con validación de broker/exchange activo e inserción en `cartera_listings`, más tests en `carteraCatalog.test.js` | `server/routes/carteraCatalog.js:L90-L190`, `server/routes/carteraCatalog.test.js:L120-L180` | `npm test` en verde; `POST /api/cartera/assets` persiste `default_account_id` | `feat(cartera-c3): T11.1 soporte de default_account_id en alta de activo` |
-| `T11.2` | `[x]` | `pro` / `flash` | `C3.2 §T11.2` | Selector de plataforma preferida en Paso 2 de `AssetSearchModal.jsx` y corrección de etiquetas de cuentas en `TradeModal.jsx` y `AssetModal.jsx` eliminando `currency` | `client/src/components/cartera/modals/AssetSearchModal.jsx`, `client/src/components/cartera/modals/TradeModal.jsx:L100-L120`, `client/src/components/cartera/modals/AssetModal.jsx:L790-L805` | `npm run build` y `npm --prefix client run lint` en verde; selectores muestran nombre limpio | `feat(cartera-c3): T11.2 selector de plataforma en alta y correccion de etiquetas de cuentas` |
-| `T11.3` | `[x]` | `flash` / `flash` | `C3.2 §T11.3` | Actualizar `PROJECT_INDEX.md` documentando el soporte de `default_account_id` en `POST /api/cartera/assets` y en `AssetSearchModal.jsx` | `PROJECT_INDEX.md` | `npm test`, `npm run build` y `npm --prefix client run lint` en verde | `docs(cartera-c3): T11.3 actualizar PROJECT_INDEX con alta de plataforma preferida` |
+| `T1` | `[ ]` | `pro` / `flash` | `Dashboard §T1` | Rediseño integral y simplificación de `CapitalProjectionCard.jsx`: remover los 3 modos abstractos, inputs de sueldo/gastos teóricos, calculadora de metas y tabla gigante de meses; implementar UI compacta con las 5 respuestas clave (Dinero Hoy, Compromisos Inmediatos, Colchón Libre Real, Semáforo de Solvencia Verde/Ámbar/Rojo y Predicción automática 3M/6M con AreaChart limpio en modo realista sin perillas). | `client/src/components/CapitalProjectionCard.jsx` | `npm run build` y `npm --prefix client run lint` en verde sin errores ni warnings; `npm test` en verde; componente renderiza sin perillas manuales | `feat(dashboard): T1 redisenar y simplificar CapitalProjectionCard eliminando sobrecarga y agregando indicador de solvencia` |
+| `T2` | `[ ]` | `flash` / `flash` | `Dashboard §T2` | Actualizar `PROJECT_INDEX.md` documentando la versión simplificada de `CapitalProjectionCard.jsx` y su consumo directo del modo de proyección realista automático sin perillas manuales. | `PROJECT_INDEX.md` | `npm test`, `npm run build` y `npm --prefix client run lint` en verde | `docs(dashboard): T2 actualizar PROJECT_INDEX con rediseño simplificado de proyeccion de capital` |
 
 ---
 
 ## 4. Bitácora de Ejecución y Auditoría
 
-- `2026-10-18`: Fases C3 y C3.1 completadas (`T1..T9`, `T10.1..T10.7`).
-- `2026-10-18`: Planificación de extensión C3.2 (`T11.1..T11.3`) aprobada por el usuario y registrada en `MEMORY/active_tasks.md` (`EN_PROGRESO`).
-- `2026-10-18`: `T11.1` (`server/routes/carteraCatalog.js`, `server/routes/carteraCatalog.test.js`) ejecutada por `implementer` (`flash`), aprobada por `auditor` (`flash`, 243 tests verdes, validación de broker/exchange activa) y commiteada (`b7102d6`).
-- `2026-10-18`: `T11.2` (`client/src/components/cartera/modals/AssetSearchModal.jsx`, `TradeModal.jsx`, `AssetModal.jsx`) ejecutada por `implementer` (`pro`), aprobada por `auditor` (`flash`, build y lint OK, selector en alta y etiquetas limpias) y commiteada (`d31c1fb`).
-- `2026-10-18`: `T11.3` (`PROJECT_INDEX.md`) ejecutada por `implementer` (`flash`), aprobada por `auditor` (`flash`, 243 tests verdes, build y lint OK) y commiteada (`d9b9a89`). Fase C3.2 completada con éxito.
+- `2026-10-18`: Fases C3, C3.1 y C3.2 completadas con éxito.
+- `2026-10-19`: Planificación de rediseño de `CapitalProjectionCard.jsx` (`T1..T2`) registrada en `MEMORY/active_tasks.md` en estado `PENDIENTE_APROBACION`.
