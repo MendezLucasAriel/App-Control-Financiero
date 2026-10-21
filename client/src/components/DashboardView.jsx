@@ -28,6 +28,7 @@ import {
 import AntExpenseRadar from './AntExpenseRadar';
 import RunwayCard from './RunwayCard';
 import NetWorthStrip from './accounts/NetWorthStrip';
+import PacingCard from './PacingCard.jsx';
 import { formatMoney, formatMonthName } from '../utils/format';
 
 const COLORS = [
@@ -311,6 +312,13 @@ export default function DashboardView({
       </div>
 
       <NetWorthStrip refreshKey={refreshKey} onNavigate={() => onNavigateToTab('accounts')} />
+
+      {/* Ritmo y Control de Gasto Mensual (Pacing) */}
+      <PacingCard
+        currentMonth={currentMonth}
+        currency={currency}
+        refreshKey={refreshKey}
+      />
 
       {/* Runway de Emergencia y Desendeudamiento */}
       <RunwayCard refreshKey={refreshKey} />
