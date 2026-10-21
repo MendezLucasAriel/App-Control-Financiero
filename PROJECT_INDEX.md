@@ -3,7 +3,7 @@
 > **⚠️ PROTOCOLO OBLIGATORIO DE MANTENIMIENTO PARA LA IA (Antigravity):**
 > Este documento es la fuente de verdad arquitectónica del proyecto. Cada vez que desarrollemos o modifiquemos una funcionalidad, agreguemos endpoints, creemos componentes o alteremos el esquema de base de datos, **la IA DEBE actualizar este archivo** para mantener sincronizado el mapa de navegación rápido y evitar inspecciones de carpetas innecesarias o pérdida de contexto entre sesiones.
 >
-> *Última actualización: 2026-10-21 (Fase C4B - Auto-registro de activos IBKR y plataforma preferida completada)*
+> *Última actualización: 2026-10-21 (Plan Runway - Motor de supervivencia y desendeudamiento futuro completado)*
 
 ---
 
@@ -36,7 +36,8 @@ Control-Financiero-AntiGravity/
 │   │   ├── v2_SISTEMA_MULTI_AGENTE_ATOMIC.md # Documento histórico de arquitectura v2
 │   │   └── tasks_v2/               # Tareas atómicas históricas v2 (T1..T6)
 │   ├── plan-cartera/               # Plan de implementación modular del nuevo módulo Cartera de Inversiones
-│   └── plan-inversiones/           # Planes y especificaciones del módulo previo
+│   ├── plan-inversiones/           # Planes y especificaciones del módulo previo
+│   └── plan-runway/                # Plan de implementación del módulo de Runway de Emergencia y desendeudamiento
 ├── SECURITY_AUDIT.md               # Informe de auditoría de seguridad, vulnerabilidades y plan de mitigación
 ├── DEPENDENCIES.md                 # Catálogo detallado de librerías, versiones validadas y guía de instalación
 ├── GUIA_WHISPER.md                 # Guía paso a paso y comandos para instalar Whisper.cpp y modelos en cualquier ruta de Windows
@@ -87,6 +88,8 @@ Control-Financiero-AntiGravity/
 │   │   ├── carteraTrades.test.js   # Tests de integración HTTP de operaciones y posiciones (10 escenarios C3)
 │   │   ├── carteraImport.js        # Endpoints REST de importación de extractos (preview, confirmación atómica con auto-registro de activos y plataforma preferida, lotes y deshecho de IBKR Flex Query)
 │   │   ├── carteraImport.test.js   # Tests de integración HTTP de importación de operaciones IBKR y auto-registro en catálogo
+│   │   ├── runway.js               # Motor de cálculo y endpoint de Runway de Emergencia y supervivencia (meses de cobertura y desendeudamiento)
+│   │   ├── runway.test.js          # Tests unitarios y de integración de Runway de Emergencia
 │   │   └── cartera.test.js         # Tests de integración HTTP de catálogo, enriquecimiento externo, categorías y watchlists
 │   ├── services/
 │   │   ├── accountQueries.js       # Consultas de cuentas, cotizaciones y settings (desacopladas de cartera)
@@ -152,7 +155,7 @@ Control-Financiero-AntiGravity/
         ├── index.css / App.css     # Estilos globales y temas oscuros
         ├── components/             # Componentes de vistas, tarjetas y modales
         │   ├── Header.jsx          # Barra de navegación superior, selector de mes y accesos rápidos
-        │   ├── DashboardView.jsx   # Vista principal bimonetaria con KPIs (conmutador ARS/USD e indicador contraparte simultáneo en esquina), franja de patrimonio neto y gráficos
+        │   ├── DashboardView.jsx   # Vista principal bimonetaria con KPIs (conmutador ARS/USD e indicador contraparte simultáneo en esquina), franja de patrimonio neto, Runway de Emergencia (RunwayCard) y gráficos
         │   ├── TransactionsView.jsx# Vista de movimientos con filtros avanzados, búsqueda, comprobantes y badge de cuenta
         │   ├── AccountsView.jsx    # Hub integral de Cuentas, liquidez multimoneda (ARS/USD/USDT), operaciones (crear, transferir, convertir FX, ajustar, vincular medios de pago), modo de ordenamiento interactivo (drag-and-drop / flechas con actualización optimista) e historial integrado
         │   ├── AccountsHistory.jsx # Historial operativo de Cuentas con 3 pestañas (Conversiones FX con Dólar Promedio, Transferencias y Movimientos) y filtro por cuenta
@@ -162,7 +165,7 @@ Control-Financiero-AntiGravity/
         │   ├── CategoryAnalyticsView.jsx # Vista dedicada de Distribución & Porcentajes con selector bimonetario ARS/USD y aislamiento estricto (Sunburst / Pie)
         │   ├── CategoriesManager.jsx # Gestión de categorías y creación de subdivisiones
         │   ├── AntExpenseRadar.jsx # Tarjeta de análisis y proyección de gastos hormiga
-        │   ├── CapitalProjectionCard.jsx # Control de Capital multimoneda (3 modos: Dinero Restante, Sueldo Fijos, Ahorro Real con Gastos Teóricos 3M) + Calculadora de Meta de Ahorro
+        │   ├── RunwayCard.jsx              # Tarjeta de Runway de Emergencia (supervivencia, semáforo de salud y desendeudamiento progresivo)
         │   ├── SmartUploadModal.jsx # Modal para subir/pegar imágenes y escanear comprobantes con IA (con selector opcional de cuenta)
         │   ├── QuickExpenseModal.jsx # Modal de carga manual rápida para gastos normales u hormiga (con selector opcional de cuenta)
         │   ├── CreditCardModal.jsx # Modal de creación y edición de tarjetas de crédito
@@ -216,7 +219,7 @@ Control-Financiero-AntiGravity/
         │           ├── TradeModal.jsx  # Compra y venta de activos con preview de PPP y validación de liquidez
         │           └── YieldModal.jsx  # Registro de rentas/dividendos con retención e ingreso espejo
         ├── services/
-        │   └── api.js              # Cliente HTTP centralizado con llamadas a todos los endpoints (incluye activos, trades, rentas, estrategias, vinculación de medios de pago, cola de mercado y deep-dive)
+        │   └── api.js              # Cliente HTTP centralizado con llamadas a todos los endpoints (incluye activos, trades, rentas, estrategias, vinculación de medios de pago, cola de mercado, deep-dive y runway)
         └── utils/
             ├── format.js           # Formateadores de moneda (formatCurrency, formatMoney), cantidades (formatQuantity), porcentajes (formatPct), normalización decimal (normalizeDecimalInput) y cálculo de ciclo de cuotas (calculateInstallmentStartMonth)
             └── viewModes.js        # Configuración de modos de vista (Simple, Estándar, Pro, Personalizado) y resolución de pestañas visibles en la barra superior
@@ -472,6 +475,11 @@ Base de datos SQLite secundaria e independiente (`data/market_fundamentals.db`),
 - `GET /api/cartera/import/batches`: Lista los últimos 20 lotes de importación registrados en `cartera_import_batches`, calculando dinámicamente `trades_left` (operaciones del lote que continúan activas en el sistema).
 - `DELETE /api/cartera/import/batches/:id`: Deshacer transaccional de un lote de importación en `withTransaction`. Elimina todas las operaciones vinculadas al lote y sus respectivos movimientos en el ledger (bloquea con 400 si revertir alguna compra provocaría tenencia negativa en operaciones posteriores).
 
+### R. Runway de Emergencia (`server/routes/runway.js`)
+- `GET /api/runway`: Motor de supervivencia y desendeudamiento futuro.
+  - Parámetros: `mode` ('ars' [default] | 'consolidated'), `months_ahead` (1 a 60, default 24), `start_month` (YYYY-MM).
+  - Devuelve: `liquid_capital` (desglose ARS, USD, USDT, CCL de referencia y total efectivo), `runway_months`, `break_date` (fecha estimada de quiebre o null), `status` ('danger' | 'warning' | 'healthy') y `monthly_commitments` proyectando mes a mes los gastos fijos vigentes y el vencimiento de cuotas de tarjeta de crédito (desendeudamiento visible).
+
 ---
 
 ## 4. 🖥️ Mapeo del Frontend (`client/src/`)
@@ -481,7 +489,7 @@ Base de datos SQLite secundaria e independiente (`data/market_fundamentals.db`),
 - Incrementa `refreshKey`, disparando la recarga en vivo de `TransactionsView`, `CategoryAnalyticsView` e `InvestmentsView` (con sus sub-paneles de cuentas, portfolio e historial).
 - Invoca `loadData()`, actualizando el estado global `analytics` que alimenta inmediatamente a `DashboardView`.
 - Conserva el mes actualmente visualizado por el usuario para no interrumpir la navegación histórica.
-1. `'dashboard'`: Renderiza `DashboardView.jsx` (resumen general, tarjetas métricas, franja de patrimonio neto `NetWorthStrip`, gráficos globales y radar hormiga; enlace de "Ver detalle" navega a Cuentas).
+1. `'dashboard'`: Renderiza `DashboardView.jsx` (resumen general, tarjetas métricas, franja de patrimonio neto `NetWorthStrip`, tarjeta de Runway de Emergencia `RunwayCard.jsx` [integrada con `fetchRunway` de `api.js` para simulación de supervivencia y desendeudamiento en modo ARS o Consolidado], gráficos globales y radar hormiga; enlace de "Ver detalle" navega a Cuentas).
 2. `'transactions'`: Renderiza `TransactionsView.jsx` (tabla de movimientos con badge de cuenta vinculada, filtros, paginación, comprobantes, exportar e importar CSV).
 3. `'accounts'`: Renderiza `AccountsView.jsx` (hub de Cuentas con botonera, liquidez multimoneda ARS/USD/USDT, operaciones, botón "Cargar cotización", reordenamiento interactivo e historial integrado).
 4. `'fixed-expenses'`: Renderiza `FixedExpensesView.jsx` (administración y versionador de gastos fijos, estados de pago).
