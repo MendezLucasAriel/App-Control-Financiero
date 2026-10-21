@@ -3,7 +3,7 @@
 > **⚠️ PROTOCOLO OBLIGATORIO DE MANTENIMIENTO PARA LA IA (Antigravity):**
 > Este documento es la fuente de verdad arquitectónica del proyecto. Cada vez que desarrollemos o modifiquemos una funcionalidad, agreguemos endpoints, creemos componentes o alteremos el esquema de base de datos, **la IA DEBE actualizar este archivo** para mantener sincronizado el mapa de navegación rápido y evitar inspecciones de carpetas innecesarias o pérdida de contexto entre sesiones.
 >
-> *Última actualización: 2026-10-21 (Plan Runway - Motor de supervivencia y desendeudamiento futuro completado)*
+> *Última actualización: 2026-10-21 (Plan Pacing - Ritmo de gasto y predicción mensual completado)*
 
 ---
 
@@ -37,6 +37,7 @@ Control-Financiero-AntiGravity/
 │   │   └── tasks_v2/               # Tareas atómicas históricas v2 (T1..T6)
 │   ├── plan-cartera/               # Plan de implementación modular del nuevo módulo Cartera de Inversiones
 │   ├── plan-inversiones/           # Planes y especificaciones del módulo previo
+│   ├── plan-pacing/                # Plan de Pacing de Gastos y Predicción Mensual
 │   └── plan-runway/                # Plan de implementación del módulo de Runway de Emergencia y desendeudamiento
 ├── SECURITY_AUDIT.md               # Informe de auditoría de seguridad, vulnerabilidades y plan de mitigación
 ├── DEPENDENCIES.md                 # Catálogo detallado de librerías, versiones validadas y guía de instalación
@@ -90,6 +91,8 @@ Control-Financiero-AntiGravity/
 │   │   ├── carteraImport.test.js   # Tests de integración HTTP de importación de operaciones IBKR y auto-registro en catálogo
 │   │   ├── runway.js               # Motor de cálculo y endpoint de Runway de Emergencia y supervivencia (meses de cobertura y desendeudamiento)
 │   │   ├── runway.test.js          # Tests unitarios y de integración de Runway de Emergencia
+│   │   ├── pacing.js               # Motor de cálculo y endpoint de ritmo de gasto mensual y proyección (pacing)
+│   │   ├── pacing.test.js          # Tests unitarios y de integración de Pacing y proyección de gasto
 │   │   └── cartera.test.js         # Tests de integración HTTP de catálogo, enriquecimiento externo, categorías y watchlists
 │   ├── services/
 │   │   ├── accountQueries.js       # Consultas de cuentas, cotizaciones y settings (desacopladas de cartera)
@@ -155,7 +158,7 @@ Control-Financiero-AntiGravity/
         ├── index.css / App.css     # Estilos globales y temas oscuros
         ├── components/             # Componentes de vistas, tarjetas y modales
         │   ├── Header.jsx          # Barra de navegación superior, selector de mes y accesos rápidos
-        │   ├── DashboardView.jsx   # Vista principal bimonetaria con KPIs (conmutador ARS/USD e indicador contraparte simultáneo en esquina), franja de patrimonio neto, Runway de Emergencia (RunwayCard) y gráficos
+        │   ├── DashboardView.jsx   # Vista principal bimonetaria con KPIs (conmutador ARS/USD e indicador contraparte simultáneo en esquina), franja de patrimonio neto, ritmo de gasto (PacingCard), Runway de Emergencia (RunwayCard) y gráficos
         │   ├── TransactionsView.jsx# Vista de movimientos con filtros avanzados, búsqueda, comprobantes y badge de cuenta
         │   ├── AccountsView.jsx    # Hub integral de Cuentas, liquidez multimoneda (ARS/USD/USDT), operaciones (crear, transferir, convertir FX, ajustar, vincular medios de pago), modo de ordenamiento interactivo (drag-and-drop / flechas con actualización optimista) e historial integrado
         │   ├── AccountsHistory.jsx # Historial operativo de Cuentas con 3 pestañas (Conversiones FX con Dólar Promedio, Transferencias y Movimientos) y filtro por cuenta
@@ -165,6 +168,7 @@ Control-Financiero-AntiGravity/
         │   ├── CategoryAnalyticsView.jsx # Vista dedicada de Distribución & Porcentajes con selector bimonetario ARS/USD y aislamiento estricto (Sunburst / Pie)
         │   ├── CategoriesManager.jsx # Gestión de categorías y creación de subdivisiones
         │   ├── AntExpenseRadar.jsx # Tarjeta de análisis y proyección de gastos hormiga
+        │   ├── PacingCard.jsx          # Widget de ritmo de gasto mensual (termómetro visual de días vs variables, proyección y semáforo)
         │   ├── RunwayCard.jsx              # Tarjeta de Runway de Emergencia (supervivencia, semáforo de salud y desendeudamiento progresivo)
         │   ├── SmartUploadModal.jsx # Modal para subir/pegar imágenes y escanear comprobantes con IA (con selector opcional de cuenta)
         │   ├── QuickExpenseModal.jsx # Modal de carga manual rápida para gastos normales u hormiga (con selector opcional de cuenta)
@@ -219,7 +223,7 @@ Control-Financiero-AntiGravity/
         │           ├── TradeModal.jsx  # Compra y venta de activos con preview de PPP y validación de liquidez
         │           └── YieldModal.jsx  # Registro de rentas/dividendos con retención e ingreso espejo
         ├── services/
-        │   └── api.js              # Cliente HTTP centralizado con llamadas a todos los endpoints (incluye activos, trades, rentas, estrategias, vinculación de medios de pago, cola de mercado, deep-dive y runway)
+        │   └── api.js              # Cliente HTTP centralizado con llamadas a todos los endpoints (incluye activos, trades, rentas, estrategias, vinculación de medios de pago, cola de mercado, deep-dive, runway y pacing)
         └── utils/
             ├── format.js           # Formateadores de moneda (formatCurrency, formatMoney), cantidades (formatQuantity), porcentajes (formatPct), normalización decimal (normalizeDecimalInput) y cálculo de ciclo de cuotas (calculateInstallmentStartMonth)
             └── viewModes.js        # Configuración de modos de vista (Simple, Estándar, Pro, Personalizado) y resolución de pestañas visibles en la barra superior
@@ -480,6 +484,12 @@ Base de datos SQLite secundaria e independiente (`data/market_fundamentals.db`),
   - Parámetros: `mode` ('ars' [default] | 'consolidated'), `months_ahead` (1 a 60, default 24), `start_month` (YYYY-MM).
   - Devuelve: `liquid_capital` (desglose ARS, USD, USDT, CCL de referencia y total efectivo), `runway_months`, `break_date` (fecha estimada de quiebre o null), `status` ('danger' | 'warning' | 'healthy') y `monthly_commitments` proyectando mes a mes los gastos fijos vigentes y el vencimiento de cuotas de tarjeta de crédito (desendeudamiento visible).
 
+### S. Ritmo de Gasto y Predicción Mensual (`server/routes/pacing.js`)
+- `GET /api/pacing`: Motor de pacing y proyección mensual.
+  - Parámetros: `month` (YYYY-MM), `currency` ('ARS' [default] | 'USD').
+  - Devuelve: `days` (total, elapsed, remaining, progress_pct), `variable_expenses` (accumulated, projected, daily_average, benchmark_3m, expected_to_date), `fixed_commitments` (fixed_expenses, installments, total), `total_monthly` (current_spent, projected_total, benchmark_total), `pacing` (ratio_pct, delta_pct, status: 'under_control' | 'warning' | 'danger').
+  - Lógica: Exclusión estricta de fijos y cuotas para aislar variables puros, benchmark móvil de 3 meses cerrados previos, y suavizado ponderado en los días 1 a 3 para mitigar volatilidad temprana.
+
 ---
 
 ## 4. 🖥️ Mapeo del Frontend (`client/src/`)
@@ -489,7 +499,7 @@ Base de datos SQLite secundaria e independiente (`data/market_fundamentals.db`),
 - Incrementa `refreshKey`, disparando la recarga en vivo de `TransactionsView`, `CategoryAnalyticsView` e `InvestmentsView` (con sus sub-paneles de cuentas, portfolio e historial).
 - Invoca `loadData()`, actualizando el estado global `analytics` que alimenta inmediatamente a `DashboardView`.
 - Conserva el mes actualmente visualizado por el usuario para no interrumpir la navegación histórica.
-1. `'dashboard'`: Renderiza `DashboardView.jsx` (resumen general, tarjetas métricas, franja de patrimonio neto `NetWorthStrip`, tarjeta de Runway de Emergencia `RunwayCard.jsx` [integrada con `fetchRunway` de `api.js` para simulación de supervivencia y desendeudamiento en modo ARS o Consolidado], gráficos globales y radar hormiga; enlace de "Ver detalle" navega a Cuentas).
+1. `'dashboard'`: Renderiza `DashboardView.jsx` (resumen general, tarjetas métricas, franja de patrimonio neto `NetWorthStrip`, tarjeta de ritmo de gasto `PacingCard.jsx` [integrada con `fetchPacing` de `api.js` para termómetro de consumo vs días del mes, proyección y semáforo visual], tarjeta de Runway de Emergencia `RunwayCard.jsx` [integrada con `fetchRunway` de `api.js` para simulación de supervivencia y desendeudamiento en modo ARS o Consolidado], gráficos globales y radar hormiga; enlace de "Ver detalle" navega a Cuentas).
 2. `'transactions'`: Renderiza `TransactionsView.jsx` (tabla de movimientos con badge de cuenta vinculada, filtros, paginación, comprobantes, exportar e importar CSV).
 3. `'accounts'`: Renderiza `AccountsView.jsx` (hub de Cuentas con botonera, liquidez multimoneda ARS/USD/USDT, operaciones, botón "Cargar cotización", reordenamiento interactivo e historial integrado).
 4. `'fixed-expenses'`: Renderiza `FixedExpensesView.jsx` (administración y versionador de gastos fijos, estados de pago).
