@@ -10,7 +10,7 @@
 
 | Tarea | Nombre Corto | Dificultad | Modelo | Auditoría | Archivos Involucrados |
 | :---: | :--- | :---: | :---: | :---: | :--- |
-| **[ ] T1** | Backend Pacing Router & Engine | Alta | `pro` | Requerida (`auditor_intermediate`) | `server/routes/pacing.js` |
+| **[x] T1** | Backend Pacing Router & Engine | Alta | `pro` | Requerida (`auditor_intermediate`) | `server/routes/pacing.js` | Commit: `548c56a` |
 | **[ ] T2** | Registro en Index & Tests Unitarios | Media | `flash` | Requerida (`auditor_intermediate`) | `server/index.js`, `server/routes/pacing.test.js` |
 | **[ ] T3** | API Service & PacingCard Component | Media | `pro` | Requerida (`auditor_intermediate`) | `client/src/services/api.js`, `client/src/components/PacingCard.jsx` |
 | **[ ] T4** | Integración DashboardView | Baja | `flash` | Fast-Check (Orquestador) | `client/src/components/DashboardView.jsx` |
