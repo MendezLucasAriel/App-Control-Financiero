@@ -56,7 +56,15 @@ Precios oficiales estándar de referencia por millón de tokens (USD / 1M tokens
 | `auditor_T4` | auditor_intermediate | `flash` | 1.850 | 0 | 480 | 44s | $0.00028 |
 | `implementer_T5` | implementer | `flash` | 1.650 | 0 | 480 | 184s (3m 04s) | $0.00027 |
 | `auditor_T5` | auditor_intermediate | `flash` | 16.500 | 0 | 850 | 95s (1m 35s) | $0.00149 |
-| **TOTAL PARCIAL C4** | — | — | **73.450** | **50.800** | **10.530** | **2.334s (38,9m)** | **$0.03003 USD** |
+| `implementer_T6` | implementer | `flash` | 2.540 | 1.820 | 1.850 | 233s (3m 53s) | $0.00078 |
+| `auditor_T6` | auditor_intermediate | `flash` | 22.500 | 20.500 | 1.200 | 70s (1m 10s) | $0.00243 |
+| `implementer_T7` | implementer | `flash` | 4.850 | 0 | 920 | 269s (4m 29s) | $0.00064 |
+| `implementer_T8` | implementer | `pro` | 1.850 | 0 | 1.220 | 382s (6m 22s) | $0.00841 |
+| `auditor_T8` | auditor_intermediate | `flash` | 1.250 | 0 | 280 | 52s | $0.00018 |
+| `implementer_T9` | implementer | `flash` | 11.500 | 0 | 1.250 | 323s (5m 23s) | $0.00124 |
+| `implementer_T10` | implementer | `flash` | 1.240 | 18.500 | 950 | 282s (4m 42s) | $0.00072 |
+| `auditor_final` (Auditoría Cierre) | auditor_final | `flash` | 5.000 | 24.000 | 1.200 | 300s (5m 00s) | $0.00119 |
+| **TOTAL CONSOLIDADO C4** | — | — | **124.180** | **115.620** | **19.400** | **4.245s (70,8m)** | **$0.04562 USD** |
 
 ---
 

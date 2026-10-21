@@ -9,7 +9,7 @@
 
 | Plan / Fase | Ruta de Carpeta | Estado | Tarea Actual | Modelo | Responsable |
 | :--- | :--- | :---: | :---: | :---: | :---: |
-| `cartera_c4` | `docs/plan-cartera/C4_importador_ibkr` | `EN_PROGRESO` | `T4` | `pro` | `implementer` |
+| `cartera_c4` | `docs/plan-cartera/C4_importador_ibkr` | `COMPLETADO` | Todas (T1-T10) | — | — |
 | `atomic_v5` | `docs/atomic_(skill)` | `EN_PROGRESO` | `T2` | `flash` | `implementer` |
 | `cartera_c3b` | `docs/plan-cartera/C3B_mercados_adicionales_crypto_etf_cedear` | `COMPLETADO` | Todas (T1-T12) | — | — |
 
