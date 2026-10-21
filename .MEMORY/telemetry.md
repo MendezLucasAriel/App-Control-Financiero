@@ -97,6 +97,21 @@ Precios oficiales estándar de referencia por millón de tokens (USD / 1M tokens
 
 ---
 
+### Plan Activo: `cartera_c4b` (`docs/plan-cartera/C4B_autoregistro_activos_ibkr`)
+
+- **Estado:** EN_PROGRESO (Etapa 3 - Bucle Ti)
+- **Fecha Inicio:** 2026-10-21
+- **Herramienta / Entorno:** Antigravity (Gemini Flash / Pro)
+
+| Agente / Instancia | Rol | Modelo | Tokens In | Cache In | Tokens Out | Tiempo (s) | Costo Est. USD |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| `implementer_T1` | implementer | `flash` | 15.800 | 98.000 | 3.100 | 60s | $0.00395 |
+| `implementer_T2` | implementer | `pro` | 4.850 | 12.000 | 1.350 | 58s | $0.01656 |
+| `auditor_T2` | auditor_intermediate | `flash` | 4.800 | 18.500 | 450 | 14s | $0.00084 |
+| `implementer_T3` | implementer | `pro` | 7.800 | 18.500 | 1.850 | 55s | $0.02478 |
+
+---
+
 ## 3. Protocolo Operativo de Telemetría
 
 1. **Emisión de Recibos:**
