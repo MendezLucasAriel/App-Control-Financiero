@@ -488,3 +488,10 @@ export async function fetchCarteraTrades(filters = {}) {
 export const createCarteraTrade = (data) => sendJson('POST', `${API_BASE}/cartera/trades`, data);
 export const updateCarteraTrade = (id, data) => sendJson('PUT', `${API_BASE}/cartera/trades/${id}`, data);
 export const deleteCarteraTrade = (id) => sendJson('DELETE', `${API_BASE}/cartera/trades/${id}`);
+
+// ---------------- Cartera: importador IBKR (C4) ----------------
+export const previewIbkrImport = (data) => sendJson('POST', `${API_BASE}/cartera/import/ibkr/preview`, data);
+export const confirmIbkrImport = (data) => sendJson('POST', `${API_BASE}/cartera/import/ibkr/confirm`, data);
+export const fetchImportBatches = () => sendJson('GET', `${API_BASE}/cartera/import/batches`);
+export const undoImportBatch = (id) => sendJson('DELETE', `${API_BASE}/cartera/import/batches/${id}`);
+

@@ -435,19 +435,19 @@ test('enqueueDeepDive enqueues 4 endpoints and respects 7-day completed cache', 
   marketDb.prepare("DELETE FROM cartera_api_queue WHERE symbol = 'DIVE_SYM'").run();
 
   try {
-    assert.deepEqual(DEEP_DIVE_ENDPOINTS, ['OVERVIEW', 'INCOME_STATEMENT', 'BALANCE_SHEET', 'CASH_FLOW']);
+    assert.deepEqual(DEEP_DIVE_ENDPOINTS, ['INCOME_STATEMENT', 'BALANCE_SHEET', 'CASH_FLOW']);
 
-    // First time: enqueues 4 tasks
+    // First time: enqueues 3 tasks
     const res1 = enqueueDeepDive('DIVE_SYM', 5);
     assert.equal(res1.symbol, 'DIVE_SYM');
-    assert.equal(res1.enqueued, 4);
+    assert.equal(res1.enqueued, 3);
     assert.equal(res1.alreadyQueued, 0);
     assert.equal(res1.cached, false);
 
-    // Second time while pending: 0 enqueued, 4 already queued, cached: true
+    // Second time while pending: 0 enqueued, 3 already queued, cached: true
     const res2 = enqueueDeepDive('DIVE_SYM', 5);
     assert.equal(res2.enqueued, 0);
-    assert.equal(res2.alreadyQueued, 4);
+    assert.equal(res2.alreadyQueued, 3);
     assert.equal(res2.cached, true);
 
     // Simulate completion in last 7 days
@@ -458,16 +458,16 @@ test('enqueueDeepDive enqueues 4 endpoints and respects 7-day completed cache', 
     assert.equal(res3.enqueued, 0);
     assert.equal(res3.cached, true);
 
-    // With force = true: re-enqueues 4 tasks despite recent completion
+    // With force = true: re-enqueues 3 tasks despite recent completion
     const res4 = enqueueDeepDive('DIVE_SYM', 5, { force: true });
-    assert.equal(res4.enqueued, 4);
+    assert.equal(res4.enqueued, 3);
     assert.equal(res4.cached, false);
   } finally {
     marketDb.prepare("DELETE FROM cartera_api_queue WHERE symbol = 'DIVE_SYM'").run();
   }
 });
 
-test('processQueue with OVERVIEW endpoint persists description_alphavantage and overview snapshot', async () => {
+test('processQueue with statements endpoints processes statements and updates queue status', async () => {
   const marketDb = getTestMarketDb();
   marketDb.prepare("DELETE FROM cartera_api_queue WHERE symbol = 'AV_TEST'").run();
   db.prepare("DELETE FROM cartera_api_calls WHERE symbol = 'AV_TEST'").run();
@@ -480,14 +480,6 @@ test('processQueue with OVERVIEW endpoint persists description_alphavantage and 
   try {
     enqueueDeepDive('AV_TEST', 10);
 
-    const mockOverview = async () => ({
-      Symbol: 'AV_TEST',
-      Description: 'Alpha Vantage qualitative business profile test.',
-      PERatio: '25.5',
-      Sector: 'Technology',
-      Industry: 'Consumer Electronics'
-    });
-
     const mockStatements = async () => ({ annualReports: [] });
 
     const initialCalls = getQueueStatus().callsToday;
@@ -496,25 +488,13 @@ test('processQueue with OVERVIEW endpoint persists description_alphavantage and 
       dailyBudget: initialCalls + 10,
       delayMs: 0,
       fetchers: {
-        getOverview: mockOverview,
         getIncomeStatement: mockStatements,
         getBalanceSheet: mockStatements,
         getCashFlow: mockStatements
       }
     });
 
-    assert.equal(res.processedCount, 4);
-
-    // Verify description_alphavantage was updated in cartera_assets
-    const row = db.prepare('SELECT description_alphavantage, sector, industry FROM cartera_assets WHERE id = ?').get(assetId);
-    assert.equal(row.description_alphavantage, 'Alpha Vantage qualitative business profile test.');
-    assert.equal(row.sector, 'Technology');
-    assert.equal(row.industry, 'Consumer Electronics');
-
-    // Verify snapshot was saved in cartera_fundamentals
-    const fRow = db.prepare("SELECT * FROM cartera_fundamentals WHERE asset_id = ? AND kind = 'overview' AND source = 'alphavantage'").get(assetId);
-    assert.ok(fRow);
-    assert.equal(fRow.pe_trailing, 25.5);
+    assert.equal(res.processedCount, 3);
   } finally {
     marketDb.prepare("DELETE FROM cartera_api_queue WHERE symbol = 'AV_TEST'").run();
     db.prepare("DELETE FROM cartera_api_calls WHERE symbol = 'AV_TEST'").run();

@@ -78,6 +78,7 @@ CREATE TABLE IF NOT EXISTS ejemplo (
 
 ### Template M3: Handover Receipt del Implementador
 *Emitido obligatoriamente por `implementer` al finalizar cada tarea `Ti`.*
+*(Nota de Telemetría: El campo de tiempo real Wall-Clock es medido y consolidado por el Orquestador al registrar en `.MEMORY/telemetry.md`, descartando estimaciones subjetivas del subagente).*
 
 ```markdown
 ### HANDOVER_RECEIPT [Ti]
@@ -86,7 +87,7 @@ CREATE TABLE IF NOT EXISTS ejemplo (
 - **Resultado de Smoke Test Local:** [Comando ejecutado y resultado]
 - **Verificación de Invariantes:** [Sin rutas hardcodeadas, sin float para dinero, withTransaction síncrono]
 - **Alertas / Casos Borde para el Auditor:** [Ninguno / Detalle específico]
-- **METRICAS:** [Tokens: In=... | Cache=... | Out=... | Tiempo=...s]
+- **METRICAS:** [Tokens: In=... | Cache=... | Out=... | Tiempo: medido por Orquestador]
 ```
 
 ---

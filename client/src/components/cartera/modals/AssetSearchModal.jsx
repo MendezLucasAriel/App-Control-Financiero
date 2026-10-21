@@ -39,7 +39,7 @@ function getExchangeBadgeClass(ex) {
   return 'bg-slate-800 text-slate-300 border border-slate-700';
 }
 
-export default function AssetSearchModal({ isOpen = true, categories = [], onClose, onSaved }) {
+export default function AssetSearchModal({ isOpen = true, categories = [], onClose, onSaved, initialQuery = '' }) {
   const [step, setStep] = useState(1);
 
   // Cuentas broker/exchange y plataforma preferida
@@ -63,7 +63,7 @@ export default function AssetSearchModal({ isOpen = true, categories = [], onClo
   };
 
   // Paso 1: Búsqueda
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(initialQuery || '');
   const [searching, setSearching] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
   const [results, setResults] = useState([]);
@@ -87,8 +87,8 @@ export default function AssetSearchModal({ isOpen = true, categories = [], onClo
   const [formError, setFormError] = useState(null);
   const [savedWarnings, setSavedWarnings] = useState(null);
 
-  const handleSearch = async () => {
-    const q = query.trim();
+  const handleSearch = async (overrideQuery) => {
+    const q = (typeof overrideQuery === 'string' ? overrideQuery : query).trim();
     if (!q) return;
 
     setSearching(true);
@@ -112,6 +112,15 @@ export default function AssetSearchModal({ isOpen = true, categories = [], onClo
       setSearching(false);
     }
   };
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const trimmed = (initialQuery || '').trim();
+    if (trimmed) {
+      handleSearch(trimmed);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, initialQuery]);
 
   const handleSelectSymbol = (item) => {
     setIsManual(false);

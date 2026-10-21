@@ -2,6 +2,7 @@
 
 > Registro acumulativo de consumo de tokens (Input, Cache Hit, Output), tiempos de respuesta y costos operativos estimados por agente, fase y plan.
 > Compatible con Google Antigravity (Gemini 2.5 / 3.0 / 3.8) y Claude Code (Haiku, Sonnet, Opus).
+> **Regla de Medición de Tiempo (Wall-Clock Real):** Los modelos de lenguaje no poseen reloj de sistema y alucinan estimaciones subjetivas (ej. 38s). El **Orquestador** es el responsable exclusivo de capturar el tiempo real de pared ($\Delta t = t_{\text{fin}} - t_{\text{inicio}}$) de cada subagente a través del reloj de sistema o timestamps del entorno (ej. `Worked for 12m` = `720s`), registrando la métrica real observada.
 
 ---
 
@@ -32,6 +33,41 @@ Precios oficiales estándar de referencia por millón de tokens (USD / 1M tokens
 
 ## 2. Registro Acumulativo por Plan
 
+### Plan Activo: `cartera_c4` (`docs/plan-cartera/C4_importador_ibkr`)
+
+- **Estado:** EN_PROGRESO (Etapa 2 - Co-Diseño y Spike T1)
+- **Fecha Inicio:** 2026-10-20
+- **Herramienta / Entorno:** Antigravity (Gemini Flash / Pro)
+
+| Agente / Instancia | Rol | Modelo | Tokens In | Cache In | Tokens Out | Tiempo (s) | Costo Est. USD |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| `scout_1` (csvParser + decimal) | scout | `flash` | 1.850 | 0 | 480 | 27s | $0.00028 |
+| `scout_2` (validation + ledger) | scout | `flash` | 1.250 | 0 | 380 | 29s | $0.00021 |
+| `scout_3` (positions + queries) | scout | `flash` | 2.100 | 0 | 390 | 35s | $0.00027 |
+| `scout_4` (catalog + trades) | scout | `flash` | 3.200 | 0 | 380 | 46s | $0.00035 |
+| `scout_5` (import + api) | scout | `flash` | 1.950 | 0 | 380 | 29s | $0.00026 |
+| `scout_6` (UI views + modal) | scout | `flash` | 1.250 | 0 | 380 | 30s | $0.00021 |
+| `scout_7` (db migrations) | scout | `flash` | 2.100 | 0 | 410 | 54s | $0.00028 |
+| `designer_lead` (co-diseño U1) | designer_lead | `pro` | 5.500 | 3.800 | 950 | 53s | $0.01281 |
+| `implementer_T2` | implementer | `flash` | 12.400 | 0 | 1.150 | 254s (4m 14s) | $0.00128 |
+| `implementer_T3` | implementer | `flash` | 4.800 | 18.500 | 1.550 | 625s (10m 25s) | $0.00117 |
+| `auditor_T3` | auditor_intermediate | `flash` | 15.200 | 28.500 | 950 | 85s (1m 25s) | $0.00196 |
+| `implementer_T4` | implementer | `pro` | 1.850 | 0 | 1.320 | 744s (12m 24s) | $0.00891 |
+| `auditor_T4` | auditor_intermediate | `flash` | 1.850 | 0 | 480 | 44s | $0.00028 |
+| `implementer_T5` | implementer | `flash` | 1.650 | 0 | 480 | 184s (3m 04s) | $0.00027 |
+| `auditor_T5` | auditor_intermediate | `flash` | 16.500 | 0 | 850 | 95s (1m 35s) | $0.00149 |
+| `implementer_T6` | implementer | `flash` | 2.540 | 1.820 | 1.850 | 233s (3m 53s) | $0.00078 |
+| `auditor_T6` | auditor_intermediate | `flash` | 22.500 | 20.500 | 1.200 | 70s (1m 10s) | $0.00243 |
+| `implementer_T7` | implementer | `flash` | 4.850 | 0 | 920 | 269s (4m 29s) | $0.00064 |
+| `implementer_T8` | implementer | `pro` | 1.850 | 0 | 1.220 | 382s (6m 22s) | $0.00841 |
+| `auditor_T8` | auditor_intermediate | `flash` | 1.250 | 0 | 280 | 52s | $0.00018 |
+| `implementer_T9` | implementer | `flash` | 11.500 | 0 | 1.250 | 323s (5m 23s) | $0.00124 |
+| `implementer_T10` | implementer | `flash` | 1.240 | 18.500 | 950 | 282s (4m 42s) | $0.00072 |
+| `auditor_final` (Auditoría Cierre) | auditor_final | `flash` | 5.000 | 24.000 | 1.200 | 300s (5m 00s) | $0.00119 |
+| **TOTAL CONSOLIDADO C4** | — | — | **124.180** | **115.620** | **19.400** | **4.245s (70,8m)** | **$0.04562 USD** |
+
+---
+
 ### Plan Activo: `atomic_v5` (`docs/atomic_(skill)`)
 
 - **Estado:** EN_PROGRESO
@@ -58,6 +94,31 @@ Precios oficiales estándar de referencia por millón de tokens (USD / 1M tokens
 - **Cache Hit Rate Global:** 40.40%
 - **Tiempo Acumulado:** 56.0s
 - **Costo Acumulado Provisorio:** $0.02337 USD
+
+---
+
+### Plan Activo: `cartera_c4b` (`docs/plan-cartera/C4B_autoregistro_activos_ibkr`)
+
+- **Estado:** EN_PROGRESO (Etapa 3 - Bucle Ti)
+- **Fecha Inicio:** 2026-10-21
+- **Herramienta / Entorno:** Antigravity (Gemini Flash / Pro)
+
+| Agente / Instancia | Rol | Modelo | Tokens In | Cache In | Tokens Out | Tiempo (s) | Costo Est. USD |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| `implementer_T1` | implementer | `flash` | 15.800 | 98.000 | 3.100 | 60s | $0.00395 |
+| `implementer_T2` | implementer | `pro` | 4.850 | 12.000 | 1.350 | 58s | $0.01656 |
+| `auditor_T2` | auditor_intermediate | `flash` | 4.800 | 18.500 | 450 | 14s | $0.00084 |
+| `implementer_T3` | implementer | `pro` | 7.800 | 18.500 | 1.850 | 55s | $0.02478 |
+| `auditor_final` | auditor_final | `flash` | 5.200 | 24.000 | 1.200 | 45s | $0.00120 |
+
+#### Métricas Consolidadas Finales `cartera_c4b`:
+- **Total Tokens Input (Neto):** 38.450
+- **Total Tokens Cache In:** 171.000
+- **Total Tokens Output:** 7.950
+- **Tokens Totales Procesados:** 217.400
+- **Cache Hit Rate Global:** 81,64%
+- **Tiempo Acumulado Total:** 232s (3m 52s)
+- **Costo Acumulado Total:** $0.04733 USD
 
 ---
 

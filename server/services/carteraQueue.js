@@ -18,7 +18,7 @@ import { saveOverview } from './carteraRefresh.js';
 export const DEFAULT_DAILY_BUDGET = 25;
 export const DEFAULT_DELAY_MS = 15000;
 export const STATEMENT_ENDPOINTS = ['INCOME_STATEMENT', 'BALANCE_SHEET', 'CASH_FLOW'];
-export const DEEP_DIVE_ENDPOINTS = ['OVERVIEW', 'INCOME_STATEMENT', 'BALANCE_SHEET', 'CASH_FLOW'];
+export const DEEP_DIVE_ENDPOINTS = ['INCOME_STATEMENT', 'BALANCE_SHEET', 'CASH_FLOW'];
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 

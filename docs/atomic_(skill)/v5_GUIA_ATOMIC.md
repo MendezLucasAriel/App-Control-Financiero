@@ -463,7 +463,7 @@ Al iniciar Chat 2 con `/atomic continue <CARPETA_PLAN>`, por cada tarea pendient
 4. **Resolución y Circuit Breaker:**
    - Si `REJECTED` (Fallo 1): Re-invocación a `implementer` con indicación de línea y causa raíz.
    - Si `REJECTED` (Fallo 2 consecutivo): **Circuit Breaker Activado determinísticamente**. Emisión inmediata del **Template U2 (Opciones A/B/C)** y detención total del flujo.
-   - Si `APPROVED`: Marca `[x]` en `plan_tasks.md`, ejecuta commit atómico en Git (`git add <rutas> ; git commit`), asienta progreso en bitácora y registra telemetría en `.MEMORY/telemetry.md`.
+   - Si `APPROVED`: Marca `[x]` en `plan_tasks.md`, ejecuta commit atómico en Git (`git add <rutas> ; git commit`), asienta progreso en bitácora y registra telemetría en `.MEMORY/telemetry.md` (el tiempo de ejecución debe ser el Wall-Clock real transcurrido entre el despacho del subagente y su retorno observado en el entorno, ej. `Worked for 12m` = `720s`, descartando estimaciones subjetivas del LLM).
 
 ### Etapa 4: Cierre Integral de Calidad, Suite y Reporte Final ($T_n$)
 1. La última tarea $T_n$ actualiza `PROJECT_INDEX.md` y la documentación del sistema.

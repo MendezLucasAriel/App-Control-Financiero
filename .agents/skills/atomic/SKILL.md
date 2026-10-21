@@ -1,4 +1,4 @@
----
+﻿---
 name: atomic
 description: >-
   Ejecuta el flujo de trabajo por Tareas Atómicas con Aislamiento de Contexto v5

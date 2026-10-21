@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Plus, Edit3, Trash2, Loader2, Info } from 'lucide-react';
+import { Plus, Edit3, Trash2, Loader2, Info, ArrowDownLeft } from 'lucide-react';
 import {
   ErrorBox,
   primaryButtonClass,
+  secondaryButtonClass,
   inputClass,
   amountColor
 } from '../common/ui';
@@ -14,6 +15,7 @@ import {
   deleteCarteraTrade
 } from '../../services/api';
 import TradeModal from './modals/TradeModal.jsx';
+import IbkrImportModal from './modals/IbkrImportModal.jsx';
 
 /**
  * Operations view for Cartera (Phase C3).
@@ -32,6 +34,7 @@ export default function OperationsView({ reloadToken = 0 }) {
   // Modal state
   const [tradeModalOpen, setTradeModalOpen] = useState(false);
   const [editingTrade, setEditingTrade] = useState(null);
+  const [isImportModalOpen, setIsImportModalOpen] = useState(false);
 
   // Active broker and exchange accounts
   const brokerAccounts = accounts.filter(
@@ -137,7 +140,7 @@ export default function OperationsView({ reloadToken = 0 }) {
           </div>
 
           {/* Botón Nueva operación */}
-          <div className="flex items-center">
+          <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => {
@@ -149,6 +152,14 @@ export default function OperationsView({ reloadToken = 0 }) {
             >
               <Plus className="w-4 h-4" />
               Nueva operación
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsImportModalOpen(true)}
+              className={secondaryButtonClass}
+            >
+              <ArrowDownLeft className="w-4 h-4" />
+              Importar de IBKR
             </button>
           </div>
         </div>
@@ -163,7 +174,7 @@ export default function OperationsView({ reloadToken = 0 }) {
         {assets.length === 0 && (
           <p className="text-xs text-slate-400 flex items-center gap-1.5">
             <Info className="w-3.5 h-3.5 shrink-0" />
-            Primero registrá activos en el Catálogo.
+            Primero registrá activos en el Catálogo para crear operaciones manuales, o importalos desde IBKR.
           </p>
         )}
       </div>
@@ -218,6 +229,11 @@ export default function OperationsView({ reloadToken = 0 }) {
                         <span className="text-emerald-400">Compra</span>
                       ) : (
                         <span className="text-rose-400">Venta</span>
+                      )}
+                      {trade.source === 'ibkr' && (
+                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700 font-medium ml-1.5">
+                          IBKR
+                        </span>
                       )}
                     </td>
 
@@ -324,6 +340,17 @@ export default function OperationsView({ reloadToken = 0 }) {
           assets={assets}
         />
       )}
+
+      {/* Modal de importación IBKR */}
+      <IbkrImportModal
+        isOpen={isImportModalOpen}
+        onClose={() => setIsImportModalOpen(false)}
+        onSuccess={() => {
+          setIsImportModalOpen(false);
+          loadData();
+        }}
+        accounts={accounts}
+      />
     </div>
   );
 }
