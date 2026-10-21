@@ -45,6 +45,7 @@ Control-Financiero-AntiGravity/
 ├── instalar_todo.bat               # Script batch instalador automático 1-clic (Node.js 22 LTS, dependencias y build)
 ├── instalar_dependencias.bat       # Script batch de instalación y actualización de dependencias con compilación de frontend
 ├── iniciar_app.bat                 # Script batch de Windows para arranque rápido con compilación previa automática del frontend (npm run build) y apertura en navegador
+├── detener_app.bat                 # Script batch de Windows 1-clic para detener y liberar los servidores en puertos 3001 y 5173
 ├── package.json                    # Dependencias globales (concurrently para dev)
 ├── data/                           # Almacenamiento local de base de datos SQLite
 │   ├── finanzas.db                 # Archivo de base de datos SQLite activa (ignorado en Git)
