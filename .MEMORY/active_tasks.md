@@ -9,7 +9,7 @@
 
 | Plan / Fase | Ruta de Carpeta | Estado | Tarea Actual | Modelo | Responsable |
 | :--- | :--- | :---: | :---: | :---: | :---: |
-| `plan_runway` | `docs/plan-runway` | `EN_PROGRESO` | `T2` | `flash` | `implementer` |
+| `plan_runway` | `docs/plan-runway` | `EN_PROGRESO` | `T3` | `pro` | `implementer` |
 | `cartera_c4b` | `docs/plan-cartera/C4B_autoregistro_activos_ibkr` | `COMPLETADO` | Todas (T1-T3) | — | — |
 | `cartera_c4` | `docs/plan-cartera/C4_importador_ibkr` | `COMPLETADO` | Todas (T1-T10) | — | — |
 | `atomic_v5` | `docs/atomic_(skill)` | `EN_PROGRESO` | `T2` | `flash` | `implementer` |

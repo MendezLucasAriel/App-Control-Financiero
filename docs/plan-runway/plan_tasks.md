@@ -11,7 +11,7 @@
 | Tarea | Nombre Corto | Dificultad | Modelo | Auditoría | Archivos Involucrados |
 | :---: | :--- | :---: | :---: | :---: | :--- |
 | **[x] T1** | Backend Runway Router & Engine | Alta | `pro` | Requerida | `server/routes/runway.js` | Commit: `94a843e` |
-| **[ ] T2** | Registro en Index & Smoke Tests | Media | `flash` | Requerida | `server/index.js`, `tests/runway.test.js` |
+| **[x] T2** | Registro en Index & Smoke Tests | Media | `flash` | Requerida | `server/index.js`, `tests/runway.test.js` | Commit: `a54f3c9` |
 | **[ ] T3** | API Service & RunwayCard UI | Media | `pro` | Requerida | `client/src/services/api.js`, `client/src/components/RunwayCard.jsx` |
 | **[ ] T4** | Integración Dashboard & Cleanup | Baja | `flash` | Fast-Check | `client/src/components/DashboardView.jsx`, `client/src/components/CapitalProjectionCard.jsx` |
 | **[ ] T5** | Documentación PROJECT_INDEX | Baja | `flash` | Fast-Check | `PROJECT_INDEX.md` |

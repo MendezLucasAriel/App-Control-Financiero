@@ -132,6 +132,8 @@ Precios oficiales estándar de referencia por millón de tokens (USD / 1M tokens
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
 | `implementer_T1` | implementer | `pro` | 12.400 | 18.500 | 1.350 | 238s (3m 58s) | $0.02803 |
 | `auditor_T1` | auditor_intermediate | `flash` | 1.850 | 0 | 380 | 48s | $0.00025 |
+| `implementer_T2` | implementer | `flash` | 5.820 | 0 | 1.240 | 287s (4m 47s) | $0.00081 |
+| `auditor_T2` | auditor_intermediate | `flash` | 1.850 | 0 | 320 | 50s | $0.00023 |
 
 ---
 
