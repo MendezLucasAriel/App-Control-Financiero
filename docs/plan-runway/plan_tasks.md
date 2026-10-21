@@ -1,7 +1,7 @@
 # Cola de Tareas Atómicas: Plan Runway de Emergencia (`plan-runway`)
 
 > **Ruta del Plan:** `docs/plan-runway/`  
-> **Estado:** `EN_PROGRESO`  
+> **Estado:** `COMPLETADO`  
 > **Objetivo:** Desacoplar el monolito `CapitalProjectionCard.jsx` de 961 líneas, creando el endpoint limpio `GET /api/runway` (sin tocar `server/routes/analytics.js`) y el componente focalizado `RunwayCard.jsx` con semáforo de emergencia y desendeudamiento progresivo.
 
 ---
@@ -14,7 +14,7 @@
 | **[x] T2** | Registro en Index & Smoke Tests | Media | `flash` | Requerida | `server/index.js`, `tests/runway.test.js` | Commit: `a54f3c9` |
 | **[x] T3** | API Service & RunwayCard UI | Media | `pro` | Requerida | `client/src/services/api.js`, `client/src/components/RunwayCard.jsx` | Commit: `3c2f193` |
 | **[x] T4** | Integración Dashboard & Cleanup | Baja | `flash` | Fast-Check | `client/src/components/DashboardView.jsx`, `client/src/components/CapitalProjectionCard.jsx` | Commit: `e64518d` |
-| **[ ] T5** | Documentación PROJECT_INDEX | Baja | `flash` | Fast-Check | `PROJECT_INDEX.md` |
+| **[x] T5** | Documentación PROJECT_INDEX | Baja | `flash` | Fast-Check | `PROJECT_INDEX.md` | Commit: `bba1e6f` |
 
 ---
 
