@@ -7,13 +7,14 @@
 
 ## 1. Dashboard de Planes en Vuelo y Registrados
 
-| Plan / Fase | Ruta de Carpeta | Estado | Tarea Actual | Modelo | Responsable |
-| :--- | :--- | :---: | :---: | :---: | :---: |
-| `plan_runway` | `docs/plan-runway` | `COMPLETADO` | Todas (T1-T5) | — | — |
-| `cartera_c4b` | `docs/plan-cartera/C4B_autoregistro_activos_ibkr` | `COMPLETADO` | Todas (T1-T3) | — | — |
-| `cartera_c4` | `docs/plan-cartera/C4_importador_ibkr` | `COMPLETADO` | Todas (T1-T10) | — | — |
-| `atomic_v5` | `docs/atomic_(skill)` | `EN_PROGRESO` | `T2` | `flash` | `implementer` |
-| `cartera_c3b` | `docs/plan-cartera/C3B_mercados_adicionales_crypto_etf_cedear` | `COMPLETADO` | Todas (T1-T12) | — | — |
+| Plan / Fase | Ruta de Carpeta | Estado | Tarea Actual | Dificultad | Modelo | Auditoría | Responsable |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| `plan_pacing` | `docs/plan-pacing` | `PENDIENTE_APROBACION` | — | Alta-Baja | `pro` / `flash` | Requerida / Fast-Check | `designer_lead` |
+| `plan_runway` | `docs/plan-runway` | `COMPLETADO` | Todas (T1-T5) | Alta-Baja | `pro` / `flash` | Requerida / Fast-Check | — |
+| `cartera_c4b` | `docs/plan-cartera/C4B_autoregistro_activos_ibkr` | `COMPLETADO` | Todas (T1-T3) | Media-Baja | `flash` | Requerida / Fast-Check | — |
+| `cartera_c4` | `docs/plan-cartera/C4_importador_ibkr` | `COMPLETADO` | Todas (T1-T10) | Alta-Baja | `pro` / `flash` | Requerida / Fast-Check | — |
+| `atomic_v5` | `docs/atomic_(skill)` | `EN_PROGRESO` | `T2` | Media | `flash` | Requerida | `implementer` |
+| `cartera_c3b` | `docs/plan-cartera/C3B_mercados_adicionales_crypto_etf_cedear` | `COMPLETADO` | Todas (T1-T12) | Alta-Baja | `pro` / `flash` | Requerida / Fast-Check | — |
 
 ---
 
@@ -38,13 +39,13 @@ Para erradicar el cuello de botella de contexto global y permitir la ejecución 
 ## 3. Regla de Resolución de Invocación (`/atomic continue`)
 
 - **Invocación con Ruta Explícita (`/atomic continue <ruta>`):**
-  - El orquestador opera de forma directa e independiente sobre la carpeta indicada (ej. `/atomic continue docs/atomic_(skill)`).
-  - Lee `<ruta>/plan_tasks.md` (o `<ruta>/<prefijo>_plan_tasks.md`) y procesa la siguiente tarea pendiente (`[ ]` o `[/]`).
+   - El orquestador opera de forma directa e independiente sobre la carpeta indicada (ej. `/atomic continue docs/atomic_(skill)`).
+   - Lee `<ruta>/plan_tasks.md` (o `<ruta>/<prefijo>_plan_tasks.md`) y procesa la siguiente tarea pendiente (`[ ]` o `[/]`).
 - **Invocación sin Argumentos (`/atomic continue`):**
-  - El orquestador consulta la tabla de la Sección 1 de este dashboard global (`active_tasks.md`).
-  - Busca el plan que tenga `Estado: EN_PROGRESO`.
-  - Si hay un único plan en progreso, toma su `Ruta de Carpeta` automáticamente.
-  - Si no hay planes en progreso o coexisten múltiples planes en progreso, detiene la ejecución y solicita al usuario desambiguar indicando la ruta.
+   - El orquestador consulta la tabla de la Sección 1 de este dashboard global (`active_tasks.md`).
+   - Busca el plan que tenga `Estado: EN_PROGRESO`.
+   - Si hay un único plan en progreso, toma su `Ruta de Carpeta` automáticamente.
+   - Si no hay planes en progreso o coexisten múltiples planes en progreso, detiene la ejecución y solicita al usuario desambiguar indicando la ruta.
 
 ---
 
