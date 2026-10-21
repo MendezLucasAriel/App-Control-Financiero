@@ -462,6 +462,19 @@ export async function fetchCarteraRefreshStatus() {
 }
 export const setCarteraManualPrice = (listingId, data) => sendJson('PUT', `${API_BASE}/cartera/market/listings/${listingId}/price`, data);
 export const deleteCarteraManualPrice = (listingId) => sendJson('DELETE', `${API_BASE}/cartera/market/listings/${listingId}/price`);
+export async function requestAssetDeepDive(id) {
+  const res = await fetch(`${API_BASE}/cartera/market/assets/${id}/deep-dive`, { method: 'POST' });
+  return res.json();
+}
+export async function fetchCarteraQueueStatus() {
+  const res = await fetch(`${API_BASE}/cartera/market/queue/status`);
+  return res.json();
+}
+export async function retryCarteraQueue() {
+  const res = await fetch(`${API_BASE}/cartera/market/queue/retry`, { method: 'POST' });
+  return res.json();
+}
+
 
 // ---------------- Cartera: trades and positions (C3) ----------------
 export async function fetchCarteraPositions(filters = {}) {

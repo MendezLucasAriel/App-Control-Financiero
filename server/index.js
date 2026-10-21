@@ -26,6 +26,7 @@ import carteraTradesRouter from './routes/carteraTrades.js';
 import { startTelegramBot } from './services/telegramBot.js';
 import { registerAssetValuationProvider } from './services/assetValuation.js';
 import { loadCarteraPositions } from './services/carteraQueries.js';
+import { backfillYahooAssetProfiles } from './services/carteraRefresh.js';
 
 dotenv.config();
 
@@ -116,5 +117,12 @@ app.listen(PORT, HOST, () => {
     }
   }).catch((err) => {
     console.error('[TelegramBot] No se pudo inicializar:', err.message);
+  });
+  backfillYahooAssetProfiles().then((count) => {
+    if (count > 0) {
+      console.log(`[Cartera] Backfill de perfiles completado para ${count} activo(s).`);
+    }
+  }).catch((err) => {
+    console.error('[Cartera] Error en backfill inicial de perfiles:', err.message);
   });
 });

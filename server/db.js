@@ -430,6 +430,8 @@ export function initDatabase() {
       sector TEXT,
       industry TEXT,
       description TEXT,
+      description_yahoo TEXT,
+      description_alphavantage TEXT,
       my_call TEXT CHECK(my_call IS NULL OR my_call IN ('BUY', 'HOLD', 'HOLD_ROTATE', 'SELL')),
       my_thesis TEXT,
       my_call_updated_at TEXT,
@@ -514,6 +516,7 @@ export function initDatabase() {
       rec_sell INTEGER,
       rec_strong_sell INTEGER,
       latest_quarter TEXT,
+      description TEXT,
       roic REAL,
       fcf_ttm REAL,
       ebitda_ttm REAL,
@@ -553,11 +556,50 @@ export function initDatabase() {
       FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE RESTRICT
     );
     CREATE INDEX IF NOT EXISTS idx_cartera_trades_position ON cartera_trades(listing_id, account_id, date, id);
+
+    CREATE TABLE IF NOT EXISTS cartera_cedear_ratios (
+      ticker TEXT PRIMARY KEY,
+      underlying_ticker TEXT NOT NULL,
+      ratio_cedear INTEGER NOT NULL,
+      ratio_underlying INTEGER NOT NULL DEFAULT 1,
+      updated_at TEXT DEFAULT (datetime('now'))
+    );
+
+    INSERT OR IGNORE INTO cartera_cedear_ratios (ticker, underlying_ticker, ratio_cedear, ratio_underlying) VALUES
+      ('AAPL', 'AAPL', 10, 1),
+      ('SPY', 'SPY', 20, 1),
+      ('QQQ', 'QQQ', 20, 1),
+      ('MELI', 'MELI', 60, 1),
+      ('NVDA', 'NVDA', 8, 1),
+      ('MSFT', 'MSFT', 30, 1),
+      ('KO', 'KO', 5, 1),
+      ('AMZN', 'AMZN', 144, 1),
+      ('GOOGL', 'GOOGL', 58, 1),
+      ('TSLA', 'TSLA', 15, 1);
   `);
 
   // Cartera: default platform / account per listing (C3.1)
   addColumnIfMissing('cartera_listings', 'default_account_id', 'INTEGER REFERENCES accounts(id) ON DELETE SET NULL');
   db.exec('CREATE INDEX IF NOT EXISTS idx_cartera_listings_default_account ON cartera_listings(default_account_id);');
+
+  // Cartera: multi-source qualitative profiles (Yahoo, Alpha Vantage, manual)
+  addColumnIfMissing('cartera_assets', 'description_yahoo', 'TEXT');
+  addColumnIfMissing('cartera_assets', 'description_alphavantage', 'TEXT');
+  addColumnIfMissing('cartera_fundamentals', 'description', 'TEXT');
+  db.exec('UPDATE cartera_assets SET description_yahoo = description WHERE description_yahoo IS NULL AND description IS NOT NULL;');
+  db.exec(`
+    UPDATE cartera_assets
+    SET description_alphavantage = (
+      SELECT description FROM cartera_fundamentals
+      WHERE asset_id = cartera_assets.id AND kind = 'overview' AND source = 'alphavantage' AND description IS NOT NULL
+      ORDER BY fetched_at DESC, id DESC LIMIT 1
+    )
+    WHERE description_alphavantage IS NULL
+      AND EXISTS (
+        SELECT 1 FROM cartera_fundamentals
+        WHERE asset_id = cartera_assets.id AND kind = 'overview' AND source = 'alphavantage' AND description IS NOT NULL
+      );
+  `);
 
   seedInitialData();
 }

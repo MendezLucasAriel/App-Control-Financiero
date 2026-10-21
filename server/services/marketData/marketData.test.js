@@ -3,6 +3,18 @@ import assert from 'node:assert/strict';
 import { normalizeSearchResults, normalizeQuote } from './finnhub.js';
 import { pickFigi } from './openfigi.js';
 import { normalizeGlobalQuote, avErrorFromBody } from './alphavantage.js';
+import { toBinancePair, normalizeBinanceQuote, getBinanceQuote } from './binance.js';
+import yahooFinance, { getYahooQuote, getYahooEtfProfile, getYahooAssetProfile } from './yahooFinance.js';
+import { calculateCedearParity, getCedearRatio } from '../cedearValuation.js';
+import { enqueueStatements, enqueueDeepDive, DEEP_DIVE_ENDPOINTS, getQueueStatus, processQueue, getStartOfEasternDay } from '../carteraQueue.js';
+import { getMarketDb } from '../../marketDb.js';
+import { db } from '../../db.js';
+
+function getTestMarketDb() {
+  const mdb = getMarketDb();
+  try { mdb.exec('PRAGMA busy_timeout = 5000;'); } catch {}
+  return mdb;
+}
 
 test('normalizeSearchResults keeps valid rows and renames fields', () => {
   const body = { count: 3, result: [
@@ -46,4 +58,471 @@ test('avErrorFromBody detects limit and unknown symbol messages', () => {
   assert.equal(avErrorFromBody({ 'Error Message': 'Invalid API call.' }).status, 400);
   assert.equal(avErrorFromBody({ Symbol: 'IBM' }), null);
 });
+
+/* -------------------------------------------------------------------------- */
+/*                                Binance Tests                               */
+/* -------------------------------------------------------------------------- */
+
+test('toBinancePair handles tickers and suffix normalization', () => {
+  assert.equal(toBinancePair('BTC'), 'BTCUSDT');
+  assert.equal(toBinancePair('eth'), 'ETHUSDT');
+  assert.equal(toBinancePair('SOLUSDT'), 'SOLUSDT');
+  assert.equal(toBinancePair('bnbbusd'), 'BNBBUSD');
+  assert.equal(toBinancePair('adausdc'), 'ADAUSDC');
+  assert.equal(toBinancePair(''), '');
+  assert.equal(toBinancePair(null), '');
+});
+
+test('normalizeBinanceQuote formats numbers and as_of date', () => {
+  const priceData = { price: '64500.50' };
+  const statsData = {
+    priceChange: '1200.00',
+    priceChangePercent: '1.9',
+    highPrice: '65000',
+    lowPrice: '63000',
+    volume: '15000'
+  };
+
+  const normalized = normalizeBinanceQuote(priceData, statsData);
+  assert.equal(normalized.price, 64500.5);
+  assert.equal(normalized.change, 1200);
+  assert.equal(normalized.change_percent, 1.9);
+  assert.equal(normalized.high, 65000);
+  assert.equal(normalized.low, 63000);
+  assert.equal(normalized.volume, 15000);
+  assert.ok(normalized.as_of);
+
+  assert.equal(normalizeBinanceQuote(null), null);
+  assert.equal(normalizeBinanceQuote({ price: 'invalid' }), null);
+});
+
+test('getBinanceQuote fetches price and 24hr stats with mocks and saves to Data Lake', async () => {
+  const originalFetch = globalThis.fetch;
+  const marketDb = getTestMarketDb();
+
+  marketDb.prepare("DELETE FROM raw_api_responses WHERE provider = 'binance' AND symbol = 'BTC'").run();
+
+  try {
+    globalThis.fetch = async (url) => {
+      const urlStr = String(url);
+      if (urlStr.includes('/ticker/price')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ symbol: 'BTCUSDT', price: '65000.00' })
+        };
+      }
+      if (urlStr.includes('/ticker/24hr')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            symbol: 'BTCUSDT',
+            priceChange: '1500.00',
+            priceChangePercent: '2.36',
+            highPrice: '66000.00',
+            lowPrice: '63500.00',
+            volume: '25000.12'
+          })
+        };
+      }
+      throw new Error(`Unexpected url: ${urlStr}`);
+    };
+
+    const quote = await getBinanceQuote('BTC');
+    assert.equal(quote.price, 65000);
+    assert.equal(quote.change, 1500);
+    assert.equal(quote.change_percent, 2.36);
+    assert.equal(quote.high, 66000);
+    assert.equal(quote.low, 63500);
+    assert.equal(quote.volume, 25000.12);
+    assert.ok(quote.as_of);
+
+    const rawPrice = marketDb.prepare(
+      "SELECT * FROM raw_api_responses WHERE provider = 'binance' AND symbol = 'BTC' AND endpoint = 'ticker/price' ORDER BY id DESC LIMIT 1"
+    ).get();
+    assert.ok(rawPrice);
+    assert.equal(JSON.parse(rawPrice.payload_json).price, '65000.00');
+
+    const rawStats = marketDb.prepare(
+      "SELECT * FROM raw_api_responses WHERE provider = 'binance' AND symbol = 'BTC' AND endpoint = 'ticker/24hr' ORDER BY id DESC LIMIT 1"
+    ).get();
+    assert.ok(rawStats);
+    assert.equal(JSON.parse(rawStats.payload_json).priceChange, '1500.00');
+  } finally {
+    globalThis.fetch = originalFetch;
+    marketDb.prepare("DELETE FROM raw_api_responses WHERE provider = 'binance' AND symbol = 'BTC'").run();
+  }
+});
+
+test('getBinanceQuote handles provider error responses and invalid symbols', async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => ({
+      ok: false,
+      status: 400,
+      json: async () => ({ code: -1121, msg: 'Invalid symbol.' })
+    });
+
+    await assert.rejects(async () => {
+      await getBinanceQuote('BADSYMBOL');
+    }, (err) => err.provider === 'binance' && err.status === 400);
+
+    await assert.rejects(async () => {
+      await getBinanceQuote('');
+    }, (err) => err.provider === 'binance' && err.status === 400);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+/* -------------------------------------------------------------------------- */
+/*                            Yahoo Finance Tests                             */
+/* -------------------------------------------------------------------------- */
+
+test('getYahooQuote parses quote and saves response to Data Lake', async () => {
+  const origQuote = yahooFinance.quote;
+  const marketDb = getTestMarketDb();
+  marketDb.prepare("DELETE FROM raw_api_responses WHERE provider = 'yahoo' AND symbol = 'VUAA.L'").run();
+
+  try {
+    yahooFinance.quote = async (sym) => {
+      if (sym === 'VUAA.L') {
+        return {
+          regularMarketPrice: 95.5,
+          currency: 'USD',
+          regularMarketChange: 1.25,
+          regularMarketChangePercent: 1.32,
+          regularMarketDayHigh: 96.0,
+          regularMarketDayLow: 94.8,
+          regularMarketVolume: 45000,
+          regularMarketTime: 1760472000000
+        };
+      }
+      return null;
+    };
+
+    const quote = await getYahooQuote('VUAA.L');
+    assert.equal(quote.price, 95.5);
+    assert.equal(quote.currency, 'USD');
+    assert.equal(quote.change, 1.25);
+    assert.equal(quote.change_percent, 1.32);
+    assert.equal(quote.high, 96.0);
+    assert.equal(quote.low, 94.8);
+    assert.equal(quote.volume, 45000);
+    assert.ok(quote.as_of);
+
+    const raw = marketDb.prepare(
+      "SELECT * FROM raw_api_responses WHERE provider = 'yahoo' AND symbol = 'VUAA.L' AND endpoint = 'quote' ORDER BY id DESC LIMIT 1"
+    ).get();
+    assert.ok(raw);
+    assert.equal(JSON.parse(raw.payload_json).regularMarketPrice, 95.5);
+  } finally {
+    yahooFinance.quote = origQuote;
+    marketDb.prepare("DELETE FROM raw_api_responses WHERE provider = 'yahoo' AND symbol = 'VUAA.L'").run();
+  }
+});
+
+test('getYahooEtfProfile extracts TER, AUM, category and family', async () => {
+  const origSummary = yahooFinance.quoteSummary;
+  try {
+    yahooFinance.quoteSummary = async (sym) => {
+      if (sym === 'VWRA.L') {
+        return {
+          fundProfile: {
+            feesExpensesInvestment: { annualReportExpenseRatio: 0.0022 },
+            categoryName: 'Global Equity',
+            family: 'Vanguard'
+          },
+          defaultKeyStatistics: {
+            totalAssets: 12500000000
+          }
+        };
+      }
+      return null;
+    };
+
+    const etf = await getYahooEtfProfile('VWRA.L');
+    assert.equal(etf.ter, 0.0022);
+    assert.equal(etf.aum, 12500000000);
+    assert.equal(etf.category, 'Global Equity');
+    assert.equal(etf.family, 'Vanguard');
+  } finally {
+    yahooFinance.quoteSummary = origSummary;
+  }
+});
+
+test('getYahooAssetProfile extracts qualitative business description', async () => {
+  const origSummary = yahooFinance.quoteSummary;
+  try {
+    yahooFinance.quoteSummary = async (sym) => {
+      if (sym === 'MSFT') {
+        return {
+          assetProfile: {
+            longBusinessSummary: 'Microsoft Corporation develops and supports software, services, devices and solutions.',
+            sector: 'Technology',
+            industry: 'Software—Infrastructure',
+            website: 'https://www.microsoft.com'
+          }
+        };
+      }
+      return null;
+    };
+
+    const profile = await getYahooAssetProfile('MSFT');
+    assert.equal(profile.description, 'Microsoft Corporation develops and supports software, services, devices and solutions.');
+    assert.equal(profile.sector, 'Technology');
+    assert.equal(profile.industry, 'Software—Infrastructure');
+    assert.equal(profile.website, 'https://www.microsoft.com');
+  } finally {
+    yahooFinance.quoteSummary = origSummary;
+  }
+});
+
+/* -------------------------------------------------------------------------- */
+/*                            CEDEAR Parity Tests                             */
+/* -------------------------------------------------------------------------- */
+
+test('calculateCedearParity computes theoretical price, implicit USD, parity and spread', () => {
+  const parity = calculateCedearParity({
+    cedearPriceArs: 14000,
+    underlyingPriceUsd: 180,
+    cclRate: 1200,
+    ratioCedear: 10,
+    ratioUnderlying: 1
+  });
+
+  // theoreticalPriceArs = (180 * 1200 * 1) / 10 = 21600.00
+  // implicitUsd = (14000 * 10) / (180 * 1) = 777.78
+  // parityPct = (14000 / 21600) * 100 = 64.81
+  // spreadPct = ((777.7777... - 1200) / 1200) * 100 = -35.19
+  assert.equal(parity.theoreticalPriceArs, 21600);
+  assert.equal(parity.implicitUsd, 777.78);
+  assert.equal(parity.parityPct, 64.81);
+  assert.equal(parity.spreadPct, -35.19);
+
+  assert.throws(() => calculateCedearParity({ cedearPriceArs: -10, underlyingPriceUsd: 100, cclRate: 1000, ratioCedear: 1 }), /inválidos/);
+  assert.throws(() => calculateCedearParity({ cedearPriceArs: 100, underlyingPriceUsd: 0, cclRate: 1000, ratioCedear: 1 }), /inválidos/);
+});
+
+test('getCedearRatio retrieves preloaded ratios and tolerates .BA suffix', () => {
+  const aaplRatio = getCedearRatio('AAPL');
+  assert.ok(aaplRatio);
+  assert.equal(aaplRatio.ticker, 'AAPL');
+  assert.ok(aaplRatio.ratioCedear > 0);
+  assert.ok(aaplRatio.ratioUnderlying > 0);
+
+  const aaplBaRatio = getCedearRatio('AAPL.BA');
+  assert.ok(aaplBaRatio);
+  assert.equal(aaplBaRatio.ticker, 'AAPL');
+
+  assert.equal(getCedearRatio('NONEXISTENT_CEDEAR'), null);
+});
+
+/* -------------------------------------------------------------------------- */
+/*                         Alpha Vantage Queue Tests                          */
+/* -------------------------------------------------------------------------- */
+
+test('getStartOfEasternDay returns valid YYYY-MM-DD HH:MM:SS string for America/New_York midnight', () => {
+  const current = getStartOfEasternDay();
+  assert.match(current, /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+
+  // Summer time (EDT, UTC-4): 00:00 EDT is 04:00 UTC
+  const summerDate = new Date('2026-10-20T15:30:00.000Z');
+  assert.equal(getStartOfEasternDay(summerDate), '2026-10-20 04:00:00');
+
+  // Winter time (EST, UTC-5): 00:00 EST is 05:00 UTC
+  const winterDate = new Date('2026-01-15T15:30:00.000Z');
+  assert.equal(getStartOfEasternDay(winterDate), '2026-01-15 05:00:00');
+});
+
+test('enqueueStatements adds pending tasks without duplicates', () => {
+  const marketDb = getTestMarketDb();
+  marketDb.prepare("DELETE FROM cartera_api_queue WHERE symbol = 'TESTSYM'").run();
+
+  try {
+    const res1 = enqueueStatements('TESTSYM', 5);
+    assert.equal(res1.symbol, 'TESTSYM');
+    assert.equal(res1.enqueued, 3);
+    assert.equal(res1.alreadyQueued, 0);
+
+    const res2 = enqueueStatements('TESTSYM', 5);
+    assert.equal(res2.symbol, 'TESTSYM');
+    assert.equal(res2.enqueued, 0);
+    assert.equal(res2.alreadyQueued, 3);
+  } finally {
+    marketDb.prepare("DELETE FROM cartera_api_queue WHERE symbol = 'TESTSYM'").run();
+  }
+});
+
+test('queue halts when daily budget of 25 calls is reached and reports paused status', async () => {
+  const marketDb = getTestMarketDb();
+  marketDb.prepare("DELETE FROM cartera_api_queue WHERE symbol = 'BUDGETSYM'").run();
+  db.prepare("DELETE FROM cartera_api_calls WHERE symbol = 'BUDGETSYM'").run();
+
+  try {
+    enqueueStatements('BUDGETSYM', 1);
+
+    // Verify processQueue halts when dailyBudget is already met
+    const pausedRes = await processQueue({
+      dailyBudget: 0,
+      delayMs: 0
+    });
+    assert.equal(pausedRes.paused, true);
+    assert.equal(pausedRes.reason, 'DAILY_BUDGET_EXCEEDED');
+
+    // Simulate 25 calls in cartera_api_calls
+    for (let i = 0; i < 25; i++) {
+      db.prepare(`
+        INSERT INTO cartera_api_calls (provider, endpoint, symbol, status, called_at)
+        VALUES ('alphavantage', 'OVERVIEW', 'BUDGETSYM', 'ok', datetime('now'))
+      `).run();
+    }
+
+    const status = getQueueStatus();
+    assert.ok(status.callsLast24h >= 25);
+    assert.equal(status.callsToday, status.callsLast24h);
+    assert.ok(Array.isArray(status.pendingTasks));
+    assert.equal(status.isPaused, true);
+    assert.equal(status.pausedReason, 'DAILY_BUDGET_EXCEEDED');
+  } finally {
+    marketDb.prepare("DELETE FROM cartera_api_queue WHERE symbol = 'BUDGETSYM'").run();
+    db.prepare("DELETE FROM cartera_api_calls WHERE symbol = 'BUDGETSYM'").run();
+  }
+});
+
+test('processQueue processes multiple symbols sequentially when budget is available', async () => {
+  const marketDb = getTestMarketDb();
+  marketDb.prepare("DELETE FROM cartera_api_queue WHERE symbol IN ('SYM1', 'SYM2')").run();
+  db.prepare("DELETE FROM cartera_api_calls WHERE symbol IN ('SYM1', 'SYM2')").run();
+
+  try {
+    enqueueStatements('SYM1', 10);
+    enqueueStatements('SYM2', 5);
+
+    const statusBefore = getQueueStatus();
+    const symTasks = statusBefore.pendingTasks.filter((t) => t.symbol === 'SYM1' || t.symbol === 'SYM2');
+    assert.equal(symTasks.length, 6);
+    assert.equal(symTasks[0].symbol, 'SYM1'); // Higher priority first
+
+    const mockFetcher = async () => ({ annualReports: [] });
+    const initialCalls = getQueueStatus().callsToday;
+    const res = await processQueue({
+      symbols: ['SYM1', 'SYM2'],
+      dailyBudget: initialCalls + 10,
+      delayMs: 0,
+      fetchers: {
+        getIncomeStatement: mockFetcher,
+        getBalanceSheet: mockFetcher,
+        getCashFlow: mockFetcher
+      }
+    });
+
+    assert.equal(res.processedCount, 6);
+    assert.equal(res.paused, false);
+
+    const statusAfter = getQueueStatus();
+    const remainingSymTasks = statusAfter.pendingTasks.filter((t) => t.symbol === 'SYM1' || t.symbol === 'SYM2');
+    assert.equal(remainingSymTasks.length, 0);
+  } finally {
+    marketDb.prepare("DELETE FROM cartera_api_queue WHERE symbol IN ('SYM1', 'SYM2')").run();
+    db.prepare("DELETE FROM cartera_api_calls WHERE symbol IN ('SYM1', 'SYM2')").run();
+  }
+});
+
+test('enqueueDeepDive enqueues 4 endpoints and respects 7-day completed cache', () => {
+  const marketDb = getTestMarketDb();
+  marketDb.prepare("DELETE FROM cartera_api_queue WHERE symbol = 'DIVE_SYM'").run();
+
+  try {
+    assert.deepEqual(DEEP_DIVE_ENDPOINTS, ['OVERVIEW', 'INCOME_STATEMENT', 'BALANCE_SHEET', 'CASH_FLOW']);
+
+    // First time: enqueues 4 tasks
+    const res1 = enqueueDeepDive('DIVE_SYM', 5);
+    assert.equal(res1.symbol, 'DIVE_SYM');
+    assert.equal(res1.enqueued, 4);
+    assert.equal(res1.alreadyQueued, 0);
+    assert.equal(res1.cached, false);
+
+    // Second time while pending: 0 enqueued, 4 already queued, cached: true
+    const res2 = enqueueDeepDive('DIVE_SYM', 5);
+    assert.equal(res2.enqueued, 0);
+    assert.equal(res2.alreadyQueued, 4);
+    assert.equal(res2.cached, true);
+
+    // Simulate completion in last 7 days
+    marketDb.prepare("UPDATE cartera_api_queue SET status = 'completed', executed_at = datetime('now') WHERE symbol = 'DIVE_SYM'").run();
+
+    // Third time after completion: 0 enqueued because already completed in last 7 days
+    const res3 = enqueueDeepDive('DIVE_SYM', 5);
+    assert.equal(res3.enqueued, 0);
+    assert.equal(res3.cached, true);
+
+    // With force = true: re-enqueues 4 tasks despite recent completion
+    const res4 = enqueueDeepDive('DIVE_SYM', 5, { force: true });
+    assert.equal(res4.enqueued, 4);
+    assert.equal(res4.cached, false);
+  } finally {
+    marketDb.prepare("DELETE FROM cartera_api_queue WHERE symbol = 'DIVE_SYM'").run();
+  }
+});
+
+test('processQueue with OVERVIEW endpoint persists description_alphavantage and overview snapshot', async () => {
+  const marketDb = getTestMarketDb();
+  marketDb.prepare("DELETE FROM cartera_api_queue WHERE symbol = 'AV_TEST'").run();
+  db.prepare("DELETE FROM cartera_api_calls WHERE symbol = 'AV_TEST'").run();
+
+  // Create an asset for AV_TEST
+  const insertAsset = db.prepare("INSERT INTO cartera_assets (name, asset_class) VALUES ('Alpha Test Corp', 'stock')").run();
+  const assetId = Number(insertAsset.lastInsertRowid);
+  db.prepare("INSERT INTO cartera_listings (asset_id, ticker, exchange, currency, is_primary) VALUES (?, 'AV_TEST', 'NASDAQ', 'USD', 1)").run(assetId);
+
+  try {
+    enqueueDeepDive('AV_TEST', 10);
+
+    const mockOverview = async () => ({
+      Symbol: 'AV_TEST',
+      Description: 'Alpha Vantage qualitative business profile test.',
+      PERatio: '25.5',
+      Sector: 'Technology',
+      Industry: 'Consumer Electronics'
+    });
+
+    const mockStatements = async () => ({ annualReports: [] });
+
+    const initialCalls = getQueueStatus().callsToday;
+    const res = await processQueue({
+      symbol: 'AV_TEST',
+      dailyBudget: initialCalls + 10,
+      delayMs: 0,
+      fetchers: {
+        getOverview: mockOverview,
+        getIncomeStatement: mockStatements,
+        getBalanceSheet: mockStatements,
+        getCashFlow: mockStatements
+      }
+    });
+
+    assert.equal(res.processedCount, 4);
+
+    // Verify description_alphavantage was updated in cartera_assets
+    const row = db.prepare('SELECT description_alphavantage, sector, industry FROM cartera_assets WHERE id = ?').get(assetId);
+    assert.equal(row.description_alphavantage, 'Alpha Vantage qualitative business profile test.');
+    assert.equal(row.sector, 'Technology');
+    assert.equal(row.industry, 'Consumer Electronics');
+
+    // Verify snapshot was saved in cartera_fundamentals
+    const fRow = db.prepare("SELECT * FROM cartera_fundamentals WHERE asset_id = ? AND kind = 'overview' AND source = 'alphavantage'").get(assetId);
+    assert.ok(fRow);
+    assert.equal(fRow.pe_trailing, 25.5);
+  } finally {
+    marketDb.prepare("DELETE FROM cartera_api_queue WHERE symbol = 'AV_TEST'").run();
+    db.prepare("DELETE FROM cartera_api_calls WHERE symbol = 'AV_TEST'").run();
+    db.prepare('DELETE FROM cartera_fundamentals WHERE asset_id = ?').run(assetId);
+    db.prepare('DELETE FROM cartera_listings WHERE asset_id = ?').run(assetId);
+    db.prepare('DELETE FROM cartera_assets WHERE id = ?').run(assetId);
+  }
+});
+
+
 

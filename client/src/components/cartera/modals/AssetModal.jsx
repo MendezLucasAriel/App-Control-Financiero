@@ -1,12 +1,13 @@
 import React, { useState, useEffect } from 'react';
-import { Trash2, Loader2 } from 'lucide-react';
+import { Trash2, Loader2, Layers, AlertTriangle, Check, X, Copy, ChevronDown, ChevronUp } from 'lucide-react';
 import {
   ModalShell,
   Field,
   inputClass,
   primaryButtonClass,
   secondaryButtonClass,
-  ErrorBox
+  ErrorBox,
+  SegmentedControl
 } from '../../common/ui';
 import {
   ASSET_CLASSES,
@@ -31,10 +32,27 @@ import {
   setCarteraManualPrice,
   deleteCarteraManualPrice,
   fetchCarteraAsset,
-  fetchAccounts
+  fetchAccounts,
+  requestAssetDeepDive,
+  fetchCarteraQueueStatus,
+  fetchLatestFxRates
 } from '../../../services/api';
 
+const DEFAULT_CEDEAR_RATIOS = {
+  AAPL: { ratioCedear: 10, ratioUnderlying: 1 },
+  SPY: { ratioCedear: 20, ratioUnderlying: 1 },
+  QQQ: { ratioCedear: 20, ratioUnderlying: 1 },
+  MELI: { ratioCedear: 60, ratioUnderlying: 1 },
+  NVDA: { ratioCedear: 8, ratioUnderlying: 1 },
+  MSFT: { ratioCedear: 30, ratioUnderlying: 1 },
+  KO: { ratioCedear: 5, ratioUnderlying: 1 },
+  AMZN: { ratioCedear: 144, ratioUnderlying: 1 },
+  GOOGL: { ratioCedear: 58, ratioUnderlying: 1 },
+  TSLA: { ratioCedear: 15, ratioUnderlying: 1 }
+};
+
 const isValidExchange = (ex) => typeof ex === 'string' && /^[A-Z0-9]{1,10}$/.test(ex.trim().toUpperCase());
+
 
 export default function AssetModal({ asset, categories = [], onClose, onSaved }) {
   const [assetData, setAssetData] = useState(asset);
@@ -59,6 +77,23 @@ export default function AssetModal({ asset, categories = [], onClose, onSaved })
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState(null);
 
+  const [activeTab, setActiveTab] = useState('general');
+  const [deepDiveLoading, setDeepDiveLoading] = useState(false);
+  const [deepDiveFeedback, setDeepDiveFeedback] = useState(null);
+  const [queueStatus, setQueueStatus] = useState(null);
+  const [cclRate, setCclRate] = useState(null);
+  const [copiedSource, setCopiedSource] = useState(null);
+  const [avExpanded, setAvExpanded] = useState(Boolean(asset?.description_alphavantage));
+
+  const handleCopyToManual = (text, source) => {
+    if (!text) return;
+    setDescription(text);
+    setCopiedSource(source);
+    setTimeout(() => {
+      setCopiedSource((curr) => (curr === source ? null : curr));
+    }, 2500);
+  };
+
   const [brokerAccounts, setBrokerAccounts] = useState([]);
   useEffect(() => {
     fetchAccounts()
@@ -68,7 +103,86 @@ export default function AssetModal({ asset, categories = [], onClose, onSaved })
         }
       })
       .catch(() => {});
+
+    fetchCarteraQueueStatus()
+      .then((res) => {
+        if (res?.success && res.data) {
+          setQueueStatus(res.data);
+        }
+      })
+      .catch(() => {});
+
+    fetchLatestFxRates()
+      .then((res) => {
+        if (res?.success && res.data) {
+          const rate = res.data.ccl?.rate || res.data.mep?.rate;
+          if (rate) setCclRate(Number(rate));
+        }
+      })
+      .catch(() => {});
   }, []);
+
+  const handleDeepDive = async () => {
+    setDeepDiveLoading(true);
+    setDeepDiveFeedback(null);
+    try {
+      const res = await requestAssetDeepDive(asset.id);
+      if (res?.success) {
+        const refreshed = await fetchCarteraAsset(asset.id);
+        if (refreshed?.success && refreshed.data) {
+          setAssetData(refreshed.data);
+          if (refreshed.data.description) {
+            setDescription(refreshed.data.description);
+          }
+          if (refreshed.data.sector) {
+            setSector(refreshed.data.sector);
+          }
+          if (refreshed.data.industry) {
+            setIndustry(refreshed.data.industry);
+          }
+          if (refreshed.data.listings) {
+            setListings(refreshed.data.listings);
+          }
+          if (refreshed.data.description_alphavantage) {
+            setAvExpanded(true);
+          }
+        }
+        if (res.data?.queueStatus) {
+          setQueueStatus(res.data.queueStatus);
+        } else {
+          const qRes = await fetchCarteraQueueStatus();
+          if (qRes?.success && qRes.data) {
+            setQueueStatus(qRes.data);
+          }
+        }
+        let feedbackMessage;
+        if (res.data?.cached) {
+          feedbackMessage = res.data?.message || 'Datos actualizados con la información reciente (últimos 7 días) sin consumir consultas adicionales.';
+        } else if (res.data?.descriptionUpdated) {
+          feedbackMessage = 'Investigación completada: descripción cualitativa actualizada y balances encolados.';
+        } else {
+          feedbackMessage = 'Investigación iniciada: balances encolados para valuación DCF.';
+        }
+        setDeepDiveFeedback({
+          type: 'success',
+          message: feedbackMessage
+        });
+        onSaved?.();
+      } else {
+        setDeepDiveFeedback({
+          type: 'error',
+          message: res?.error || 'Error al iniciar investigación exhaustiva.'
+        });
+      }
+    } catch (err) {
+      setDeepDiveFeedback({
+        type: 'error',
+        message: err.message || 'Error de conexión.'
+      });
+    } finally {
+      setDeepDiveLoading(false);
+    }
+  };
 
   const handleDefaultAccountChange = async (listingId, newAccountId) => {
     try {
@@ -257,12 +371,159 @@ export default function AssetModal({ asset, categories = [], onClose, onSaved })
   const manualPrice = assetData.manual_price || null;
   const f = assetData.fundamentals || null;
 
+  // Multi-source qualitative descriptions
+  const yahooDescription = assetData.description_yahoo || assetData.description || f?.longBusinessSummary || null;
+  const avDescription = assetData.description_alphavantage || f?.overview?.description || null;
+
+  // CEDEAR parity detection & calculation
+  const candidateTickers = [
+    assetData.ticker,
+    primaryListing?.ticker,
+    ...listings.map((l) => l.ticker)
+  ].filter(Boolean);
+
+  let detectedRatio = null;
+  for (const t of candidateTickers) {
+    const clean = t.replace(/\.BA$/i, '').toUpperCase();
+    if (DEFAULT_CEDEAR_RATIOS[clean]) {
+      detectedRatio = DEFAULT_CEDEAR_RATIOS[clean];
+      break;
+    }
+  }
+  if (!detectedRatio && (assetData.ratio_cedear || assetData.cedear_ratio)) {
+    detectedRatio = {
+      ratioCedear: Number(assetData.ratio_cedear || assetData.cedear_ratio),
+      ratioUnderlying: Number(assetData.ratio_underlying || 1)
+    };
+  }
+
+  const isCedear =
+    assetClass === 'cedear' ||
+    Boolean(detectedRatio) ||
+    listings.some((l) => l.currency === 'ARS' || l.ticker?.toUpperCase().endsWith('.BA') || l.exchange === 'BCBA');
+
+  const ratioCedear = detectedRatio?.ratioCedear || (isCedear ? 10 : null);
+  const ratioUnderlying = detectedRatio?.ratioUnderlying || 1;
+
+  const arsListing = listings.find(
+    (l) => l.currency === 'ARS' || l.ticker?.toUpperCase().endsWith('.BA') || l.exchange === 'BCBA'
+  );
+  const usdListing = listings.find(
+    (l) => l.currency === 'USD' && !l.ticker?.toUpperCase().endsWith('.BA') && l.exchange !== 'BCBA'
+  );
+
+  const cedearPriceArs =
+    (arsListing?.price?.price != null ? Number(arsListing.price.price) : null) ||
+    (currentPrice?.currency === 'ARS' && currentPrice?.price != null ? Number(currentPrice.price) : null) ||
+    (manualPrice?.currency === 'ARS' && manualPrice?.price != null ? Number(manualPrice.price) : null);
+
+  const underlyingPriceUsd =
+    (usdListing?.price?.price != null ? Number(usdListing.price.price) : null) ||
+    (currentPrice?.currency === 'USD' && currentPrice?.price != null ? Number(currentPrice.price) : null) ||
+    (manualPrice?.currency === 'USD' && manualPrice?.price != null ? Number(manualPrice.price) : null);
+
+  let theoreticalPriceArs = null;
+  let implicitUsd = null;
+  let parityPct = null;
+  let spreadPct = null;
+
+  if (ratioCedear && ratioCedear > 0 && ratioUnderlying > 0) {
+    if (underlyingPriceUsd && underlyingPriceUsd > 0 && cclRate && cclRate > 0) {
+      theoreticalPriceArs = (underlyingPriceUsd * cclRate * ratioUnderlying) / ratioCedear;
+    }
+    if (cedearPriceArs && cedearPriceArs > 0 && underlyingPriceUsd && underlyingPriceUsd > 0) {
+      implicitUsd = (cedearPriceArs * ratioCedear) / (underlyingPriceUsd * ratioUnderlying);
+    }
+    if (cedearPriceArs && theoreticalPriceArs && theoreticalPriceArs > 0) {
+      parityPct = (cedearPriceArs / theoreticalPriceArs) * 100;
+    }
+    if (implicitUsd && cclRate && cclRate > 0) {
+      spreadPct = ((implicitUsd - cclRate) / cclRate) * 100;
+    }
+  }
+
   return (
     <ModalShell title="Editar activo" onClose={onClose} maxWidth="max-w-2xl">
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form noValidate onSubmit={handleSubmit} className="space-y-4">
         {error && <ErrorBox message={error} />}
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        {/* Barra superior de pestañas y Deep Dive */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800">
+          <SegmentedControl
+            options={[
+              { value: 'general', label: 'General' },
+              { value: 'profile', label: 'Perfil' },
+              { value: 'market', label: 'Mercado' },
+              { value: 'listings', label: `Cotizaciones (${listings.length})` }
+            ]}
+            value={activeTab}
+            onChange={setActiveTab}
+          />
+
+          <button
+            type="button"
+            onClick={handleDeepDive}
+            disabled={deepDiveLoading}
+            className={`${secondaryButtonClass} text-xs font-medium text-sky-300 hover:text-sky-200 hover:border-sky-500/40`}
+            title="Obtener resumen cualitativo de Yahoo Finance y encolar balances contables"
+          >
+            {deepDiveLoading ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5 inline" />
+            ) : (
+              <Layers className="w-3.5 h-3.5 mr-1.5 inline text-sky-400" />
+            )}
+            Investigación exhaustiva
+          </button>
+        </div>
+
+        {/* Feedback de Deep Dive */}
+        {deepDiveFeedback && (
+          <div
+            className={`rounded-xl p-3 text-xs flex items-center justify-between gap-2 ${
+              deepDiveFeedback.type === 'success'
+                ? 'bg-emerald-500/10 border border-emerald-500/30 text-emerald-300'
+                : 'bg-rose-500/10 border border-rose-500/30 text-rose-300'
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              {deepDiveFeedback.type === 'success' ? (
+                <Check className="w-4 h-4 shrink-0 text-emerald-400" />
+              ) : (
+                <AlertTriangle className="w-4 h-4 shrink-0 text-rose-400" />
+              )}
+              <span>{deepDiveFeedback.message}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setDeepDiveFeedback(null)}
+              className="text-slate-400 hover:text-white"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {/* Badge de balances encolados (cupo diario alcanzado) */}
+        {queueStatus?.isPaused && (
+          <div className="bg-amber-500/10 border border-amber-500/30 text-amber-300 rounded-xl p-3 text-xs flex items-center gap-2.5">
+            <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400" />
+            <div className="flex-1">
+              <p className="font-medium">
+                Balances encolados (cupo diario alcanzado). Se calculará automáticamente mañana.
+              </p>
+              {queueStatus.callsLast24h != null && (
+                <p className="text-[11px] text-amber-400/80 mt-0.5">
+                  Consultas últimas 24h: {queueStatus.callsLast24h} / {queueStatus.dailyBudget || 25} · Pendientes en cola: {queueStatus.pendingCount || 0}
+                </p>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Pestaña General */}
+        <div className={activeTab === 'general' ? 'space-y-4' : 'hidden'}>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+
           <Field label="Nombre del activo">
             <input
               type="text"
@@ -417,12 +678,242 @@ export default function AssetModal({ asset, categories = [], onClose, onSaved })
             </label>
           </div>
         </div>
+      </div>
 
-        {/* Sección Datos de mercado */}
-        <div className="pt-2">
-          <div className="bg-slate-950/40 border border-slate-800 rounded-xl p-4 space-y-4">
-            {/* Encabezado: Precio actual */}
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-3">
+        {/* Pestaña: Perfil / Descripción */}
+        <div className={activeTab === 'profile' ? 'space-y-4' : 'hidden'}>
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h4 className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
+                  Perfil cualitativo multi-fuente
+                </h4>
+                <p className="text-[11px] text-slate-400">
+                  Compará las descripciones disponibles y redactá tu propia síntesis del negocio.
+                </p>
+              </div>
+              <span className="text-[11px] text-slate-400 font-mono bg-slate-800/80 px-2 py-0.5 rounded border border-slate-700/60">
+                {primaryListing?.ticker || assetData.ticker || ''}
+              </span>
+            </div>
+
+            {/* 1. Fuente: Yahoo Finance */}
+            <div className="bg-slate-950/50 border border-slate-800 rounded-xl p-4 space-y-2.5">
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="px-2 py-0.5 text-[10px] font-semibold tracking-wide uppercase bg-sky-500/10 text-sky-400 border border-sky-500/20 rounded">
+                    Yahoo Finance
+                  </span>
+                  <span className="text-[11px] text-slate-400">Perfil cualitativo</span>
+                </div>
+                {yahooDescription && (
+                  <button
+                    type="button"
+                    onClick={() => handleCopyToManual(yahooDescription, 'yahoo')}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium text-sky-400 hover:text-sky-300 bg-sky-950/40 hover:bg-sky-900/40 border border-sky-800/60 rounded-lg transition-colors"
+                  >
+                    {copiedSource === 'yahoo' ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-emerald-400" />
+                        <span className="text-emerald-400 font-semibold">¡Copiado!</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>Copiar a descripción manual</span>
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
+
+              {yahooDescription ? (
+                <p className="text-xs text-slate-200 leading-relaxed whitespace-pre-line max-h-56 overflow-y-auto pr-1">
+                  {yahooDescription}
+                </p>
+              ) : (
+                <div className="bg-slate-900/30 border border-dashed border-slate-800/80 rounded-lg p-3.5 text-center space-y-1">
+                  <p className="text-xs text-slate-400">
+                    Todavía no hay descripción cualitativa registrada desde Yahoo Finance.
+                  </p>
+                  <p className="text-[11px] text-slate-500">
+                    Se obtiene automáticamente al crear el activo o al presionar <span className="text-sky-300 font-medium">"Investigación exhaustiva"</span>.
+                  </p>
+                </div>
+              )}
+            </div>
+
+            {/* 2. Fuente: Alpha Vantage (Overview) */}
+            <div className="bg-slate-950/50 border border-slate-800 rounded-xl p-4 space-y-2.5">
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="px-2 py-0.5 text-[10px] font-semibold tracking-wide uppercase bg-violet-500/10 text-violet-400 border border-violet-500/20 rounded">
+                    Alpha Vantage
+                  </span>
+                  <span className="text-[11px] text-slate-400">Overview corporativo</span>
+                  {!avDescription && (
+                    <span className="text-[10px] text-slate-400 bg-slate-800/80 px-2 py-0.5 rounded border border-slate-700/60">
+                      Disponible al ejecutar Investigación exhaustiva
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  {avDescription && (
+                    <button
+                      type="button"
+                      onClick={() => handleCopyToManual(avDescription, 'alphavantage')}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-medium text-violet-400 hover:text-violet-300 bg-violet-950/40 hover:bg-violet-900/40 border border-violet-800/60 rounded-lg transition-colors"
+                    >
+                      {copiedSource === 'alphavantage' ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 text-emerald-400" />
+                          <span className="text-emerald-400 font-semibold">¡Copiado!</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>Copiar a descripción manual</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setAvExpanded((prev) => !prev)}
+                    className="p-1 text-slate-400 hover:text-slate-200 transition-colors"
+                    title={avExpanded ? 'Colapsar sección' : 'Desplegar sección'}
+                  >
+                    {avExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              {avExpanded && (
+                <div className="pt-1">
+                  {avDescription ? (
+                    <p className="text-xs text-slate-200 leading-relaxed whitespace-pre-line max-h-56 overflow-y-auto pr-1">
+                      {avDescription}
+                    </p>
+                  ) : (
+                    <div className="bg-slate-900/30 border border-dashed border-slate-800/80 rounded-lg p-3.5 text-center space-y-1">
+                      <p className="text-xs text-slate-400">
+                        Aún no se ha descargado el Overview de Alpha Vantage para este activo.
+                      </p>
+                      <p className="text-[11px] text-slate-500">
+                        Se descarga al ejecutar la rotación de fundamentales o <span className="text-sky-300 font-medium">"Investigación exhaustiva"</span>.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* 3. Descripción Manual / Personalizada */}
+            <Field label="Descripción manual / notas de síntesis">
+              <textarea
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                className={`${inputClass} resize-y min-h-[90px]`}
+                rows={3}
+                maxLength={4000}
+                placeholder="Podés redactar o ajustar tu propia descripción del negocio a partir de las fuentes anteriores..."
+              />
+            </Field>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 text-xs">
+              <div className="bg-slate-900/60 p-2 rounded-lg border border-slate-800/60">
+                <span className="text-[11px] text-slate-400 block truncate">Sector</span>
+                <span className="font-semibold text-slate-200 block truncate mt-0.5">{sector || '—'}</span>
+              </div>
+              <div className="bg-slate-900/60 p-2 rounded-lg border border-slate-800/60">
+                <span className="text-[11px] text-slate-400 block truncate">Industria</span>
+                <span className="font-semibold text-slate-200 block truncate mt-0.5">{industry || '—'}</span>
+              </div>
+              <div className="bg-slate-900/60 p-2 rounded-lg border border-slate-800/60">
+                <span className="text-[11px] text-slate-400 block truncate">País</span>
+                <span className="font-semibold text-slate-200 block truncate mt-0.5">{country || '—'}</span>
+              </div>
+              <div className="bg-slate-900/60 p-2 rounded-lg border border-slate-800/60">
+                <span className="text-[11px] text-slate-400 block truncate">ISIN</span>
+                <span className="font-semibold text-slate-200 font-mono block truncate mt-0.5">{isin || '—'}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Pestaña: Mercado */}
+        <div className={activeTab === 'market' ? 'space-y-4' : 'hidden'}>
+          {/* Soporte para CEDEARs: Paridad & Spread */}
+          {isCedear && (
+            <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-2.5">
+                <div className="flex items-center gap-2">
+                  <h4 className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
+                    Paridad y Ratios de CEDEAR
+                  </h4>
+                  <span className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full bg-indigo-500/10 text-indigo-400 border border-indigo-500/30">
+                    Ratio {ratioCedear}:{ratioUnderlying}
+                  </span>
+                  {parityPct != null && (
+                    <span className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">
+                      Paridad {formatPct(parityPct, { signed: false, decimals: 1 })}
+                    </span>
+                  )}
+                </div>
+                {cclRate && (
+                  <span className="text-[11px] text-slate-400 font-mono">
+                    CCL ref: {formatMoney(cclRate, 'ARS')}
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div className="bg-slate-900/70 p-2.5 rounded-lg border border-slate-800/80">
+                  <span className="text-[11px] text-slate-400 block truncate">Cotización ARS</span>
+                  <span className="text-xs font-bold text-white font-mono mt-0.5 block truncate">
+                    {cedearPriceArs ? formatMoney(cedearPriceArs, 'ARS') : '—'}
+                  </span>
+                </div>
+
+                <div className="bg-slate-900/70 p-2.5 rounded-lg border border-slate-800/80">
+                  <span className="text-[11px] text-slate-400 block truncate">Precio Teórico ARS</span>
+                  <span className="text-xs font-semibold text-slate-200 font-mono mt-0.5 block truncate">
+                    {theoreticalPriceArs != null ? formatMoney(theoreticalPriceArs, 'ARS') : '—'}
+                  </span>
+                </div>
+
+                <div className="bg-slate-900/70 p-2.5 rounded-lg border border-slate-800/80">
+                  <span className="text-[11px] text-slate-400 block truncate">Dólar Implícito</span>
+                  <span className="text-xs font-bold text-amber-300 font-mono mt-0.5 block truncate">
+                    {implicitUsd != null ? `${formatMoney(implicitUsd, 'ARS')}` : '—'}
+                  </span>
+                </div>
+
+                <div className="bg-slate-900/70 p-2.5 rounded-lg border border-slate-800/80">
+                  <span className="text-[11px] text-slate-400 block truncate">Spread vs CCL</span>
+                  <span
+                    className={`text-xs font-bold font-mono mt-0.5 block truncate ${
+                      spreadPct == null
+                        ? 'text-slate-400'
+                        : Math.abs(spreadPct) < 0.5
+                        ? 'text-emerald-400'
+                        : spreadPct > 0
+                        ? 'text-amber-400'
+                        : 'text-sky-400'
+                    }`}
+                  >
+                    {spreadPct != null ? formatPct(spreadPct, { signed: true, decimals: 2 }) : '—'}
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Sección Datos de mercado */}
+          <div className="pt-2">
+            <div className="bg-slate-950/40 border border-slate-800 rounded-xl p-4 space-y-4">
+              {/* Encabezado: Precio actual */}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-3">
               <div>
                 <h4 className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
                   Datos de mercado
@@ -758,12 +1249,15 @@ export default function AssetModal({ asset, categories = [], onClose, onSaved })
             )}
           </div>
         </div>
+      </div>
 
-        {/* Sección Cotizaciones */}
-        <div className="pt-4 border-t border-slate-800 space-y-2">
-          <h4 className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
-            Cotizaciones ({listings.length})
-          </h4>
+        {/* Pestaña: Cotizaciones */}
+        <div className={activeTab === 'listings' ? 'space-y-4' : 'hidden'}>
+          <div className="space-y-2">
+            <h4 className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
+              Cotizaciones ({listings.length})
+            </h4>
+
           <div className="space-y-1.5">
             {listings.map((l) => (
               <div
@@ -820,6 +1314,7 @@ export default function AssetModal({ asset, categories = [], onClose, onSaved })
             ))}
           </div>
         </div>
+      </div>
 
         {/* Botones de acción */}
         <div className="flex items-center justify-between pt-4 border-t border-slate-800">

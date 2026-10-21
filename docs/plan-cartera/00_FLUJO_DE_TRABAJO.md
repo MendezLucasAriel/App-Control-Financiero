@@ -36,6 +36,7 @@ Validadas por el usuario el 2026-10-15. El detalle y las alternativas descartada
 | D19 | `npm test` **corre sobre una base temporal** | Variable `FINANZAS_DB_PATH` + `server/scripts/run-tests.js` (C0). |
 | D20 | Tests de código que se mueve o se borra | Se **mueven** tal cual con su función; se **borran** solo los del código que se borra, listados por nombre en la fase (C8). Excepción escrita en AGENTS.md §10 desde C8. |
 | D21 | Tablas del módulo viejo | Se **renombran** con sufijo `_old` en C8 (no se borran) y salen del backup. |
+| D22 | Plataforma preferida por cotización con auto-desbloqueo (Opción A) | Cada cotización soporta una cuenta habitual (`default_account_id`). En `TradeModal` se preselecciona sin bloquear. Si se opera en otra cuenta, se auto-desbloquea a `NULL` (Opción A). Selector opcional en alta (Paso 2) y en catálogo (C3.1/C3.2). |
 
 ### 1.1 Decisiones que se toman más adelante
 
@@ -53,7 +54,8 @@ Una branch por fase. **Secuenciales**: se crean desde la branch de integración 
 | 2 | `C1_catalogo_buscador.md` | `feat/cartera-c1-catalogo` | C0 | L | Escrito |
 | 3 | `C2_precios_fundamentales.md` | `feat/cartera-c2-precios` | C1 | L | Escrito |
 | 4 | `C3_posiciones_trades.md` | `feat/cartera-c3-trades` | C2 | L | Escrito |
-| 4b | `C3B_mercados_adicionales_crypto_etf_cedear.md` | `feat/cartera-c3b-mercados` | C3 | M | Escrito |
+| 4.1 | `C3_1_plataforma_preferida.md` | `feat/cartera-c3-trades` | C3 | S | Implementado |
+| 4b | `C3B_mercados_adicionales_crypto_etf_cedear.md` | `feat/cartera-c3b-mercados` | C3 | M | Implementado |
 | 5 | `C4_importador_ibkr.md` | `feat/cartera-c4-ibkr` | C3B | M | Escrito |
 | 6 | `C5_calls_llm.md` | `feat/cartera-c5-llm` | C4 | M | Escrito |
 | 7 | `C6_vistas.md` | `feat/cartera-c6-vistas` | C5 | M | Escrito |

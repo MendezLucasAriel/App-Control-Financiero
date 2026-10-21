@@ -20,6 +20,7 @@ import {
 } from '../services/carteraQueries.js';
 import { hasFinnhubKey, searchSymbols, getCompanyProfile } from '../services/marketData/finnhub.js';
 import { mapUsTicker } from '../services/marketData/openfigi.js';
+import { getYahooAssetProfile } from '../services/marketData/yahooFinance.js';
 import { ProviderError } from '../services/marketData/providerError.js';
 
 const router = Router();
@@ -353,6 +354,34 @@ router.post('/assets', async (req, res) => {
       }
     }
 
+    // Perfil cualitativo de Yahoo Finance (descripción, sector, industria)
+    let yahooProfile = null;
+    if (enrich) {
+      try {
+        yahooProfile = await getYahooAssetProfile(providerSymbol || ticker);
+      } catch (err) {
+        // Non-blocking warning: failure in Yahoo qualitative profile should not prevent asset registration
+      }
+    }
+
+    const yahooDescription = yahooProfile?.description && typeof yahooProfile.description === 'string'
+      ? cleanText(yahooProfile.description, 4000)
+      : null;
+    const yahooSector = yahooProfile?.sector && typeof yahooProfile.sector === 'string'
+      ? cleanText(yahooProfile.sector, 80)
+      : null;
+    const yahooIndustry = yahooProfile?.industry && typeof yahooProfile.industry === 'string'
+      ? cleanText(yahooProfile.industry, 80)
+      : null;
+
+    const userDescription = cleanText(req.body?.description, 4000);
+    const userSector = cleanText(req.body?.sector, 80);
+    const userIndustry = cleanText(req.body?.industry, 80);
+
+    const finalDescription = userDescription || yahooDescription || null;
+    const finalSector = userSector || yahooSector || null;
+    const finalIndustry = userIndustry || yahooIndustry || (profile?.finnhubIndustry ? cleanText(profile.finnhubIndustry, 80) : null);
+
     // 3. Resolución de nombre
     const finalName = cleanName || (profile?.name ? cleanText(profile.name, 120) : null);
     if (!finalName) {
@@ -378,14 +407,25 @@ router.post('/assets', async (req, res) => {
           if (isin && !existingAsset.isin) {
             db.prepare("UPDATE cartera_assets SET isin = ?, updated_at = datetime('now') WHERE id = ?").run(isin, existingAsset.id);
           }
+          if (yahooDescription || finalSector || finalIndustry) {
+            db.prepare(`
+              UPDATE cartera_assets SET
+                description_yahoo = COALESCE(description_yahoo, ?),
+                description = COALESCE(description, ?),
+                sector = COALESCE(sector, ?),
+                industry = COALESCE(industry, ?),
+                updated_at = datetime('now')
+              WHERE id = ?
+            `).run(yahooDescription, finalDescription, finalSector, finalIndustry, existingAsset.id);
+          }
           db.prepare(`
             INSERT INTO cartera_listings (asset_id, ticker, exchange, currency, figi, provider_symbol, is_primary, default_account_id)
             VALUES (?, ?, ?, ?, ?, ?, 0, ?)
           `).run(existingAsset.id, ticker, exchange, currency, figis?.figi ?? null, providerSymbol, validatedDefaultAccountId);
         } else {
           const info = db.prepare(`
-            INSERT INTO cartera_assets (name, asset_class, category_id, isin, share_class_figi, country, industry, notes)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO cartera_assets (name, asset_class, category_id, isin, share_class_figi, country, sector, industry, description, description_yahoo, notes)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           `).run(
             finalName,
             assetClass,
@@ -393,7 +433,10 @@ router.post('/assets', async (req, res) => {
             isin,
             figis?.shareClassFIGI ?? null,
             profile?.country ? cleanText(profile.country, 80) : null,
-            profile?.finnhubIndustry ? cleanText(profile.finnhubIndustry, 80) : null,
+            finalSector,
+            finalIndustry,
+            finalDescription,
+            yahooDescription,
             notes
           );
           targetAssetId = Number(info.lastInsertRowid);
@@ -580,7 +623,17 @@ router.put('/assets/:id', (req, res) => {
 
     if (req.body?.description !== undefined) {
       updates.push('description = ?');
-      params.push(cleanText(req.body.description, 2000));
+      params.push(cleanText(req.body.description, 4000));
+    }
+
+    if (req.body?.description_yahoo !== undefined) {
+      updates.push('description_yahoo = ?');
+      params.push(cleanText(req.body.description_yahoo, 4000));
+    }
+
+    if (req.body?.description_alphavantage !== undefined) {
+      updates.push('description_alphavantage = ?');
+      params.push(cleanText(req.body.description_alphavantage, 4000));
     }
 
     if (req.body?.my_call !== undefined) {
