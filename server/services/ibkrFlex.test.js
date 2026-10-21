@@ -6,6 +6,7 @@ import {
   parseIbkrTime,
   normalizeIbkrQuantity,
   buildExternalId,
+  inferAssetClass,
   parseTradeRow,
   parseFlexCsv,
   IBKR_REQUIRED
@@ -52,6 +53,20 @@ describe('ibkrFlex Service Unit Tests', () => {
       assert.strictEqual(mapping.buy_sell, 3);
       assert.strictEqual(mapping.quantity, 4);
       assert.strictEqual(mapping.price, 5);
+    });
+
+    it('should map FIGI column and aliases correctly', () => {
+      const header1 = ['Symbol', 'Currency', 'TradeDate', 'Buy/Sell', 'Quantity', 'Price', 'FIGI'];
+      const m1 = mapHeader(header1);
+      assert.strictEqual(m1.figi, 6);
+
+      const header2 = ['Symbol', 'Currency', 'TradeDate', 'Buy/Sell', 'Quantity', 'Price', 'ShareClassFIGI'];
+      const m2 = mapHeader(header2);
+      assert.strictEqual(m2.figi, 6);
+
+      const header3 = ['Symbol', 'Currency', 'TradeDate', 'Buy/Sell', 'Quantity', 'Price', 'Share Class FIGI'];
+      const m3 = mapHeader(header3);
+      assert.strictEqual(m3.figi, 6);
     });
 
     it('should return null if any required column is missing', () => {
@@ -167,6 +182,26 @@ describe('ibkrFlex Service Unit Tests', () => {
     });
   });
 
+  describe('inferAssetClass', () => {
+    it('should identify ETFs by keyword in description or symbol', () => {
+      assert.strictEqual(inferAssetClass('SPDR S&P 500 ETF TRUST', 'SPY'), 'etf');
+      assert.strictEqual(inferAssetClass('ISHARES CORE S&P 500 ETF', 'IVV'), 'etf');
+      assert.strictEqual(inferAssetClass('VANGUARD TOTAL STOCK MARKET', 'VTI'), 'etf');
+      assert.strictEqual(inferAssetClass('INVESCO QQQ TRUST SERIES 1', 'QQQ'), 'etf');
+      assert.strictEqual(inferAssetClass('SPDR GOLD SHARES', 'GLD'), 'etf');
+      assert.strictEqual(inferAssetClass('VANGUARD S&P 500 UCITS ETF', 'VUSA'), 'etf');
+      assert.strictEqual(inferAssetClass('MSCI TAIWAN INDEX FUND', 'EWT'), 'etf');
+      assert.strictEqual(inferAssetClass('SOMETHING', 'XYZ-ETF'), 'etf');
+    });
+
+    it('should default to stock when no ETF keyword matches', () => {
+      assert.strictEqual(inferAssetClass('APPLE INC', 'AAPL'), 'stock');
+      assert.strictEqual(inferAssetClass('MICROSOFT CORP', 'MSFT'), 'stock');
+      assert.strictEqual(inferAssetClass(null, 'GOOGL'), 'stock');
+      assert.strictEqual(inferAssetClass(undefined, undefined), 'stock');
+    });
+  });
+
   describe('parseTradeRow', () => {
     const colMap = {
       symbol: 0,
@@ -211,6 +246,37 @@ describe('ibkrFlex Service Unit Tests', () => {
       assert.strictEqual(res.value.price, 150.25);
       assert.strictEqual(res.value.fee, 1);
       assert.strictEqual(res.value.external_id, 'EX-101');
+      assert.strictEqual(res.value.inferred_asset_class, 'stock');
+      assert.strictEqual(res.value.figi, null);
+    });
+
+    it('should capture FIGI and infer asset class properly (stock vs etf)', () => {
+      const colMapWithFigi = {
+        ...colMap,
+        figi: 13,
+        description: 14,
+      };
+      const cellsStock = [
+        'AAPL', 'USD', '20261020', '143000', 'BUY', '10', '150.00', '-1.00',
+        'EX-102', 'STK', 'EXECUTION', '1', 'ExchTrade', 'BBG000B9XRY4', 'APPLE INC'
+      ];
+      const resStock = parseTradeRow(cellsStock, colMapWithFigi, 1);
+      assert.strictEqual(resStock.ok, true);
+      assert.strictEqual(resStock.value.symbol, 'AAPL');
+      assert.strictEqual(resStock.value.figi, 'BBG000B9XRY4');
+      assert.strictEqual(resStock.value.description, 'APPLE INC');
+      assert.strictEqual(resStock.value.inferred_asset_class, 'stock');
+
+      const cellsEtf = [
+        'CSPX', 'USD', '20261020', '143000', 'BUY', '5', '450.00', '-1.00',
+        'EX-103', 'STK', 'EXECUTION', '1', 'ExchTrade', 'BBG000P6L0V3', 'ISHARES CORE S&P 500 UCITS ETF'
+      ];
+      const resEtf = parseTradeRow(cellsEtf, colMapWithFigi, 2);
+      assert.strictEqual(resEtf.ok, true);
+      assert.strictEqual(resEtf.value.symbol, 'CSPX');
+      assert.strictEqual(resEtf.value.figi, 'BBG000P6L0V3');
+      assert.strictEqual(resEtf.value.description, 'ISHARES CORE S&P 500 UCITS ETF');
+      assert.strictEqual(resEtf.value.inferred_asset_class, 'etf');
     });
 
     it('should parse a valid stock sell execution row with negative quantity', () => {

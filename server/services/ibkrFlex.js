@@ -7,6 +7,7 @@ export const IBKR_COLUMN_ALIASES = {
   description: ['Description'],
   conid: ['Conid', 'Contract ID', 'ContractId'],
   isin: ['ISIN'],
+  figi: ['FIGI', 'ShareClassFIGI', 'Share Class FIGI'],
   listing_exchange: ['ListingExchange', 'Exchange'],
   currency: ['Currency', 'CurrencyPrimary'],
   asset_class: ['AssetClass', 'Asset Class'],
@@ -226,6 +227,25 @@ function cleanNumberStr(val) {
 }
 
 /**
+ * Infers whether an asset is an ETF or a Stock based on its description and symbol.
+ * If description or symbol contains "ETF", "ISHARES", "VANGUARD", "INVESCO", "SPDR", "UCITS", or "INDEX",
+ * returns 'etf'; otherwise 'stock'. Case-insensitive.
+ * @param {string | null | undefined} description
+ * @param {string | null | undefined} symbol
+ * @returns {'etf' | 'stock'}
+ */
+export function inferAssetClass(description, symbol) {
+  const target = `${description || ''} ${symbol || ''}`.toUpperCase();
+  const keywords = ['ETF', 'ISHARES', 'VANGUARD', 'INVESCO', 'SPDR', 'UCITS', 'INDEX'];
+  for (const kw of keywords) {
+    if (target.includes(kw)) {
+      return 'etf';
+    }
+  }
+  return 'stock';
+}
+
+/**
  * Parses a single row from IBKR trades.
  * Filters out non-stock, non-execution, or non-1-multiplier rows.
  * @param {string[] | object} cells - Array of string cells or mapped row object
@@ -396,8 +416,10 @@ export function parseTradeRow(cells, colMapOrIndex = null, maybeIndex = 0) {
     order_id: raw.order_id ? String(raw.order_id).trim() : null,
     conid: raw.conid ? String(raw.conid).trim() : null,
     isin: raw.isin ? String(raw.isin).trim() : null,
+    figi: raw.figi && String(raw.figi).trim() !== '' ? String(raw.figi).trim() : null,
     listing_exchange: raw.listing_exchange ? String(raw.listing_exchange).trim() : null,
     description: raw.description ? String(raw.description).trim() : null,
+    inferred_asset_class: inferAssetClass(raw.description, symbol),
   };
 
   return { ok: true, value, index: rowIndex };
