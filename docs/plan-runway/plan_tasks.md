@@ -10,7 +10,7 @@
 
 | Tarea | Nombre Corto | Dificultad | Modelo | Auditoría | Archivos Involucrados |
 | :---: | :--- | :---: | :---: | :---: | :--- |
-| **[ ] T1** | Backend Runway Router & Engine | Alta | `pro` | Requerida | `server/routes/runway.js` |
+| **[x] T1** | Backend Runway Router & Engine | Alta | `pro` | Requerida | `server/routes/runway.js` | Commit: `94a843e` |
 | **[ ] T2** | Registro en Index & Smoke Tests | Media | `flash` | Requerida | `server/index.js`, `tests/runway.test.js` |
 | **[ ] T3** | API Service & RunwayCard UI | Media | `pro` | Requerida | `client/src/services/api.js`, `client/src/components/RunwayCard.jsx` |
 | **[ ] T4** | Integración Dashboard & Cleanup | Baja | `flash` | Fast-Check | `client/src/components/DashboardView.jsx`, `client/src/components/CapitalProjectionCard.jsx` |

@@ -122,6 +122,19 @@ Precios oficiales estándar de referencia por millón de tokens (USD / 1M tokens
 
 ---
 
+### Plan Activo: `plan_runway` (`docs/plan-runway`)
+
+- **Estado:** EN_PROGRESO (Etapa 3 - Bucle Ti)
+- **Fecha Inicio:** 2026-10-21
+- **Herramienta / Entorno:** Antigravity (Gemini Flash / Pro)
+
+| Agente / Instancia | Rol | Modelo | Tokens In | Cache In | Tokens Out | Tiempo (s) | Costo Est. USD |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| `implementer_T1` | implementer | `pro` | 12.400 | 18.500 | 1.350 | 238s (3m 58s) | $0.02803 |
+| `auditor_T1` | auditor_intermediate | `flash` | 1.850 | 0 | 380 | 48s | $0.00025 |
+
+---
+
 ## 3. Protocolo Operativo de Telemetría
 
 1. **Emisión de Recibos:**
