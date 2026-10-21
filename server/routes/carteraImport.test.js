@@ -140,9 +140,11 @@ describe('carteraImport HTTP Integration Tests', () => {
       if (listingZzi1Id) db.prepare('DELETE FROM cartera_listings WHERE id = ?').run(listingZzi1Id);
       if (listingOvId) db.prepare('DELETE FROM cartera_listings WHERE id = ?').run(listingOvId);
       if (listingUndoId) db.prepare('DELETE FROM cartera_listings WHERE id = ?').run(listingUndoId);
+      db.prepare("DELETE FROM cartera_listings WHERE ticker = 'ZZAUTO1'").run();
       if (assetZzi1Id) db.prepare('DELETE FROM cartera_assets WHERE id = ?').run(assetZzi1Id);
       if (assetOvId) db.prepare('DELETE FROM cartera_assets WHERE id = ?').run(assetOvId);
       if (assetUndoId) db.prepare('DELETE FROM cartera_assets WHERE id = ?').run(assetUndoId);
+      db.prepare("DELETE FROM cartera_assets WHERE isin = 'US9990091000'").run();
     } catch {
       // Ignorar errores de limpieza final en teardown
     }
@@ -477,5 +479,90 @@ describe('carteraImport HTTP Integration Tests', () => {
       body: JSON.stringify({ csv_text: '', account_map: { U9999991: testAccountId } })
     });
     assert.equal(res5.status, 400);
+  });
+
+  it('Caso 9 (Auto-registro de activos y plataforma preferida): crea activo, cotización con default_account_id y trade', async () => {
+    const csv = makeIbkrCsv([
+      {
+        symbol: 'ZZAUTO1',
+        description: 'Synthetic Auto Registered Asset 1',
+        execId: 'EXEC_T9_AUTO_1',
+        conid: '999009',
+        isin: 'US9990091000',
+        exchange: 'NASDAQ',
+        quantity: '15',
+        price: '250.00',
+        commission: '-2.00',
+        currency: 'USD'
+      }
+    ]);
+
+    // 1. Preview con auto-registro habilitado
+    const resPreview = await fetch(`${baseUrl}/ibkr/preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        csv_text: csv,
+        account_map: { U9999991: testAccountId, auto_register: true }
+      })
+    });
+
+    assert.equal(resPreview.status, 200);
+    const bodyPreview = await resPreview.json();
+    assert.equal(bodyPreview.success, true);
+    const dataPreview = extractData(bodyPreview);
+
+    assert.equal(dataPreview.summary.new, 1);
+    assert.equal(dataPreview.summary.unmapped, 0);
+    const rowPreview = dataPreview.rows[0];
+    assert.equal(rowPreview.status, 'new');
+    assert.equal(rowPreview.auto_create_asset, true);
+    assert.ok(Array.isArray(dataPreview.assets_to_create));
+    assert.equal(dataPreview.assets_to_create.length, 1);
+    assert.equal(dataPreview.assets_to_create[0].symbol, 'ZZAUTO1');
+
+    // 2. Confirmación
+    const resConfirm = await fetch(`${baseUrl}/ibkr/confirm`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        csv_text: csv,
+        file_name: 'test_auto_register.csv',
+        account_map: { U9999991: testAccountId }
+      })
+    });
+
+    assert.equal(resConfirm.status, 201);
+    const bodyConfirm = await resConfirm.json();
+    assert.equal(bodyConfirm.success, true);
+    const dataConfirm = extractData(bodyConfirm);
+    assert.equal(dataConfirm.imported, 1);
+    assert.ok(dataConfirm.batch_id);
+    createdBatchIds.push(dataConfirm.batch_id);
+
+    // 3. Verificaciones en base de datos
+    // a) Activo creado en cartera_assets
+    const createdAsset = db.prepare('SELECT * FROM cartera_assets WHERE isin = ?').get('US9990091000');
+    assert.ok(createdAsset, 'Debe crearse el activo en cartera_assets');
+    assert.equal(createdAsset.name, 'Synthetic Auto Registered Asset 1');
+    assert.equal(createdAsset.notes, 'Importado automáticamente desde IBKR');
+
+    // b) Cotización creada en cartera_listings con default_account_id = testAccountId
+    const createdListing = db.prepare('SELECT * FROM cartera_listings WHERE asset_id = ? AND ticker = ?').get(createdAsset.id, 'ZZAUTO1');
+    assert.ok(createdListing, 'Debe crearse la cotización en cartera_listings');
+    assert.equal(createdListing.exchange, 'NASDAQ');
+    assert.equal(createdListing.currency, 'USD');
+    assert.equal(createdListing.ibkr_conid, '999009');
+    assert.equal(createdListing.default_account_id, testAccountId, 'La cotización debe tener default_account_id apuntando al broker');
+    assert.equal(createdListing.is_primary, 1);
+
+    // c) Trade insertado correctamente
+    const createdTrade = db.prepare('SELECT * FROM cartera_trades WHERE external_id = ?').get('EXEC_T9_AUTO_1');
+    assert.ok(createdTrade, 'Debe crearse el trade en cartera_trades');
+    assert.equal(createdTrade.listing_id, createdListing.id);
+    assert.equal(createdTrade.account_id, testAccountId);
+    assert.equal(createdTrade.trade_type, 'buy');
+    assert.equal(createdTrade.quantity, '15');
+    assert.equal(createdTrade.price, 250);
   });
 });
