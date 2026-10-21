@@ -9,7 +9,7 @@
 
 | Plan / Fase | Ruta de Carpeta | Estado | Tarea Actual | Dificultad | Modelo | Auditoría | Responsable |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| `plan_pacing` | `docs/plan-pacing` | `EN_PROGRESO` | `T3` | Media | `pro` | Requerida | `implementer` |
+| `plan_pacing` | `docs/plan-pacing` | `EN_PROGRESO` | `T4` | Baja | `flash` | Fast-Check | `implementer` |
 | `plan_runway` | `docs/plan-runway` | `COMPLETADO` | Todas (T1-T5) | Alta-Baja | `pro` / `flash` | Requerida / Fast-Check | — |
 | `cartera_c4b` | `docs/plan-cartera/C4B_autoregistro_activos_ibkr` | `COMPLETADO` | Todas (T1-T3) | Media-Baja | `flash` | Requerida / Fast-Check | — |
 | `cartera_c4` | `docs/plan-cartera/C4_importador_ibkr` | `COMPLETADO` | Todas (T1-T10) | Alta-Baja | `pro` / `flash` | Requerida / Fast-Check | — |
