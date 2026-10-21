@@ -145,7 +145,10 @@ export default function IbkrImportModal({
     setLoading(true);
     setError(null);
     try {
-      const res = await previewIbkrImport({ csv_text: text, account_map: currentMap });
+      const res = await previewIbkrImport({
+        csv_text: text,
+        account_map: { ...currentMap, auto_register: true }
+      });
       if (!res.success) {
         setError(res.error || 'Error al analizar el archivo CSV');
         setLoading(false);
@@ -520,6 +523,35 @@ export default function IbkrImportModal({
                 )}
               </div>
 
+              {/* Activos a registrar automáticamente */}
+              {preview.assets_to_create && preview.assets_to_create.length > 0 && (
+                <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-emerald-300">
+                      <Check className="w-4 h-4 text-emerald-400 shrink-0" />
+                      <span>Activos a registrar automáticamente ({preview.assets_to_create.length})</span>
+                    </div>
+                    <span className="text-[11px] text-emerald-400/80">
+                      Se incorporarán al catálogo y asignarán a la cuenta seleccionada
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    {preview.assets_to_create.map((asset, idx) => (
+                      <span
+                        key={asset.ticker || asset.symbol || idx}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-950/60 border border-emerald-500/30 text-emerald-300 text-xs font-mono"
+                        title={asset.name || asset.description || asset.ticker}
+                      >
+                        <span className="font-bold">{asset.ticker || asset.symbol}</span>
+                        <span className="text-[10px] text-emerald-400/70 uppercase font-sans">
+                          ({asset.inferred_asset_class || asset.asset_class || 'stock'})
+                        </span>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Activos sin registrar en el catálogo */}
               {preview.unmapped_assets && preview.unmapped_assets.length > 0 && (
                 <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-2">
@@ -529,7 +561,7 @@ export default function IbkrImportModal({
                       <span>Activos sin registrar en el catálogo ({preview.unmapped_assets.length})</span>
                     </div>
                     <span className="text-[11px] text-amber-400/80">
-                      Registralos para poder importar sus operaciones
+                      No pudieron identificarse automáticamente para el catálogo
                     </span>
                   </div>
                   <div className="divide-y divide-amber-500/20 max-h-40 overflow-y-auto">
@@ -688,7 +720,9 @@ export default function IbkrImportModal({
                     className={primaryButtonClass}
                   >
                     {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
-                    Importar {preview.summary?.new ?? 0} operaciones
+                    {preview?.assets_to_create?.length > 0
+                      ? `Importar ${preview.summary?.new ?? 0} operaciones (y registrar ${preview.assets_to_create.length} activos)`
+                      : `Importar ${preview.summary?.new ?? 0} operaciones`}
                   </button>
                 </div>
               </div>
@@ -706,6 +740,11 @@ export default function IbkrImportModal({
                 <p className="text-sm text-slate-300">
                   {importResult?.imported ?? preview?.summary?.new ?? 0} operaciones importadas exitosamente
                 </p>
+                {importResult?.assets_created > 0 && (
+                  <p className="text-xs text-emerald-400">
+                    Se registraron automáticamente {importResult.assets_created} activos en el catálogo
+                  </p>
+                )}
               </div>
 
               {importResult?.warnings && importResult.warnings.length > 0 && (

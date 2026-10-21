@@ -3,7 +3,7 @@
 > **⚠️ PROTOCOLO OBLIGATORIO DE MANTENIMIENTO PARA LA IA (Antigravity):**
 > Este documento es la fuente de verdad arquitectónica del proyecto. Cada vez que desarrollemos o modifiquemos una funcionalidad, agreguemos endpoints, creemos componentes o alteremos el esquema de base de datos, **la IA DEBE actualizar este archivo** para mantener sincronizado el mapa de navegación rápido y evitar inspecciones de carpetas innecesarias o pérdida de contexto entre sesiones.
 >
-> *Última actualización: 2026-10-21 (Fase C4 - Importador IBKR completada)*
+> *Última actualización: 2026-10-21 (Versión 1.9.1 / Fase Cartera C4B - Auto-registro de activos IBKR y plataforma preferida completada)*
 
 ---
 
@@ -85,7 +85,7 @@ Control-Financiero-AntiGravity/
 │   │   ├── carteraMarket.test.js   # Tests de integración HTTP de refresco de mercado, cotizaciones manuales, cola persistente y deep-dive
 │   │   ├── carteraTrades.js        # Endpoints REST de operaciones (trades) y posiciones valuadas de Cartera
 │   │   ├── carteraTrades.test.js   # Tests de integración HTTP de operaciones y posiciones (10 escenarios C3)
-│   │   ├── carteraImport.js        # Endpoints REST de importación de extractos (preview, confirmación, lotes y deshecho de IBKR Flex Query)
+│   │   ├── carteraImport.js        # Endpoints REST de importación de extractos (preview, confirmación atómica con auto-registro de activos y plataforma preferida, lotes y deshecho de IBKR Flex Query)
 │   │   ├── carteraImport.test.js   # Tests de integración HTTP de importación de operaciones IBKR
 │   │   └── cartera.test.js         # Tests de integración HTTP de catálogo, enriquecimiento externo, categorías y watchlists
 │   ├── services/
