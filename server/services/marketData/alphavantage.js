@@ -13,6 +13,10 @@ export function hasAlphaVantageKey() {
 export function avErrorFromBody(body) {
   if (!body || typeof body !== 'object') return new ProviderError('Alpha Vantage devolvió una respuesta vacía.');
   if (typeof body.Information === 'string' || typeof body.Note === 'string') {
+    const msg = body.Information || body.Note;
+    if (typeof msg === 'string' && msg.toLowerCase().includes('premium')) {
+      return new ProviderError('Alpha Vantage: función exclusiva de planes premium.', 403);
+    }
     return new ProviderError('Alpha Vantage: límite de consultas alcanzado o función no disponible en el plan gratuito.', 429);
   }
   if (typeof body['Error Message'] === 'string') return new ProviderError('Alpha Vantage no reconoce el símbolo.', 400);

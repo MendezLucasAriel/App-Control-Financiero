@@ -302,13 +302,13 @@ test('ReminderScheduler: checks end-of-month boundary across month transitions',
     // It should NOT check November.
     const refDateOct24 = new Date('2026-10-24T14:00:00Z');
     const pendingOct24 = findPendingDueReminders(db, refDateOct24);
-    assert.equal(pendingOct24.find((p) => p.ref_id === feNovId), undefined, 'Oct 24 does not check Nov 01 yet');
+    assert.equal(pendingOct24.find((p) => p.reminder_type === 'fixed_expense' && p.ref_id === feNovId), undefined, 'Oct 24 does not check Nov 01 yet');
 
     // Case B: 2026-10-25 (todayDay = 25 > 24). It checks November!
     // Days diff from 2026-10-25 to 2026-11-01 is 7 days -> threshold 7.
     const refDateOct25 = new Date('2026-10-25T14:00:00Z');
     const pendingOct25 = findPendingDueReminders(db, refDateOct25);
-    const itemNov = pendingOct25.find((p) => p.ref_id === feNovId);
+    const itemNov = pendingOct25.find((p) => p.reminder_type === 'fixed_expense' && p.ref_id === feNovId);
     assert.ok(itemNov, 'Oct 25 checks Nov 01 and detects 7-day milestone');
     assert.equal(itemNov.diff_days, 7);
     assert.equal(itemNov.threshold, 7);

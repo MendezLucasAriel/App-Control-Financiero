@@ -156,35 +156,6 @@ router.post('/assets/:id/deep-dive', async (req, res) => {
         )
     `).run(assetId, assetId, assetId);
 
-    // If description_alphavantage is still null, sync from raw_api_responses if available
-    const checkRow = db.prepare('SELECT description_alphavantage FROM cartera_assets WHERE id = ?').get(assetId);
-    if (!checkRow?.description_alphavantage) {
-      try {
-        const marketDb = getQueueDb();
-        const rawOv = marketDb.prepare(`
-          SELECT payload_json FROM raw_api_responses
-          WHERE provider = 'alphavantage' AND symbol = ? AND endpoint = 'OVERVIEW'
-          ORDER BY id DESC LIMIT 1
-        `).get(ticker);
-        if (rawOv?.payload_json) {
-          const parsed = JSON.parse(rawOv.payload_json);
-          const snap = overviewToSnapshot(parsed);
-          if (snap?.description) {
-            db.prepare(`
-              UPDATE cartera_assets
-              SET description_alphavantage = ?,
-                  description = COALESCE(description, ?),
-                  updated_at = datetime('now')
-              WHERE id = ?
-            `).run(snap.description.slice(0, 4000), snap.description.slice(0, 2000), assetId);
-            descriptionUpdated = true;
-          }
-        }
-      } catch (err) {
-        console.error('[carteraMarket] Error sincronizando raw OVERVIEW:', err?.message);
-      }
-    }
-
     const queueRes = enqueueDeepDive(ticker, 10);
 
     if (queueRes.enqueued === 0) {
