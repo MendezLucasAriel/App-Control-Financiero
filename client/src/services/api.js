@@ -495,3 +495,14 @@ export const confirmIbkrImport = (data) => sendJson('POST', `${API_BASE}/cartera
 export const fetchImportBatches = () => sendJson('GET', `${API_BASE}/cartera/import/batches`);
 export const undoImportBatch = (id) => sendJson('DELETE', `${API_BASE}/cartera/import/batches/${id}`);
 
+// ---------------- Runway de Emergencia ----------------
+export async function fetchRunway(params = {}) {
+  const searchParams = new URLSearchParams();
+  if (params.mode) searchParams.append('mode', params.mode);
+  if (params.months_ahead) searchParams.append('months_ahead', params.months_ahead);
+  if (params.start_month) searchParams.append('start_month', params.start_month);
+  const qs = searchParams.toString();
+  const res = await fetch(`${API_BASE}/runway${qs ? `?${qs}` : ''}`);
+  return res.json();
+}
+
