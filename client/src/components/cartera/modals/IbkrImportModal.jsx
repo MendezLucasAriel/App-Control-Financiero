@@ -147,7 +147,8 @@ export default function IbkrImportModal({
     try {
       const res = await previewIbkrImport({
         csv_text: text,
-        account_map: { ...currentMap, auto_register: true }
+        account_map: { ...currentMap, auto_register: true },
+        auto_register: true
       });
       if (!res.success) {
         setError(res.error || 'Error al analizar el archivo CSV');
@@ -277,7 +278,8 @@ export default function IbkrImportModal({
       const res = await confirmIbkrImport({
         csv_text: csvText,
         file_name: fileName,
-        account_map: accountMap
+        account_map: { ...accountMap, auto_register: true },
+        auto_register: true
       });
       if (!res.success) {
         setError(res.error || 'Error al importar las operaciones');
@@ -537,16 +539,20 @@ export default function IbkrImportModal({
                   </div>
                   <div className="flex flex-wrap gap-2 pt-1">
                     {preview.assets_to_create.map((asset, idx) => (
-                      <span
+                      <div
                         key={asset.ticker || asset.symbol || idx}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-950/60 border border-emerald-500/30 text-emerald-300 text-xs font-mono"
-                        title={asset.name || asset.description || asset.ticker}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-950/60 border border-emerald-500/30 text-emerald-300 text-xs"
                       >
-                        <span className="font-bold">{asset.ticker || asset.symbol}</span>
-                        <span className="text-[10px] text-emerald-400/70 uppercase font-sans">
-                          ({asset.inferred_asset_class || asset.asset_class || 'stock'})
+                        <span className="font-mono font-bold">{asset.ticker || asset.symbol}</span>
+                        <span className="text-[10px] text-emerald-400/70 uppercase px-1.5 py-0.5 rounded bg-emerald-500/10 font-sans">
+                          {asset.inferred_asset_class || asset.asset_class || 'stock'}
                         </span>
-                      </span>
+                        {(asset.name || asset.description) && (
+                          <span className="text-slate-300 text-[11px] max-w-xs truncate font-sans">
+                            {asset.name || asset.description}
+                          </span>
+                        )}
+                      </div>
                     ))}
                   </div>
                 </div>
