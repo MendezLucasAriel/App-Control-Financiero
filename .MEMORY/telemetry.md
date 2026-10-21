@@ -140,6 +140,8 @@ Precios oficiales estándar de referencia por millón de tokens (USD / 1M tokens
 | `fast_check_T4` | Fast-Check | `flash` | 1.100 | 0 | 150 | 12s | $0.00013 |
 | `implementer_T5` | implementer | `flash` | 4.850 | 1.820 | 590 | 216s (3m 36s) | $0.00057 |
 | `fast_check_T5` | Fast-Check | `flash` | 950 | 0 | 120 | 10s | $0.00011 |
+| `auditor_final` (Cierre) | auditor_final | `flash` | 5.200 | 25.000 | 1.200 | 80s (1m 20s) | $0.00122 |
+| **TOTAL CONSOLIDADO RUNWAY** | — | — | **43.620** | **64.520** | **7.470** | **1.331s (22,2m)** | **$0.04623 USD** |
 
 ---
 
