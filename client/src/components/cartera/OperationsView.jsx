@@ -156,7 +156,6 @@ export default function OperationsView({ reloadToken = 0 }) {
             <button
               type="button"
               onClick={() => setIsImportModalOpen(true)}
-              disabled={isNewDisabled}
               className={secondaryButtonClass}
             >
               <ArrowDownLeft className="w-4 h-4" />
@@ -175,7 +174,7 @@ export default function OperationsView({ reloadToken = 0 }) {
         {assets.length === 0 && (
           <p className="text-xs text-slate-400 flex items-center gap-1.5">
             <Info className="w-3.5 h-3.5 shrink-0" />
-            Primero registrá activos en el Catálogo.
+            Primero registrá activos en el Catálogo para crear operaciones manuales, o importalos desde IBKR.
           </p>
         )}
       </div>
