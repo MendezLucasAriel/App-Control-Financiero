@@ -109,6 +109,16 @@ Precios oficiales estándar de referencia por millón de tokens (USD / 1M tokens
 | `implementer_T2` | implementer | `pro` | 4.850 | 12.000 | 1.350 | 58s | $0.01656 |
 | `auditor_T2` | auditor_intermediate | `flash` | 4.800 | 18.500 | 450 | 14s | $0.00084 |
 | `implementer_T3` | implementer | `pro` | 7.800 | 18.500 | 1.850 | 55s | $0.02478 |
+| `auditor_final` | auditor_final | `flash` | 5.200 | 24.000 | 1.200 | 45s | $0.00120 |
+
+#### Métricas Consolidadas Finales `cartera_c4b`:
+- **Total Tokens Input (Neto):** 38.450
+- **Total Tokens Cache In:** 171.000
+- **Total Tokens Output:** 7.950
+- **Tokens Totales Procesados:** 217.400
+- **Cache Hit Rate Global:** 81,64%
+- **Tiempo Acumulado Total:** 232s (3m 52s)
+- **Costo Acumulado Total:** $0.04733 USD
 
 ---
 

@@ -3,7 +3,7 @@
 > **⚠️ PROTOCOLO OBLIGATORIO DE MANTENIMIENTO PARA LA IA (Antigravity):**
 > Este documento es la fuente de verdad arquitectónica del proyecto. Cada vez que desarrollemos o modifiquemos una funcionalidad, agreguemos endpoints, creemos componentes o alteremos el esquema de base de datos, **la IA DEBE actualizar este archivo** para mantener sincronizado el mapa de navegación rápido y evitar inspecciones de carpetas innecesarias o pérdida de contexto entre sesiones.
 >
-> *Última actualización: 2026-10-21 (Versión 1.9.1 / Fase Cartera C4B - Auto-registro de activos IBKR y plataforma preferida completada)*
+> *Última actualización: 2026-10-21 (Fase C4B - Auto-registro de activos IBKR y plataforma preferida completada)*
 
 ---
 
@@ -97,7 +97,7 @@ Control-Financiero-AntiGravity/
 │   │   ├── carteraCatalog.test.js  # Tests unitarios de validación y lógica pura del catálogo
 │   │   ├── carteraFundamentals.js  # Lógica pura de fundamentales y valuación: snapshots, estados contables, WACC, DCF y múltiplos
 │   │   ├── carteraFundamentals.test.js # Tests unitarios de cálculo de fundamentales, valuación DCF y múltiplos
-│   │   ├── carteraImport.js        # Orquestador del importador de cartera: deduplicación, resolución de cuentas/listings y confirmación/deshecho transaccional de lotes
+│   │   ├── carteraImport.js        # Orquestador del importador de cartera: deduplicación, auto-registro automático de activos y cotizaciones desde IBKR Flex Query con vinculación de plataforma preferida (default_account_id), resolución de cuentas/listings y confirmación/deshecho transaccional de lotes
 │   │   ├── carteraQueue.js         # Cola persistente de consultas a Alpha Vantage (budget diario, reintentos y procesamiento asíncrono)
 │   │   ├── carteraQueries.js       # Consultas SQL optimizadas y lecturas de activos, listings, categorías y watchlists
 │   │   ├── carteraRefresh.js       # Orquestador del refresco de precios (Finnhub, Binance, Yahoo) y rotación de fundamentales
@@ -195,7 +195,7 @@ Control-Financiero-AntiGravity/
         │   │       ├── CategoriesModal.jsx  # Gestión completa de categorías de cartera (nombre y color HEX)
         │   │       ├── AddToWatchlistModal.jsx # Vinculación de activos a listas de seguimiento con notas
         │   │       ├── TradeModal.jsx       # Alta y edición de operaciones (compra/venta) con tenencia en tiempo real, preselección de plataforma y nombre limpio de plataforma (acc.name)
-│   │       ├── IbkrImportModal.jsx  # Modal guiado de importación de extractos de Interactive Brokers (upload CSV, preview clasificado, mapeo de cuentas/listings y confirmación/historial de lotes)
+│   │       ├── IbkrImportModal.jsx  # Modal guiado de importación de extractos de Interactive Brokers (upload CSV, preview clasificado con banner de auto-registro de activos, mapeo de cuentas/listings, botón dinámico de importación y confirmación/historial de lotes)
         │   │       └── WatchlistModal.jsx   # Creación y renombramiento de watchlists
         │   └── investments/        # [Módulo viejo] Patrimonio & Inversiones (se eliminará en Cartera C8)
         │       ├── labels.js       # Constantes de inversiones; re-exporta constantes de cuentas de accounts/labels.js para compatibilidad
