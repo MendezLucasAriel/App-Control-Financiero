@@ -1,7 +1,7 @@
 # Cola de Tareas Atómicas: Plan Pacing de Gastos y Predicción Mensual (`plan-pacing`)
 
 > **Ruta del Plan:** `docs/plan-pacing/`  
-> **Estado:** `PENDIENTE_APROBACION`  
+> **Estado:** `COMPLETADO`  
 > **Objetivo:** Implementar el motor de ritmo de gasto (pacing) y proyección fin de mes segregado por moneda (`ARS` / `USD`), benchmarks de 3 meses cerrados, suavizado en primeros días y visualización de semáforo con termómetro en el Dashboard bimonetario sin alterar `server/routes/analytics.js`.
 
 ---
@@ -14,7 +14,7 @@
 | **[x] T2** | Registro en Index & Tests Unitarios | Media | `flash` | Requerida (`auditor_intermediate`) | `server/index.js`, `server/routes/pacing.test.js` | Commit: `174f8f4` |
 | **[x] T3** | API Service & PacingCard Component | Media | `pro` | Requerida (`auditor_intermediate`) | `client/src/services/api.js`, `client/src/components/PacingCard.jsx` | Commit: `a82d4a3` |
 | **[x] T4** | Integración DashboardView | Baja | `flash` | Fast-Check (Orquestador) | `client/src/components/DashboardView.jsx` | Commit: `3d6ffb2` |
-| **[ ] T5** | Documentación PROJECT_INDEX | Baja | `flash` | Fast-Check (Orquestador) | `PROJECT_INDEX.md` |
+| **[x] T5** | Documentación PROJECT_INDEX | Baja | `flash` | Fast-Check (Orquestador) | `PROJECT_INDEX.md` | Commit: `3826e90` |
 
 ---
 

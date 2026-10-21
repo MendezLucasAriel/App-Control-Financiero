@@ -147,7 +147,7 @@ Precios oficiales estándar de referencia por millón de tokens (USD / 1M tokens
 
 ### Plan Activo: `plan_pacing` (`docs/plan-pacing`)
 
-- **Estado:** EN_PROGRESO (Etapa 3 - Bucle Ti)
+- **Estado:** COMPLETADO (T1-T5)
 - **Fecha Inicio:** 2026-10-21
 - **Herramienta / Entorno:** Antigravity (Gemini Flash / Pro)
 
@@ -161,6 +161,8 @@ Precios oficiales estándar de referencia por millón de tokens (USD / 1M tokens
 | `auditor_T3` | auditor_intermediate | `flash` | 1.850 | 0 | 480 | 55s | $0.00028 |
 | `implementer_T4` | implementer | `flash` | 2.450 | 1.800 | 520 | 85s (1m 25s) | $0.00037 |
 | `fast_check_T4` | Fast-Check | `flash` | 1.100 | 0 | 150 | 11s | $0.00013 |
+| `implementer_T5` | implementer | `flash` | 28.000 | 0 | 1.500 | 234s (3m 54s) | $0.00255 |
+| `fast_check_T5` | Fast-Check | `flash` | 950 | 0 | 120 | 10s | $0.00011 |
 
 ---
 
