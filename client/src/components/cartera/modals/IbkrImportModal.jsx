@@ -61,6 +61,7 @@ export default function IbkrImportModal({
   // File and preview state
   const [csvText, setCsvText] = useState('');
   const [fileName, setFileName] = useState('');
+  const [isDragging, setIsDragging] = useState(false);
   const [preview, setPreview] = useState(null);
   const [accountMap, setAccountMap] = useState({});
   const [filterStatus, setFilterStatus] = useState('all');
@@ -131,6 +132,7 @@ export default function IbkrImportModal({
     setError(null);
     setCsvText('');
     setFileName('');
+    setIsDragging(false);
     setPreview(null);
     setAccountMap({});
     setFilterStatus('all');
@@ -170,9 +172,12 @@ export default function IbkrImportModal({
     }
   };
 
-  const handleFileChange = async (e) => {
-    const file = e.target.files?.[0];
+  const processFile = async (file) => {
     if (!file) return;
+    if (!file.name.toLowerCase().endsWith('.csv') && file.type && !file.type.includes('csv')) {
+      setError('Por favor, seleccioná un archivo CSV válido.');
+      return;
+    }
     setError(null);
     setLoading(true);
     try {
@@ -187,6 +192,40 @@ export default function IbkrImportModal({
       if (fileInputRef.current) {
         fileInputRef.current.value = '';
       }
+    }
+  };
+
+  const handleFileChange = async (e) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      await processFile(file);
+    }
+  };
+
+  const handleDragOver = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!loading && !isDragging) {
+      setIsDragging(true);
+    }
+  };
+
+  const handleDragLeave = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.currentTarget.contains(e.relatedTarget)) return;
+    setIsDragging(false);
+  };
+
+  const handleDrop = async (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(false);
+    if (loading) return;
+
+    const file = e.dataTransfer.files?.[0];
+    if (file) {
+      await processFile(file);
     }
   };
 
@@ -283,7 +322,17 @@ export default function IbkrImportModal({
           {/* PASO 1: Carga de archivo e Historial */}
           {step === 1 && (
             <div className="space-y-6">
-              <div className="p-6 border-2 border-dashed border-slate-700 hover:border-slate-600 rounded-2xl bg-slate-950/40 text-center transition">
+              <div
+                onDragOver={handleDragOver}
+                onDragEnter={handleDragOver}
+                onDragLeave={handleDragLeave}
+                onDrop={handleDrop}
+                className={`p-6 border-2 border-dashed rounded-2xl text-center transition ${
+                  isDragging
+                    ? 'border-emerald-500 bg-emerald-500/10 shadow-lg shadow-emerald-500/10'
+                    : 'border-slate-700 hover:border-slate-600 bg-slate-950/40'
+                }`}
+              >
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -300,12 +349,26 @@ export default function IbkrImportModal({
                   {loading ? (
                     <Loader2 className="w-8 h-8 text-emerald-400 animate-spin" />
                   ) : (
-                    <div className="w-10 h-10 rounded-full bg-slate-800 text-slate-300 flex items-center justify-center mb-1">
+                    <div
+                      className={`w-10 h-10 rounded-full flex items-center justify-center mb-1 transition ${
+                        isDragging
+                          ? 'bg-emerald-500/20 text-emerald-300 scale-110'
+                          : 'bg-slate-800 text-slate-300'
+                      }`}
+                    >
                       <ArrowRight className="w-5 h-5 rotate-90 text-emerald-400" />
                     </div>
                   )}
-                  <p className="text-sm font-semibold text-slate-200">
-                    {loading ? 'Analizando operaciones del archivo...' : 'Seleccionar archivo CSV de IBKR'}
+                  <p
+                    className={`text-sm font-semibold transition ${
+                      isDragging ? 'text-emerald-400' : 'text-slate-200'
+                    }`}
+                  >
+                    {loading
+                      ? 'Analizando operaciones del archivo...'
+                      : isDragging
+                      ? 'Soltá tu archivo CSV acá...'
+                      : 'Arrastrá o seleccioná tu archivo CSV de IBKR'}
                   </p>
                   <p className="text-xs text-slate-400 max-w-sm">
                     Flex Query de Interactive Brokers (Trades / Executions en formato CSV).
