@@ -49,7 +49,7 @@ export default function RunwayCard({ refreshKey }) {
     };
   }, [mode, refreshKey]);
 
-  const projections = data?.projections || data?.monthly_projections || [];
+  const projections = data?.monthly_commitments || data?.projections || data?.monthly_projections || [];
   const visibleProjections = showAllMonths ? projections : projections.slice(0, 8);
 
   const getStatusBadge = (status) => {
@@ -256,20 +256,38 @@ export default function RunwayCard({ refreshKey }) {
                       </thead>
                       <tbody className="divide-y divide-slate-800/60">
                         {visibleProjections.map((p, idx) => {
-                          const remaining = p.remaining_capital ?? p.projected_balance ?? 0;
-                          const hasInstallments = (p.installments || 0) > 0;
+                          const remaining = p.remaining_liquidity ?? p.remaining_capital ?? p.projected_balance ?? 0;
+                          const total = p.total ?? p.total_commitments ?? 0;
+                          const fixed = p.fixed_expenses || 0;
+                          const paidFixed = (p.paid_fixed_expenses || 0) > 0;
+                          const installments = p.installments || 0;
+                          const paidInstallments = (p.paid_installments || 0) > 0;
+                          const hasInstallments = installments > 0;
+
                           return (
                             <tr key={p.month || idx} className="hover:bg-slate-800/20 transition-colors">
                               <td className="py-2.5 px-3 font-medium text-slate-200 whitespace-nowrap">
                                 {formatMonthName ? formatMonthName(p.month) : p.month}
                               </td>
-                              <td className="py-2.5 px-3 text-right text-slate-400 whitespace-nowrap">
-                                {formatMoney(p.fixed_expenses || 0, 'ARS')}
+                              <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                                {fixed === 0 && paidFixed ? (
+                                  <span className="text-emerald-400 font-medium" title={`Pagado por anticipado: ${formatMoney(p.paid_fixed_expenses, 'ARS')}`}>
+                                    $ 0 (Cubierto)
+                                  </span>
+                                ) : (
+                                  <span className="text-slate-400">
+                                    {formatMoney(fixed, 'ARS')}
+                                  </span>
+                                )}
                               </td>
                               <td className="py-2.5 px-3 text-right whitespace-nowrap">
-                                {hasInstallments ? (
+                                {installments === 0 && paidInstallments ? (
+                                  <span className="text-emerald-400 font-medium" title={`Cuota adelantada: ${formatMoney(p.paid_installments, 'ARS')}`}>
+                                    $ 0 (Cubierto)
+                                  </span>
+                                ) : hasInstallments ? (
                                   <span className="text-amber-400/90 font-medium">
-                                    {formatMoney(p.installments, 'ARS')}
+                                    {formatMoney(installments, 'ARS')}
                                   </span>
                                 ) : (
                                   <span className="text-emerald-400/80 font-medium">
@@ -277,8 +295,16 @@ export default function RunwayCard({ refreshKey }) {
                                   </span>
                                 )}
                               </td>
-                              <td className="py-2.5 px-3 text-right font-medium text-slate-200 whitespace-nowrap">
-                                {formatMoney(p.total_commitments || 0, 'ARS')}
+                              <td className="py-2.5 px-3 text-right font-medium whitespace-nowrap">
+                                {total === 0 && (paidFixed || paidInstallments) ? (
+                                  <span className="text-emerald-400 font-medium">
+                                    $ 0 (Cubierto)
+                                  </span>
+                                ) : (
+                                  <span className="text-slate-200">
+                                    {formatMoney(total, 'ARS')}
+                                  </span>
+                                )}
                               </td>
                               <td className={`py-2.5 px-3 text-right font-semibold whitespace-nowrap ${
                                 remaining <= 0 ? 'text-rose-400' : 'text-slate-300'
