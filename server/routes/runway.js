@@ -9,20 +9,24 @@ const router = Router();
 
 // Prepared statements for monthly commitments
 const fixedStmt = db.prepare(`
-  SELECT fev.amount, fev.currency
+  SELECT fev.amount, fev.currency, fe.id as fixed_expense_id, fep.status as payment_status
   FROM fixed_expense_versions fev
   JOIN fixed_expenses fe ON fe.id = fev.fixed_expense_id
+  LEFT JOIN fixed_expense_payments fep
+    ON fep.fixed_expense_id = fe.id AND fep.month = ?
   WHERE fe.is_active = 1
     AND fev.effective_from <= ?
     AND (fev.effective_to IS NULL OR fev.effective_to >= ?)
 `);
 
 const installmentsStmt = db.prepare(`
-  SELECT installment_amount, total_installments, start_month, end_month
-  FROM installments
-  WHERE is_active = 1
-    AND start_month <= ?
-    AND end_month >= ?
+  SELECT i.installment_amount, i.total_installments, i.start_month, i.end_month, ip.status as payment_status
+  FROM installments i
+  LEFT JOIN installment_payments ip
+    ON ip.installment_id = i.id AND ip.month = ?
+  WHERE i.is_active = 1
+    AND i.start_month <= ?
+    AND i.end_month >= ?
 `);
 
 /**
@@ -143,29 +147,45 @@ router.get('/', (req, res) => {
     for (let i = 0; i < projectionMonths.length; i++) {
       const m = projectionMonths[i];
 
-      // Fixed expenses
-      const fixedRows = fixedStmt.all(m, m);
+      // Fixed expenses (excludes commitments already paid for month m)
+      const fixedRows = fixedStmt.all(m, m, m);
       let fixedSum = 0;
+      let paidFixedSum = 0;
       for (const fev of fixedRows) {
+        let amountInArs = 0;
         if (fev.currency === 'ARS') {
-          fixedSum += Number(fev.amount || 0);
+          amountInArs = Number(fev.amount || 0);
         } else if (mode === 'consolidated') {
           if (fev.currency === 'USD') {
-            fixedSum += Number(fev.amount || 0) * cclRate;
+            amountInArs = Number(fev.amount || 0) * cclRate;
           } else if (fev.currency === 'USDT') {
-            fixedSum += Number(fev.amount || 0) * usdtUsdRate * cclRate;
+            amountInArs = Number(fev.amount || 0) * usdtUsdRate * cclRate;
           }
+        }
+
+        if (fev.payment_status === 'paid') {
+          paidFixedSum += amountInArs;
+        } else {
+          fixedSum += amountInArs;
         }
       }
       const fixed_expenses = roundMoney(fixedSum, 'ARS');
+      const paid_fixed_expenses = roundMoney(paidFixedSum, 'ARS');
 
-      // Installments
-      const installmentRows = installmentsStmt.all(m, m);
+      // Installments (excludes installments already paid for month m)
+      const installmentRows = installmentsStmt.all(m, m, m);
       let installmentSum = 0;
+      let paidInstallmentSum = 0;
       for (const inst of installmentRows) {
-        installmentSum += Number(inst.installment_amount || 0);
+        const amount = Number(inst.installment_amount || 0);
+        if (inst.payment_status === 'paid') {
+          paidInstallmentSum += amount;
+        } else {
+          installmentSum += amount;
+        }
       }
       const installments = roundMoney(installmentSum, 'ARS');
+      const paid_installments = roundMoney(paidInstallmentSum, 'ARS');
 
       const total = roundMoney(fixed_expenses + installments, 'ARS');
       const remaining_liquidity = roundMoney(currentLiquidity - total, 'ARS');
@@ -173,8 +193,11 @@ router.get('/', (req, res) => {
       monthly_commitments.push({
         month: m,
         fixed_expenses,
+        paid_fixed_expenses,
         installments,
+        paid_installments,
         total,
+        total_commitments: total,
         remaining_liquidity
       });
 
