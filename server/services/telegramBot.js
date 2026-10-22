@@ -12,6 +12,7 @@ import { parseReceiptWithGemini } from './geminiParser.js';
 import { transcribeAudio } from './whisperService.js';
 import { notifyTransactionChange } from './eventBus.js';
 import { startReminderScheduler, stopReminderScheduler } from './reminderScheduler.js';
+import { calculatePacing, formatPacingTelegramMessage } from './pacingService.js';
 
 function formatMoney(amount, currency = 'ARS') {
   try {
@@ -152,6 +153,7 @@ export async function syncTelegramBotCommands(token) {
     const commands = [
       { command: 'cuentas', description: 'Saldos y disponibilidad por cuenta y moneda' },
       { command: 'tarjetas', description: 'Estado de tarjetas, cierres y consumos' },
+      { command: 'ritmo', description: 'Ritmo de gastos variables y proyección' },
       { command: 'hormiga', description: 'Control de microgastos del mes' },
       { command: 'fijos', description: 'Ver y pagar gastos fijos pendientes' },
       { command: 'resumen', description: 'Ver ingresos, gastos y balance del mes' },
@@ -1705,6 +1707,17 @@ export function formatTarjetasMessage(dbInstance = db, currentMonth = new Date()
   return text.trim();
 }
 
+// Build formatted pacing / variable expenses analysis message
+export function formatPacingMessage(dbInstance = db, currentMonth = new Date().toISOString().slice(0, 7), referenceDate = new Date(), currency = 'ARS') {
+  const todayStr = getLocalDate(referenceDate);
+  const pacingData = calculatePacing(dbInstance, {
+    month: currentMonth,
+    currency,
+    todayStr
+  });
+  return formatPacingTelegramMessage(pacingData);
+}
+
 // Build formatted ant / microexpense analysis message
 export function formatHormigaMessage(dbInstance = db, currentMonth = new Date().toISOString().slice(0, 7), referenceDate = new Date()) {
   const row = dbInstance.prepare(`
@@ -1907,6 +1920,7 @@ Enviame una foto de un ticket, captura de pantalla o documento PDF y lo extraigo
 📊 *Consultas rápidas:*
 • /cuentas - Saldos y disponibilidad por cuenta y moneda
 • /tarjetas - Estado de tarjetas de crédito, cierres y consumos
+• /ritmo - Control y proyección de ritmo de gastos variables
 • /hormiga - Control de microgastos y fugas de dinero del mes
 • /fijos - Ver y pagar gastos fijos pendientes con 2 toques
 • /resumen - Ver ingresos, gastos y balance de este mes
@@ -1928,6 +1942,26 @@ Enviame una foto de un ticket, captura de pantalla o documento PDF y lo extraigo
   // Handle /tarjetas command
   if (text.startsWith('/tarjetas')) {
     const msg = formatTarjetasMessage(db);
+    await sendTelegramMessage(token, chatId, msg);
+    return;
+  }
+
+  // Handle /ritmo or /pacing command
+  if (text.startsWith('/ritmo') || text.startsWith('/pacing')) {
+    const parts = text.trim().split(/\s+/);
+    let targetMonth = new Date().toISOString().slice(0, 7);
+    let targetCurrency = 'ARS';
+
+    for (let i = 1; i < parts.length; i++) {
+      const p = parts[i].trim().toUpperCase();
+      if (/^\d{4}-(0[1-9]|1[0-2])$/.test(p)) {
+        targetMonth = p;
+      } else if (p === 'ARS' || p === 'USD') {
+        targetCurrency = p;
+      }
+    }
+
+    const msg = formatPacingMessage(db, targetMonth, new Date(), targetCurrency);
     await sendTelegramMessage(token, chatId, msg);
     return;
   }

@@ -8,6 +8,7 @@
 
 | Plan / Fase | Ruta del Plan | Estado | Bloque Actual | Responsable |
 | :--- | :--- | :---: | :---: | :---: |
+| `telegram_pacing` | `docs/plan-telegram-pacing` | `COMPLETADO` | Todos | — |
 | `cartera_c4b` | `docs/plan-cartera/C4B_autoregistro_activos_ibkr` | `COMPLETADO` | Todos | — |
 | `cartera_c4` | `docs/plan-cartera/C4_importador_ibkr` | `COMPLETADO` | Todos | — |
 | `atomic_v6_lean` | `.agents/skills/atomic/SKILL.md` | `COMPLETADO` | Migrado a v6 Lean | — |

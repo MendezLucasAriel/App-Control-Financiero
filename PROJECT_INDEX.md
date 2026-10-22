@@ -3,7 +3,7 @@
 > **⚠️ PROTOCOLO OBLIGATORIO DE MANTENIMIENTO PARA LA IA (Antigravity):**
 > Este documento es la fuente de verdad arquitectónica del proyecto. Cada vez que desarrollemos o modifiquemos una funcionalidad, agreguemos endpoints, creemos componentes o alteremos el esquema de base de datos, **la IA DEBE actualizar este archivo** para mantener sincronizado el mapa de navegación rápido y evitar inspecciones de carpetas innecesarias o pérdida de contexto entre sesiones.
 >
-> *Última actualización: 2026-10-21 (Plan Pacing - Ritmo de gasto y predicción mensual completado)*
+> *Última actualización: 2026-10-21 (Plan Telegram Pacing - Integración de ritmo de gasto en Telegram con comando /ritmo y monitor proactivo de hitos completado)*
 
 ---
 
@@ -92,7 +92,7 @@ Control-Financiero-AntiGravity/
 │   │   ├── carteraImport.test.js   # Tests de integración HTTP de importación de operaciones IBKR y auto-registro en catálogo
 │   │   ├── runway.js               # Motor de cálculo y endpoint de Runway de Emergencia y supervivencia (meses de cobertura y desendeudamiento)
 │   │   ├── runway.test.js          # Tests unitarios y de integración de Runway de Emergencia
-│   │   ├── pacing.js               # Motor de cálculo y endpoint de ritmo de gasto mensual y proyección (pacing)
+│   │   ├── pacing.js               # Endpoints REST de ritmo de gasto mensual y proyección (pacing) consumiendo el servicio modular pacingService
 │   │   ├── pacing.test.js          # Tests unitarios y de integración de Pacing y proyección de gasto
 │   │   └── cartera.test.js         # Tests de integración HTTP de catálogo, enriquecimiento externo, categorías y watchlists
 │   ├── services/
@@ -124,14 +124,16 @@ Control-Financiero-AntiGravity/
 │   │   │   ├── yahooFinance.js     # Cliente de Yahoo Finance (yahoo-finance2) para cotizaciones de ETFs/CEDEARs y perfil cualitativo
 │   │   │   ├── openfigi.js         # Cliente de OpenFIGI para mapeo de tickers US a FIGI y ShareClass FIGI
 │   │   │   └── marketData.test.js  # Tests unitarios de los adaptadores de Finnhub, Alpha Vantage, Binance, Yahoo Finance y OpenFIGI
+│   │   ├── pacingService.js        # Motor modular de cálculo de ritmo de gastos variables (pacing): acumulados, benchmark 3M, proyección a fin de mes, cálculo de hitos proactivos con salto inteligente anti-spam, diagnósticos objetivos contextuales y formateo de mensajes para Telegram
+│   │   ├── pacingService.test.js   # Tests unitarios de lógica pura de pacing, cálculo de hitos con salto inteligente, cruce gasto vs tiempo y formateadores de mensajes
 │   │   ├── portfolio.js            # [Módulo viejo Inversiones] Lógica financiera de cartera; re-exporta funciones migradas a fx.js y positions.js
 │   │   ├── portfolio.test.js       # Tests unitarios de cálculos FX y conversiones
 │   │   ├── portfolioQueries.js     # [Módulo viejo Inversiones] Posiciones valuadas (loadPositions); re-exporta funciones migradas a accountQueries.js
 │   │   ├── positions.js            # Lógica pura de replay de posiciones on-the-fly con desempate por hora, valuación de mercado/costo y montos de trade
 │   │   ├── positions.test.js       # Tests unitarios de replay de posiciones, valuación de cartera y re-exports
-│   │   ├── reminderScheduler.js    # Programador y monitor de alertas de vencimiento de gastos fijos y cuotas por Telegram (umbrales de 7d, 3d, 24h y día de vencimiento, consolidación de mensajes, ventana horaria 09:00-21:00 ART y deduplicación persistente en SQLite) junto con notificaciones proactivas: resumen semanal los domingos por la noche (gastos de la semana y próximos vencimientos) y alerta de ritmo de gasto presupuestario mensual a partir del día 15
+│   │   ├── reminderScheduler.js    # Programador y monitor de alertas de vencimiento de gastos fijos y cuotas por Telegram (umbrales de 7d, 3d, 24h y día de vencimiento, consolidación de mensajes, ventana horaria 09:00-21:00 ART y deduplicación persistente en SQLite) junto con notificaciones proactivas: resumen semanal dominical, alerta de presupuesto y monitor proactivo de hitos de pacing de variables (50%, 75%, 100%, 125%+) con salto inteligente anti-spam y diagnóstico formal
 │   │   ├── reminderScheduler.test.js # Tests unitarios de cálculo de fechas, límites de mes, umbrales, ventana horaria, consolidación de avisos, resumen semanal dominical, alerta de ritmo de presupuesto y deduplicación
-│   │   ├── telegramBot.js          # Servicio de bot de Telegram: copiloto financiero con consultas rápidas (/cuentas con saldos y liquidez multimoneda, /tarjetas con ciclos, consumos y cierres, /hormiga con desglose de microgastos, /fijos con flujo interactivo en 2 toques para pagar con medio asignado u otra cuenta registrada y deshacer), long polling nativo, parseo heurístico con aprendizaje histórico, carga de compras en cuotas (texto/audio) con detección diacrítica insensible a acentos de tarjetas y asignación closest-match, transferencias entre cuentas (/transferir y lenguaje natural), OCR de comprobantes (fotos o documentos PDF) vía Gemini, notas de voz con Whisper, teclados inline interactivos ([Deshacer] / [Editar categoría con subcategorías y medios] / [Cambiar tarjeta en cuotas con selector y creación intencional] / [Selección de cuotas]), comandos (/resumen, /movimientos, /deshacer) y persistencia con timestamp original de Telegram
+│   │   ├── telegramBot.js          # Servicio de bot de Telegram: copiloto financiero con consultas rápidas (/cuentas con saldos y liquidez multimoneda, /tarjetas con ciclos, consumos y cierres, /ritmo y /pacing para consulta instantánea bajo demanda del estado exclusivo de gastos variables con 5 viñetas y diagnóstico objetivo, /hormiga con desglose de microgastos, /fijos con flujo interactivo en 2 toques para pagar con medio asignado u otra cuenta registrada y deshacer), long polling nativo, parseo heurístico con aprendizaje histórico, carga de compras en cuotas (texto/audio) con detección diacrítica insensible a acentos de tarjetas y asignación closest-match, transferencias entre cuentas (/transferir y lenguaje natural), OCR de comprobantes (fotos o documentos PDF) vía Gemini, notas de voz con Whisper, teclados inline interactivos ([Deshacer] / [Editar categoría con subcategorías y medios] / [Cambiar tarjeta en cuotas con selector y creación intencional] / [Selección de cuotas]), comandos (/resumen, /movimientos, /deshacer) y persistencia con timestamp original de Telegram
 │   │   ├── telegramBot.test.js     # Tests unitarios de estado, test de token, parseo de texto, detección diacrítica y cálculo de cuotas/fechas de ciclo, selector interactivo de tarjetas, transferencias, comandos de consulta (/cuentas, /tarjetas, /hormiga, /fijos), detección de documentos PDF/imágenes, lifecycle, teclados inline, recibos y callbacks
 │   │   ├── whisperService.js       # Servicio modular de transcripción con Whisper.cpp (GPU Vulkan AMD/NVIDIA/Intel, fallback CPU con -ng, modelo medium.bin/small.bin, prompt de sesgo in-context dinámico, diagnóstico y ffmpeg)
 │   │   └── whisperService.test.js  # Tests unitarios de configuración, parsing de dispositivos Vulkan, diagnósticos de hardware y prompt dinámico

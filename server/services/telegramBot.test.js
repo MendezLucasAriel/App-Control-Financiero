@@ -43,6 +43,7 @@ import {
   handleTelegramCallbackQuery,
   formatCuentasMessage,
   formatTarjetasMessage,
+  formatPacingMessage,
   formatHormigaMessage,
   getPendingFixedExpenses,
   buildFixedExpensesListMessage,
@@ -1483,6 +1484,7 @@ test('TelegramBot: syncTelegramBotCommands registers all commands with Telegram 
     const commandNames = sentBody.commands.map(c => c.command);
     assert.ok(commandNames.includes('cuentas'));
     assert.ok(commandNames.includes('tarjetas'));
+    assert.ok(commandNames.includes('ritmo'));
     assert.ok(commandNames.includes('hormiga'));
     assert.ok(commandNames.includes('fijos'));
     assert.ok(commandNames.includes('resumen'));
@@ -1554,3 +1556,73 @@ test('TelegramBot: handleTelegramMessage rejects unsupported document types with
 
 
 
+
+test('TelegramBot: formatPacingMessage formats variables pacing and projection report', () => {
+  const msg = formatPacingMessage(db, '2026-10', new Date('2026-10-15T12:00:00Z'));
+  assert.ok(msg.includes('Ritmo de Gasto de Variables'));
+  assert.ok(msg.includes('2026-10'));
+  assert.ok(msg.includes('Gastado:'));
+  assert.ok(msg.includes('Mes restante:'));
+  assert.ok(msg.includes('Promedio diario:'));
+  assert.ok(msg.includes('Proyección'));
+  assert.ok(msg.includes('Diagnóstico:'));
+});
+
+test('TelegramBot: handleTelegramMessage responds to /ritmo and /pacing commands and lists /ritmo in /ayuda', async () => {
+  const originalFetch = globalThis.fetch;
+  let sentMessages = [];
+
+  globalThis.fetch = async (url, opts) => {
+    if (url.includes('sendMessage')) {
+      const body = JSON.parse(opts.body);
+      sentMessages.push(body);
+      return {
+        ok: true,
+        json: async () => ({ ok: true, result: { message_id: 1001 } })
+      };
+    }
+    return { ok: true, json: async () => ({ ok: true }) };
+  };
+
+  try {
+    // 1. /ritmo
+    await handleTelegramMessage({
+      message_id: 1,
+      chat: { id: '123456' },
+      from: { id: '123456' },
+      text: '/ritmo',
+      date: Math.floor(Date.now() / 1000)
+    }, 'fake_token', '123456');
+
+    assert.equal(sentMessages.length, 1);
+    assert.ok(sentMessages[0].text.includes('Ritmo de Gasto de Variables'));
+
+    // 2. /pacing alias
+    sentMessages = [];
+    await handleTelegramMessage({
+      message_id: 2,
+      chat: { id: '123456' },
+      from: { id: '123456' },
+      text: '/pacing',
+      date: Math.floor(Date.now() / 1000)
+    }, 'fake_token', '123456');
+
+    assert.equal(sentMessages.length, 1);
+    assert.ok(sentMessages[0].text.includes('Ritmo de Gasto de Variables'));
+
+    // 3. /ayuda includes /ritmo
+    sentMessages = [];
+    await handleTelegramMessage({
+      message_id: 3,
+      chat: { id: '123456' },
+      from: { id: '123456' },
+      text: '/ayuda',
+      date: Math.floor(Date.now() / 1000)
+    }, 'fake_token', '123456');
+
+    assert.equal(sentMessages.length, 1);
+    assert.ok(sentMessages[0].text.includes('/ritmo'));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
