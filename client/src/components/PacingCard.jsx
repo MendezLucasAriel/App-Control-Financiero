@@ -250,19 +250,19 @@ export default function PacingCard({ currentMonth, currency = 'ARS', refreshKey 
           </p>
         </div>
 
-        {/* 2. Proyección Cierre Mes */}
+        {/* 2. Proyección Variables */}
         <div className="bg-slate-800/40 border border-slate-800 rounded-xl p-3.5 flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between text-slate-400 mb-1">
-              <span className="text-xs font-medium">Proyección Cierre Mes</span>
+              <span className="text-xs font-medium">Proyección Variables</span>
               <BarChart3 className="w-4 h-4 text-indigo-400" />
             </div>
             <p className="text-lg font-bold text-white tracking-tight">
-              {formatMoney(data.total_monthly?.projected_total ?? 0, currency)}
+              {formatMoney(data.variable_expenses?.projected ?? 0, currency)}
             </p>
           </div>
           <p className="text-[11px] text-slate-400 mt-2 pt-2 border-t border-slate-800/60 truncate">
-            Variables: <span className="text-slate-300 font-medium">{formatMoney(data.variable_expenses?.projected ?? 0, currency)}</span>
+            Total mes: <span className="text-slate-300 font-medium">{formatMoney(data.total_monthly?.projected_total ?? 0, currency)}</span>
           </p>
         </div>
 
