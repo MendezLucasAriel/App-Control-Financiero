@@ -104,7 +104,10 @@ router.get('/', (req, res) => {
     const usd = roundMoney(rawUsd, 'USD');
     const usdt = roundMoney(rawUsdt, 'USDT');
 
-    const cclRate = Number(getLatestRate('ccl') || 1200);
+    const latestCcl = getLatestRate('ccl');
+    const cclRate = (latestCcl && Number(latestCcl.ars_per_usd) > 0)
+      ? Number(latestCcl.ars_per_usd)
+      : 1200;
     const usdtUsdRate = Number(getUsdtUsdRate() || 1);
 
     let total_effective = 0;

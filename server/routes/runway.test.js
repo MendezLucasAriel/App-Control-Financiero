@@ -70,6 +70,20 @@ test('GET /api/runway?mode=consolidated: consolidates foreign currencies into to
   assert.ok(liquid_capital.ccl_rate > 0);
 });
 
+test('GET /api/runway works when a manual CCL rate is in fx_rates (avoids object-to-primitive bug)', async () => {
+  db.prepare(`
+    INSERT INTO fx_rates (date, rate_type, ars_per_usd, source)
+    VALUES ('2026-10-21', 'ccl', 1600, 'manual')
+  `).run();
+
+  const res = await fetch(`${baseUrl}?mode=consolidated`);
+  assert.equal(res.status, 200);
+
+  const body = await res.json();
+  assert.equal(body.success, true);
+  assert.equal(body.data.liquid_capital.ccl_rate, 1600);
+});
+
 test('GET /api/runway with custom horizon months_ahead and start_month', async () => {
   const res = await fetch(`${baseUrl}?mode=ars&months_ahead=6&start_month=2027-01`);
   assert.equal(res.status, 200);

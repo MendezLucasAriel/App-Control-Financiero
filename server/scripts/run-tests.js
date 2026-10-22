@@ -29,7 +29,7 @@ db.exec(`
 
 db.close();
 
-const result = spawnSync(process.execPath, ['--test', 'server/**/*.test.js'], {
+const result = spawnSync(process.execPath, ['--test', '--test-concurrency=1', 'server/**/*.test.js'], {
   stdio: 'inherit',
   env: {
     ...process.env,
