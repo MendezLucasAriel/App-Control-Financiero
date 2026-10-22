@@ -105,36 +105,25 @@
 - No tocar `.env` ni credenciales. Mantener CORS y bind local.
 - Comandos destructivos (`Remove-Item` en `data/`, `DELETE` masivos, seeds) exigen confirmación humana explícita.
 
-## 12. Flujo por Tareas Atómicas y Subagentes (/atomic v5 — Antigravity & Claude Code)
+## 12. Flujo Lean de 2 Sesiones (`/atomic` v6 — Co-Diseño + Ejecución Continua por Bloques)
 
-> Arquitectura de contexto aislado v5: scouts cuantitativos en micro-lotes $\le 2$ archivos, partición en 2 chats con Prompt de Traspaso (U1.5), telemetría de tokens y Circuit Breaker fail-fast.
+> Arquitectura optimizada para *Prompt Caching* y cero burocracia de artefactos intermedios: **1 sesión de Co-Diseño (Chat 1)** + **1 sesión de Ejecución Continua por Bloques (Chat 2)** con validación determinista por consola.
 
-1. **Memoria Persistente (`.MEMORY/`) e Invariantes Multiruta:**
-   - `.MEMORY/architecture.md`: Invariantes de Dominio (Capa 1) y Stack (Capa 2) (< 120 líneas). Todo subagente debe leerlo antes de inspeccionar código.
-   - `.MEMORY/templates.md`: Catálogo canónico de los 9 contratos (M1..M4 y U1..U3).
-   - `.MEMORY/telemetry.md`: Registro acumulativo de tokens (In/Cache/Out), tiempos y costos.
-   - `.MEMORY/active_tasks.md`: Dashboard multiruta que indexa y resuelve planes en vuelo.
-   - **Co-localización por Plan (Alternativa 2):** `<CARPETA_PLAN>/` aloja su documento maestro conceptual (`<plan>.md`), `00_CONTEXTO_FASE.md`, `plan_tasks.md` y `tasks/Ti_*.md`. **PROHIBIDO** crear contextos de fase en la raíz de `.MEMORY/`.
+1. **Memoria Ligera (`.MEMORY/`):**
+   - `.MEMORY/architecture.md`: Invariantes de Dominio (Capa 1) y Stack (Capa 2) (< 60 líneas). Lectura obligatoria al iniciar cualquier sesión.
+   - `.MEMORY/templates.md`: Contiene solo **Template U1** (Plan por Bloques + Handoff) y **Template U2** (Reporte Final de Cierre).
+   - `.MEMORY/active_tasks.md`: Índice ligero de planes y su estado (`DISEÑO`, `EN_PROGRESO`, `COMPLETADO`).
+   - **Prohibido** generar carpetas `tasks/Ti.md`, archivos `00_CONTEXTO_FASE.md`, `plan_tasks.md` separados o recibos intermedios `M1..M4`.
 
-2. **Tabla de Subagentes Especializados:**
-   - El agente principal es **Orquestador de Estado**: solo lee `.MEMORY/` y artefactos de plan; nunca lee código fuente extenso ni edita código de negocio directamente.
+2. **Modelos y Exigencia Recomendados por Etapa:**
 
-| Subagente | Claude Code (`.claude/agents/`) | Antigravity / Gemini (`.agents/subagents/`) | Permisos y Responsabilidad |
-| :--- | :--- | :--- | :--- |
-| **Orquestador** | Claude `Opus` (`opus`) | Gemini `Pro` (`pro`) | Coordina ciclo v5, emite U1/U1.5/U2/U3, ejecuta commits atómicos y gestiona Circuit Breaker. |
-| **`scout`** | Claude `Haiku` (`haiku`, `Read, Grep, Glob`) | `Model: 'flash'` (`enable_write_tools: false`) | Solo lectura en micro-lotes $\le 2$ archivos (o 1 si > 30 KB). Emite `SCOUT_BATCH_RECEIPT` (< 40 líneas). |
-| **`designer_lead`** | Claude `Opus` / `Sonnet` (`Read, Write, Edit`) | `Model: 'pro'` (`enable_write_tools: true`) | Diseña arquitectura (U1), fragmenta `T1..Tn` (1-2 archivos), genera fichas `Ti_*.md` y emite Prompt Handoff (U1.5). |
-| **`designer_reviewer`** | Claude `Sonnet` (`Read, Grep, Glob`) | `Model: 'pro'` (`enable_write_tools: false`) | Solo lectura. Desafía casos borde e invariantes en planes complejos antes del freno humano U1. |
-| **`implementer`** | Claude `Sonnet` (`Read, Edit, Write`) | `Model: 'flash'` o `'pro'` según `Ti` (`enable_write_tools: true`) | Ejecuta **una sola tarea `Ti`** en contexto virgen, modifica solo archivos permitidos y emite `HANDOVER_RECEIPT`. |
-| **`auditor_intermediate`** | Claude `Sonnet` (`Read, Grep, Bash`) | `Model: 'flash'` (`enable_write_tools: true` para run_command) | Audita tareas Media/Alta (git diff / Pre-Git y smoke tests). Emite veredicto M4. Activa Circuit Breaker tras 2 fallos. |
-| **`auditor_final`** | Claude `Sonnet` (`Read, Grep, Bash`) | `Model: 'flash'` (`enable_write_tools: true` para run_command) | Cierre en `Tn`: ejecuta suite oficial (`npm test`, build, lint), checklist de gobernanza y consolida telemetría. |
+| Etapa | Sesión / Agente | Modelo Recomendado | Exigencia (*Effort*) | Responsabilidad |
+| :--- | :--- | :--- | :---: | :--- |
+| **1. Co-Diseño (`/atomic <ruta>`)** | **Chat 1** (Agente principal interactivo) | Gemini `Pro` / Claude `Opus` o `Sonnet` | **Alta (`High`)** | Lee `architecture.md`, `PROJECT_INDEX.md` y 3-6 archivos clave (sin scouts). Co-diseña con el usuario, define 2-4 Bloques Cohesivos (`B1..Bn`) en el documento del plan y emite el Handoff (**Template U1**). |
+| **2. Ejecución (`/atomic continue`)** | **Chat 2** (1 solo Agente Ejecutor continuo) | Claude `Sonnet` / Gemini `Pro` | **Media (`Medium`)** | Ejecuta todos los bloques `B1..Bn` en la misma sesión reutilizando el *Prompt Cache*. Valida cada bloque por consola (`npm test`, `build`, `lint`) y hace 1 commit por bloque. |
+| **Búsqueda Masiva (Opcional)** | Subagente `research` / `Explore` | Gemini `Flash` / Claude `Haiku` | **Baja (`Low`)** | Solo cuando se necesita localizar código en > 20 archivos sin ensuciar el Chat 1. |
+| **Delegación Background (Opcional)** | 1 subagente `implementer` (`.agents/subagents/implementer.md`) | Gemini `Pro` / Claude `Sonnet` | **Media (`Medium`)** | Solo si el usuario pide ejecutar toda la fase en background sin abrir un Chat 2. Se invoca **1 sola vez para toda la fase**, nunca por archivo. |
 
-   - En Antigravity se pasa siempre el parámetro `Model` explícito (`'flash'` o `'pro'`) según `plan_tasks.md`, nunca `'inherit'`.
-   - Manifiestos de subagentes residen en `.agents/subagents/*.md` (no en `.agents/agents/`).
-
-3. **Ciclo Operativo en 5 Etapas:**
-   - **Etapa 0 (Resolución):** Lee `.MEMORY/active_tasks.md` y `.MEMORY/architecture.md`. `/atomic continue <ruta>` opera directo; sin ruta, desambigua el plan `EN_PROGRESO`.
-   - **Etapa 1 (Scouts):** $S = \lceil N/2 \rceil$ scouts `scout` en micro-lotes $\le 2$ archivos (o 1 si > 30 KB). Ensambla `<CARPETA_PLAN>/00_CONTEXTO_FASE.md`.
-   - **Etapa 2 (Co-Diseño y Handoff — Chat 1):** `designer_lead` emite **Template U1 (Freno Humano)**. Aprobado el diseño, fragmenta `Ti`, genera `tasks/` y emite obligatoriamente el **Template U1.5 (Handoff Prompt)** para que el usuario abra Chat 2 con contexto cero (-81% tokens).
-   - **Etapa 3 (Bucle Ti — Chat 2):** `implementer` ejecuta `Ti` $\rightarrow$ Fast-Check (Baja) o `auditor_intermediate` (Media/Alta) $\rightarrow$ Si rechaza 2 veces consecutivas activa **Circuit Breaker (Template U2)**; si aprueba, commit atómico y telemetría en `.MEMORY/telemetry.md`.
-   - **Etapa 4 (Cierre Tn):** `auditor_final` valida suite y gobernanza, actualiza `.MEMORY/active_tasks.md` a `COMPLETADO` y emite el **Template U3**.
+3. **Ciclo Operativo en 2 Etapas:**
+   - **Etapa 1 (Co-Diseño — Chat 1):** Exploración directa focalizada $\rightarrow$ resolución de dudas con el usuario $\rightarrow$ escritura de bloques `B1..Bn` (ej. *B1: Backend + Tests*, *B2: Frontend + Build/Lint*, *B3: Suite completa + `PROJECT_INDEX.md`*) $\rightarrow$ emisión del **Template U1 (Handoff Prompt)**.
+   - **Etapa 2 (Ejecución Continua — Chat 2):** Un único agente ejecuta `B1..Bn` en secuencia $\rightarrow$ valida cada bloque con comandos reales en consola (0 subagentes auditores) $\rightarrow$ si un bloque falla 2 veces por contradicción del plan, frena y consulta al usuario $\rightarrow$ commit explícito por bloque $\rightarrow$ cierra con suite oficial (`npm test ; npm run build ; npm --prefix client run lint`) y **Template U2**.
