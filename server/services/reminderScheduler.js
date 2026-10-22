@@ -1,6 +1,7 @@
 import { db, withTransaction } from '../db.js';
 import { getLocalDate, getLocalTime, addMonths, getMonthDifference } from '../utils/dates.js';
 import { getTelegramSettings, sendTelegramMessage } from './telegramBot.js';
+import { calculatePacing, computeReachedMilestone, formatPacingMilestoneAlertMessage } from './pacingService.js';
 
 export const REMINDER_THRESHOLDS = [7, 3, 1, 0];
 
@@ -492,6 +493,90 @@ export async function checkAndSendBudgetAlert(dbInstance = db, options = {}) {
   };
 }
 
+/**
+ * Evaluates variable expense pacing against historical benchmark milestones.
+ * Triggers proactive alerts for 50%, 75%, 100%, and each 25% overdraft (125%, 150%...).
+ * Uses smart jumping (e.g. 102% -> 156% jumps to 150% without intermediate spam).
+ *
+ * @param {object} dbInstance - SQLite database instance
+ * @param {object} [options]
+ * @param {Date} [options.referenceDate] - Custom date for evaluation
+ * @param {boolean} [options.force] - Skip time-window and milestone-sent checks
+ * @param {boolean} [options.dryRun] - Do not send Telegram message or save sent milestone
+ * @param {string} [options.currency='ARS'] - Currency for pacing calculation
+ * @returns {Promise<object>} Status object
+ */
+export async function checkAndSendPacingAlert(dbInstance = db, options = {}) {
+  const { token, chatId, enabled } = getTelegramSettings();
+  if (!enabled || !token || !chatId) {
+    return { sent: false, reason: 'bot_not_configured' };
+  }
+
+  const refDate = options.referenceDate || new Date();
+
+  // Enforce courtesy notification window (09:00 - 21:00 ART) unless forced
+  if (!options.force && !isWithinNotificationHours(refDate)) {
+    return { sent: false, reason: 'outside_hours' };
+  }
+
+  const todayStr = getLocalDate(refDate);
+  const currentMonth = todayStr.slice(0, 7);
+  const currency = options.currency || 'ARS';
+
+  const pacingData = calculatePacing(dbInstance, {
+    month: currentMonth,
+    currency,
+    todayStr
+  });
+
+  const B_3m = pacingData.variable_expenses.benchmark_3m;
+  if (!B_3m || B_3m <= 0) {
+    return { sent: false, reason: 'no_historical_benchmark' };
+  }
+
+  const V_t = pacingData.variable_expenses.accumulated;
+  const spentRatioPct = (V_t / B_3m) * 100;
+  const currentMilestone = computeReachedMilestone(spentRatioPct);
+
+  if (currentMilestone === null) {
+    return { sent: false, reason: 'no_milestone_reached', spentRatioPct };
+  }
+
+  const milestoneKey = `pacing_milestone_sent_${currentMonth}`;
+  const row = dbInstance.prepare('SELECT value FROM settings WHERE key = ?').get(milestoneKey);
+  const lastSentMilestone = row ? parseInt(row.value, 10) : 0;
+
+  if (!options.force && currentMilestone <= lastSentMilestone) {
+    return {
+      sent: false,
+      reason: 'milestone_already_sent',
+      currentMilestone,
+      lastSentMilestone
+    };
+  }
+
+  const messageText = formatPacingMilestoneAlertMessage(pacingData, currentMilestone);
+  let sendResult = null;
+
+  if (!options.dryRun) {
+    sendResult = await sendTelegramMessage(token, chatId, messageText);
+    dbInstance.prepare(`
+      INSERT INTO settings (key, value) VALUES (?, ?)
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value
+    `).run(milestoneKey, String(currentMilestone));
+  }
+
+  return {
+    sent: true,
+    milestone: currentMilestone,
+    previousMilestone: lastSentMilestone,
+    spentRatioPct,
+    pacingData,
+    messageText,
+    telegramResult: sendResult
+  };
+}
+
 let activeIntervalTimer = null;
 
 // Start periodic scheduler
@@ -510,6 +595,9 @@ export function startReminderScheduler(dbInstance = db, intervalMs = 15 * 60 * 1
   checkAndSendBudgetAlert(dbInstance).catch((err) => {
     console.error('[ReminderScheduler] Error en alerta de presupuesto inicial:', err);
   });
+  checkAndSendPacingAlert(dbInstance).catch((err) => {
+    console.error('[ReminderScheduler] Error en alerta de ritmo de gasto inicial:', err);
+  });
 
   // Periodic interval
   activeIntervalTimer = setInterval(() => {
@@ -521,6 +609,9 @@ export function startReminderScheduler(dbInstance = db, intervalMs = 15 * 60 * 1
     });
     checkAndSendBudgetAlert(dbInstance).catch((err) => {
       console.error('[ReminderScheduler] Error en alerta de presupuesto periódica:', err);
+    });
+    checkAndSendPacingAlert(dbInstance).catch((err) => {
+      console.error('[ReminderScheduler] Error en alerta de ritmo de gasto periódica:', err);
     });
   }, intervalMs);
 

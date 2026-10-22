@@ -12,6 +12,7 @@ import {
   checkAndSendReminders,
   checkAndSendWeeklySummary,
   checkAndSendBudgetAlert,
+  checkAndSendPacingAlert,
   startReminderScheduler,
   stopReminderScheduler
 } from './reminderScheduler.js';
@@ -486,3 +487,109 @@ test('ReminderScheduler: checkAndSendBudgetAlert enforces day 15 threshold and s
   }
 });
 
+
+
+test('ReminderScheduler: checkAndSendPacingAlert enforces notification window, milestones, and smart jumping', async () => {
+  // 1. Outside hours check (03:00 ART)
+  const nightDate = new Date('2026-10-15T06:00:00Z'); // 03:00 ART
+  const resNight = await checkAndSendPacingAlert(db, { referenceDate: nightDate, force: false });
+  assert.equal(resNight.sent, false);
+  assert.equal(resNight.reason, 'outside_hours');
+
+  // Configure bot enabled in settings for test
+  db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('telegram_bot_enabled', '1')").run();
+  db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('telegram_bot_token', 'fake_token_test')").run();
+  db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('telegram_chat_id', '12345678')").run();
+
+  let txIds = [];
+  const testMonth = '2026-10';
+  const settingKey = `pacing_milestone_sent_${testMonth}`;
+  db.prepare('DELETE FROM settings WHERE key = ?').run(settingKey);
+
+  try {
+    // 2. No history benchmark check
+    const resNoHist = await checkAndSendPacingAlert(db, {
+      referenceDate: new Date('2026-10-15T15:00:00Z'),
+      force: true
+    });
+    assert.equal(resNoHist.sent, false);
+    assert.equal(resNoHist.reason, 'no_historical_benchmark');
+
+    // Setup 3-month baseline: 100,000 per month
+    const h1 = db.prepare(`INSERT INTO transactions (type, amount, date, time, description, currency) VALUES ('gasto', 100000, '2026-09-10', '12:00', 'Hist M1', 'ARS')`).run();
+    const h2 = db.prepare(`INSERT INTO transactions (type, amount, date, time, description, currency) VALUES ('gasto', 100000, '2026-08-10', '12:00', 'Hist M2', 'ARS')`).run();
+    const h3 = db.prepare(`INSERT INTO transactions (type, amount, date, time, description, currency) VALUES ('gasto', 100000, '2026-07-10', '12:00', 'Hist M3', 'ARS')`).run();
+    txIds.push(Number(h1.lastInsertRowid), Number(h2.lastInsertRowid), Number(h3.lastInsertRowid));
+
+    // 3. Below 50% threshold: 30,000 spent -> no alert
+    const c1 = db.prepare(`INSERT INTO transactions (type, amount, date, time, description, currency) VALUES ('gasto', 30000, '2026-10-05', '12:00', 'Curr M1', 'ARS')`).run();
+    txIds.push(Number(c1.lastInsertRowid));
+
+    const resBelow = await checkAndSendPacingAlert(db, {
+      referenceDate: new Date('2026-10-15T15:00:00Z'),
+      force: true,
+      dryRun: true
+    });
+    assert.equal(resBelow.sent, false);
+    assert.equal(resBelow.reason, 'no_milestone_reached');
+
+    // 4. Hit 50% milestone: add 25,000 -> total 55,000 (55% of 100k)
+    const c2 = db.prepare(`INSERT INTO transactions (type, amount, date, time, description, currency) VALUES ('gasto', 25000, '2026-10-06', '12:00', 'Curr M2', 'ARS')`).run();
+    txIds.push(Number(c2.lastInsertRowid));
+
+    const res50 = await checkAndSendPacingAlert(db, {
+      referenceDate: new Date('2026-10-15T15:00:00Z'),
+      force: true,
+      dryRun: false // test persistence write to settings
+    });
+    assert.equal(res50.sent, true);
+    assert.equal(res50.milestone, 50);
+    assert.ok(res50.messageText.includes('50% del Presupuesto Variable'));
+
+    // Check setting saved
+    const savedSetting = db.prepare('SELECT value FROM settings WHERE key = ?').get(settingKey);
+    assert.equal(savedSetting?.value, '50');
+
+    // Subsequent check without new milestone should be skipped
+    const resDup = await checkAndSendPacingAlert(db, {
+      referenceDate: new Date('2026-10-15T15:00:00Z'),
+      force: false,
+      dryRun: true
+    });
+    assert.equal(resDup.sent, false);
+    assert.equal(resDup.reason, 'milestone_already_sent');
+
+    // 5. Smart Jump Anti-Spam: Sudden leap from 55% to 156% (total 156,000)
+    // Add 101,000 -> total 156,000. It should emit milestone 150 (omitting 75, 100, 125)
+    const c3 = db.prepare(`INSERT INTO transactions (type, amount, date, time, description, currency) VALUES ('gasto', 101000, '2026-10-10', '12:00', 'Curr Jump', 'ARS')`).run();
+    txIds.push(Number(c3.lastInsertRowid));
+
+    const resJump = await checkAndSendPacingAlert(db, {
+      referenceDate: new Date('2026-10-15T15:00:00Z'),
+      force: false,
+      dryRun: false
+    });
+    assert.equal(resJump.sent, true);
+    assert.equal(resJump.milestone, 150);
+    assert.ok(resJump.messageText.includes('Sobregiro del 150% en Variables'));
+
+    // Setting now updated to 150
+    const jumpSetting = db.prepare('SELECT value FROM settings WHERE key = ?').get(settingKey);
+    assert.equal(jumpSetting?.value, '150');
+
+    // 6. Non-regression: if a transaction is deleted and spending drops to 110%, it does not send duplicate/lower alerts
+    db.prepare('DELETE FROM transactions WHERE id = ?').run(Number(c3.lastInsertRowid));
+    const resDrop = await checkAndSendPacingAlert(db, {
+      referenceDate: new Date('2026-10-15T15:00:00Z'),
+      force: false,
+      dryRun: true
+    });
+    assert.equal(resDrop.sent, false);
+    assert.equal(resDrop.reason, 'milestone_already_sent');
+  } finally {
+    for (const id of txIds) {
+      db.prepare('DELETE FROM transactions WHERE id = ?').run(id);
+    }
+    db.prepare('DELETE FROM settings WHERE key = ?').run(settingKey);
+  }
+});
