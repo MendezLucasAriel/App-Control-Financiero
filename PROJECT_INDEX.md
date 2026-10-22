@@ -486,6 +486,7 @@ Base de datos SQLite secundaria e independiente (`data/market_fundamentals.db`),
 - `GET /api/runway`: Motor de supervivencia y desendeudamiento futuro.
   - Parámetros: `mode` ('ars' [default] | 'consolidated'), `months_ahead` (1 a 60, default 24), `start_month` (YYYY-MM).
   - Devuelve: `liquid_capital` (desglose ARS, USD, USDT, CCL de referencia y total efectivo), `runway_months`, `break_date` (fecha estimada de quiebre o null), `status` ('danger' | 'warning' | 'healthy') y `monthly_commitments` proyectando mes a mes los gastos fijos vigentes y el vencimiento de cuotas de tarjeta de crédito (desendeudamiento visible).
+  - Deducción de compromisos pagados y adelantados: En cada mes proyectado (mes actual y meses futuros), excluye de los compromisos pendientes aquellos gastos fijos y cuotas ya registrados como pagados en `fixed_expense_payments` e `installment_payments` (`status = 'paid'`), contabilizándolos en `paid_fixed_expenses` y `paid_installments` para evitar la doble deducción de liquidez y reflejar con fidelidad la supervivencia real.
 
 ### S. Ritmo de Gasto y Predicción Mensual (`server/routes/pacing.js`)
 - `GET /api/pacing`: Motor de pacing y proyección mensual.

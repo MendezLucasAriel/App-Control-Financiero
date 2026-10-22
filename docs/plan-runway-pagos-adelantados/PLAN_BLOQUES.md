@@ -1,7 +1,7 @@
 # Plan de Implementación: Runway con Deducción de Compromisos Pagados y Adelantados
 
 > **Ruta del Plan:** `docs/plan-runway-pagos-adelantados/PLAN_BLOQUES.md`  
-> **Estado:** `EN_DISEÑO`  
+> **Estado:** `COMPLETADO`  
 > **Objetivo:** Evitar la doble deducción en el cálculo de Runway (`/api/runway`), reconociendo y descontando de los compromisos mensuales obligatorios (mes actual y meses futuros proyectados) los gastos fijos y cuotas de tarjetas que ya hayan sido registrados como pagados en `fixed_expense_payments` e `installment_payments`.
 
 ---
