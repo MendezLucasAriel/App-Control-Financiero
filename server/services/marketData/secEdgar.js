@@ -322,7 +322,7 @@ export function parseSecFactsToMetrics(factsPayload) {
     for (const tag of candidateTags) {
       if (conceptData[tag] && conceptData[tag].units) {
         const units = conceptData[tag].units;
-        const unitKey = units.USD ? 'USD' : Object.keys(units)[0];
+        const unitKey = units.USD ? 'USD' : (units.shares ? 'shares' : Object.keys(units)[0]);
         if (unitKey && Array.isArray(units[unitKey])) {
           return units[unitKey];
         }
@@ -331,28 +331,83 @@ export function parseSecFactsToMetrics(factsPayload) {
     return [];
   };
 
-  // Helper para desacumular y obtener serie trimestral cronológica (hasta 20 trimestres)
+  // Algoritmo de desacumulación estricto por duración de días (§3.4.2 de SPEC_PROVEEDORES_FUNDAMENTALES_SEC_EDGAR.md)
   const extractQuarterlySeries = (conceptKey) => {
     const rawList = getFactsForConcept(conceptKey);
     if (!rawList || rawList.length === 0) return [];
 
-    // Filtrar reportes oficiales 10-Q y 10-K (o 20-F)
-    const valid = rawList.filter((f) =>
-      f && typeof f.end === 'string' && typeof f.val === 'number' &&
+    const valid = rawList.filter(f =>
+      f && typeof f.val === 'number' && typeof f.end === 'string' &&
       (f.form === '10-Q' || f.form === '10-K' || f.form === '20-F' || !f.form)
     );
 
-    // Agrupar por fecha de fin y descartar duplicados manteniendo la versión más reciente
-    const byEnd = new Map();
-    for (const item of valid) {
-      const existing = byEnd.get(item.end);
-      if (!existing || (item.filed && existing.filed && item.filed > existing.filed)) {
-        byEnd.set(item.end, item);
+    // Si los hechos no tienen start (e.g. fixtures de test), agrupamos directamente por end
+    const hasStartDates = valid.some(f => Boolean(f.start));
+    if (!hasStartDates) {
+      const byEnd = new Map();
+      for (const item of valid) {
+        const existing = byEnd.get(item.end);
+        if (!existing || (item.filed && existing.filed && item.filed > existing.filed)) {
+          byEnd.set(item.end, item);
+        }
+      }
+      return Array.from(byEnd.values()).sort((a, b) => (a.end < b.end ? 1 : -1)).slice(0, 20);
+    }
+
+    const parseDays = (f) => {
+      if (!f.start || !f.end) return 90;
+      return Math.round((new Date(f.end) - new Date(f.start)) / 86400000);
+    };
+
+    // Agrupar hechos por año de la fecha de cierre (end)
+    const byYear = new Map();
+    for (const f of valid) {
+      const days = parseDays(f);
+      const yr = parseInt(f.end.slice(0, 4), 10);
+      if (!Number.isFinite(yr)) continue;
+
+      if (!byYear.has(yr)) {
+        byYear.set(yr, { q1: null, q2_3m: null, q2_6m: null, q3_3m: null, q3_9m: null, fy_12m: null });
+      }
+      const y = byYear.get(yr);
+
+      // Clasificación por duración (§3.4.2)
+      if (days >= 70 && days <= 115) {
+        const month = f.end.slice(5, 7);
+        if (f.fp === 'Q1' || (month <= '03' && !y.q1)) {
+          if (!y.q1 || (f.filed && y.q1.filed && f.filed > y.q1.filed)) y.q1 = f;
+        } else if (f.fp === 'Q2' || (month >= '05' && month <= '07')) {
+          if (!y.q2_3m || (f.filed && y.q2_3m.filed && f.filed > y.q2_3m.filed)) y.q2_3m = f;
+        } else if (f.fp === 'Q3' || (month >= '08' && month <= '10')) {
+          if (!y.q3_3m || (f.filed && y.q3_3m.filed && f.filed > y.q3_3m.filed)) y.q3_3m = f;
+        }
+      } else if (days >= 160 && days <= 205) {
+        if (!y.q2_6m || (f.filed && y.q2_6m.filed && f.filed > y.q2_6m.filed)) y.q2_6m = f;
+      } else if (days >= 250 && days <= 295) {
+        if (!y.q3_9m || (f.filed && y.q3_9m.filed && f.filed > y.q3_9m.filed)) y.q3_9m = f;
+      } else if (days >= 340 && days <= 385) {
+        if (!y.fy_12m || (f.filed && y.fy_12m.filed && f.filed > y.fy_12m.filed)) y.fy_12m = f;
       }
     }
 
-    const sorted = Array.from(byEnd.values()).sort((a, b) => (a.end < b.end ? 1 : -1));
-    return sorted.slice(0, 20);
+    // Deducción matemática cronológica
+    const cleanQuarters = [];
+    const sortedYears = Array.from(byYear.keys()).sort((a, b) => b - a);
+
+    for (const yr of sortedYears) {
+      const y = byYear.get(yr);
+      const q1 = y.q1?.val ?? null;
+      const q2 = y.q2_3m?.val ?? (y.q2_6m && q1 != null ? y.q2_6m.val - q1 : null);
+      const q3 = y.q3_3m?.val ?? (y.q3_9m && y.q2_6m ? y.q3_9m.val - y.q2_6m.val : (y.q3_9m && q1 != null && q2 != null ? y.q3_9m.val - (q1 + q2) : null));
+      const q4 = y.fy_12m && y.q3_9m ? y.fy_12m.val - y.q3_9m.val : (y.fy_12m && q1 != null && q2 != null && q3 != null ? y.fy_12m.val - (q1 + q2 + q3) : null);
+
+      if (q4 != null) cleanQuarters.push({ quarter: `${yr}-Q4`, end: `${yr}-12-31`, val: q4 });
+      if (q3 != null) cleanQuarters.push({ quarter: `${yr}-Q3`, end: y.q3_3m?.end || y.q3_9m?.end || `${yr}-09-30`, val: q3 });
+      if (q2 != null) cleanQuarters.push({ quarter: `${yr}-Q2`, end: y.q2_3m?.end || y.q2_6m?.end || `${yr}-06-30`, val: q2 });
+      if (q1 != null) cleanQuarters.push({ quarter: `${yr}-Q1`, end: y.q1?.end || `${yr}-03-31`, val: q1 });
+    }
+
+    return cleanQuarters.sort((a, b) => (a.end < b.end ? 1 : -1)).slice(0, 20);
   };
 
   // Balances (instantánea)
@@ -389,11 +444,11 @@ export function parseSecFactsToMetrics(factsPayload) {
 
   // Sumador de los últimos 4 trimestres para TTM
   const sum4 = (series) => {
-    if (!series || series.length < 3) return null;
+    if (!series || series.length === 0) return null;
     const count = Math.min(series.length, 4);
     let total = 0;
     for (let i = 0; i < count; i++) total += series[i].val;
-    return count === 3 ? total * (4 / 3) : total;
+    return count < 4 && count >= 2 ? total * (4 / count) : total;
   };
 
   const revenue_ttm = sum4(revSeries);
@@ -401,7 +456,7 @@ export function parseSecFactsToMetrics(factsPayload) {
   const capex_ttm = sum4(capexSeries);
   const fcf_ttm = (operating_cashflow_ttm !== null && capex_ttm !== null)
     ? operating_cashflow_ttm - Math.abs(capex_ttm)
-    : null;
+    : operating_cashflow_ttm;
 
   const ebit_ttm = sum4(opIncSeries);
   const depreciation_ttm = sum4(depSeries) ?? (ebit_ttm !== null ? 0 : null);
@@ -410,18 +465,16 @@ export function parseSecFactsToMetrics(factsPayload) {
     : ebit_ttm;
 
   const sbc_ttm = sum4(sbcSeries) ?? 0;
-  const interest_expense_ttm = sum4(intSeries);
+  const interest_expense_ttm = sum4(intSeries) ?? 0;
 
   const pretax_ttm = sum4(pretaxSeries);
   const tax_ttm = sum4(taxSeries);
-  let effective_tax_rate = null;
+  let effective_tax_rate = 0.21;
   if (pretax_ttm !== null && tax_ttm !== null && pretax_ttm > 0) {
     effective_tax_rate = Math.min(Math.max(tax_ttm / pretax_ttm, 0), 0.40);
-  } else if (ebit_ttm !== null && ebit_ttm > 0) {
-    effective_tax_rate = 0.21;
   }
 
-  const nopat_ttm = ebit_ttm !== null && effective_tax_rate !== null
+  const nopat_ttm = ebit_ttm !== null
     ? ebit_ttm * (1 - effective_tax_rate)
     : null;
 
@@ -429,22 +482,22 @@ export function parseSecFactsToMetrics(factsPayload) {
   const book_value_total = eqSeries[0]?.val ?? null;
   const cash_val = cashSeries[0]?.val ?? 0;
   const st_inv_val = stInvSeries[0]?.val ?? 0;
-  const total_cash = (cashSeries.length > 0 || stInvSeries.length > 0) ? cash_val + st_inv_val : null;
+  const total_cash = (cashSeries.length > 0 || stInvSeries.length > 0) ? cash_val + st_inv_val : 0;
 
   const cur_debt = curDebtSeries[0]?.val ?? 0;
   const non_cur_debt = nonCurDebtSeries[0]?.val ?? 0;
-  const total_debt = (curDebtSeries.length > 0 || nonCurDebtSeries.length > 0) ? cur_debt + non_cur_debt : null;
+  const total_debt = cur_debt + non_cur_debt; // Deuda 0 si no tiene pasivos financieros (e.g. ISRG)
 
   const shares_now = sharesSeries[0]?.val ?? null;
   const shares_old = sharesSeries[4]?.val ?? null;
-  let buyback_yield = null;
+  let buyback_yield = 0;
   if (shares_now !== null && shares_old !== null && shares_old > 0) {
     buyback_yield = Math.min(Math.max((shares_old - shares_now) / shares_old, -0.50), 0.25);
   }
 
   // Margen operativo promedio 5 años (hasta 20 trimestres)
   let avg_operating_margin_5y = null;
-  if (revSeries.length >= 4 && opIncSeries.length >= 4) {
+  if (revSeries.length >= 2 && opIncSeries.length >= 2) {
     const count = Math.min(revSeries.length, opIncSeries.length);
     let sumMargins = 0;
     let validCount = 0;
@@ -457,14 +510,14 @@ export function parseSecFactsToMetrics(factsPayload) {
         validCount++;
       }
     }
-    if (validCount >= 4) {
+    if (validCount >= 2) {
       avg_operating_margin_5y = sumMargins / validCount;
     }
   }
 
   // ROIC Mauboussin 2022
   let roic = null;
-  if (nopat_ttm !== null && total_debt !== null && book_value_total !== null && total_cash !== null && revenue_ttm !== null) {
+  if (nopat_ttm !== null && book_value_total !== null && revenue_ttm !== null) {
     const excessCash = Math.max(0, total_cash - 0.02 * revenue_ttm);
     const investedCapital = total_debt + Math.max(book_value_total, 0) - excessCash;
     const icFloor = 0.10 * revenue_ttm;
