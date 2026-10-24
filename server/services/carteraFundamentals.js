@@ -1,3 +1,4 @@
+import { runIndustryDCF } from './valuation/dcfEngine.js';
 // Pure helpers for Cartera prices, fundamentals and DCF/Multiples valuation (no db, no network).
 // Ratios (margins, ROE, ROIC, FCF yield, upside, growth rates) are fractions: 0.25 = 25 %.
 
@@ -537,52 +538,32 @@ export function runFullValuationAnalysis(data) {
   };
 }
 
-// Builds automated valuation from stored overview + statements + price when sufficient positive inputs exist.
-export function buildAutoValuation(overview, statements, price) {
+// Builds automated valuation from stored overview + statements + price using the 6-regime industry DCF engine.
+export function buildAutoValuation(overview, statements, price, assetMetadata = {}) {
   if (!overview || !statements || !price || !(price.price > 0)) return null;
   if (overview.target_currency && price.currency !== overview.target_currency) return null;
-  const eps = overview.eps_ttm;
   const shares = overview.shares_outstanding ?? statements.shares_outstanding ?? null;
-  const fcf = statements.fcf_ttm;
-  if (!(eps > 0) || !(shares > 0) || !(fcf > 0)) return null;
+  if (!(shares > 0)) return null;
 
-  const wacc = estimateWacc({
-    beta: overview.beta,
-    market_cap: overview.market_cap,
-    total_debt: statements.total_debt,
-    interest_expense_ttm: statements.interest_expense_ttm,
-    effective_tax_rate: statements.effective_tax_rate
-  });
-  const basePe = clamp(overview.pe_forward ?? overview.pe_trailing ?? 20, 8, 45);
-  const bullPe = clamp(Math.max(overview.pe_trailing ?? basePe * 1.15, basePe * 1.15), basePe, 55);
-  const rawGrowth = overview.earnings_growth_yoy ?? overview.revenue_growth_yoy ?? 0.08;
-  const organicGrowth = clamp(rawGrowth, 0.02, 0.2);
-  const fcfGrowth5y = clamp(overview.revenue_growth_yoy ?? organicGrowth, 0.02, 0.18);
-  const currentEvFcf = overview.market_cap > 0 && fcf > 0
-    ? (overview.market_cap + (statements.total_debt ?? 0) - (statements.total_cash ?? 0)) / fcf
-    : basePe;
-  const exitMultiple = clamp(currentEvFcf, 10, 30);
-
-  return runFullValuationAnalysis({
+  const rawAssetData = {
+    ...overview,
+    ...statements,
+    ...assetMetadata,
+    sector: assetMetadata.sector || overview.sector || statements.sector || null,
+    industry: assetMetadata.industry || overview.industry || statements.industry || null,
+    country: assetMetadata.country || overview.country || null,
+    description: assetMetadata.description || overview.description || null,
     current_price: price.price,
-    diluted_shares: shares,
-    eps_ttm: eps,
-    fcf_ttm: fcf,
-    total_cash: statements.total_cash ?? 0,
-    total_debt: statements.total_debt ?? 0,
-    historical_pe: basePe,
-    target_pe_bull: bullPe,
-    organic_eps_growth: organicGrowth,
-    buyback_yield: statements.buyback_yield ?? 0,
-    fcf_growth_5y: fcfGrowth5y,
-    wacc,
-    exit_fcf_multiple: exitMultiple,
-    perpetual_growth: 0.025
-  });
+    shares_outstanding: shares
+  };
+
+  const val = runIndustryDCF(rawAssetData);
+  if (!val || !val.dcf_applicable) return null;
+  return val;
 }
 
 // Merged view of the latest overview and statements snapshots, plus price-dependent ratios and DCF valuation.
-export function buildFundamentals(overview, statements, price) {
+export function buildFundamentals(overview, statements, price, assetMetadata = {}) {
   if (!overview && !statements) return null;
   const o = overview || {};
   const s = statements || {};
@@ -591,6 +572,7 @@ export function buildFundamentals(overview, statements, price) {
   const hasDebtOrCash = s.total_debt !== null && s.total_debt !== undefined || s.total_cash !== null && s.total_cash !== undefined;
   const netDebt = hasDebtOrCash ? (s.total_debt ?? 0) - (s.total_cash ?? 0) : null;
   const netDebtToEbitda = netDebt !== null && s.ebitda_ttm > 0 ? netDebt / s.ebitda_ttm : null;
+  const valuation = buildAutoValuation(overview, statements, price, assetMetadata);
 
   return {
     pe_trailing: o.pe_trailing ?? null,
@@ -635,7 +617,8 @@ export function buildFundamentals(overview, statements, price) {
     interest_expense_ttm: s.interest_expense_ttm ?? null,
     effective_tax_rate: s.effective_tax_rate ?? null,
     buyback_yield: s.buyback_yield ?? null,
-    valuation: buildAutoValuation(overview, statements, price),
+    valuation,
+    deterministic_dcf_base: valuation?.deterministic_dcf_base || null,
     statements_period: s.statements_period ?? null,
     overview_fetched_at: o.fetched_at ?? null,
     statements_fetched_at: s.fetched_at ?? null

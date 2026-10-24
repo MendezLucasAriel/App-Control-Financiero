@@ -59,6 +59,29 @@ function latestFundamentalsByAsset(assetIds) {
   return result;
 }
 
+// Latest LLM suggestion of several assets: { [assetId]: suggestionRow }.
+function latestLlmSuggestionsByAsset(assetIds) {
+  const result = {};
+  if (assetIds.length === 0) return result;
+  const rows = db.prepare(`
+    SELECT s.* FROM cartera_llm_suggestions s
+    WHERE s.asset_id IN (${assetIds.map(() => '?').join(', ')})
+      AND s.id = (
+        SELECT s2.id FROM cartera_llm_suggestions s2
+        WHERE s2.asset_id = s.asset_id
+        ORDER BY s2.created_at DESC, s2.id DESC LIMIT 1
+      )
+  `).all(...assetIds);
+  for (const r of rows) {
+    result[r.asset_id] = {
+      ...r,
+      bull_points: r.bull_points_json ? JSON.parse(r.bull_points_json) : [],
+      bear_points: r.bear_points_json ? JSON.parse(r.bear_points_json) : []
+    };
+  }
+  return result;
+}
+
 function withRelations(rows) {
   const ids = rows.map((r) => r.id);
   const listings = listingsByAsset(ids);
@@ -66,11 +89,20 @@ function withRelations(rows) {
   const listingIds = Object.values(listings).flat().map((l) => l.id);
   const prices = pricesByListing(listingIds);
   const fundamentals = latestFundamentalsByAsset(ids);
+  const llmSuggestions = latestLlmSuggestionsByAsset(ids);
   return rows.map(({ category_name, category_color, ...a }) => {
     const assetListings = (listings[a.id] || []).map((l) => ({ ...l, price: pickBestPrice(prices[l.id]) }));
     const primary = assetListings.find((l) => l.is_primary === 1) || assetListings[0] || null;
     const price = primary?.price || null;
     const f = fundamentals[a.id] || {};
+    const assetMetadata = {
+      ticker: primary?.ticker || a.name,
+      asset_class: a.asset_class,
+      sector: a.sector,
+      industry: a.industry,
+      country: a.country,
+      description: a.description
+    };
     return {
       ...a,
       category: a.category_id ? { id: a.category_id, name: category_name, color: category_color } : null,
@@ -78,7 +110,8 @@ function withRelations(rows) {
       watchlists: watchlists[a.id] || [],
       price,
       manual_price: (prices[primary?.id] || []).find((p) => p.source === 'manual') || null,
-      fundamentals: buildFundamentals(f.overview || null, f.statements || null, price)
+      fundamentals: buildFundamentals(f.overview || null, f.statements || null, price, assetMetadata),
+      llm_suggestion: llmSuggestions[a.id] || null
     };
   });
 }
@@ -227,4 +260,44 @@ export function loadCarteraPositions({ accountId = null, includeClosed = false }
     });
   }
   return positions.sort((a, b) => a.asset_name.localeCompare(b.asset_name, 'es') || a.account_id - b.account_id);
+}
+
+
+export function saveLlmSuggestion(assetId, suggestion) {
+  const stmt = db.prepare(`
+    INSERT INTO cartera_llm_suggestions (
+      asset_id, provider, model, verdict, target_horizon, confidence,
+      suggested_target_price, suggested_action, thesis_summary,
+      bull_points_json, bear_points_json, raw_response_json
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const info = stmt.run(
+    Number(assetId),
+    suggestion.provider,
+    suggestion.model,
+    suggestion.verdict,
+    suggestion.target_horizon || null,
+    suggestion.confidence ?? null,
+    suggestion.suggested_target_price ?? null,
+    suggestion.suggested_action || null,
+    suggestion.thesis_summary || null,
+    suggestion.bull_points ? JSON.stringify(suggestion.bull_points) : null,
+    suggestion.bear_points ? JSON.stringify(suggestion.bear_points) : null,
+    suggestion.raw_response ? JSON.stringify(suggestion.raw_response) : null
+  );
+  return Number(info.lastInsertRowid);
+}
+
+export function getLatestLlmSuggestion(assetId) {
+  const row = db.prepare(`
+    SELECT * FROM cartera_llm_suggestions
+    WHERE asset_id = ?
+    ORDER BY created_at DESC, id DESC LIMIT 1
+  `).get(Number(assetId));
+  if (!row) return null;
+  return {
+    ...row,
+    bull_points: row.bull_points_json ? JSON.parse(row.bull_points_json) : [],
+    bear_points: row.bear_points_json ? JSON.parse(row.bear_points_json) : []
+  };
 }

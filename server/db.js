@@ -596,6 +596,25 @@ export function initDatabase() {
       updated_at TEXT DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS cartera_llm_suggestions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      asset_id INTEGER NOT NULL,
+      provider TEXT NOT NULL,
+      model TEXT NOT NULL,
+      verdict TEXT NOT NULL CHECK(verdict IN ('BUY', 'HOLD', 'WAIT', 'SELL')),
+      target_horizon TEXT CHECK(target_horizon IS NULL OR target_horizon IN ('short', 'medium', 'long')),
+      confidence REAL,
+      suggested_target_price REAL,
+      suggested_action TEXT,
+      thesis_summary TEXT,
+      bull_points_json TEXT,
+      bear_points_json TEXT,
+      raw_response_json TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (asset_id) REFERENCES cartera_assets(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_cartera_llm_suggestions_asset ON cartera_llm_suggestions(asset_id, created_at DESC);
+
     INSERT OR IGNORE INTO cartera_cedear_ratios (ticker, underlying_ticker, ratio_cedear, ratio_underlying) VALUES
       ('AAPL', 'AAPL', 10, 1),
       ('SPY', 'SPY', 20, 1),

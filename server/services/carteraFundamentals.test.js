@@ -16,6 +16,12 @@ import {
 } from './carteraFundamentals.js';
 import { resolveYahooSymbol } from './marketData/yahooFinance.js';
 import { parseSecFactsToMetrics } from './marketData/secEdgar.js';
+import {
+  classifyValuationRegime,
+  runReverseDCF,
+  evaluateInvestmentLenses,
+  runIndustryDCF
+} from './valuation/dcfEngine.js';
 
 const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} != ${b}`);
 
@@ -395,4 +401,261 @@ test('parseSecFactsToMetrics desacumula XBRL mock y extrae métricas de 16 colum
   assert.equal(metrics.shares_outstanding, 1000);
   assert.ok(metrics.buyback_yield > 0);
   assert.ok(metrics.roic > 0);
+});
+
+test('classifyValuationRegime classifies 6 regimes, non-DCF assets, and REITs accurately', () => {
+  // 1. Financial (JPM)
+  const jpm = classifyValuationRegime({ ticker: 'JPM', sector: 'Financials', industry: 'Banks - Diversified' });
+  assert.equal(jpm.regime, 'FINANCIAL_FINTECH');
+  assert.equal(jpm.sub_mode, 'EXCESS_RETURN');
+  assert.equal(jpm.dcfApplicable, true);
+
+  // 2. CapEx Growth Tech (GOOGL with CapEx supercycle)
+  const googl = classifyValuationRegime({
+    ticker: 'GOOGL',
+    sector: 'Communication Services',
+    industry: 'Interactive Media & Services',
+    operating_cashflow_ttm: 100000,
+    fcf_ttm: 60000,
+    depreciation_ttm: 15000,
+    revenue_ttm: 300000
+  });
+  assert.equal(googl.regime, 'CAPEX_GROWTH_TECH');
+  assert.equal(googl.sub_mode, 'NORMALIZED_GROWTH_CAPEX_DCF');
+  assert.equal(googl.dcfApplicable, true);
+
+  // 3. Capital Light Compounder (MSFT)
+  const msft = classifyValuationRegime({
+    ticker: 'MSFT',
+    sector: 'Information Technology',
+    industry: 'Software - Infrastructure',
+    operating_cashflow_ttm: 100000,
+    fcf_ttm: 75000,
+    depreciation_ttm: 20000,
+    revenue_ttm: 240000
+  });
+  assert.equal(msft.regime, 'CAPITAL_LIGHT_COMPOUNDER');
+  assert.equal(msft.sub_mode, 'SBC_ADJUSTED_DCF');
+  assert.equal(msft.dcfApplicable, true);
+
+  // 4. Cyclical Hardware / Semiconductors (NVDA)
+  const nvda = classifyValuationRegime({ ticker: 'NVDA', sector: 'Information Technology', industry: 'Semiconductors' });
+  assert.equal(nvda.regime, 'CYCLICAL_HARDWARE');
+  assert.equal(nvda.sub_mode, 'FULL_CYCLE_MARGIN_DCF');
+  assert.equal(nvda.dcfApplicable, true);
+
+  // 5. Defensive Dividend / Consumer Staples (KO)
+  const ko = classifyValuationRegime({ ticker: 'KO', sector: 'Consumer Staples', industry: 'Beverages - Non-Alcoholic' });
+  assert.equal(ko.regime, 'DEFENSIVE_DIVIDEND');
+  assert.equal(ko.sub_mode, 'GORDON_AND_TSY_DCF');
+  assert.equal(ko.dcfApplicable, true);
+
+  // 6. Non-DCF / ETF (SPY) and Crypto (BTC)
+  const spy = classifyValuationRegime({ ticker: 'SPY', asset_class: 'etf' });
+  assert.equal(spy.regime, 'REIT_OR_NON_DCF');
+  assert.equal(spy.sub_mode, 'NON_CORPORATE_ASSET');
+  assert.equal(spy.dcfApplicable, false);
+
+  const btc = classifyValuationRegime({ ticker: 'BTC', asset_class: 'crypto' });
+  assert.equal(btc.regime, 'REIT_OR_NON_DCF');
+  assert.equal(btc.sub_mode, 'NON_CORPORATE_ASSET');
+  assert.equal(btc.dcfApplicable, false);
+
+  // 7. REIT Inmobiliario (O)
+  const realtyIncome = classifyValuationRegime({ ticker: 'O', sector: 'Real Estate', industry: 'REIT - Retail' });
+  assert.equal(realtyIncome.regime, 'REIT_OR_NON_DCF');
+  assert.equal(realtyIncome.sub_mode, 'REIT_FFO');
+  assert.equal(realtyIncome.dcfApplicable, true);
+});
+
+test('classifyValuationRegime handles quantitative overrides for MELI (float) and Visa (payment network)', () => {
+  // MELI override: E-commerce with Mercado Pago fintech float distorts OCF/FCF
+  const meli = classifyValuationRegime({
+    ticker: 'MELI',
+    sector: 'Consumer Discretionary',
+    industry: 'Broadline Retail',
+    description: 'Mercado Libre with Mercado Pago digital payments wallet and credit portfolio',
+    nopat_ttm: 1200,
+    operating_cashflow_ttm: 2500,
+    ebitda_ttm: 1500,
+    fcf_ttm: 2200,
+    market_cap: 80000
+  });
+  assert.equal(meli.regime, 'FINANCIAL_FINTECH');
+  assert.equal(meli.sub_mode, 'HYBRID_FINTECH_EXCESS_RETURN');
+  assert.equal(meli.dcfApplicable, true);
+
+  // Visa override: Data processing payment network with high operating margin and ROIC
+  const visa = classifyValuationRegime({
+    ticker: 'V',
+    sector: 'Financials',
+    industry: 'Data Processing & Outsourced Services',
+    operating_margin: 0.65,
+    roic: 0.35,
+    nopat_ttm: 10000,
+    operating_cashflow_ttm: 11000
+  });
+  assert.equal(visa.regime, 'CAPITAL_LIGHT_COMPOUNDER');
+  assert.equal(visa.sub_mode, 'SBC_ADJUSTED_DCF');
+  assert.equal(visa.dcfApplicable, true);
+});
+
+test('runReverseDCF computes implied growth, expectations gap, implied CAP years, and PVGO decomposition', () => {
+  const result = runReverseDCF({
+    currentPrice: 200,
+    fcfBase0: 10,
+    effectiveShares: 1,
+    netDebt: 0,
+    wacc: 0.09,
+    gn: 0.025,
+    expectedGrowth5y: 0.12,
+    cleanRoic: 0.25
+  });
+
+  assert.ok(result.implied_growth_rate_pct !== null);
+  assert.ok(result.implied_growth_rate_pct > 0 && result.implied_growth_rate_pct < 20);
+  assert.ok(result.expectations_gap_pct !== null);
+  assert.equal(result.expectations_gap_pct, Math.round((0.12 * 100 - result.implied_growth_rate_pct) * 100) / 100);
+  assert.ok(result.implied_cap_years >= 1 && result.implied_cap_years <= 25);
+  assert.ok(result.steady_state_value_per_share > 0);
+  assert.ok(result.pvgo_pct_of_price > 0 && result.pvgo_pct_of_price < 100);
+});
+
+test('evaluateInvestmentLenses classifies Compounder QARP vs Deep Value with quality-adapted signal thresholds', () => {
+  // Compounder QARP: Wide moat franchise with positive expectations gap triggers STRONG BUY even with moderate upside
+  const qarp = evaluateInvestmentLenses({
+    isWideMoat: true,
+    cleanRoic: 0.28,
+    g5y: 0.12,
+    peObs: 30,
+    dividendYield: 0.005,
+    buybackYield: 0.025,
+    betaEff: 0.95,
+    netDebtToEbitda: 0.5,
+    operatingMargin: 0.30,
+    upsidePct: 5.0,
+    expectationsGapPct: 4.0
+  });
+  assert.equal(qarp.primary_lens, 'COMPOUNDER_QARP');
+  assert.ok(qarp.matched_lenses.includes('COMPOUNDER_QARP'));
+  assert.equal(qarp.signal, 'STRONG BUY');
+
+  // Deep Value: Lower ROIC / cyclical business requires higher margin of safety (+28% for STRONG BUY, +18% for BUY)
+  const deepVal = evaluateInvestmentLenses({
+    isWideMoat: false,
+    cleanRoic: 0.10,
+    g5y: 0.04,
+    peObs: 10,
+    dividendYield: 0.02,
+    buybackYield: 0.01,
+    betaEff: 1.2,
+    netDebtToEbitda: 2.5,
+    operatingMargin: 0.08,
+    upsidePct: 20.0,
+    expectationsGapPct: -2.0
+  });
+  assert.equal(deepVal.primary_lens, 'DEEP_VALUE');
+  assert.equal(deepVal.signal, 'BUY');
+});
+
+test('runIndustryDCF handles Edge Case A (CapEx spike) and Edge Case C (negative equity by buybacks)', () => {
+  // Edge Case A: CapEx spike where fcf_ttm <= 0 but nopat_ttm > 0
+  const capexSpike = runIndustryDCF({
+    ticker: 'SPIKE',
+    asset_class: 'stock',
+    sector: 'Technology',
+    industry: 'Software - Application',
+    current_price: 50,
+    shares_outstanding: 100,
+    fcf_ttm: -100,
+    nopat_ttm: 500,
+    ebitda_ttm: 600,
+    revenue_ttm: 2000,
+    total_debt: 200,
+    total_cash: 300,
+    market_cap: 5000,
+    roic: 0.15
+  });
+  assert.ok(capexSpike !== null);
+  assert.equal(capexSpike.dcf_applicable, true);
+  assert.ok(capexSpike.blended_fair_value > 0);
+
+  // Edge Case C: Negative book value due to continuous share buybacks (e.g. MCD, HLT, PM)
+  const buybacks = runIndustryDCF({
+    ticker: 'BUYBACK',
+    asset_class: 'stock',
+    sector: 'Consumer Discretionary',
+    industry: 'Restaurants',
+    current_price: 100,
+    shares_outstanding: 50,
+    book_value_total: -2000,
+    fcf_ttm: 400,
+    nopat_ttm: 450,
+    ebitda_ttm: 550,
+    revenue_ttm: 2500,
+    total_debt: 1000,
+    total_cash: 200,
+    market_cap: 5000,
+    buyback_yield: 0.03
+  });
+  assert.ok(buybacks !== null);
+  assert.equal(buybacks.dcf_applicable, true);
+  assert.ok(buybacks.blended_fair_value > 0);
+  assert.equal(buybacks.deterministic_dcf_base.assumptions_used.negative_equity_by_buybacks, true);
+});
+
+test('runIndustryDCF supports Pasada 3 stress testing via customAssumptions', () => {
+  const asset = {
+    ticker: 'STRESS',
+    asset_class: 'stock',
+    sector: 'Technology',
+    industry: 'Software - Infrastructure',
+    current_price: 150,
+    shares_outstanding: 100,
+    eps_ttm: 5.0,
+    fcf_ttm: 600,
+    revenue_ttm: 2500,
+    operating_cashflow_ttm: 750,
+    depreciation_ttm: 100,
+    ebitda_ttm: 800,
+    nopat_ttm: 650,
+    total_debt: 500,
+    total_cash: 1200,
+    operating_margin: 0.28,
+    market_cap: 15000,
+    roic: 0.22,
+    beta: 1.05
+  };
+
+  const base = runIndustryDCF(asset);
+  const stressed = runIndustryDCF(asset, {
+    apply_stress_test: true,
+    suggested_growth_rate_5y_pct: 5.0,
+    suggested_wacc_penalty_bps: 150
+  });
+
+  assert.ok(base.blended_fair_value > 0);
+  assert.ok(stressed.blended_fair_value > 0);
+  assert.ok(stressed.blended_fair_value < base.blended_fair_value);
+  assert.equal(stressed.deterministic_dcf_base.assumptions_used.growth_rate_5y_pct, 5.0);
+  assert.ok(
+    stressed.deterministic_dcf_base.assumptions_used.wacc_pct >
+    base.deterministic_dcf_base.assumptions_used.wacc_pct
+  );
+});
+
+test('buildFundamentals includes deterministic_dcf_base with reverse_dcf and lenses in valuation', () => {
+  const overview = { ...overviewToSnapshot(OVERVIEW), fetched_at: '2026-10-14 10:00:00' };
+  const statements = { ...statementsToMetrics(INCOME, BALANCE, CASH), fetched_at: '2026-10-14 10:01:00' };
+  const metadata = { ticker: 'TEST', asset_class: 'stock', sector: 'Technology', industry: 'Software' };
+  const f = buildFundamentals(overview, statements, { price: 100, currency: 'USD' }, metadata);
+
+  assert.ok(f.valuation !== null);
+  assert.ok(f.valuation.blended_fair_value > 0);
+  assert.ok(f.deterministic_dcf_base !== null);
+  assert.equal(f.deterministic_dcf_base.industry_model_used, 'CAPITAL_LIGHT_COMPOUNDER:SBC_ADJUSTED_DCF');
+  assert.ok(f.deterministic_dcf_base.reverse_dcf !== null);
+  assert.ok(f.deterministic_dcf_base.reverse_dcf.implied_growth_rate_pct !== null);
+  assert.ok(f.deterministic_dcf_base.lenses !== null);
+  assert.ok(f.deterministic_dcf_base.lenses.primary_lens !== null);
 });
