@@ -1,7 +1,7 @@
 # C6 · Radar de Oportunidades del Mercado (Screener Quantamental Masivo con SEC EDGAR + DCF + LLM)
 
 **Estado:** `BORRADOR DE DISEÑO / PENDIENTE DE RESEARCH`
-**Ubicación en Hoja de Ruta:** Complemento directo de `C6_vistas.md` (Resumen + Watchlists) y `C5.2_llm_analisis.md` (Pipeline SEC EDGAR + Motor DCF de 6 Regímenes + Auditoría LLM de 3 Pasadas).
+**Ubicación en Hoja de Ruta:** Complemento directo de `C6_vistas.md` (Resumen + Watchlists) y `C5_apis_dcf_llm.md` (Pipeline SEC EDGAR + Motor DCF de 6 Regímenes + Auditoría LLM de 3 Pasadas).
 **Base de Datos de Almacenamiento:** `data/market_fundamentals.db` (100% aislado de `data/finanzas.db` para no inflar la base personal/compartida con datos de miles de empresas del mercado).
 
 ---

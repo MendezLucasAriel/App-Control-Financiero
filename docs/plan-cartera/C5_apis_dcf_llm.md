@@ -443,10 +443,10 @@ En `carteraFundamentals.js`, `buildAutoValuation` y `buildFundamentals` llaman a
 
 ---
 
-## 📋 Plan de Ejecución por Bloques: `cartera_c5` (`C5_llm_analisis.md`)
+## 📋 Plan de Ejecución por Bloques: `cartera_c5` (`C5_apis_dcf_llm.md`)
 
 - **Objetivo:** Implementar la infraestructura de datos Multi-Feeder con SEC EDGAR + Yahoo + Finnhub (`B1`), el motor DCF determinista de 6 regímenes por industria con Reverse DCF y 4 Lentes de Inversión (`B2`), y el sistema de auditoría contextual LLM de 3 pasadas con interfaz dual (`B3..B5`).
-- **Documento del Plan:** `docs/plan-cartera/C5_llm_analisis.md`
+- **Documento del Plan:** `docs/plan-cartera/C5_apis_dcf_llm.md`
 - **Archivos Involucrados:** `server/db.js`, `server/marketDb.js`, `server/routes/settings.js`, `server/services/marketData/secEdgar.js`, `server/services/marketData/yahooFinance.js`, `server/services/marketData/finnhub.js`, `server/services/carteraRefresh.js`, `server/services/valuation/damodaranBenchmarks.js`, `server/services/valuation/dcfEngine.js`, `server/services/carteraFundamentals.js`, `server/services/carteraFundamentals.test.js`, `server/services/llm/llmAdapter.js`, `server/services/carteraLlm.js`, `server/services/carteraLlm.test.js`, `server/services/carteraLlmService.js`, `server/routes/carteraLlm.js`, `server/routes/carteraLlm.test.js`, `server/index.js`, `client/src/services/api.js`, `client/src/components/cartera/labels.js`, `client/src/components/cartera/CatalogView.jsx`, `client/src/components/cartera/modals/AssetModal.jsx`, `client/src/components/cartera/modals/LlmFrameworkModal.jsx`, `PROJECT_INDEX.md`, `.MEMORY/active_tasks.md`.
 
 ### Bloques Cohesivos de Implementación (1 solo Ejecutor con Prompt Cache)
@@ -473,6 +473,6 @@ En `carteraFundamentals.js`, `buildAutoValuation` y `buildFundamentals` llaman a
 Abrí un **nuevo chat** (con **Claude Sonnet** o **Gemini Pro** en exigencia **Media**) y pegá:
 
 ```text
-/atomic continue docs/plan-cartera/C5_llm_analisis.md
-Implementá de forma continua los bloques B1..Bn definidos en docs/plan-cartera/C5_llm_analisis.md, validando cada bloque por consola y haciendo un commit por bloque hasta el cierre de la fase.
+/atomic continue docs/plan-cartera/C5_apis_dcf_llm.md
+Implementá de forma continua los bloques B1..Bn definidos en docs/plan-cartera/C5_apis_dcf_llm.md, validando cada bloque por consola y haciendo un commit por bloque hasta el cierre de la fase.
 ```

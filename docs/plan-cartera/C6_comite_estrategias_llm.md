@@ -1,13 +1,13 @@
 # C6 · Comité de Portafolio y Evaluación de Estrategias con IA (Nivel 2: Macro)
 
 **Estado:** `ESPECIFICACIÓN DE ARQUITECTURA PARA C6`
-**Dependencias:** Requiere `C5_llm_analisis.md` (Nivel 1 Micro por activo: `dcfEngine.js` + `llmAdapter.js`) y `C6_vistas.md` (`carteraPortfolio.js` -> `aggregatePortfolio` con `% Total Cartera`, `% Plataforma` y `Cash`).
+**Dependencias:** Requiere `C5_apis_dcf_llm.md` (Nivel 1 Micro por activo: `dcfEngine.js` + `llmAdapter.js`) y `C6_vistas.md` (`carteraPortfolio.js` -> `aggregatePortfolio` con `% Total Cartera`, `% Plataforma` y `Cash`).
 
 ---
 
 ## 1. Separación Arquitectónica: Nivel 1 (Micro / C5) vs. Nivel 2 (Macro / C6)
 
-| Dimensión | Nivel 1: Auditoría Micro de Activo (`C5_llm_analisis.md`) | Nivel 2: Comité Macro de Portafolio (`C6_comite_estrategias_llm.md`) |
+| Dimensión | Nivel 1: Auditoría Micro de Activo (`C5_apis_dcf_llm.md`) | Nivel 2: Comité Macro de Portafolio (`C6_comite_estrategias_llm.md`) |
 | :--- | :--- | :--- |
 | **Unidad de Análisis** | 1 Activo individual aislado (`AAPL`, `MELI`, `VWRA.L`). | La Cartera consolidada completa (`Posiciones + Cash`) vs. *Watchlists* y *Estrategia Objetivo*. |
 | **Privacidad / Datos Enviados** | Solo datos públicos del activo y su `deterministic_dcf_base`. **Cero pesos o tenencias.** | **Solo porcentajes relativos (`weight_pct`, `platform_weight_pct`, `cash_weight_pct`)**, métricas de valuación/calidad y veredictos de Nivel 1. **Jamás montos en dólares, cantidades ni nombres de cuentas.** |
@@ -125,4 +125,4 @@ Para respetar la regla de privacidad estricta (`AGENTS.md` §7 y §11), el backe
 
 1. **Definición de Estrategia Objetivo:** El usuario puede configurar sus rangos objetivo por categoría/clase de activo y su tope máximo por posición individual.
 2. **Desvío Determinístico Instantáneo (Sin LLM):** `SummaryView.jsx` muestra en tiempo real la barra de desvío entre el `% Actual` y el `% Objetivo` de cada categoría.
-3. **Botón "Consultar Comité IA de Cartera":** Ejecuta el análisis de Nivel 2 usando `llmAdapter.js` (creado en `C5_llm_analisis.md`) sobre `publicPortfolioSnapshot`, devolviendo las acciones `MANTENER`, `REBALANCEAR`, `ROTAR` y `ACUMULAR`.
+3. **Botón "Consultar Comité IA de Cartera":** Ejecuta el análisis de Nivel 2 usando `llmAdapter.js` (creado en `C5_apis_dcf_llm.md`) sobre `publicPortfolioSnapshot`, devolviendo las acciones `MANTENER`, `REBALANCEAR`, `ROTAR` y `ACUMULAR`.

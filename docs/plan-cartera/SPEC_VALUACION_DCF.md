@@ -605,7 +605,7 @@ export const DAMODARAN_SECTOR_BENCHMARKS = {
 
 ### 6.1. Firma Exacta y Compatibilidad Total (UI Actual + Flujo de 3 Pasadas C5.1)
 
-El objeto retornado por `runIndustryDCF(rawAssetData, customAssumptions = null)` conserva **todas** las claves que hoy leen `CatalogView.jsx` y `AssetModal.jsx` (`blended_fair_value`, `upside_pct`, `margin_of_safety_pct`, `entry_buy_zone_below`, `signal`, `multiples_model`, `dcf_model`, `inputs`) y agrega el bloque `deterministic_dcf_base` / `assumptions_used` exigido por `C5.1_especificaci_n_de_arquitectura_dcf_llm.md`:
+El objeto retornado por `runIndustryDCF(rawAssetData, customAssumptions = null)` conserva **todas** las claves que hoy leen `CatalogView.jsx` y `AssetModal.jsx` (`blended_fair_value`, `upside_pct`, `margin_of_safety_pct`, `entry_buy_zone_below`, `signal`, `multiples_model`, `dcf_model`, `inputs`) y agrega el bloque `deterministic_dcf_base` / `assumptions_used` exigido por `C5_apis_dcf_llm.md`:
 
 ```javascript
 // server/services/valuation/dcfEngine.js

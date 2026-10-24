@@ -346,7 +346,7 @@ Settings nuevas (tabla `settings`, sin seed; se leen con default): `cartera_pric
 | C2 | Precios y fundamentales (spike de proveedores + servicio + cache) | C1 |
 | C3 | Posiciones y trades (migración legacy primero, después alta manual; ver D18) | C1 (C2 para valuar) |
 | C4 | Importador IBKR | C3 |
-| C5 | Calls con LLM | C2 |
+| C5 | APIs, DCF y Auditoría LLM | C2 |
 | C6 | Vistas (resumen, tabla, watchlists) | C2, C3 |
 | C7 | Calendario | C2 |
 | C8 | Limpieza del módulo viejo (backup + confirmación) | C3 migrado y validado |

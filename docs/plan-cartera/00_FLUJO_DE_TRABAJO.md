@@ -57,7 +57,7 @@ Una branch por fase. **Secuenciales**: se crean desde la branch de integración 
 | 4.1 | `C3_1_plataforma_preferida.md` | `feat/cartera-c3-trades` | C3 | S | Implementado |
 | 4b | `C3B_mercados_adicionales_crypto_etf_cedear.md` | `feat/cartera-c3b-mercados` | C3 | M | Implementado |
 | 5 | `C4_importador_ibkr.md` | `feat/cartera-c4-ibkr` | C3B | M | Escrito |
-| 6 | `C5_calls_llm.md` | `feat/cartera-c5-llm` | C4 | M | Escrito |
+| 6 | `C5_apis_dcf_llm.md` | `feat/cartera-c5-apis-dcf-llm` | C4 | XL | Escrito |
 | 7 | `C6_vistas.md` | `feat/cartera-c6-vistas` | C5 | M | Escrito |
 | 8 | `C7_calendario.md` | `feat/cartera-c7-calendario` | C6 | M | Escrito |
 | 9 | `C8_limpieza.md` | `feat/cartera-c8-limpieza` | C7 | M | Escrito |

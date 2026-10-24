@@ -10,7 +10,7 @@
 | :--- | :--- | :---: | :---: | :---: |
 | `runway_pagos_adelantados` | `docs/plan-runway-pagos-adelantados` | `COMPLETADO` | Todos | — |
 | `telegram_pacing` | `docs/plan-telegram-pacing` | `COMPLETADO` | Todos | — |
-| `cartera_c5` | `docs/plan-cartera/C5_llm_analisis.md` | `EN_PROGRESO` | `B1` | — |
+| `cartera_c5` | `docs/plan-cartera/C5_apis_dcf_llm.md` | `EN_PROGRESO` | `B1` | — |
 | `cartera_c4b` | `docs/plan-cartera/C4B_autoregistro_activos_ibkr` | `COMPLETADO` | Todos | — |
 | `cartera_c4` | `docs/plan-cartera/C4_importador_ibkr` | `COMPLETADO` | Todos | — |
 | `atomic_v6_lean` | `.agents/skills/atomic/SKILL.md` | `COMPLETADO` | Migrado a v6 Lean | — |
