@@ -8,8 +8,14 @@ import {
   needsStatements,
   pickBestPrice,
   buildFundamentals,
-  runFullValuationAnalysis
+  runFullValuationAnalysis,
+  isOverviewIncomplete,
+  isStatementsIncomplete,
+  mergeOverviewSnapshots,
+  mergeStatementsSnapshots
 } from './carteraFundamentals.js';
+import { resolveYahooSymbol } from './marketData/yahooFinance.js';
+import { parseSecFactsToMetrics } from './marketData/secEdgar.js';
 
 const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} != ${b}`);
 
@@ -223,4 +229,170 @@ test('buildFundamentals uses statements.shares_outstanding as fallback for valua
   const f = buildFundamentals(overviewNoShares, statements, { price: 100, currency: 'USD' });
   assert.equal(f.shares_outstanding, 96);
   assert.ok(f.valuation && f.valuation.blended_fair_value > 0);
+});
+
+test('resolveYahooSymbol resuelve bolsas internacionales y códigos IBKR', () => {
+  assert.equal(resolveYahooSymbol({ ticker: 'VWRA', exchange: 'LSE' }), 'VWRA.L');
+  assert.equal(resolveYahooSymbol({ ticker: 'CSPX', exchange: 'IBIS' }), 'CSPX.DE');
+  assert.equal(resolveYahooSymbol({ ticker: 'IWDA', exchange: 'AEB' }), 'IWDA.AS');
+  assert.equal(resolveYahooSymbol({ ticker: 'NESN', exchange: 'SWX' }), 'NESN.SW');
+  assert.equal(resolveYahooSymbol({ ticker: 'MC', exchange: 'SBF' }), 'MC.PA');
+  assert.equal(resolveYahooSymbol({ ticker: 'RACE', exchange: 'BVME' }), 'RACE.MI');
+  assert.equal(resolveYahooSymbol({ ticker: 'SHOP', exchange: 'TSX' }), 'SHOP.TO');
+  assert.equal(resolveYahooSymbol({ ticker: 'GGAL', exchange: 'BCBA' }), 'GGAL.BA');
+  assert.equal(resolveYahooSymbol({ ticker: 'AAPL', asset_class: 'cedear' }), 'AAPL.BA');
+  assert.equal(resolveYahooSymbol({ ticker: 'AAPL', exchange: 'NASDAQ' }), 'AAPL');
+  assert.equal(resolveYahooSymbol({ ticker: 'BTC', asset_class: 'crypto' }), 'BTC-USD');
+  assert.equal(resolveYahooSymbol({ ticker: 'ETHUSDT', exchange: 'BINANCE' }), 'ETH-USD');
+});
+
+test('isOverviewIncomplete detecta snapshots sin múltiplos o con campos vacíos', () => {
+  assert.equal(isOverviewIncomplete(null), true);
+  assert.equal(isOverviewIncomplete({}), true);
+  // Falta pe_forward y ev_to_ebitda
+  assert.equal(isOverviewIncomplete({
+    market_cap: 1000, pe_trailing: 15, pe_forward: null, ev_to_ebitda: null
+  }), true);
+  // Completo
+  assert.equal(isOverviewIncomplete({
+    market_cap: 1000, pe_trailing: 15, pe_forward: 12, ev_to_ebitda: 10,
+    roe: 0.20, operating_margin: 0.15, revenue_growth_yoy: 0.10, beta: 1.1, analyst_target: 150
+  }), false);
+});
+
+test('isStatementsIncomplete verifica las variables esenciales del DCF', () => {
+  assert.equal(isStatementsIncomplete(null), true);
+  assert.equal(isStatementsIncomplete({ revenue_ttm: 500, fcf_ttm: null }), true);
+  assert.equal(isStatementsIncomplete({
+    revenue_ttm: 1000, nopat_ttm: 200, fcf_ttm: 180, ebitda_ttm: 250,
+    total_debt: 300, total_cash: 150, book_value_total: 800, roic: 0.18
+  }), false);
+});
+
+test('mergeOverviewSnapshots aplica COALESCE campo a campo sin pisar números válidos', () => {
+  const primary = { pe_trailing: 20, pe_forward: null, beta: 1.2, market_cap: null };
+  const secondary = { pe_trailing: 22, pe_forward: 18, beta: null, market_cap: 50000 };
+  const prev = { pe_trailing: 19, market_cap: 48000 };
+
+  const merged = mergeOverviewSnapshots(primary, secondary, null, prev);
+  assert.equal(merged.pe_trailing, 20); // Conserva el primario
+  assert.equal(merged.pe_forward, 18);  // Llena desde el secundario
+  assert.equal(merged.beta, 1.2);       // Conserva el primario
+  assert.equal(merged.market_cap, 50000);// Llena desde el secundario
+});
+
+test('mergeStatementsSnapshots respeta precedencia SEC EDGAR sobre Yahoo Finance', () => {
+  const sec = { revenue_ttm: 100000, fcf_ttm: 25000, sbc_ttm: 3000, roic: 0.22, ebitda_ttm: null };
+  const yahoo = { revenue_ttm: 99000, fcf_ttm: 24000, sbc_ttm: 0, roic: 0.20, ebitda_ttm: 35000 };
+
+  const merged = mergeStatementsSnapshots(sec, yahoo, null, null, null);
+  assert.equal(merged.revenue_ttm, 100000); // Prioridad SEC
+  assert.equal(merged.fcf_ttm, 25000);      // Prioridad SEC
+  assert.equal(merged.sbc_ttm, 3000);       // Prioridad SEC
+  assert.equal(merged.roic, 0.22);          // Prioridad SEC
+  assert.equal(merged.ebitda_ttm, 35000);   // Fallback completado por Yahoo
+});
+
+test('parseSecFactsToMetrics desacumula XBRL mock y extrae métricas de 16 columnas', () => {
+  const mockFacts = {
+    facts: {
+      'us-gaap': {
+        Revenues: {
+          units: {
+            USD: [
+              { end: '2026-06-30', val: 25000, form: '10-Q', filed: '2026-07-20' },
+              { end: '2026-03-31', val: 24000, form: '10-Q', filed: '2026-04-20' },
+              { end: '2025-12-31', val: 26000, form: '10-K', filed: '2026-01-25' },
+              { end: '2025-09-30', val: 23000, form: '10-Q', filed: '2025-10-20' }
+            ]
+          }
+        },
+        OperatingIncomeLoss: {
+          units: {
+            USD: [
+              { end: '2026-06-30', val: 5000, form: '10-Q', filed: '2026-07-20' },
+              { end: '2026-03-31', val: 4800, form: '10-Q', filed: '2026-04-20' },
+              { end: '2025-12-31', val: 5200, form: '10-K', filed: '2026-01-25' },
+              { end: '2025-09-30', val: 4600, form: '10-Q', filed: '2025-10-20' }
+            ]
+          }
+        },
+        NetCashProvidedByUsedInOperatingActivities: {
+          units: {
+            USD: [
+              { end: '2026-06-30', val: 6000, form: '10-Q' },
+              { end: '2026-03-31', val: 5800, form: '10-Q' },
+              { end: '2025-12-31', val: 6200, form: '10-K' },
+              { end: '2025-09-30', val: 5500, form: '10-Q' }
+            ]
+          }
+        },
+        PaymentsToAcquirePropertyPlantAndEquipment: {
+          units: {
+            USD: [
+              { end: '2026-06-30', val: 1000, form: '10-Q' },
+              { end: '2026-03-31', val: 900, form: '10-Q' },
+              { end: '2025-12-31', val: 1100, form: '10-K' },
+              { end: '2025-09-30', val: 950, form: '10-Q' }
+            ]
+          }
+        },
+        ShareBasedCompensation: {
+          units: {
+            USD: [
+              { end: '2026-06-30', val: 200, form: '10-Q' },
+              { end: '2026-03-31', val: 200, form: '10-Q' },
+              { end: '2025-12-31', val: 200, form: '10-K' },
+              { end: '2025-09-30', val: 200, form: '10-Q' }
+            ]
+          }
+        },
+        StockholdersEquity: {
+          units: {
+            USD: [
+              { end: '2026-06-30', val: 40000, filed: '2026-07-20' }
+            ]
+          }
+        },
+        CashAndCashEquivalentsAtCarryingValue: {
+          units: {
+            USD: [
+              { end: '2026-06-30', val: 12000, filed: '2026-07-20' }
+            ]
+          }
+        },
+        LongTermDebtNoncurrent: {
+          units: {
+            USD: [
+              { end: '2026-06-30', val: 15000, filed: '2026-07-20' }
+            ]
+          }
+        },
+        CommonStockSharesOutstanding: {
+          units: {
+            shares: [
+              { end: '2026-06-30', val: 1000 },
+              { end: '2026-03-31', val: 1010 },
+              { end: '2025-12-31', val: 1020 },
+              { end: '2025-09-30', val: 1030 },
+              { end: '2025-06-30', val: 1050 }
+            ]
+          }
+        }
+      }
+    }
+  };
+
+  const metrics = parseSecFactsToMetrics(mockFacts);
+  assert.ok(metrics !== null);
+  assert.equal(metrics.revenue_ttm, 98000);
+  assert.equal(metrics.operating_cashflow_ttm, 23500);
+  assert.equal(metrics.fcf_ttm, 23500 - 3950);
+  assert.equal(metrics.sbc_ttm, 800);
+  assert.equal(metrics.total_cash, 12000);
+  assert.equal(metrics.total_debt, 15000);
+  assert.equal(metrics.book_value_total, 40000);
+  assert.equal(metrics.shares_outstanding, 1000);
+  assert.ok(metrics.buyback_yield > 0);
+  assert.ok(metrics.roic > 0);
 });

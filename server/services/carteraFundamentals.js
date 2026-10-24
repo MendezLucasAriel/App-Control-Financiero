@@ -15,8 +15,117 @@ export const OVERVIEW_COLUMNS = [
 
 export const STATEMENTS_COLUMNS = [
   'roic', 'fcf_ttm', 'ebitda_ttm', 'total_cash', 'total_debt',
-  'interest_expense_ttm', 'effective_tax_rate', 'buyback_yield', 'statements_period'
+  'interest_expense_ttm', 'effective_tax_rate', 'buyback_yield', 'statements_period',
+  'revenue_ttm', 'nopat_ttm', 'depreciation_ttm', 'sbc_ttm',
+  'book_value_total', 'operating_cashflow_ttm', 'avg_operating_margin_5y'
 ];
+
+export const CRITICAL_OVERVIEW_FIELDS = [
+  'market_cap',
+  'pe_trailing',
+  'pe_forward',
+  'ev_to_ebitda',
+  'roe',
+  'operating_margin',
+  'revenue_growth_yoy',
+  'beta',
+  'analyst_target'
+];
+
+export const CRITICAL_STATEMENTS_FIELDS = [
+  'revenue_ttm',
+  'nopat_ttm',
+  'fcf_ttm',
+  'ebitda_ttm',
+  'total_debt',
+  'total_cash',
+  'book_value_total',
+  'roic'
+];
+
+export function isOverviewIncomplete(snapshot, assetClass = 'stock') {
+  if (!snapshot || typeof snapshot !== 'object') return true;
+
+  if (assetClass === 'etf') {
+    return snapshot.market_cap == null || snapshot.week_52_high == null || snapshot.week_52_low == null;
+  }
+
+  let missingCount = 0;
+  for (const field of CRITICAL_OVERVIEW_FIELDS) {
+    if (snapshot[field] == null) missingCount++;
+  }
+
+  const missingKeyMultiples = snapshot.pe_forward == null && snapshot.ev_to_ebitda == null;
+
+  return missingCount >= 3 || missingKeyMultiples;
+}
+
+export function isStatementsIncomplete(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object') return true;
+
+  for (const field of CRITICAL_STATEMENTS_FIELDS) {
+    if (snapshot[field] == null) return true;
+  }
+  return false;
+}
+
+export function mergeOverviewSnapshots(feeder1, feeder2, feeder3, previous) {
+  const sources = [feeder1, feeder2, feeder3, previous].filter(Boolean);
+  if (sources.length === 0) return null;
+
+  const merged = {};
+  for (const col of OVERVIEW_COLUMNS) {
+    let chosenVal = null;
+    for (const src of sources) {
+      if (src[col] !== null && src[col] !== undefined) {
+        chosenVal = src[col];
+        break;
+      }
+    }
+    merged[col] = chosenVal;
+  }
+
+  for (const meta of ['sector', 'industry', 'description']) {
+    let chosenMeta = null;
+    for (const src of sources) {
+      if (typeof src[meta] === 'string' && src[meta].trim()) {
+        chosenMeta = src[meta].trim();
+        break;
+      }
+    }
+    merged[meta] = chosenMeta;
+  }
+
+  return merged;
+}
+
+export function mergeStatementsSnapshots(feeder1, feeder2, feeder3, feeder4, previous) {
+  const sources = [feeder1, feeder2, feeder3, feeder4, previous].filter(Boolean);
+  if (sources.length === 0) return null;
+
+  const merged = {};
+  for (const col of STATEMENTS_COLUMNS) {
+    let chosenVal = null;
+    for (const src of sources) {
+      if (src[col] !== null && src[col] !== undefined) {
+        chosenVal = src[col];
+        break;
+      }
+    }
+    merged[col] = chosenVal;
+  }
+
+  let shares = null;
+  for (const src of sources) {
+    if (src.shares_outstanding !== null && src.shares_outstanding !== undefined) {
+      shares = src.shares_outstanding;
+      break;
+    }
+  }
+  merged.shares_outstanding = shares;
+
+  return merged;
+}
 
 // Alpha Vantage sends numbers as strings and uses 'None', '-' or '' when a value is missing.
 export function parseAvNumber(value) {
@@ -149,7 +258,11 @@ export function finnhubMetricsToSnapshot(metricBody, profile = null, recommendat
     latest_quarter: null,
     sector: cleanString(p?.industry ?? p?.finnhubIndustry),
     industry: cleanString(p?.industry ?? p?.finnhubIndustry),
-    description: null
+    description: null,
+    revenue_ttm: (num(m?.revenuePerShareTTM) !== null && sharesOutstanding) ? num(m.revenuePerShareTTM) * sharesOutstanding : null,
+    operating_cashflow_ttm: (num(m?.operatingCashFlowPerShareTTM) !== null && sharesOutstanding) ? num(m.operatingCashFlowPerShareTTM) * sharesOutstanding : null,
+    book_value_total: (num(m?.bookValuePerShareQuarterly) !== null && sharesOutstanding) ? num(m.bookValuePerShareQuarterly) * sharesOutstanding : null,
+    avg_operating_margin_5y: pct(m?.operatingMargin5Y ?? m?.operatingMarginAnnual)
   };
 }
 
@@ -172,9 +285,10 @@ function sumField(reports, field) {
 }
 
 // ROIC, trailing FCF, balance sheet debt/cash, EBITDA and buyback yield from the last 4-5 quarters.
-// ROIC = EBIT_ttm * (1 - tax rate) / (debt + equity - cash).
+// ROIC = EBIT_ttm * (1 - tax rate) / (debt + equity - excessCash).
 export function statementsToMetrics(income, balance, cashFlow) {
-  const inc = lastQuarters(income, 4);
+  const inc20 = lastQuarters(income, 20);
+  const inc = inc20.slice(0, 4);
   const cf = lastQuarters(cashFlow, 4);
   const balList = lastQuarters(balance, 5);
   const bal = balList[0] || null;
@@ -188,13 +302,22 @@ export function statementsToMetrics(income, balance, cashFlow) {
     effective_tax_rate: null,
     buyback_yield: null,
     statements_period: inc[0]?.fiscalDateEnding || bal?.fiscalDateEnding || cf[0]?.fiscalDateEnding || null,
-    shares_outstanding: bal ? parseAvNumber(bal.commonStockSharesOutstanding) : null
+    shares_outstanding: bal ? parseAvNumber(bal.commonStockSharesOutstanding) : null,
+    revenue_ttm: null,
+    nopat_ttm: null,
+    depreciation_ttm: null,
+    sbc_ttm: 0,
+    book_value_total: null,
+    operating_cashflow_ttm: null,
+    avg_operating_margin_5y: null
   };
 
   if (cf.length === 4) {
     const ocf = sumField(cf, 'operatingCashflow');
     const capex = sumField(cf, 'capitalExpenditures');
+    result.operating_cashflow_ttm = ocf;
     if (ocf !== null && capex !== null) result.fcf_ttm = ocf - Math.abs(capex);
+    result.sbc_ttm = sumField(cf, 'stockBasedCompensation') ?? 0;
   }
 
   if (bal) {
@@ -203,6 +326,7 @@ export function statementsToMetrics(income, balance, cashFlow) {
       ?? ((parseAvNumber(bal.shortTermDebt) ?? 0) + (parseAvNumber(bal.longTermDebt) ?? 0) || null);
     result.total_cash = cash;
     result.total_debt = debt;
+    result.book_value_total = parseAvNumber(bal.totalShareholderEquity);
 
     // Annual share reduction rate (cannibalization effect) if we have 4 quarters of history.
     const oldestBal = balList.length >= 4 ? balList[balList.length - 1] : null;
@@ -214,23 +338,49 @@ export function statementsToMetrics(income, balance, cashFlow) {
   }
 
   if (inc.length === 4) {
+    result.revenue_ttm = sumField(inc, 'totalRevenue');
     const ebit = sumField(inc, 'ebit');
     const ebitda = sumField(inc, 'ebitda') ?? ebit;
     const pretax = sumField(inc, 'incomeBeforeTax');
     const tax = sumField(inc, 'incomeTaxExpense');
     const interest = sumField(inc, 'interestExpense');
     result.ebitda_ttm = ebitda;
+    result.depreciation_ttm = cf.length === 4
+      ? (sumField(cf, 'depreciationDepletionAndAmortization') ?? sumField(inc, 'depreciationAndAmortization') ?? (ebitda !== null && ebit !== null ? Math.max(0, ebitda - ebit) : 0))
+      : null;
     result.interest_expense_ttm = interest !== null ? Math.abs(interest) : null;
     const taxRate = pretax !== null && tax !== null && pretax > 0 ? clamp(tax / pretax, 0, 1) : 0;
     result.effective_tax_rate = pretax !== null && tax !== null && pretax > 0 ? taxRate : null;
+    result.nopat_ttm = ebit !== null ? ebit * (1 - taxRate) : null;
+
+    if (inc20.length >= 4) {
+      let sumMargins = 0;
+      let validCount = 0;
+      for (const q of inc20) {
+        const revQ = parseAvNumber(q.totalRevenue);
+        const opQ = parseAvNumber(q.operatingIncome) ?? parseAvNumber(q.ebit);
+        if (revQ !== null && revQ > 0 && opQ !== null) {
+          sumMargins += clamp(opQ / revQ, -0.50, 0.75);
+          validCount++;
+        }
+      }
+      if (validCount >= 4) {
+        result.avg_operating_margin_5y = sumMargins / validCount;
+      }
+    }
 
     if (bal && ebit !== null) {
       const equity = parseAvNumber(bal.totalShareholderEquity);
-      const debt = parseAvNumber(bal.shortLongTermDebtTotal) ?? 0;
-      const cash = parseAvNumber(bal.cashAndCashEquivalentsAtCarryingValue) ?? 0;
+      const debt = parseAvNumber(bal.shortLongTermDebtTotal)
+        ?? ((parseAvNumber(bal.shortTermDebt) ?? 0) + (parseAvNumber(bal.longTermDebt) ?? 0)) ?? 0;
+      const cash = (parseAvNumber(bal.cashAndShortTermInvestments) ?? parseAvNumber(bal.cashAndCashEquivalentsAtCarryingValue)) ?? 0;
+      const rev = result.revenue_ttm ?? 0;
       if (equity !== null) {
-        const invested = debt + equity - cash;
-        if (invested > 0) result.roic = (ebit * (1 - taxRate)) / invested;
+        const excessCash = Math.max(0, cash - 0.02 * rev);
+        const invested = debt + Math.max(equity, 0) - excessCash;
+        const icFloor = rev > 0 ? 0.10 * rev : 1;
+        const finalIc = invested <= 0 ? icFloor : invested;
+        if (finalIc > 0) result.roic = (ebit * (1 - taxRate)) / finalIc;
       }
     }
   }

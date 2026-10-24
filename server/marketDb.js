@@ -14,6 +14,15 @@ let marketDbInstance = null;
  */
 export function initMarketSchema(db) {
   db.exec(`
+    CREATE TABLE IF NOT EXISTS sec_cik_map (
+      ticker TEXT PRIMARY KEY COLLATE NOCASE,
+      cik_str INTEGER NOT NULL,
+      cik10 TEXT NOT NULL,
+      title TEXT,
+      updated_at TEXT DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_sec_cik_lookup ON sec_cik_map(ticker);
+
     CREATE TABLE IF NOT EXISTS raw_api_responses (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       provider TEXT NOT NULL,

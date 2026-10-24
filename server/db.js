@@ -411,6 +411,17 @@ export function initDatabase() {
   }
 
   // --- Cartera: catalog and watchlists (C1) ---
+  // Safe runtime migration for cartera_fundamentals: drop if missing revenue_ttm to recreate clean schema
+  try {
+    const fundCols = db.prepare("PRAGMA table_info(cartera_fundamentals)").all();
+    const hasRevenueTtm = fundCols.some((c) => c.name === 'revenue_ttm');
+    if (fundCols.length > 0 && !hasRevenueTtm) {
+      db.exec("DROP TABLE IF EXISTS cartera_fundamentals;");
+    }
+  } catch {
+    // If table doesn't exist yet, proceed
+  }
+
   db.exec(`
     CREATE TABLE IF NOT EXISTS cartera_categories (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -426,6 +437,7 @@ export function initDatabase() {
       category_id INTEGER,
       isin TEXT UNIQUE,
       share_class_figi TEXT UNIQUE,
+      cik TEXT,
       country TEXT,
       sector TEXT,
       industry TEXT,
@@ -517,6 +529,7 @@ export function initDatabase() {
       rec_strong_sell INTEGER,
       latest_quarter TEXT,
       description TEXT,
+      -- 16 Columnas Cuantitativas de STATEMENTS (SPEC_VALUACION_DCF.md §1 & SPEC_PROVEEDORES_FUNDAMENTALES_SEC_EDGAR.md):
       roic REAL,
       fcf_ttm REAL,
       ebitda_ttm REAL,
@@ -526,6 +539,13 @@ export function initDatabase() {
       effective_tax_rate REAL,
       buyback_yield REAL,
       statements_period TEXT,
+      revenue_ttm REAL,
+      nopat_ttm REAL,
+      depreciation_ttm REAL,
+      sbc_ttm REAL,
+      book_value_total REAL,
+      operating_cashflow_ttm REAL,
+      avg_operating_margin_5y REAL,
       FOREIGN KEY (asset_id) REFERENCES cartera_assets(id) ON DELETE CASCADE
     );
     CREATE INDEX IF NOT EXISTS idx_cartera_fundamentals_lookup ON cartera_fundamentals(asset_id, kind, fetched_at);
@@ -619,6 +639,16 @@ export function initDatabase() {
   addColumnIfMissing('cartera_trades', 'external_id', 'TEXT');
   addColumnIfMissing('cartera_trades', 'batch_id', 'INTEGER REFERENCES cartera_import_batches(id) ON DELETE SET NULL');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_cartera_trades_external ON cartera_trades(source, external_id) WHERE external_id IS NOT NULL;');
+
+  // Cartera: SEC EDGAR CIK and 16 STATEMENTS columns (C5.2 B1)
+  addColumnIfMissing('cartera_assets', 'cik', 'TEXT');
+  addColumnIfMissing('cartera_fundamentals', 'revenue_ttm', 'REAL');
+  addColumnIfMissing('cartera_fundamentals', 'nopat_ttm', 'REAL');
+  addColumnIfMissing('cartera_fundamentals', 'depreciation_ttm', 'REAL');
+  addColumnIfMissing('cartera_fundamentals', 'sbc_ttm', 'REAL');
+  addColumnIfMissing('cartera_fundamentals', 'book_value_total', 'REAL');
+  addColumnIfMissing('cartera_fundamentals', 'operating_cashflow_ttm', 'REAL');
+  addColumnIfMissing('cartera_fundamentals', 'avg_operating_margin_5y', 'REAL');
 
   seedInitialData();
 }

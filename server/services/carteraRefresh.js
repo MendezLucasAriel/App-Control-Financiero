@@ -9,10 +9,13 @@ import { ProviderError } from './marketData/providerError.js';
 import { US_EXCHANGES } from './carteraCatalog.js';
 import {
   OVERVIEW_COLUMNS, STATEMENTS_COLUMNS, overviewToSnapshot, finnhubMetricsToSnapshot,
-  statementsToMetrics, needsStatements
+  statementsToMetrics, needsStatements,
+  isOverviewIncomplete, isStatementsIncomplete,
+  mergeOverviewSnapshots, mergeStatementsSnapshots
 } from './carteraFundamentals.js';
 import { getBinanceQuote } from './marketData/binance.js';
-import { getYahooQuote, getYahooAssetProfile } from './marketData/yahooFinance.js';
+import { getYahooQuote, getYahooAssetProfile, resolveYahooSymbol, getYahooFundamentals } from './marketData/yahooFinance.js';
+import { getSecCompanyFacts } from './marketData/secEdgar.js';
 import { getStartOfEasternDay } from './carteraQueue.js';
 
 export const PRICE_TTL_MINUTES = 15;
@@ -165,71 +168,114 @@ export async function refreshPrices(arg = {}) {
   for (let i = 0; i < listings.length; i++) {
     const listing = listings[i];
 
-    // 1. Crypto -> Binance
+    // 1. Cripto: Feeder 1 Binance -> Feeder 2 inmediato Yahoo Finance
     if (isCryptoListing(listing)) {
+      let bQuote = null;
       try {
-        const quote = await getBinanceQuote(listing.provider_symbol || listing.ticker);
-        recordApiCall('binance', 'quote', listing.ticker, quote ? 'ok' : 'empty');
-        if (quote && quote.price !== undefined && quote.price !== null) {
-          upsertPrice(listing, 'binance', quote);
-          summary.updated++;
-        } else {
-          summary.failed++;
-        }
+        bQuote = await getBinanceQuote(listing.provider_symbol || listing.ticker);
+        recordApiCall('binance', 'quote', listing.ticker, bQuote ? 'ok' : 'empty');
       } catch (err) {
         recordApiCall('binance', 'quote', listing.ticker, err instanceof ProviderError && err.status === 429 ? 'limit' : 'error');
-        if (err instanceof ProviderError && err.status === 429) {
-          warnings.push(err.message);
-        }
-        summary.failed++;
+        if (err instanceof ProviderError && err.status === 429) warnings.push(err.message);
       }
+
+      if (bQuote && bQuote.price !== undefined && bQuote.price !== null) {
+        upsertPrice(listing, 'binance', bQuote);
+        summary.updated++;
+        continue;
+      }
+
+      // Fallback Feeder 2 Cripto: Yahoo Finance (ej. BTC-USD, ETH-USD)
+      try {
+        const yahooSym = resolveYahooSymbol(listing);
+        const yQuote = await getYahooQuote(yahooSym);
+        recordApiCall('yahoo', 'quote', listing.ticker, yQuote ? 'ok' : 'empty');
+        if (yQuote && yQuote.price !== undefined && yQuote.price !== null) {
+          upsertPrice(listing, 'yahoo', yQuote);
+          summary.updated++;
+          continue;
+        }
+      } catch (err) {
+        recordApiCall('yahoo', 'quote', listing.ticker, err instanceof ProviderError && err.status === 429 ? 'limit' : 'error');
+      }
+
+      summary.failed++;
       continue;
     }
 
-    // 2. CEDEAR or European / International ETF (.BA, .L) -> Yahoo Finance
-    if (isYahooListing(listing)) {
+    // 2. Internacional / No-US / CEDEARs: Feeder 1 Yahoo Finance con resolveYahooSymbol
+    const isUs = US_EXCHANGES.includes(String(listing.exchange || '').trim().toUpperCase());
+    if (!isUs || isYahooListing(listing)) {
       try {
-        const quote = await getYahooQuote(listing.provider_symbol || listing.ticker);
+        const yahooSym = resolveYahooSymbol(listing);
+        const quote = await getYahooQuote(yahooSym);
         recordApiCall('yahoo', 'quote', listing.ticker, quote ? 'ok' : 'empty');
         if (quote && quote.price !== undefined && quote.price !== null) {
           upsertPrice(listing, 'yahoo', quote);
           summary.updated++;
-        } else {
-          summary.failed++;
+          continue;
         }
       } catch (err) {
         recordApiCall('yahoo', 'quote', listing.ticker, err instanceof ProviderError && err.status === 429 ? 'limit' : 'error');
-        if (err instanceof ProviderError && err.status === 429) {
-          warnings.push(err.message);
-        }
+        if (err instanceof ProviderError && err.status === 429) warnings.push(err.message);
+      }
+
+      if (force) {
+        missing.push(listing);
+      } else {
         summary.failed++;
       }
       continue;
     }
 
-    // 3. US Standard Equities -> Finnhub with fallback to Alpha Vantage
+    // 3. Acciones y ETFs US: Feeder 1 Finnhub -> Feeder 2 inmediato Yahoo Finance
     if (!hasFinnhubKey()) {
       missing.push(listing);
       continue;
     }
 
+    let finnhubQuote = null;
+    let finnhubFailed = false;
     try {
-      const quote = await getQuote(listing.provider_symbol || listing.ticker);
-      recordApiCall('finnhub', 'quote', listing.ticker, quote ? 'ok' : 'empty');
-      if (quote) {
-        upsertPrice(listing, 'finnhub', quote);
-        summary.updated++;
-      } else {
-        missing.push(listing);
+      finnhubQuote = await getQuote(listing.provider_symbol || listing.ticker);
+      recordApiCall('finnhub', 'quote', listing.ticker, finnhubQuote ? 'ok' : 'empty');
+      if (!finnhubQuote || !(finnhubQuote.price > 0)) {
+        finnhubFailed = true;
       }
     } catch (err) {
       recordApiCall('finnhub', 'quote', listing.ticker, err instanceof ProviderError && err.status === 429 ? 'limit' : 'error');
       if (err instanceof ProviderError && err.status === 429) {
         warnings.push(err.message);
-        summary.pending += (listings.length - i);
-        break;
       }
+      finnhubFailed = true;
+    }
+
+    if (finnhubQuote && finnhubQuote.price > 0) {
+      upsertPrice(listing, 'finnhub', finnhubQuote);
+      summary.updated++;
+      continue;
+    }
+
+    // Feeder 2 Inmediato US ante fallo, price === 0 o 429 de Finnhub: Yahoo Finance
+    if (finnhubFailed) {
+      try {
+        const yahooSym = resolveYahooSymbol(listing);
+        const yQuote = await getYahooQuote(yahooSym);
+        recordApiCall('yahoo', 'quote', listing.ticker, yQuote ? 'ok' : 'empty');
+        if (yQuote && yQuote.price !== undefined && yQuote.price !== null) {
+          upsertPrice(listing, 'yahoo', yQuote);
+          summary.updated++;
+          continue;
+        }
+      } catch (err) {
+        recordApiCall('yahoo', 'quote', listing.ticker, err instanceof ProviderError && err.status === 429 ? 'limit' : 'error');
+      }
+    }
+
+    if (force) {
       missing.push(listing);
+    } else {
+      summary.failed++;
     }
   }
 
@@ -284,36 +330,56 @@ function lastSnapshot(assetId, kind) {
   `).get(assetId, kind) || null;
 }
 
-// Active stocks/ETFs with a US primary listing whose overview is missing or older than the TTL, oldest first.
+// Active stocks/ETFs/CEDEARs whose overview is missing, older than TTL, or incomplete without cooldown.
 function assetsDueForOverview() {
   return db.prepare(`
-    SELECT a.id, a.asset_class, a.sector, a.industry, a.description, l.ticker, l.provider_symbol,
+    SELECT a.id, a.asset_class, a.sector, a.industry, a.description, l.ticker, l.provider_symbol, l.exchange,
            (SELECT MAX(f.fetched_at) FROM cartera_fundamentals f WHERE f.asset_id = a.id AND f.kind = 'overview') AS last_overview
     FROM cartera_assets a
-    JOIN cartera_listings l ON l.asset_id = a.id AND l.is_primary = 1 AND l.exchange IN (${US_EXCHANGES_SQL})
-    WHERE a.is_active = 1 AND a.asset_class IN ('stock', 'etf')
-      AND (last_overview IS NULL OR last_overview < datetime('now', ?))
+    JOIN cartera_listings l ON l.asset_id = a.id AND l.is_primary = 1
+    WHERE a.is_active = 1 AND a.asset_class IN ('stock', 'etf', 'cedear')
+      AND (
+        last_overview IS NULL
+        OR last_overview < datetime('now', ?)
+        OR (
+          EXISTS (
+            SELECT 1 FROM cartera_fundamentals f
+            WHERE f.asset_id = a.id AND f.kind = 'overview'
+              AND (f.pe_forward IS NULL AND f.ev_to_ebitda IS NULL)
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM cartera_api_calls c
+            WHERE c.symbol = l.ticker
+              AND c.called_at >= datetime('now', '-24 hours')
+              AND c.status IN ('ok', 'empty')
+            GROUP BY c.symbol
+            HAVING COUNT(DISTINCT c.provider) >= 2
+          )
+        )
+      )
     ORDER BY last_overview IS NOT NULL, last_overview ASC
   `).all(`-${FUNDAMENTALS_TTL_DAYS} days`);
 }
 
 export function saveOverview(asset, snapshot, source = 'alphavantage') {
   withTransaction(() => {
-    const values = OVERVIEW_COLUMNS.map((c) => (snapshot ? snapshot[c] : null));
+    const prev = lastSnapshot(asset.id, 'overview');
+    const merged = mergeOverviewSnapshots(snapshot, null, null, prev) || snapshot;
+    const values = OVERVIEW_COLUMNS.map((c) => (merged ? merged[c] : null));
     db.prepare(`
       INSERT INTO cartera_fundamentals (asset_id, kind, source, ${OVERVIEW_COLUMNS.join(', ')})
       VALUES (?, 'overview', ?, ${OVERVIEW_COLUMNS.map(() => '?').join(', ')})
     `).run(asset.id, source, ...values);
-    if (snapshot) {
+    if (merged) {
       // Fill catalog fields only when they are empty (never overwrite what the user typed).
       db.prepare(`
         UPDATE cartera_assets SET
           sector = COALESCE(sector, ?), industry = COALESCE(industry, ?), description = COALESCE(description, ?),
           updated_at = datetime('now')
         WHERE id = ?
-      `).run(snapshot.sector, snapshot.industry, snapshot.description ? snapshot.description.slice(0, 2000) : null, asset.id);
+      `).run(merged.sector, merged.industry, merged.description ? merged.description.slice(0, 2000) : null, asset.id);
 
-      if (source === 'alphavantage' && snapshot?.description) {
+      if (source === 'alphavantage' && merged?.description) {
         db.prepare(`
           UPDATE cartera_assets SET
             description_alphavantage = COALESCE(?, description_alphavantage),
@@ -321,74 +387,113 @@ export function saveOverview(asset, snapshot, source = 'alphavantage') {
             industry = COALESCE(industry, ?),
             updated_at = datetime('now')
           WHERE id = ?
-        `).run(snapshot.description ? snapshot.description.slice(0, 4000) : null, snapshot.sector, snapshot.industry, asset.id);
+        `).run(merged.description ? merged.description.slice(0, 4000) : null, merged.sector, merged.industry, asset.id);
       }
     }
   });
 }
 
-function saveStatements(asset, metrics) {
-  const values = STATEMENTS_COLUMNS.map((c) => (metrics ? metrics[c] : null));
-  db.prepare(`
-    INSERT INTO cartera_fundamentals (asset_id, kind, source, ${STATEMENTS_COLUMNS.join(', ')})
-    VALUES (?, 'statements', 'alphavantage', ${STATEMENTS_COLUMNS.map(() => '?').join(', ')})
-  `).run(asset.id, ...values);
+export function saveStatements(asset, metrics, source = 'alphavantage') {
+  withTransaction(() => {
+    const prev = lastSnapshot(asset.id, 'statements');
+    const merged = mergeStatementsSnapshots(metrics, null, null, null, prev) || metrics;
+    const values = STATEMENTS_COLUMNS.map((c) => (merged ? merged[c] : null));
+    db.prepare(`
+      INSERT INTO cartera_fundamentals (asset_id, kind, source, ${STATEMENTS_COLUMNS.join(', ')})
+      VALUES (?, 'statements', ?, ${STATEMENTS_COLUMNS.map(() => '?').join(', ')})
+    `).run(asset.id, source, ...values);
+  });
 }
 
 async function runRotation() {
   for (const asset of assetsDueForOverview()) {
-    if (budgetLeft() === 0) {
-      rotation.warnings.push('Se usó el presupuesto diario de Alpha Vantage; la rotación sigue en las próximas 24 h.');
-      return;
-    }
     const symbol = asset.provider_symbol || asset.ticker;
-    let snapshot = null;
+    const listing = { ticker: asset.ticker, provider_symbol: asset.provider_symbol, exchange: asset.exchange, asset_class: asset.asset_class };
+    const yahooSym = resolveYahooSymbol(listing);
+
+    // Feeder 1: Yahoo Finance quoteSummary
+    let yFunda = null;
     try {
-      snapshot = overviewToSnapshot(await avCall('OVERVIEW', symbol, getOverview));
-      saveOverview(asset, snapshot, 'alphavantage');
-      rotation.updated++;
-    } catch (err) {
-      if (err instanceof ProviderError && hasFinnhubKey()) {
-        try {
-          const [metrics, profile, recs] = await Promise.all([
-            getBasicFinancials(symbol).catch((e) => { if (e instanceof ProviderError && e.status === 429) throw e; return null; }),
-            getCompanyProfile(symbol).catch((e) => { if (e instanceof ProviderError && e.status === 429) throw e; return null; }),
-            getRecommendationTrends(symbol).catch((e) => { if (e instanceof ProviderError && e.status === 429) throw e; return null; })
-          ]);
-          snapshot = finnhubMetricsToSnapshot(metrics, profile, recs);
-          recordApiCall('finnhub', 'metrics', symbol, snapshot ? 'ok' : 'empty');
-          saveOverview(asset, snapshot, 'finnhub');
-          rotation.updated++;
-        } catch (fhErr) {
-          recordApiCall('finnhub', 'metrics', symbol, fhErr instanceof ProviderError && fhErr.status === 429 ? 'limit' : 'error');
-          if (fhErr instanceof ProviderError && fhErr.status === 429) throw fhErr;
-          rotation.warnings.push(`No se pudo actualizar OVERVIEW de ${asset.ticker}.`);
-          await sleep(AV_MIN_INTERVAL_MS);
-          continue;
-        }
-      } else {
-        if (err instanceof ProviderError && err.status === 429) throw err;
-        rotation.warnings.push(`No se pudo actualizar OVERVIEW de ${asset.ticker}.`);
-        await sleep(AV_MIN_INTERVAL_MS);
-        continue;
+      yFunda = await getYahooFundamentals(yahooSym);
+      recordApiCall('yahoo', 'quoteSummary.fundamentals', asset.ticker, yFunda ? 'ok' : 'empty');
+    } catch {
+      // Continuar con siguientes alimentadores
+    }
+
+    // Feeder 2: Finnhub (si hay clave)
+    let fhSnapshot = null;
+    if (hasFinnhubKey()) {
+      try {
+        const [metrics, profile, recs] = await Promise.all([
+          getBasicFinancials(symbol).catch((e) => { if (e instanceof ProviderError && e.status === 429) throw e; return null; }),
+          getCompanyProfile(symbol).catch((e) => { if (e instanceof ProviderError && e.status === 429) throw e; return null; }),
+          getRecommendationTrends(symbol).catch((e) => { if (e instanceof ProviderError && e.status === 429) throw e; return null; })
+        ]);
+        fhSnapshot = finnhubMetricsToSnapshot(metrics, profile, recs);
+        recordApiCall('finnhub', 'metrics', symbol, fhSnapshot ? 'ok' : 'empty');
+      } catch (fhErr) {
+        recordApiCall('finnhub', 'metrics', symbol, fhErr instanceof ProviderError && fhErr.status === 429 ? 'limit' : 'error');
+        if (fhErr instanceof ProviderError && fhErr.status === 429) throw fhErr;
       }
     }
-    await sleep(AV_MIN_INTERVAL_MS);
 
-    if (asset.asset_class === 'stock' && snapshot && needsStatements(lastSnapshot(asset.id, 'statements'), snapshot.latest_quarter)) {
-      if (budgetLeft() < 3) continue;
+    // Feeder 3: Alpha Vantage (solo si sigue incompleto y hay presupuesto)
+    let avSnapshot = null;
+    const prevOv = lastSnapshot(asset.id, 'overview');
+    const currentMerged = mergeOverviewSnapshots(yFunda?.overview, fhSnapshot, null, prevOv);
+    if (isOverviewIncomplete(currentMerged, asset.asset_class) && hasAlphaVantageKey() && budgetLeft() > 0) {
       try {
-        const income = await avCall('INCOME_STATEMENT', symbol, getIncomeStatement);
+        avSnapshot = overviewToSnapshot(await avCall('OVERVIEW', symbol, getOverview));
         await sleep(AV_MIN_INTERVAL_MS);
-        const balance = await avCall('BALANCE_SHEET', symbol, getBalanceSheet);
-        await sleep(AV_MIN_INTERVAL_MS);
-        const cashFlow = await avCall('CASH_FLOW', symbol, getCashFlow);
-        await sleep(AV_MIN_INTERVAL_MS);
-        saveStatements(asset, statementsToMetrics(income, balance, cashFlow));
       } catch (err) {
         if (err instanceof ProviderError && err.status === 429) throw err;
-        rotation.warnings.push(`No se pudieron actualizar los balances de ${asset.ticker}.`);
-        await sleep(AV_MIN_INTERVAL_MS);
+      }
+    }
+
+    const finalOverview = mergeOverviewSnapshots(yFunda?.overview, fhSnapshot, avSnapshot, prevOv);
+    if (finalOverview) {
+      const primarySource = yFunda?.overview ? 'yahoo' : (fhSnapshot ? 'finnhub' : 'alphavantage');
+      saveOverview(asset, finalOverview, primarySource);
+      rotation.updated++;
+    }
+
+    // Statements para acciones (stocks)
+    if (asset.asset_class === 'stock') {
+      // Feeder 1: SEC EDGAR XBRL
+      let secMetrics = null;
+      try {
+        secMetrics = await getSecCompanyFacts(asset.ticker);
+        if (secMetrics) {
+          recordApiCall('sec_edgar', 'companyfacts', asset.ticker, 'ok');
+        }
+      } catch {
+        // Continuar con los siguientes alimentadores
+      }
+
+      // Feeder 4: Alpha Vantage Statements (solo si sigue incompleto y hay presupuesto >= 3)
+      let avStatements = null;
+      const prevSt = lastSnapshot(asset.id, 'statements');
+      const interimSt = mergeStatementsSnapshots(secMetrics, yFunda?.statements, fhSnapshot, null, prevSt);
+
+      if (isStatementsIncomplete(interimSt) && hasAlphaVantageKey() && budgetLeft() >= 3) {
+        try {
+          const income = await avCall('INCOME_STATEMENT', symbol, getIncomeStatement);
+          await sleep(AV_MIN_INTERVAL_MS);
+          const balance = await avCall('BALANCE_SHEET', symbol, getBalanceSheet);
+          await sleep(AV_MIN_INTERVAL_MS);
+          const cashFlow = await avCall('CASH_FLOW', symbol, getCashFlow);
+          await sleep(AV_MIN_INTERVAL_MS);
+          avStatements = statementsToMetrics(income, balance, cashFlow);
+        } catch (err) {
+          if (err instanceof ProviderError && err.status === 429) throw err;
+          rotation.warnings.push(`No se pudieron actualizar los balances de ${asset.ticker}.`);
+        }
+      }
+
+      const finalStatements = mergeStatementsSnapshots(secMetrics, yFunda?.statements, fhSnapshot, avStatements, prevSt);
+      if (finalStatements) {
+        const stmtSource = secMetrics ? 'sec_edgar' : (yFunda?.statements ? 'yahoo' : (avStatements ? 'alphavantage' : 'finnhub'));
+        saveStatements(asset, finalStatements, stmtSource);
       }
     }
   }
