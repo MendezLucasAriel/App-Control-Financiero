@@ -547,7 +547,6 @@ export function buildAutoValuation(overview, statements, price, assetMetadata = 
 
   const rawAssetData = {
     ...overview,
-    ...statements,
     ...assetMetadata,
     sector: assetMetadata.sector || overview.sector || statements.sector || null,
     industry: assetMetadata.industry || overview.industry || statements.industry || null,
@@ -556,6 +555,13 @@ export function buildAutoValuation(overview, statements, price, assetMetadata = 
     current_price: price.price,
     shares_outstanding: shares
   };
+
+  // Merge non-null statements values so they don't overwrite overview fields (like pe_forward, growth) with null
+  for (const [k, v] of Object.entries(statements)) {
+    if (v !== null && v !== undefined) {
+      rawAssetData[k] = v;
+    }
+  }
 
   const val = runIndustryDCF(rawAssetData);
   if (!val || !val.dcf_applicable) return null;

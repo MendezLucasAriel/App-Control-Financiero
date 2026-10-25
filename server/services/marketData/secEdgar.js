@@ -316,19 +316,30 @@ export function parseSecFactsToMetrics(factsPayload) {
 
   const conceptData = facts[taxonomy];
 
-  // Helper para extraer lista de facts de un concepto probado en orden de preferencia
+  // Helper para extraer lista de facts de un concepto seleccionando la serie más reciente
   const getFactsForConcept = (conceptKey) => {
     const candidateTags = SEC_XBRL_TAGS[conceptKey]?.[taxonomy] || [];
+    let bestList = [];
+    let latestEnd = '';
+
     for (const tag of candidateTags) {
       if (conceptData[tag] && conceptData[tag].units) {
         const units = conceptData[tag].units;
         const unitKey = units.USD ? 'USD' : (units.shares ? 'shares' : Object.keys(units)[0]);
-        if (unitKey && Array.isArray(units[unitKey])) {
-          return units[unitKey];
+        if (unitKey && Array.isArray(units[unitKey]) && units[unitKey].length > 0) {
+          const list = units[unitKey];
+          let maxEnd = '';
+          for (const item of list) {
+            if (item && item.end && item.end > maxEnd) maxEnd = item.end;
+          }
+          if (maxEnd > latestEnd) {
+            latestEnd = maxEnd;
+            bestList = list;
+          }
         }
       }
     }
-    return [];
+    return bestList;
   };
 
   // Algoritmo de desacumulación estricto por duración de días (§3.4.2 de SPEC_PROVEEDORES_FUNDAMENTALES_SEC_EDGAR.md)
