@@ -90,6 +90,8 @@ Control-Financiero-AntiGravity/
 │   │   ├── carteraTrades.test.js   # Tests de integración HTTP de operaciones y posiciones (10 escenarios C3)
 │   │   ├── carteraImport.js        # Endpoints REST de importación de extractos (preview, confirmación atómica con auto-registro de activos y plataforma preferida, lotes y deshecho de IBKR Flex Query)
 │   │   ├── carteraImport.test.js   # Tests de integración HTTP de importación de operaciones IBKR y auto-registro en catálogo
+│   │   ├── carteraLlm.js           # Endpoints REST de auditoría IA de 3 pasadas (/analyze, /suggestions, /decision, /framework)
+│   │   ├── carteraLlm.test.js      # Tests de integración HTTP de auditoría LLM de 3 pasadas y gobernanza
 │   │   ├── runway.js               # Motor de cálculo y endpoint de Runway de Emergencia y supervivencia (meses de cobertura y desendeudamiento)
 │   │   ├── runway.test.js          # Tests unitarios y de integración de Runway de Emergencia
 │   │   ├── pacing.js               # Endpoints REST de ritmo de gasto mensual y proyección (pacing) consumiendo el servicio modular pacingService
@@ -111,6 +113,10 @@ Control-Financiero-AntiGravity/
 │   │   ├── cedearValuation.js      # Lógica y fórmulas financieras para CEDEARs: ratios de conversión, paridad, precio teórico en ARS, dólar implícito y spread vs CCL
 │   │   ├── eventBus.js             # Bus de eventos en memoria (EventEmitter nativo) para notificaciones en tiempo real
 │   │   ├── eventBus.test.js        # Tests unitarios del bus de eventos
+│   │   ├── llmAdapter.js           # Adaptador multi-proveedor (llama-server, Ollama, OpenRouter, Gemini), parseo <think>, gobernanza estricta y orquestador de 3 pasadas
+│   │   ├── llmAdapter.test.js      # Tests unitarios de gobernanza, clamping, parseo y orquestación LLM
+│   │   ├── llm/
+│   │   │   └── llmAdapter.js       # Re-export canónico del adaptador LLM
 │   │   ├── fx.js                   # Conversiones de moneda y dólar promedio (lógica pura desacoplada)
 │   │   ├── fx.test.js              # Tests unitarios de conversiones FX y dólar promedio
 │   │   ├── geminiParser.js         # Integración y prompts con el SDK de Google Gemini
@@ -272,6 +278,7 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 | `cartera_trades` | `id`, `listing_id` (FK -> cartera_listings.id ON DELETE RESTRICT), `account_id` (FK -> accounts.id ON DELETE RESTRICT), `trade_type` ('buy'\|'sell'), `quantity` (TEXT), `price` (REAL >= 0), `fee` (REAL >= 0), `date` (YYYY-MM-DD), `time` (HH:MM), `notes`, `source` ('manual'\|'ibkr_flex'), `external_id`, `batch_id` (FK -> cartera_import_batches.id ON DELETE SET NULL), `created_at` | Operaciones de compra y venta de listings en cuentas broker/exchange. Posiciones, costo base y PnL NO se guardan: se calculan on-the-fly con `replayPositions()` (`INDEX: idx_cartera_trades_position` sobre `listing_id`, `account_id`, `date`, `time`, `id`). Deduplicación de importaciones vía índice único parcial compuesto sobre (`source`, `external_id`). |
 | `cartera_api_calls` | `id`, `provider` ('finnhub'\|'alphavantage'), `endpoint`, `symbol`, `status`, `called_at` | Registro de auditoría y presupuesto de llamadas a APIs externas. **Queda fuera del backup**. (`INDEX: provider, called_at`). |
 | `cartera_cedear_ratios` | `ticker` (PRIMARY KEY), `underlying_ticker`, `ratio_cedear`, `ratio_underlying`, `updated_at` | Tabla de ratios de conversión CEDEAR ↔ activo subyacente para cálculo de paridad, precio teórico en ARS, dólar implícito y spread vs CCL (sembrada con los tickers más representativos de BYMA). |
+| `cartera_llm_suggestions` | `id`, `asset_id` (FK -> cartera_assets.id ON DELETE CASCADE), `provider`, `model`, `verdict` ('BUY'|'HOLD'|'WAIT'|'SELL'), `target_horizon`, `confidence`, `suggested_target_price`, `suggested_action`, `thesis_summary`, `bull_points_json`, `bear_points_json`, `raw_response_json`, `final_recommendation`, `bull_case`, `bear_case`, `riesgos_ruina_json`, `delta_g5y_bps`, `delta_wacc_bps`, `cap_years`, `adjustment_rationale`, `base_intrinsic_value`, `stressed_intrinsic_value`, `reasoning_audit`, `status` ('pending'|'accepted'|'edited'|'dismissed'), `decided_at`, `created_at` | Registro auditable de sugerencias y auditorías de 3 pasadas generadas por LLMs con gobernanza estricta, horizonte CAP estresado y tracking de adopción/descarte humano (`INDEX: idx_cartera_llm_suggestions_asset` sobre `asset_id, created_at DESC`). |
 
 ### 2.1 🏛️ Data Lake de Mercado y Cola Asíncrona (`server/marketDb.js` → `data/market_fundamentals.db`)
 
@@ -482,13 +489,20 @@ Base de datos SQLite secundaria e independiente (`data/market_fundamentals.db`),
 - `GET /api/cartera/import/batches`: Lista los últimos 20 lotes de importación registrados en `cartera_import_batches`, calculando dinámicamente `trades_left` (operaciones del lote que continúan activas en el sistema).
 - `DELETE /api/cartera/import/batches/:id`: Deshacer transaccional de un lote de importación en `withTransaction`. Elimina todas las operaciones vinculadas al lote y sus respectivos movimientos en el ledger (bloquea con 400 si revertir alguna compra provocaría tenencia negativa en operaciones posteriores).
 
-### R. Runway de Emergencia (`server/routes/runway.js`)
+### R. Cartera: Auditoría LLM de 3 Pasadas (`server/routes/carteraLlm.js` y `server/services/llmAdapter.js`)
+- `POST /api/cartera/llm/analyze/:assetId` y `POST /api/cartera/assets/:id/analyze-llm`: Ejecuta el flujo determinista + cualitativo de 3 pasadas. Pasada 1 (DCF Base por industria + Reverse DCF + 4 Lentes) -> Pasada 2 (Auditoría contextual LLM con extracción de `<think>` y gobernanza dura de parámetros: delta_g5y [-150, 150] bps, delta_wacc [-50, 50] bps, cap_years 5/10, exactamente 3 riesgos de ruina) -> Pasada 3 (Re-inyección en `runIndustryDCF` para DCF estresado y recomendación combinatoria `CONVICTION_BUY`, `VALUE_TRAP_WAIT`, `GROWTH_HOLD`, `STRONG_SELL`). Persiste en `cartera_llm_suggestions`.
+- `GET /api/cartera/llm/suggestions/:assetId`: Historial paginado de auditorías del activo con veredicto, parámetros estresados, riesgos de ruina y razonamiento.
+- `POST /api/cartera/llm/decision`: Confirma (`adopt_call` actualizando `my_call` del activo) o descarta (`dismiss`) una sugerencia IA.
+- `GET /api/cartera/llm/framework`: Consulta el marco cualitativo rector y la configuración de proveedores (`llama-server`, `ollama`, `openrouter`, `gemini`).
+- `PUT /api/cartera/llm/framework`: Actualiza el marco cualitativo de análisis personal en la base de datos.
+
+### S. Runway de Emergencia (`server/routes/runway.js`)
 - `GET /api/runway`: Motor de supervivencia y desendeudamiento futuro.
   - Parámetros: `mode` ('ars' [default] | 'consolidated'), `months_ahead` (1 a 60, default 24), `start_month` (YYYY-MM).
   - Devuelve: `liquid_capital` (desglose ARS, USD, USDT, CCL de referencia y total efectivo), `runway_months`, `break_date` (fecha estimada de quiebre o null), `status` ('danger' | 'warning' | 'healthy') y `monthly_commitments` proyectando mes a mes los gastos fijos vigentes y el vencimiento de cuotas de tarjeta de crédito (desendeudamiento visible).
   - Deducción de compromisos pagados y adelantados: En cada mes proyectado (mes actual y meses futuros), excluye de los compromisos pendientes aquellos gastos fijos y cuotas ya registrados como pagados en `fixed_expense_payments` e `installment_payments` (`status = 'paid'`), contabilizándolos en `paid_fixed_expenses` y `paid_installments` para evitar la doble deducción de liquidez y reflejar con fidelidad la supervivencia real.
 
-### S. Ritmo de Gasto y Predicción Mensual (`server/routes/pacing.js`)
+### T. Ritmo de Gasto y Predicción Mensual (`server/routes/pacing.js`)
 - `GET /api/pacing`: Motor de pacing y proyección mensual.
   - Parámetros: `month` (YYYY-MM), `currency` ('ARS' [default] | 'USD').
   - Devuelve: `days` (total, elapsed, remaining, progress_pct), `variable_expenses` (accumulated, projected, daily_average, benchmark_3m, expected_to_date), `fixed_commitments` (fixed_expenses, installments, total), `total_monthly` (current_spent, projected_total, benchmark_total), `pacing` (ratio_pct, delta_pct, status: 'under_control' | 'warning' | 'danger').

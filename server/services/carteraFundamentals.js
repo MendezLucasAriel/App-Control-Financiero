@@ -538,8 +538,8 @@ export function runFullValuationAnalysis(data) {
   };
 }
 
-// Builds automated valuation from stored overview + statements + price using the 6-regime industry DCF engine.
-export function buildAutoValuation(overview, statements, price, assetMetadata = {}) {
+// Builds raw asset data structure consumed by runIndustryDCF and the LLM adapter.
+export function buildRawAssetData(overview, statements, price, assetMetadata = {}) {
   if (!overview || !statements || !price || !(price.price > 0)) return null;
   if (overview.target_currency && price.currency !== overview.target_currency) return null;
   const shares = overview.shares_outstanding ?? statements.shares_outstanding ?? null;
@@ -562,6 +562,14 @@ export function buildAutoValuation(overview, statements, price, assetMetadata = 
       rawAssetData[k] = v;
     }
   }
+
+  return rawAssetData;
+}
+
+// Builds automated valuation from stored overview + statements + price using the 6-regime industry DCF engine.
+export function buildAutoValuation(overview, statements, price, assetMetadata = {}) {
+  const rawAssetData = buildRawAssetData(overview, statements, price, assetMetadata);
+  if (!rawAssetData) return null;
 
   const val = runIndustryDCF(rawAssetData);
   if (!val || !val.dcf_applicable) return null;

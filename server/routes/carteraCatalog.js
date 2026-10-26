@@ -22,6 +22,7 @@ import { hasFinnhubKey, searchSymbols, getCompanyProfile } from '../services/mar
 import { mapUsTicker } from '../services/marketData/openfigi.js';
 import { getYahooAssetProfile } from '../services/marketData/yahooFinance.js';
 import { ProviderError } from '../services/marketData/providerError.js';
+import { handleAnalyzeAsset } from './carteraLlm.js';
 
 const router = Router();
 
@@ -532,6 +533,9 @@ router.put('/listings/:id', (req, res) => {
     return res.status(500).json({ success: false, error: err.message });
   }
 });
+
+// POST /assets/:id/analyze-llm - Disparar auditoria LLM de 3 pasadas
+router.post('/assets/:id/analyze-llm', handleAnalyzeAsset);
 
 // GET /assets/:id - Obtener un activo por ID
 router.get('/assets/:id', (req, res) => {

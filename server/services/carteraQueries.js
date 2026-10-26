@@ -43,7 +43,7 @@ function pricesByListing(listingIds) {
 }
 
 // Latest snapshot per kind ('overview' | 'statements') of several assets: { [assetId]: { overview, statements } }.
-function latestFundamentalsByAsset(assetIds) {
+export function latestFundamentalsByAsset(assetIds) {
   const result = {};
   if (assetIds.length === 0) return result;
   const rows = db.prepare(`
@@ -75,8 +75,9 @@ function latestLlmSuggestionsByAsset(assetIds) {
   for (const r of rows) {
     result[r.asset_id] = {
       ...r,
-      bull_points: r.bull_points_json ? JSON.parse(r.bull_points_json) : [],
-      bear_points: r.bear_points_json ? JSON.parse(r.bear_points_json) : []
+      bull_points: r.bull_points_json ? JSON.parse(r.bull_points_json) : (r.bull_case ? [r.bull_case] : []),
+      bear_points: r.bear_points_json ? JSON.parse(r.bear_points_json) : (r.bear_case ? [r.bear_case] : []),
+      riesgos_ruina: r.riesgos_ruina_json ? JSON.parse(r.riesgos_ruina_json) : []
     };
   }
   return result;
@@ -268,22 +269,77 @@ export function saveLlmSuggestion(assetId, suggestion) {
     INSERT INTO cartera_llm_suggestions (
       asset_id, provider, model, verdict, target_horizon, confidence,
       suggested_target_price, suggested_action, thesis_summary,
-      bull_points_json, bear_points_json, raw_response_json
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      bull_points_json, bear_points_json, raw_response_json,
+      final_recommendation, bull_case, bear_case, riesgos_ruina_json,
+      delta_g5y_bps, delta_wacc_bps, cap_years, adjustment_rationale,
+      base_intrinsic_value, stressed_intrinsic_value, reasoning_audit,
+      status, decided_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
+
+  const verdict = suggestion.verdict || suggestion.llm_audit?.verdict || 'WAIT';
+  const targetHorizon = suggestion.target_horizon || (suggestion.llm_audit?.parameter_adjustments?.cap_years === 10 ? 'long' : 'medium');
+  const confidence = suggestion.confidence ?? 0.85;
+  const suggestedTargetPrice = suggestion.suggested_target_price ?? suggestion.stressed_dcf?.blended_fair_value ?? null;
+  const suggestedAction = suggestion.suggested_action ?? suggestion.final_recommendation ?? null;
+  const thesisSummary = suggestion.thesis_summary ?? suggestion.llm_audit?.parameter_adjustments?.rationale ?? null;
+
+  const bullPoints = suggestion.bull_points
+    ? JSON.stringify(suggestion.bull_points)
+    : (suggestion.llm_audit?.bull_case ? JSON.stringify([suggestion.llm_audit.bull_case]) : (suggestion.bull_case ? JSON.stringify([suggestion.bull_case]) : null));
+
+  const bearPoints = suggestion.bear_points
+    ? JSON.stringify(suggestion.bear_points)
+    : (suggestion.llm_audit?.bear_case ? JSON.stringify([suggestion.llm_audit.bear_case]) : (suggestion.bear_case ? JSON.stringify([suggestion.bear_case]) : null));
+
+  const rawResponse = suggestion.raw_response
+    ? JSON.stringify(suggestion.raw_response)
+    : (suggestion.raw_response_json || JSON.stringify(suggestion));
+
+  const finalRecommendation = suggestion.final_recommendation || null;
+  const bullCase = suggestion.bull_case || suggestion.llm_audit?.bull_case || null;
+  const bearCase = suggestion.bear_case || suggestion.llm_audit?.bear_case || null;
+
+  const riesgosRuina = suggestion.riesgos_ruina
+    ? JSON.stringify(suggestion.riesgos_ruina)
+    : (suggestion.llm_audit?.riesgos_ruina ? JSON.stringify(suggestion.llm_audit.riesgos_ruina) : null);
+
+  const deltaG5yBps = suggestion.delta_g5y_bps ?? suggestion.llm_audit?.parameter_adjustments?.delta_g5y_bps ?? null;
+  const deltaWaccBps = suggestion.delta_wacc_bps ?? suggestion.llm_audit?.parameter_adjustments?.delta_wacc_bps ?? null;
+  const capYears = suggestion.cap_years ?? suggestion.llm_audit?.parameter_adjustments?.cap_years ?? null;
+  const adjustmentRationale = suggestion.adjustment_rationale || suggestion.llm_audit?.parameter_adjustments?.rationale || null;
+  const baseIntrinsicValue = suggestion.base_intrinsic_value ?? suggestion.base_dcf?.blended_fair_value ?? null;
+  const stressedIntrinsicValue = suggestion.stressed_intrinsic_value ?? suggestion.stressed_dcf?.blended_fair_value ?? null;
+  const reasoningAudit = suggestion.reasoning_audit || null;
+  const status = suggestion.status || 'pending';
+  const decidedAt = suggestion.decided_at || null;
+
   const info = stmt.run(
     Number(assetId),
     suggestion.provider,
     suggestion.model,
-    suggestion.verdict,
-    suggestion.target_horizon || null,
-    suggestion.confidence ?? null,
-    suggestion.suggested_target_price ?? null,
-    suggestion.suggested_action || null,
-    suggestion.thesis_summary || null,
-    suggestion.bull_points ? JSON.stringify(suggestion.bull_points) : null,
-    suggestion.bear_points ? JSON.stringify(suggestion.bear_points) : null,
-    suggestion.raw_response ? JSON.stringify(suggestion.raw_response) : null
+    verdict,
+    targetHorizon,
+    confidence,
+    suggestedTargetPrice,
+    suggestedAction,
+    thesisSummary,
+    bullPoints,
+    bearPoints,
+    rawResponse,
+    finalRecommendation,
+    bullCase,
+    bearCase,
+    riesgosRuina,
+    deltaG5yBps,
+    deltaWaccBps,
+    capYears,
+    adjustmentRationale,
+    baseIntrinsicValue,
+    stressedIntrinsicValue,
+    reasoningAudit,
+    status,
+    decidedAt
   );
   return Number(info.lastInsertRowid);
 }
@@ -297,7 +353,30 @@ export function getLatestLlmSuggestion(assetId) {
   if (!row) return null;
   return {
     ...row,
-    bull_points: row.bull_points_json ? JSON.parse(row.bull_points_json) : [],
-    bear_points: row.bear_points_json ? JSON.parse(row.bear_points_json) : []
+    bull_points: row.bull_points_json ? JSON.parse(row.bull_points_json) : (row.bull_case ? [row.bull_case] : []),
+    bear_points: row.bear_points_json ? JSON.parse(row.bear_points_json) : (row.bear_case ? [row.bear_case] : []),
+    riesgos_ruina: row.riesgos_ruina_json ? JSON.parse(row.riesgos_ruina_json) : []
   };
+}
+
+export function listLlmSuggestions(assetId, limit = 10) {
+  const rows = db.prepare(`
+    SELECT * FROM cartera_llm_suggestions
+    WHERE asset_id = ?
+    ORDER BY created_at DESC, id DESC LIMIT ?
+  `).all(Number(assetId), Number(limit));
+  return rows.map((r) => ({
+    ...r,
+    bull_points: r.bull_points_json ? JSON.parse(r.bull_points_json) : (r.bull_case ? [r.bull_case] : []),
+    bear_points: r.bear_points_json ? JSON.parse(r.bear_points_json) : (r.bear_case ? [r.bear_case] : []),
+    riesgos_ruina: r.riesgos_ruina_json ? JSON.parse(r.riesgos_ruina_json) : []
+  }));
+}
+
+export function updateLlmSuggestionStatus(id, status, decidedAt = new Date().toISOString().slice(0, 10)) {
+  db.prepare(`
+    UPDATE cartera_llm_suggestions
+    SET status = ?, decided_at = ?
+    WHERE id = ?
+  `).run(status, decidedAt, Number(id));
 }

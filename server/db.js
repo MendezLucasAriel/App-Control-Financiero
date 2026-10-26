@@ -610,6 +610,19 @@ export function initDatabase() {
       bull_points_json TEXT,
       bear_points_json TEXT,
       raw_response_json TEXT,
+      final_recommendation TEXT,
+      bull_case TEXT,
+      bear_case TEXT,
+      riesgos_ruina_json TEXT,
+      delta_g5y_bps INTEGER,
+      delta_wacc_bps INTEGER,
+      cap_years INTEGER,
+      adjustment_rationale TEXT,
+      base_intrinsic_value REAL,
+      stressed_intrinsic_value REAL,
+      reasoning_audit TEXT,
+      status TEXT DEFAULT 'pending' CHECK(status IN ('pending', 'accepted', 'edited', 'dismissed')),
+      decided_at TEXT,
       created_at TEXT DEFAULT (datetime('now')),
       FOREIGN KEY (asset_id) REFERENCES cartera_assets(id) ON DELETE CASCADE
     );
@@ -668,6 +681,21 @@ export function initDatabase() {
   addColumnIfMissing('cartera_fundamentals', 'book_value_total', 'REAL');
   addColumnIfMissing('cartera_fundamentals', 'operating_cashflow_ttm', 'REAL');
   addColumnIfMissing('cartera_fundamentals', 'avg_operating_margin_5y', 'REAL');
+
+  // Cartera: 3-pass LLM suggestions columns
+  addColumnIfMissing('cartera_llm_suggestions', 'final_recommendation', 'TEXT');
+  addColumnIfMissing('cartera_llm_suggestions', 'bull_case', 'TEXT');
+  addColumnIfMissing('cartera_llm_suggestions', 'bear_case', 'TEXT');
+  addColumnIfMissing('cartera_llm_suggestions', 'riesgos_ruina_json', 'TEXT');
+  addColumnIfMissing('cartera_llm_suggestions', 'delta_g5y_bps', 'INTEGER');
+  addColumnIfMissing('cartera_llm_suggestions', 'delta_wacc_bps', 'INTEGER');
+  addColumnIfMissing('cartera_llm_suggestions', 'cap_years', 'INTEGER');
+  addColumnIfMissing('cartera_llm_suggestions', 'adjustment_rationale', 'TEXT');
+  addColumnIfMissing('cartera_llm_suggestions', 'base_intrinsic_value', 'REAL');
+  addColumnIfMissing('cartera_llm_suggestions', 'stressed_intrinsic_value', 'REAL');
+  addColumnIfMissing('cartera_llm_suggestions', 'reasoning_audit', 'TEXT');
+  addColumnIfMissing('cartera_llm_suggestions', 'status', "TEXT DEFAULT 'pending'");
+  addColumnIfMissing('cartera_llm_suggestions', 'decided_at', 'TEXT');
 
   seedInitialData();
 }

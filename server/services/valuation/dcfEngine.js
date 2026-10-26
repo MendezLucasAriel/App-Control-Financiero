@@ -488,8 +488,11 @@ export function runIndustryDCF(rawAssetData, customAssumptions = null) {
   const isWideMoat = Boolean(isWideMoatQuality || isRetailClubMoat || isHighGrossMarginMoat);
 
   // Ajustes de Wide Moat:
-  // a) Horizonte CAP: 10 años para Wide Moats
-  const capHorizonYears = isWideMoat ? 10 : 5;
+  // a) Horizonte CAP: 10 años para Wide Moats (o ajustado en Pasada 3)
+  const isStressed = Boolean(customAssumptions && customAssumptions.apply_stress_test !== false);
+  const capHorizonYears = isStressed && customAssumptions?.cap_years != null
+    ? (Number(customAssumptions.cap_years) === 10 ? 10 : 5)
+    : (isWideMoat ? 10 : 5);
   // b) Bono de certidumbre en beta de -0.10 si tiene caja neta
   if (isWideMoat && netDebt <= 0) {
     betaEff = Math.max(0.45, betaEff - 0.10);
@@ -512,9 +515,11 @@ export function runIndustryDCF(rawAssetData, customAssumptions = null) {
   );
 
   // 4. Aplicación de ajustes de Pasada 3 (customAssumptions)
-  const isStressed = Boolean(customAssumptions && customAssumptions.apply_stress_test !== false);
+  const penaltyBps = customAssumptions?.delta_wacc_bps != null
+    ? Number(customAssumptions.delta_wacc_bps)
+    : (Number(customAssumptions?.suggested_wacc_penalty_bps) || 0);
   const penaltyDelta = isStressed
-    ? clamp((Number(customAssumptions.suggested_wacc_penalty_bps) || 0) / 10000, -0.020, 0.040)
+    ? clamp(penaltyBps / 10000, -0.020, 0.040)
     : 0;
 
   let wacc = clamp(waccBase + penaltyDelta, 0.060, 0.160);
@@ -552,13 +557,19 @@ export function runIndustryDCF(rawAssetData, customAssumptions = null) {
   }
 
   const g5yBase = clamp(rawGrowth, 0.02, gCapByRegime);
-  const g5y = isStressed && customAssumptions.suggested_growth_rate_5y_pct != null
-    ? clamp(Number(customAssumptions.suggested_growth_rate_5y_pct) / 100, -0.05, gCapByRegime)
+  const g5y = isStressed && (customAssumptions.suggested_growth_rate_5y_pct != null || customAssumptions.delta_g5y_bps != null)
+    ? clamp(
+        customAssumptions.suggested_growth_rate_5y_pct != null
+          ? Number(customAssumptions.suggested_growth_rate_5y_pct) / 100
+          : g5yBase + (Number(customAssumptions.delta_g5y_bps) / 10000),
+        -0.05,
+        gCapByRegime
+      )
     : g5yBase;
 
   const gn = clamp(numOr(rawAssetData.perpetual_growth, 0.025), 0.020, Math.min(0.035, Math.max(0.045, wacc) - 0.025));
   const buybackYield = clamp(numOr(rawAssetData.buyback_yield, 0), -0.05, 0.06);
-  const effectiveSharesYears = isWideMoat ? 10 : 5;
+  const effectiveSharesYears = capHorizonYears;
   const effectiveShares = shares * ((1 - 0.5 * buybackYield) ** effectiveSharesYears);
 
   // 6. Cálculo Intrínseco según Régimen (incluyendo Edge Cases A y B)
