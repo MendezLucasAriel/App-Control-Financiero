@@ -482,9 +482,10 @@ export function runIndustryDCF(rawAssetData, customAssumptions = null) {
   const netDebtToEbitda = numOr(rawAssetData.ebitda_ttm, 0) > 0 ? netDebt / numOr(rawAssetData.ebitda_ttm, 1) : 0;
   const capitalTurnover = rawIc > 0 ? rev / rawIc : 0;
 
-  const isWideMoatQuality = cleanRoic >= 0.18 && netDebtToEbitda <= 2.0 && marginStability <= 0.05;
+  const isWideMoatQuality = cleanRoic >= 0.18 && netDebtToEbitda <= 2.0 && marginStability <= 0.06;
   const isRetailClubMoat = cleanRoic >= 0.15 && capitalTurnover >= 2.5 && betaEff <= 0.90;
-  const isWideMoat = Boolean(isWideMoatQuality || isRetailClubMoat);
+  const isHighGrossMarginMoat = cleanRoic >= 0.15 && numOr(rawAssetData.gross_margin, 0) >= 0.60 && netDebt <= 0;
+  const isWideMoat = Boolean(isWideMoatQuality || isRetailClubMoat || isHighGrossMarginMoat);
 
   // Ajustes de Wide Moat:
   // a) Horizonte CAP: 10 años para Wide Moats
@@ -531,11 +532,24 @@ export function runIndustryDCF(rawAssetData, customAssumptions = null) {
 
   const revGrowth = Number(rawAssetData.revenue_growth_yoy);
   const epsGrowth = Number(rawAssetData.earnings_growth_yoy);
-  const rawGrowth = Number.isFinite(revGrowth)
-    ? 0.6 * revGrowth + 0.4 * (Number.isFinite(epsGrowth) ? epsGrowth : revGrowth)
-    : Number.isFinite(epsGrowth)
-    ? epsGrowth
-    : 0.07;
+
+  // Filtro de ruido contable (§2.1 de Argon Web):
+  // Si revenue_growth_yoy > 0.08 y earnings_growth_yoy es negativo o excede 2.5x el crecimiento en ventas,
+  // se descarta el EPS trimestral puntual (partidas extraordinarias, impuestos diferidos o rebotes de base baja).
+  const isEpsNoise = Number.isFinite(revGrowth) && revGrowth > 0.08 && (
+    epsGrowth < -0.05 || (Number.isFinite(epsGrowth) && epsGrowth > 2.5 * Math.max(revGrowth, 0.10))
+  );
+
+  let rawGrowth = 0.07;
+  if (isEpsNoise) {
+    rawGrowth = revGrowth;
+  } else if (Number.isFinite(revGrowth) && Number.isFinite(epsGrowth)) {
+    rawGrowth = 0.6 * revGrowth + 0.4 * epsGrowth;
+  } else if (Number.isFinite(revGrowth)) {
+    rawGrowth = revGrowth;
+  } else if (Number.isFinite(epsGrowth)) {
+    rawGrowth = epsGrowth;
+  }
 
   const g5yBase = clamp(rawGrowth, 0.02, gCapByRegime);
   const g5y = isStressed && customAssumptions.suggested_growth_rate_5y_pct != null
@@ -577,13 +591,45 @@ export function runIndustryDCF(rawAssetData, customAssumptions = null) {
     const tvExcess = ((roeTerminal - ke) * bvT * (1 + gn)) / ((ke - gn) * ((1 + ke) ** capHorizonYears));
     const excessReturnVal = Math.max(0, bvPerShare0 + pvExcessSum + tvExcess);
 
-    intrinsicGordon = excessReturnVal;
-    intrinsicExitMultiple = excessReturnVal;
-    intrinsicBlended = excessReturnVal;
-    sumPvStage1 = pvExcessSum * shares;
-    fcfBaseUsed = Math.max(0.01 * price * shares, nopat - sbc);
-    weightIntrinsic = sub_mode === 'HYBRID_FINTECH_EXCESS_RETURN' ? 0.35 : 0.50;
-    weightMultiples = 1 - weightIntrinsic;
+    if (sub_mode === 'HYBRID_FINTECH_EXCESS_RETURN') {
+      // E-commerce / Tech con float fintech (MELI, PYPL): FCFF Sintético limpio de depósitos (§2.3 de Argon Web)
+      const capexTotal = Math.max(0, ocf - fcfRaw);
+      const maintCapex = Math.min(capexTotal, 1.25 * dep);
+      const synthFcf = Math.max(0.08 * rev, nopat + dep - sbc - maintCapex);
+      let synthT = synthFcf;
+      const pvSynthFcfs = [];
+      for (let t = 1; t <= capHorizonYears; t++) {
+        let gT = g5y * (1 - 0.15 * ((t - 1) / Math.max(1, capHorizonYears - 1)))
+          + gn * (0.15 * ((t - 1) / Math.max(1, capHorizonYears - 1)));
+        if (capHorizonYears === 10 && t > 5) {
+          const fadeProgress = (t - 5) / 5;
+          gT = g5y * (1 - fadeProgress) + gn * fadeProgress;
+        }
+        synthT *= (1 + gT);
+        pvSynthFcfs.push(synthT / ((1 + wacc) ** t));
+      }
+      const sumPvSynth = pvSynthFcfs.reduce((a, b) => a + b, 0);
+      const roicTerminal = Math.min(cleanRoic, 0.25);
+      const exitM = clamp((1 - gn / roicTerminal) / (wacc - gn), 14, 25);
+      const pvTvSynth = (synthT * exitM) / ((1 + wacc) ** capHorizonYears);
+      const dcfSynth = Math.max(0, (sumPvSynth + pvTvSynth - netDebt) / effectiveShares);
+
+      intrinsicGordon = dcfSynth;
+      intrinsicExitMultiple = dcfSynth;
+      intrinsicBlended = 0.65 * dcfSynth + 0.35 * excessReturnVal;
+      sumPvStage1 = sumPvSynth;
+      fcfBaseUsed = synthFcf;
+      weightIntrinsic = 0.50;
+      weightMultiples = 0.50;
+    } else {
+      intrinsicGordon = excessReturnVal;
+      intrinsicExitMultiple = excessReturnVal;
+      intrinsicBlended = excessReturnVal;
+      sumPvStage1 = pvExcessSum * shares;
+      fcfBaseUsed = Math.max(0.01 * price * shares, nopat - sbc);
+      weightIntrinsic = 0.50;
+      weightMultiples = 0.50;
+    }
   } else if (regime === 'REIT_OR_NON_DCF' && sub_mode === 'REIT_FFO') {
     const netInc = (Number(rawAssetData.eps_ttm) || 0) * shares;
     const ffoTtm = Math.max(ocf, netInc + dep, 0.01 * mcap);
@@ -643,9 +689,9 @@ intrinsicExitMultiple = Math.max(0, (sumPvStage1 + pvTvM - netDebt) / effectiveS
         const capexTotal = Math.max(0, ocf - fcfRaw);
         const maintCapex = Math.min(capexTotal, 1.15 * dep);
         const growthCapex = Math.max(0, capexTotal - maintCapex);
-        fcfBase0 = Math.max(fcfRaw - sbc, Math.min(fcfRaw - sbc + 0.50 * growthCapex, 0.85 * (nopat - sbc)));
+        fcfBase0 = Math.max(fcfRaw - sbc, Math.min(fcfRaw - sbc + 0.35 * growthCapex, 0.85 * (nopat - sbc)));
         lambda = 0.20;
-        exitMultBounds = [12, isWideMoat && cleanRoic >= 0.22 ? 38 : 24];
+        exitMultBounds = [12, isWideMoat && cleanRoic >= 0.22 ? 28 : 24];
         weightIntrinsic = 0.55;
         weightMultiples = 0.45;
       } else if (regime === 'CAPITAL_LIGHT_COMPOUNDER') {
@@ -688,21 +734,27 @@ intrinsicExitMultiple = Math.max(0, (sumPvStage1 + pvTvM - netDebt) / effectiveS
       fcfBaseUsed = fcfBase0;
       let fcfT = Math.max(0, fcfBase0);
       const pvFcfs = [];
-for (let t = 1; t <= capHorizonYears; t++) {
-        const gT = g5y * (1 - lambda * ((t - 1) / Math.max(1, capHorizonYears - 1)))
+      for (let t = 1; t <= capHorizonYears; t++) {
+        let gT = g5y * (1 - lambda * ((t - 1) / Math.max(1, capHorizonYears - 1)))
           + gn * (lambda * ((t - 1) / Math.max(1, capHorizonYears - 1)));
+        if (capHorizonYears === 10 && t > 5) {
+          const fadeProgress = (t - 5) / 5;
+          gT = g5y * (1 - fadeProgress) + gn * fadeProgress;
+        }
         fcfT *= (1 + gT);
         pvFcfs.push(fcfT / ((1 + wacc) ** t));
       }
       sumPvStage1 = pvFcfs.reduce((a, b) => a + b, 0);
 
-      const theoreticalExitMult = (1 - gn / clamp(cleanRoic, 0.10, 0.35)) / (wacc - gn);
-      const exitMultiple = clamp(theoreticalExitMult, exitMultBounds[0], exitMultBounds[1]);
+      const roicTerminal = Math.min(cleanRoic, 0.25);
+      const theoreticalExitMult = (1 - gn / roicTerminal) / (wacc - gn);
+      const maxExitMult = capHorizonYears === 10 ? Math.min(exitMultBounds[1], 24) : exitMultBounds[1];
+      const exitMultiple = clamp(theoreticalExitMult, exitMultBounds[0], maxExitMult);
 
       const pvTvMultiple = (fcfT * exitMultiple) / ((1 + wacc) ** capHorizonYears);
       const pvTvGordon = (fcfT * (1 + gn)) / ((wacc - gn) * ((1 + wacc) ** capHorizonYears));
 
-intrinsicExitMultiple = Math.max(0, (sumPvStage1 + pvTvMultiple - netDebt) / effectiveShares);
+      intrinsicExitMultiple = Math.max(0, (sumPvStage1 + pvTvMultiple - netDebt) / effectiveShares);
       intrinsicGordon = Math.max(0, (sumPvStage1 + pvTvGordon - netDebt) / effectiveShares);
       intrinsicBlended = 0.50 * intrinsicExitMultiple + 0.50 * intrinsicGordon;
     }
@@ -710,8 +762,14 @@ intrinsicExitMultiple = Math.max(0, (sumPvStage1 + pvTvMultiple - netDebt) / eff
 
   // 7. Valuación por Múltiplos Corregida (Ancla de Mauboussin sin duplicar crecimiento)
   const gSust = clamp(0.50 * g5y + 0.50 * gn, 0.02, Math.min(0.14, wacc - 0.015));
-  const peMauboussinCeiling = isWideMoat && cleanRoic >= 0.22 ? 38.0 : 30.0;
-  const peMauboussin = clamp((1 - gSust / clamp(cleanRoic, 0.08, 0.35)) / (wacc - gSust), 10.0, peMauboussinCeiling);
+  const peMauboussinCeiling = isWideMoat && cleanRoic >= 0.22 ? 34.0 : 28.0;
+  let peMauboussin = clamp((1 - gSust / clamp(cleanRoic, 0.08, 0.35)) / (wacc - gSust), 10.0, peMauboussinCeiling);
+
+  // Redes Financieras Cerradas con alto ROE (AXP): (§2.3 de Argon Web)
+  const roe = numOr(rawAssetData.roe, 0.15);
+  if (regime === 'FINANCIAL_FINTECH' && roe >= 0.20) {
+    peMauboussin = clamp((1 - gSust / roe) / (ke - gSust), 12.0, 24.0);
+  }
 
   const peTrailing = numOrNull(rawAssetData.pe_trailing);
   const peForward = numOrNull(rawAssetData.pe_forward);
