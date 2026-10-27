@@ -1,0 +1,206 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import express from 'express';
+import { db, initDatabase } from '../db.js';
+import { todayISO } from '../utils/validation.js';
+import accountsRouter from './accounts.js';
+import carteraTradesRouter from './carteraTrades.js';
+import carteraCatalogRouter from './carteraCatalog.js';
+import carteraMarketRouter from './carteraMarket.js';
+import carteraPortfolioRouter from './carteraPortfolio.js';
+
+delete process.env.FINNHUB_API_KEY;
+delete process.env.ALPHAVANTAGE_API_KEY;
+
+initDatabase();
+
+let server;
+let baseUrl;
+
+async function req(method, path, body, retries = 10) {
+  let finalBody = body;
+  if (method === 'POST' && path.includes('/cartera/trades') && body && typeof body === 'object') {
+    finalBody = {
+      time: null,
+      notes: null,
+      fee: 0,
+      ...body
+    };
+  }
+  const options = {
+    method,
+    headers: {}
+  };
+  if (finalBody !== undefined) {
+    options.headers['Content-Type'] = 'application/json';
+    options.body = JSON.stringify(finalBody);
+  }
+  const res = await fetch(`${baseUrl}${path}`, options);
+  let data = null;
+  try {
+    data = await res.json();
+  } catch {
+    // response has no JSON body
+  }
+  if (data?.error === 'database is locked' && retries > 0) {
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    return req(method, path, body, retries - 1);
+  }
+  return { status: res.status, data };
+}
+
+test.before(async () => {
+  const app = express();
+  app.use(express.json());
+  app.use('/api/accounts', accountsRouter);
+  app.use('/api/cartera/market', carteraMarketRouter);
+  app.use('/api/cartera/portfolio', carteraPortfolioRouter);
+  app.use('/api/cartera', carteraTradesRouter);
+  app.use('/api/cartera', carteraCatalogRouter);
+
+  server = app.listen(0, '127.0.0.1');
+  await new Promise((resolve) => server.once('listening', resolve));
+  const { port } = server.address();
+  baseUrl = `http://127.0.0.1:${port}/api`;
+});
+
+test.after(async () => {
+  if (server) {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} != ${b}`);
+
+test('GET /api/cartera/portfolio: resumen, cotizaciones, cash y precios faltantes', async () => {
+  let accountId;
+  let assetId;
+  let listingId;
+  let tradeId;
+  let fxRateId;
+  const hoy = todayISO();
+
+  try {
+    // 1. Cuenta broker "ZZ Broker" con saldo inicial 1000 USD
+    const accRes = await req('POST', '/accounts', {
+      name: `ZZ Broker ${Date.now()}`,
+      type: 'broker',
+      opening_balances: [{ currency: 'USD', amount: 1000 }]
+    });
+    assert.equal(accRes.status, 200, JSON.stringify(accRes.data));
+    accountId = accRes.data.data.id;
+
+    // Activo manual ZZP1
+    const assetRes = await req('POST', '/cartera/assets', {
+      ticker: 'ZZP1',
+      name: 'ZZP1 Asset',
+      asset_class: 'stock',
+      currency: 'USD',
+      enrich: false
+    });
+    assert.equal(assetRes.status, 201, JSON.stringify(assetRes.data));
+    assetId = assetRes.data.data.id;
+    listingId = assetRes.data.data.listings[0].id;
+
+    // Precio manual 150
+    const priceRes = await req('PUT', `/cartera/market/listings/${listingId}/price`, {
+      price: 150,
+      date: hoy
+    });
+    assert.equal(priceRes.status, 200, JSON.stringify(priceRes.data));
+
+    // Compra '2' a 100 sin comisión
+    const tradeRes = await req('POST', '/cartera/trades', {
+      listing_id: listingId,
+      account_id: accountId,
+      trade_type: 'buy',
+      quantity: '2',
+      price: 100,
+      fee: 0,
+      date: hoy
+    });
+    assert.equal(tradeRes.status, 201, JSON.stringify(tradeRes.data));
+    tradeId = tradeRes.data.data.id;
+
+    // Caso 1: GET /api/cartera/portfolio?base=USD&rate_type=cripto
+    const p1 = await req('GET', '/cartera/portfolio?base=USD&rate_type=cripto');
+    assert.equal(p1.status, 200, JSON.stringify(p1.data));
+    assert.equal(p1.data.success, true);
+
+    const row1 = p1.data.data.rows.find((r) => r.asset_id === assetId);
+    assert.ok(row1, 'Row for ZZP1 should exist');
+    assert.equal(row1.quantity, '2');
+    assert.equal(row1.value_base, 300);
+    assert.equal(row1.cost_base, 200);
+    assert.equal(row1.unrealized_pnl_base, 100);
+
+    // summary.cash.USD incluye los 800 de la cuenta (1000 - 200)
+    assert.ok(p1.data.data.summary.cash.USD >= 800);
+    const summary = p1.data.data.summary;
+    close(summary.total_value, summary.positions_value + summary.cash_base);
+    close(row1.weight, 300 / summary.total_value);
+
+    // Caso 2: ARS sin cotización Cripto cargada
+    // Asegurarse de que no haya cotización cripto cargada para hoy
+    db.prepare("DELETE FROM fx_rates WHERE rate_type = 'cripto'").run();
+    const p2 = await req('GET', '/cartera/portfolio?base=ARS&rate_type=cripto');
+    assert.equal(p2.status, 200, JSON.stringify(p2.data));
+    const row2 = p2.data.data.rows.find((r) => r.asset_id === assetId);
+    assert.ok(row2);
+    assert.equal(row2.value_base, null);
+    assert.ok(p2.data.warnings.some((w) => /cotización/i.test(w)));
+
+    // Caso 3: ARS con cotización cripto: 1000 ARS/USD
+    const fxRes = await req('POST', '/accounts/fx-rates', {
+      date: hoy,
+      rate_type: 'cripto',
+      ars_per_usd: 1000
+    });
+    assert.equal(fxRes.status, 200, JSON.stringify(fxRes.data));
+    fxRateId = fxRes.data.data.id;
+
+    const p3 = await req('GET', '/cartera/portfolio?base=ARS&rate_type=cripto');
+    assert.equal(p3.status, 200, JSON.stringify(p3.data));
+    const row3 = p3.data.data.rows.find((r) => r.asset_id === assetId);
+    assert.ok(row3);
+    assert.equal(row3.value_base, 300000); // 300 USD * 1000
+    assert.equal(p3.data.data.summary.rate.ars_per_usd, 1000);
+
+    // Borrar la cotización
+    if (fxRateId) {
+      await req('DELETE', `/accounts/fx-rates/${fxRateId}`);
+      fxRateId = null;
+    }
+
+    // Caso 4: Sin precio: borrar el precio manual
+    const delPriceRes = await req('DELETE', `/cartera/market/listings/${listingId}/price`);
+    assert.equal(delPriceRes.status, 200, JSON.stringify(delPriceRes.data));
+
+    const p4 = await req('GET', '/cartera/portfolio?base=USD&rate_type=cripto');
+    assert.equal(p4.status, 200, JSON.stringify(p4.data));
+    const row4 = p4.data.data.rows.find((r) => r.asset_id === assetId);
+    assert.ok(row4);
+    assert.equal(row4.price_missing, true);
+    assert.equal(row4.value_base, 200); // a costo
+    assert.ok(p4.data.warnings.some((w) => /a costo/i.test(w)));
+  } finally {
+    // Limpieza: operaciones, precio manual, activo, cotización y cuenta
+    if (tradeId) {
+      try { await req('DELETE', `/cartera/trades/${tradeId}`); } catch {}
+    }
+    if (listingId) {
+      try { await req('DELETE', `/cartera/market/listings/${listingId}/price`); } catch {}
+    }
+    if (assetId) {
+      try { await req('DELETE', `/cartera/assets/${assetId}`); } catch {}
+    }
+    if (fxRateId) {
+      try { await req('DELETE', `/accounts/fx-rates/${fxRateId}`); } catch {}
+    }
+    if (accountId) {
+      try { await req('DELETE', `/accounts/${accountId}`); } catch {}
+    }
+    // Cleanup any lingering crypto fx_rates
+    try { db.prepare("DELETE FROM fx_rates WHERE rate_type = 'cripto'").run(); } catch {}
+  }
+});
