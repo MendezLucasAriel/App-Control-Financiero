@@ -7,10 +7,15 @@ import {
 } from '../common/ui';
 import {
   assetClassLabel,
-  callLabel,
-  callClass,
-  DEFAULT_CATEGORY_COLOR
+    DEFAULT_CATEGORY_COLOR,
+  LLM_DISCLAIMER
 } from './labels';
+import {
+  PriceCell,
+  CallBadge,
+  MarketMetricsHeader,
+  MarketMetricsCells
+} from './MetricCells';
 import {
   fetchWatchlists,
   fetchWatchlistItems,
@@ -290,7 +295,9 @@ export default function WatchlistsView({ reloadToken = 0 }) {
                 <th className="px-4 py-3 font-semibold">Nombre</th>
                 <th className="px-4 py-3 font-semibold">Clase</th>
                 <th className="px-4 py-3 font-semibold">Categoría</th>
-                <th className="px-4 py-3 font-semibold">Call</th>
+                <th className="px-4 py-3 font-semibold whitespace-nowrap text-right">Precio</th>
+                <th className="px-4 py-3 font-semibold whitespace-nowrap">Call</th>
+                <MarketMetricsHeader />
                 <th className="px-4 py-3 font-semibold">Watchlists</th>
                 <th className="px-4 py-3 font-semibold min-w-[200px]">Nota</th>
                 <th className="px-4 py-3 font-semibold text-right w-16">Acción</th>
@@ -365,16 +372,18 @@ export default function WatchlistsView({ reloadToken = 0 }) {
                       )}
                     </td>
 
+                    {/* Precio */}
+                    <td className="px-4 py-3 whitespace-nowrap text-right">
+                      <PriceCell price={asset.price} />
+                    </td>
+
                     {/* Call */}
                     <td className="px-4 py-3 whitespace-nowrap">
-                      <span
-                        className={`text-xs font-semibold ${callClass(
-                          asset.my_call
-                        )}`}
-                      >
-                        {callLabel(asset.my_call)}
-                      </span>
+                      <CallBadge myCall={asset.my_call} suggestion={asset.llm_suggestion} />
                     </td>
+
+                    {/* Métricas compartidas */}
+                    <MarketMetricsCells fundamentals={asset.fundamentals} />
 
                     {/* Watchlists chips */}
                     <td className="px-4 py-3">
@@ -509,6 +518,12 @@ export default function WatchlistsView({ reloadToken = 0 }) {
           </table>
         )}
       </div>
+
+      {items.some((a) => a.llm_suggestion) && (
+        <p className="text-[10px] text-slate-500">
+          {LLM_DISCLAIMER}
+        </p>
+      )}
 
       {/* Modales */}
       {watchlistModalOpen && (
