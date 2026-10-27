@@ -80,35 +80,35 @@ export default function SummaryView({ reloadToken = 0 }) {
   };
 
   const summary = data?.summary || {};
-  const rawRows = data?.rows || [];
+  const rows = useMemo(() => data?.rows || [], [data?.rows]);
   const warnings = data?.warnings || [];
 
   // Calcular valor total por cuenta para el peso relativo en la subtabla (% en esta cuenta)
   const accountTotals = useMemo(() => {
     const map = new Map();
-    for (const r of rawRows) {
+    for (const r of rows) {
       for (const p of r.positions || []) {
         const val = p.value !== null && p.value !== undefined ? p.value : (p.cost_basis || 0);
         map.set(p.account_id, (map.get(p.account_id) || 0) + val);
       }
     }
     return map;
-  }, [rawRows]);
+  }, [rows]);
 
   // Lista de categorías distintas presentes en las filas
   const categoryOptions = useMemo(() => {
     const map = new Map();
-    for (const r of rawRows) {
+    for (const r of rows) {
       if (r.category?.id) {
         map.set(r.category.id, r.category);
       }
     }
     return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name, 'es'));
-  }, [rawRows]);
+  }, [rows]);
 
   // Filas filtradas y ordenadas
   const processedRows = useMemo(() => {
-    let result = rawRows.filter((r) => {
+    let result = rows.filter((r) => {
       if (selectedClass && r.asset_class !== selectedClass) return false;
       if (selectedCategory && String(r.category?.id) !== String(selectedCategory)) return false;
       return true;
@@ -156,7 +156,7 @@ export default function SummaryView({ reloadToken = 0 }) {
     });
 
     return result;
-  }, [rawRows, selectedClass, selectedCategory, sortKey, sortDir]);
+  }, [rows, selectedClass, selectedCategory, sortKey, sortDir]);
 
   if (loading && !data) {
     return (
@@ -166,7 +166,7 @@ export default function SummaryView({ reloadToken = 0 }) {
     );
   }
 
-  const hasLlmSuggestion = rawRows.some((r) => r.llm_suggestion);
+  const hasLlmSuggestion = rows.some((r) => r.llm_suggestion);
 
   // Cash detalle
   const cashEntries = summary.cash
@@ -314,7 +314,7 @@ export default function SummaryView({ reloadToken = 0 }) {
       {/* Tabla de posiciones */}
       <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
         <div className="overflow-x-auto">
-          {rawRows.length === 0 ? (
+          {rows.length === 0 ? (
             <div className="text-center py-12 px-4">
               <p className="text-slate-400 text-sm">
                 Todavía no tenés posiciones. Cargalas en «Operaciones» o importalas de IBKR.

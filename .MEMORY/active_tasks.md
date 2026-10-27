@@ -8,6 +8,7 @@
 
 | Plan / Fase | Ruta del Plan | Estado | Bloque Actual | Responsable |
 | :--- | :--- | :---: | :---: | :---: |
+| `cartera_c6` | `docs/plan-cartera/C6_vistas.md` | `COMPLETADO` | Todos (B1..B3) | — |
 | `runway_pagos_adelantados` | `docs/plan-runway-pagos-adelantados` | `COMPLETADO` | Todos | — |
 | `telegram_pacing` | `docs/plan-telegram-pacing` | `COMPLETADO` | Todos | — |
 | `cartera_c5` | `docs/plan-cartera/C5_apis_dcf_llm.md` | `COMPLETADO` | Todos (B1..B5) | — |
