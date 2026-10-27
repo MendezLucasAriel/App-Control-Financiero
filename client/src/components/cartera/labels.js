@@ -67,3 +67,68 @@ export function valuationSignalClass(signal) {
   if (signal === 'SELL') return 'text-rose-400';
   return 'text-slate-500';
 }
+
+export const REGIME_LABELS = {
+  CAPITAL_LIGHT_COMPOUNDER: 'Compounder Ligero',
+  CAPEX_GROWTH_TECH: 'Tech CapEx / Re-inversión',
+  CYCLICAL_HARDWARE: 'Hardware Cíclico',
+  FINANCIAL_FINTECH: 'Financiero / FinTech',
+  DEFENSIVE_DIVIDEND: 'Defensivo / Dividendos',
+  REIT_OR_NON_DCF: 'Inmobiliario / No-DCF'
+};
+
+export const LENS_LABELS = {
+  COMPOUNDER_QARP: {
+    label: 'QARP',
+    fullName: 'Quality at a Reasonable Price',
+    badgeClass: 'bg-emerald-950/80 text-emerald-300 border-emerald-800'
+  },
+  GARP: {
+    label: 'GARP',
+    fullName: 'Growth at a Reasonable Price',
+    badgeClass: 'bg-indigo-950/80 text-indigo-300 border-indigo-800'
+  },
+  DIVIDEND_SHIELD: {
+    label: 'DIVIDEND',
+    fullName: 'Dividend Shield & Yield',
+    badgeClass: 'bg-cyan-950/80 text-cyan-300 border-cyan-800'
+  },
+  DEEP_VALUE: {
+    label: 'DEEP VALUE',
+    fullName: 'Deep Value & Margin of Safety',
+    badgeClass: 'bg-amber-950/80 text-amber-300 border-amber-800'
+  }
+};
+
+export const COMBINED_RECOMMENDATION_LABELS = {
+  CONVICTION_BUY: {
+    label: 'CONVICCIÓN',
+    badgeClass: 'text-emerald-300 bg-emerald-950/90 border-emerald-700/80',
+    description: 'Base y estrés convalidan compra sin deterioro grave'
+  },
+  GROWTH_HOLD: {
+    label: 'HOLD CALIDAD',
+    badgeClass: 'text-sky-300 bg-sky-950/90 border-sky-700/80',
+    description: 'Cara por números pasados pero moat y catalizadores justifican mantener'
+  },
+  VALUE_TRAP_WAIT: {
+    label: 'TRAMPA ESPERAR',
+    badgeClass: 'text-amber-300 bg-amber-950/90 border-amber-700/80',
+    description: 'Barata por números pasados pero cara o riesgosa bajo estrés'
+  },
+  STRONG_SELL: {
+    label: 'VENTA CLARA',
+    badgeClass: 'text-rose-300 bg-rose-950/90 border-rose-700/80',
+    description: 'Cara en ambos escenarios y con deterioro fundamental'
+  }
+};
+
+export const LLM_VERDICT_LABELS = {
+  BUY: { label: 'BUY', className: 'text-emerald-400' },
+  HOLD: { label: 'HOLD', className: 'text-sky-400' },
+  WAIT: { label: 'WAIT', className: 'text-amber-400' },
+  SELL: { label: 'SELL', className: 'text-rose-400' }
+};
+
+export const LLM_DISCLAIMER =
+  'Las sugerencias de IA son auditorías de apoyo cualitativo y pruebas de estrés paramétricas. No constituyen asesoramiento financiero.';

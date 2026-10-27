@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Loader2, Plus, Tags, Edit3 } from 'lucide-react';
+import { Loader2, Plus, Tags, Edit3, Layers, Info } from 'lucide-react';
 import {
   inputClass,
   primaryButtonClass,
@@ -13,6 +13,9 @@ import {
   PRICE_SOURCE_LABELS,
   STALE_PRICE_MS,
   VALUATION_SIGNAL_LABELS,
+  LENS_LABELS,
+  COMBINED_RECOMMENDATION_LABELS,
+  LLM_DISCLAIMER,
   assetClassLabel,
   callLabel,
   callClass,
@@ -23,6 +26,7 @@ import { fetchCarteraAssets, fetchCarteraCategories } from '../../services/api';
 import AssetSearchModal from './modals/AssetSearchModal';
 import AssetModal from './modals/AssetModal';
 import CategoriesModal from './modals/CategoriesModal';
+import LlmFrameworkModal from './modals/LlmFrameworkModal';
 
 function isPriceStale(fetchedAt) {
   if (!fetchedAt) return false;
@@ -47,6 +51,7 @@ export default function CatalogView({ reloadToken = 0 }) {
   // Modales
   const [searchModalOpen, setSearchModalOpen] = useState(false);
   const [categoriesModalOpen, setCategoriesModalOpen] = useState(false);
+  const [frameworkModalOpen, setFrameworkModalOpen] = useState(false);
   const [editingAsset, setEditingAsset] = useState(null);
 
   const loadData = useCallback(async () => {
@@ -159,6 +164,15 @@ export default function CatalogView({ reloadToken = 0 }) {
         <div className="flex items-center gap-2 self-start md:self-auto">
           <button
             type="button"
+            onClick={() => setFrameworkModalOpen(true)}
+            className={`${secondaryButtonClass} text-xs flex items-center gap-1.5`}
+            title="Configurar principios rectores de inversión y proveedor LLM"
+          >
+            <Layers className="w-4 h-4 text-sky-400" />
+            Marco IA
+          </button>
+          <button
+            type="button"
             onClick={() => setCategoriesModalOpen(true)}
             className={secondaryButtonClass}
           >
@@ -204,6 +218,7 @@ export default function CatalogView({ reloadToken = 0 }) {
                 <th className="px-4 py-3 font-semibold">Categoría</th>
                 <th className="px-4 py-3 font-semibold">ISIN</th>
                 <th className="px-4 py-3 font-semibold">Call</th>
+                <th className="px-4 py-3 font-semibold">Call IA</th>
                 <th className="px-4 py-3 font-semibold">Señal DCF</th>
                 <th className="px-4 py-3 font-semibold text-right">PE fwd</th>
                 <th className="px-4 py-3 font-semibold text-right">ROIC</th>
@@ -325,6 +340,59 @@ export default function CatalogView({ reloadToken = 0 }) {
                     </td>
 
                     <td className="px-4 py-3 whitespace-nowrap">
+                      {asset.llm_suggestion ? (
+                        <div>
+                          {(() => {
+                            const recKey =
+                              asset.llm_suggestion.final_recommendation ||
+                              asset.llm_suggestion.verdict;
+                            const recInfo = COMBINED_RECOMMENDATION_LABELS[recKey] || {
+                              label: recKey,
+                              badgeClass: 'text-slate-300 bg-slate-800 border-slate-700'
+                            };
+                            const isDismissed = asset.llm_suggestion.status === 'dismissed';
+                            const isAdopted = asset.llm_suggestion.status === 'adopted_call';
+                            return (
+                              <div className="space-y-0.5">
+                                <span
+                                  className={`inline-block text-[11px] font-semibold px-2 py-0.5 rounded-md border ${
+                                    isDismissed
+                                      ? 'text-slate-500 bg-slate-900 border-slate-800 line-through'
+                                      : recInfo.badgeClass
+                                  }`}
+                                  title={
+                                    asset.llm_suggestion.adjustment_rationale ||
+                                    asset.llm_suggestion.bull_case ||
+                                    recInfo.description ||
+                                    ''
+                                  }
+                                >
+                                  {recInfo.label}
+                                </span>
+                                {isAdopted && (
+                                  <span className="ml-1 text-[9px] font-bold text-emerald-400">
+                                    [Adoptada]
+                                  </span>
+                                )}
+                                {asset.llm_suggestion.stressed_intrinsic_value && !isDismissed && (
+                                  <div className="text-[10px] text-slate-500">
+                                    Estrés:{' '}
+                                    {formatMoney(
+                                      asset.llm_suggestion.stressed_intrinsic_value,
+                                      asset.fundamentals?.target_currency || 'USD'
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })()}
+                        </div>
+                      ) : (
+                        <span className="text-slate-600">—</span>
+                      )}
+                    </td>
+
+                    <td className="px-4 py-3 whitespace-nowrap">
                       {asset.fundamentals?.valuation ? (
                         <div>
                           <div
@@ -342,6 +410,12 @@ export default function CatalogView({ reloadToken = 0 }) {
                               asset.fundamentals.target_currency || 'USD'
                             )}
                           </div>
+                          {asset.fundamentals.valuation.primary_lens && (
+                            <span className="inline-block mt-0.5 text-[9px] font-semibold px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 border border-slate-700/80">
+                              {LENS_LABELS[asset.fundamentals.valuation.primary_lens]?.label ||
+                                asset.fundamentals.valuation.primary_lens}
+                            </span>
+                          )}
                         </div>
                       ) : (
                         <span className="text-slate-500">—</span>
@@ -423,6 +497,20 @@ export default function CatalogView({ reloadToken = 0 }) {
             loadData();
           }}
         />
+      )}
+
+      {frameworkModalOpen && (
+        <LlmFrameworkModal
+          isOpen={frameworkModalOpen}
+          onClose={() => setFrameworkModalOpen(false)}
+        />
+      )}
+
+      {assets.some((a) => a.llm_suggestion) && (
+        <div className="mt-4 p-3 bg-slate-900/40 border border-slate-800 rounded-xl text-xs text-slate-400 flex items-center gap-2">
+          <Info className="w-4 h-4 text-slate-500 shrink-0" />
+          <span>{LLM_DISCLAIMER}</span>
+        </div>
       )}
     </div>
   );

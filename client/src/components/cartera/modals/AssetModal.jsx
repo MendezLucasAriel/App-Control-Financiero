@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Trash2, Loader2, Layers, AlertTriangle, Check, X, Copy } from 'lucide-react';
+import { Trash2, Loader2, Layers, AlertTriangle, Check, X, Copy, RotateCcw, ChevronDown, ChevronRight, Info } from 'lucide-react';
 import {
   ModalShell,
   Field,
@@ -14,6 +14,11 @@ import {
   CALLS,
   PRICE_SOURCE_LABELS,
   VALUATION_SIGNAL_LABELS,
+  REGIME_LABELS,
+  LENS_LABELS,
+  COMBINED_RECOMMENDATION_LABELS,
+  LLM_VERDICT_LABELS,
+  LLM_DISCLAIMER,
   ageLabel,
   valuationSignalClass
 } from '../labels';
@@ -35,7 +40,9 @@ import {
   fetchAccounts,
   requestAssetDeepDive,
   fetchCarteraQueueStatus,
-  fetchLatestFxRates
+  fetchLatestFxRates,
+  analyzeCarteraAssetLlm,
+  decideCarteraLlmSuggestion
 } from '../../../services/api';
 
 const DEFAULT_CEDEAR_RATIOS = {
@@ -83,6 +90,68 @@ export default function AssetModal({ asset, categories = [], onClose, onSaved })
   const [queueStatus, setQueueStatus] = useState(null);
   const [cclRate, setCclRate] = useState(null);
   const [copiedSource, setCopiedSource] = useState(null);
+
+  // Estados y handlers para IA / LLM (C5 Bloque B4)
+  const [llmSuggestion, setLlmSuggestion] = useState(asset.llm_suggestion || null);
+  const [llmLoading, setLlmLoading] = useState(false);
+  const [llmError, setLlmError] = useState(null);
+  const [decisionLoading, setDecisionLoading] = useState(false);
+  const [showReasoning, setShowReasoning] = useState(false);
+
+  const handleAnalyzeLlm = async () => {
+    setLlmLoading(true);
+    setLlmError(null);
+    try {
+      const res = await analyzeCarteraAssetLlm(assetData.id);
+      if (res.success && res.data?.llm_suggestion) {
+        setLlmSuggestion(res.data.llm_suggestion);
+        setAssetData((prev) => ({
+          ...prev,
+          llm_suggestion: res.data.llm_suggestion
+        }));
+        onSaved?.();
+      } else {
+        setLlmError(res.error || 'No se pudo completar el análisis de IA.');
+      }
+    } catch (err) {
+      setLlmError(err.message || 'Error de conexión con el servicio de IA.');
+    } finally {
+      setLlmLoading(false);
+    }
+  };
+
+  const handleLlmDecision = async (action) => {
+    if (!llmSuggestion?.id) return;
+    setDecisionLoading(true);
+    setLlmError(null);
+    try {
+      const res = await decideCarteraLlmSuggestion({
+        suggestion_id: llmSuggestion.id,
+        action
+      });
+      if (res.success) {
+        const newStatus = action === 'adopt_call' ? 'adopted_call' : 'dismissed';
+        setLlmSuggestion((prev) => ({
+          ...prev,
+          status: newStatus,
+          decided_at: new Date().toISOString()
+        }));
+        if (action === 'adopt_call') {
+          const rec = llmSuggestion.final_recommendation || llmSuggestion.verdict;
+          if (rec) {
+            setMyCall(rec);
+          }
+        }
+        onSaved?.();
+      } else {
+        setLlmError(res.error || 'Error al procesar la decisión.');
+      }
+    } catch (err) {
+      setLlmError(err.message || 'Error de conexión.');
+    } finally {
+      setDecisionLoading(false);
+    }
+  };
 
   const handleCopyToManual = (text, source) => {
     if (!text) return;
@@ -449,6 +518,7 @@ export default function AssetModal({ asset, categories = [], onClose, onSaved })
               { value: 'general', label: 'General' },
               { value: 'profile', label: 'Perfil' },
               { value: 'market', label: 'Mercado' },
+              { value: 'ia', label: 'IA' },
               { value: 'listings', label: `Cotizaciones (${listings.length})` }
             ]}
             value={activeTab}
@@ -1060,9 +1130,21 @@ export default function AssetModal({ asset, categories = [], onClose, onSaved })
                 {f.valuation && (
                   <div className="bg-slate-900/80 border border-slate-700/60 rounded-xl p-3 space-y-2.5">
                     <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
-                        Valuación DCF & Múltiplos
-                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
+                          Valuación DCF & Múltiplos
+                        </span>
+                        {f.valuation.regime && (
+                          <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-indigo-500/10 text-indigo-300 border border-indigo-500/30">
+                            {REGIME_LABELS[f.valuation.regime] || f.valuation.regime}
+                          </span>
+                        )}
+                        {f.valuation.primary_lens && (
+                          <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
+                            {LENS_LABELS[f.valuation.primary_lens]?.label || f.valuation.primary_lens}
+                          </span>
+                        )}
+                      </div>
                       <span
                         className={`text-xs font-bold px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 ${valuationSignalClass(
                           f.valuation.signal
@@ -1180,6 +1262,448 @@ export default function AssetModal({ asset, categories = [], onClose, onSaved })
           </div>
         </div>
       </div>
+
+        {/* Pestaña: IA (Auditoría de Inversión y DCF Estresado) */}
+        <div className={activeTab === 'ia' ? 'space-y-4' : 'hidden'}>
+          {llmError && <ErrorBox message={llmError} />}
+
+          {!llmSuggestion ? (
+            <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-6 text-center space-y-3">
+              <div className="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-sky-500/10 border border-sky-500/20 text-sky-400">
+                <Layers className="w-6 h-6" />
+              </div>
+              <h4 className="text-sm font-semibold text-slate-200">
+                Sin auditoría de IA aún para este activo
+              </h4>
+              <p className="text-xs text-slate-400 max-w-md mx-auto">
+                Ejecutá un análisis de 3 pasadas: auditoría contable (SEC EDGAR / Yahoo), tesis de inversión,
+                estrés de parámetros (crecimiento, WACC, horizonte CAP) y recomendación combinada.
+              </p>
+              <div className="pt-2">
+                <button
+                  type="button"
+                  onClick={handleAnalyzeLlm}
+                  disabled={llmLoading}
+                  className={`${primaryButtonClass} text-xs flex items-center gap-2 mx-auto`}
+                >
+                  {llmLoading ? (
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                  ) : (
+                    <Layers className="w-4 h-4" />
+                  )}
+                  {llmLoading ? 'Analizando en 3 pasadas...' : 'Analizar con IA'}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {/* Tarjeta de Recomendación y Metadatos */}
+              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {(() => {
+                      const recKey =
+                        llmSuggestion.final_recommendation || llmSuggestion.verdict;
+                      const recInfo = COMBINED_RECOMMENDATION_LABELS[recKey] ||
+                        LLM_VERDICT_LABELS[recKey] || {
+                          label: recKey,
+                          badgeClass: 'text-slate-300 bg-slate-800 border-slate-700'
+                        };
+                      return (
+                        <span
+                          className={`px-3 py-1 rounded-lg text-xs font-bold uppercase tracking-wider border ${
+                            recInfo.badgeClass || 'text-slate-300 bg-slate-800 border-slate-700'
+                          }`}
+                        >
+                          {recInfo.label}
+                        </span>
+                      );
+                    })()}
+
+                    {llmSuggestion.status === 'adopted_call' && (
+                      <span className="text-[11px] font-semibold text-emerald-400 bg-emerald-950/80 border border-emerald-700/60 px-2 py-0.5 rounded-full flex items-center gap-1">
+                        <Check className="w-3 h-3" />
+                        Adoptada como Mi Call
+                      </span>
+                    )}
+
+                    {llmSuggestion.status === 'dismissed' && (
+                      <span className="text-[11px] font-semibold text-slate-400 bg-slate-900 border border-slate-800 px-2 py-0.5 rounded-full line-through">
+                        Descartada
+                      </span>
+                    )}
+
+                    {llmSuggestion.status === 'pending' && (
+                      <span className="text-[11px] font-semibold text-amber-300 bg-amber-950/80 border border-amber-700/60 px-2 py-0.5 rounded-full">
+                        Pendiente
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="text-right text-[11px] text-slate-400 font-mono">
+                    <span>
+                      {llmSuggestion.provider} · {llmSuggestion.model}
+                    </span>
+                    {llmSuggestion.confidence != null && (
+                      <span className="ml-2">
+                        · Confianza {formatPct(llmSuggestion.confidence * 100, { decimals: 0 })}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Acciones del usuario */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <div className="text-xs text-slate-400">
+                    Horizonte CAP recomendado:{' '}
+                    <strong className="text-slate-200 font-mono">
+                      {llmSuggestion.cap_years || llmSuggestion.time_horizon_years || 5} años
+                    </strong>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    {llmSuggestion.status !== 'adopted_call' && (
+                      <button
+                        type="button"
+                        onClick={() => handleLlmDecision('adopt_call')}
+                        disabled={decisionLoading}
+                        className="px-3 py-1.5 text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg transition flex items-center gap-1.5 disabled:opacity-50"
+                        title="Fijar esta recomendación en tu Call del activo"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        Adoptar como Mi Call
+                      </button>
+                    )}
+
+                    {llmSuggestion.status !== 'dismissed' && (
+                      <button
+                        type="button"
+                        onClick={() => handleLlmDecision('dismiss')}
+                        disabled={decisionLoading}
+                        className="px-3 py-1.5 text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg transition flex items-center gap-1.5 disabled:opacity-50"
+                        title="Descartar esta sugerencia de IA"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                        Descartar
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={handleAnalyzeLlm}
+                      disabled={llmLoading}
+                      className="px-3 py-1.5 text-xs font-medium text-sky-300 hover:text-sky-200 bg-sky-950/60 border border-sky-800/60 rounded-lg transition flex items-center gap-1.5 disabled:opacity-50"
+                    >
+                      {llmLoading ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <RotateCcw className="w-3.5 h-3.5" />
+                      )}
+                      Re-analizar
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Tarjetas comparativas: Base vs Estresado */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {/* DCF Base (Pasada 1) */}
+                <div className="bg-slate-900/60 border border-slate-800 rounded-2xl p-3.5 space-y-2">
+                  <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                    <span className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
+                      DCF Base (Puro Cuantitativo)
+                    </span>
+                    <span className="text-[10px] text-slate-500">Pasada 1</span>
+                  </div>
+                  <div>
+                    <span className="text-[11px] text-slate-400 block">Valor Intrínseco Base</span>
+                    <span className="text-lg font-bold text-white font-mono">
+                      {formatMoney(
+                        llmSuggestion.base_intrinsic_value ||
+                          f?.valuation?.dcf_model?.dcf_intrinsic_exit_multiple,
+                        f?.target_currency || 'USD'
+                      )}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 text-xs pt-1 border-t border-slate-800/60 font-mono">
+                    <div>
+                      <span className="text-[10px] text-slate-400 block font-sans">g 5 años</span>
+                      <span className="text-slate-200">
+                        {f?.valuation?.inputs?.growth_next_5y != null
+                          ? formatPct(f.valuation.inputs.growth_next_5y * 100, { decimals: 1 })
+                          : '—'}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-400 block font-sans">WACC Base</span>
+                      <span className="text-slate-200">
+                        {f?.valuation?.inputs?.wacc != null
+                          ? formatPct(f.valuation.inputs.wacc * 100, { decimals: 1 })
+                          : '—'}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-400 block font-sans">CAP Base</span>
+                      <span className="text-slate-200">
+                        {f?.valuation?.inputs?.cap_years || 5} años
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-400 block font-sans">MoS Base</span>
+                      <span
+                        className={`${
+                          (f?.valuation?.margin_of_safety_pct || 0) >= 0
+                            ? 'text-emerald-400'
+                            : 'text-rose-400'
+                        }`}
+                      >
+                        {formatPct(f?.valuation?.margin_of_safety_pct)}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* DCF Estresado (Pasada 3) */}
+                <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-3.5 space-y-2">
+                  <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                    <span className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
+                      DCF Estresado (IA Auditada)
+                    </span>
+                    <span className="text-[10px] text-sky-400 font-semibold">Pasada 3</span>
+                  </div>
+                  <div>
+                    <span className="text-[11px] text-slate-400 block">Valor Justo Estresado</span>
+                    <div className="flex items-baseline gap-2">
+                      <span className="text-lg font-bold text-sky-400 font-mono">
+                        {formatMoney(
+                          llmSuggestion.stressed_intrinsic_value,
+                          f?.target_currency || 'USD'
+                        )}
+                      </span>
+                      {currentPrice && llmSuggestion.stressed_intrinsic_value && (
+                        <span
+                          className={`text-xs font-mono font-semibold ${
+                            llmSuggestion.stressed_intrinsic_value >= currentPrice.price
+                              ? 'text-emerald-400'
+                              : 'text-rose-400'
+                          }`}
+                        >
+                          {formatPct(
+                            ((llmSuggestion.stressed_intrinsic_value - currentPrice.price) /
+                              currentPrice.price) *
+                              100
+                          )}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 text-xs pt-1 border-t border-slate-800/60 font-mono">
+                    <div>
+                      <span className="text-[10px] text-slate-400 block font-sans">Δ g 5a</span>
+                      <span
+                        className={`${
+                          (llmSuggestion.delta_g5y_bps || 0) >= 0
+                            ? 'text-emerald-400'
+                            : 'text-rose-400'
+                        }`}
+                      >
+                        {(llmSuggestion.delta_g5y_bps || 0) > 0 ? '+' : ''}
+                        {llmSuggestion.delta_g5y_bps || 0} bps
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-400 block font-sans">Δ WACC</span>
+                      <span
+                        className={`${
+                          (llmSuggestion.delta_wacc_bps || 0) > 0
+                            ? 'text-rose-400'
+                            : 'text-emerald-400'
+                        }`}
+                      >
+                        {(llmSuggestion.delta_wacc_bps || 0) > 0 ? '+' : ''}
+                        {llmSuggestion.delta_wacc_bps || 0} bps
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-slate-400 block font-sans">CAP Final</span>
+                      <span className="text-slate-200">
+                        {llmSuggestion.cap_years || 5} años
+                      </span>
+                    </div>
+                  </div>
+                  {llmSuggestion.adjustment_rationale && (
+                    <p className="text-[11px] text-slate-400 pt-1 border-t border-slate-800/60 italic leading-relaxed">
+                      "{llmSuggestion.adjustment_rationale}"
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {/* Reverse DCF (Expectativas de Mercado) */}
+              {f?.valuation?.reverse_dcf && (
+                <div className="bg-slate-900/50 border border-slate-800 rounded-2xl p-3.5 space-y-2">
+                  <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                    <span className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
+                      Expectativas Implícitas del Mercado (Reverse DCF)
+                    </span>
+                    <span className="text-[10px] text-slate-500">Framework Mauboussin</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs font-mono">
+                    <div className="bg-slate-950/60 p-2 rounded-xl border border-slate-800/60">
+                      <span className="text-[10px] text-slate-400 block font-sans">
+                        Crecimiento implícito 5a
+                      </span>
+                      <span className="text-sm font-bold text-white mt-0.5 block">
+                        {formatPct(f.valuation.reverse_dcf.implied_growth_next_5y * 100, {
+                          decimals: 1
+                        })}
+                      </span>
+                    </div>
+                    <div className="bg-slate-950/60 p-2 rounded-xl border border-slate-800/60">
+                      <span className="text-[10px] text-slate-400 block font-sans">
+                        Años ventaja competitiva (T)
+                      </span>
+                      <span className="text-sm font-bold text-white mt-0.5 block">
+                        {formatDecimal(
+                          f.valuation.reverse_dcf.implied_competitive_advantage_period_years,
+                          1
+                        )}{' '}
+                        años
+                      </span>
+                    </div>
+                    <div className="bg-slate-950/60 p-2 rounded-xl border border-slate-800/60">
+                      <span className="text-[10px] text-slate-400 block font-sans">
+                        Brecha de expectativas
+                      </span>
+                      <span
+                        className={`text-sm font-bold mt-0.5 block ${
+                          f.valuation.reverse_dcf.expectations_gap_pct > 0
+                            ? 'text-amber-400'
+                            : 'text-emerald-400'
+                        }`}
+                      >
+                        {formatPct(f.valuation.reverse_dcf.expectations_gap_pct * 100, {
+                          decimals: 1
+                        })}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="text-[11px] text-slate-400 pt-1 flex flex-wrap gap-x-4 gap-y-1">
+                    <span>
+                      Steady State:{' '}
+                      <strong className="text-slate-200 font-mono">
+                        {formatMoney(
+                          f.valuation.reverse_dcf.steady_state_value,
+                          f.target_currency || 'USD'
+                        )}
+                      </strong>
+                    </span>
+                    <span>
+                      PVGO:{' '}
+                      <strong className="text-slate-200 font-mono">
+                        {formatMoney(f.valuation.reverse_dcf.pvgo, f.target_currency || 'USD')}
+                      </strong>{' '}
+                      ({formatPct(f.valuation.reverse_dcf.pvgo_pct_of_price * 100, { decimals: 1 })} del precio)
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {/* Tesis Bull & Bear */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                <div className="bg-emerald-950/20 border border-emerald-900/40 rounded-2xl p-3.5 space-y-1.5">
+                  <span className="text-[11px] font-bold text-emerald-400 uppercase tracking-wider block">
+                    Tesis Bull (Catalizadores)
+                  </span>
+                  <p className="text-slate-300 leading-relaxed text-xs">
+                    {llmSuggestion.bull_case || llmSuggestion.bull_thesis || '—'}
+                  </p>
+                </div>
+
+                <div className="bg-rose-950/20 border border-rose-900/40 rounded-2xl p-3.5 space-y-1.5">
+                  <span className="text-[11px] font-bold text-rose-400 uppercase tracking-wider block">
+                    Antítesis Bear (Riesgos)
+                  </span>
+                  <p className="text-slate-300 leading-relaxed text-xs">
+                    {llmSuggestion.bear_case || llmSuggestion.bear_thesis || '—'}
+                  </p>
+                </div>
+              </div>
+
+              {/* 3 Riesgos de Ruina / Cisnes Negros */}
+              <div className="bg-slate-900/70 border border-amber-900/40 rounded-2xl p-3.5 space-y-2">
+                <div className="flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+                  <span className="text-xs font-semibold text-amber-300 uppercase tracking-wider">
+                    3 Riesgos de Ruina / Cisnes Negros Identificados
+                  </span>
+                </div>
+                {(() => {
+                  let risks = [];
+                  if (Array.isArray(llmSuggestion.riesgos_ruina_json)) {
+                    risks = llmSuggestion.riesgos_ruina_json;
+                  } else if (typeof llmSuggestion.riesgos_ruina_json === 'string') {
+                    try {
+                      risks = JSON.parse(llmSuggestion.riesgos_ruina_json);
+                    } catch {
+                      risks = [llmSuggestion.riesgos_ruina_json];
+                    }
+                  } else if (Array.isArray(llmSuggestion.risks_json)) {
+                    risks = llmSuggestion.risks_json;
+                  }
+                  if (!risks.length) {
+                    return (
+                      <p className="text-xs text-slate-500 italic">
+                        No se registraron riesgos de ruina en este análisis.
+                      </p>
+                    );
+                  }
+                  return (
+                    <ul className="space-y-1.5 text-xs text-slate-300">
+                      {risks.map((r, i) => (
+                        <li key={i} className="flex items-start gap-2">
+                          <span className="text-amber-400 font-bold shrink-0">•</span>
+                          <span className="leading-relaxed">
+                            {typeof r === 'string' ? r : JSON.stringify(r)}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  );
+                })()}
+              </div>
+
+              {/* Auditoría de Razonamiento (<think>) */}
+              {llmSuggestion.reasoning_audit && (
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowReasoning(!showReasoning)}
+                    className="flex items-center gap-1.5 text-xs text-slate-400 hover:text-slate-200 transition font-medium"
+                  >
+                    {showReasoning ? (
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    )}
+                    Auditoría de razonamiento del modelo (&lt;think&gt;)
+                  </button>
+                  {showReasoning && (
+                    <pre className="mt-2 p-3 bg-slate-950 border border-slate-800 rounded-xl text-[11px] font-mono text-slate-400 whitespace-pre-wrap max-h-60 overflow-y-auto leading-relaxed">
+                      {llmSuggestion.reasoning_audit}
+                    </pre>
+                  )}
+                </div>
+              )}
+
+              {/* Disclaimer */}
+              <div className="pt-2 border-t border-slate-800/80 flex items-center gap-2 text-[11px] text-slate-500 italic">
+                <Info className="w-4 h-4 shrink-0 text-slate-600" />
+                <span>{LLM_DISCLAIMER}</span>
+              </div>
+            </div>
+          )}
+        </div>
 
         {/* Pestaña: Cotizaciones */}
         <div className={activeTab === 'listings' ? 'space-y-4' : 'hidden'}>

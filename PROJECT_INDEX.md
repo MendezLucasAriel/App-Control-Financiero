@@ -3,7 +3,7 @@
 > **⚠️ PROTOCOLO OBLIGATORIO DE MANTENIMIENTO PARA LA IA (Antigravity):**
 > Este documento es la fuente de verdad arquitectónica del proyecto. Cada vez que desarrollemos o modifiquemos una funcionalidad, agreguemos endpoints, creemos componentes o alteremos el esquema de base de datos, **la IA DEBE actualizar este archivo** para mantener sincronizado el mapa de navegación rápido y evitar inspecciones de carpetas innecesarias o pérdida de contexto entre sesiones.
 >
-> *Última actualización: 2026-10-21 (Plan Telegram Pacing - Integración de ritmo de gasto en Telegram con comando /ritmo y monitor proactivo de hitos completado)*
+> *Última actualización: 2026-10-27 (Cartera C5 - Bloques B1 a B4 completados: APIs Yahoo/EDGAR, DCF Multimodelo, Orquestador LLM de 3 pasadas e Interfaz Dual)*
 
 ---
 
@@ -199,19 +199,20 @@ Control-Financiero-AntiGravity/
         │   │       ├── FxRateModal.jsx # Carga y consulta de cotizaciones de referencia
         │   │       ├── PaymentMethodMappingModal.jsx # Vinculación de medios de pago con cuentas (crear, vincular o ignorar)
         │   │       └── TransferModal.jsx # Transferencias entre cuentas con comisiones
-        │   ├── cartera/            # Nuevo módulo integral de Cartera (C1–C3)
-        │   │   ├── labels.js       # Constantes y etiquetas de clases de activos, monedas, calls, colores, proveedores y fuentes de precio
+        │   ├── cartera/            # Nuevo módulo integral de Cartera (C1–C5)
+        │   │   ├── labels.js       # Constantes y etiquetas de clases de activos, monedas, calls, colores, proveedores, regímenes de DCF, lentes primarias, recomendaciones de IA y disclaimers
         │   │   ├── CarteraView.jsx # Vista contenedora con sub-pestañas (Catálogo, Watchlists y Operaciones), refresco con TTL 15m y barra de estado de rotación
-        │   │   ├── CatalogView.jsx # Catálogo de activos con buscador, filtros, calls y columnas de mercado (Precio, Upside, PE fwd, ROIC, FCF yield)
+        │   │   ├── CatalogView.jsx # Catálogo de activos con buscador, filtros, calls, columna Call IA (recomendación y estrés), Señal DCF (lente primaria y gap de expectativas), disclaimer legal y botón Marco IA
         │   │   ├── WatchlistsView.jsx # Gestor interactivo de listas de seguimiento con notas por activo y accesos rápidos
         │   │   ├── OperationsView.jsx # Vista de operaciones (trades) con filtros por activo/cuenta y acciones de carga, edición y borrado
         │   │   └── modals/         # Modales de operaciones de cartera
         │   │       ├── AssetSearchModal.jsx # Buscador en vivo de activos con autocompletado externo o alta manual, selector de plataforma preferida en Paso 2 y nombre limpio de plataforma (acc.name)
-        │   │       ├── AssetModal.jsx       # Alta y edición integral: tesis, calls, categoría, notas, datos de mercado (DCF/múltiplos), precio manual y plataforma preferida con nombre limpio (acc.name)
+        │   │       ├── AssetModal.jsx       # Alta y edición integral: tesis, calls, categoría, notas, pestaña Mercado con insignias de régimen y lente primaria, pestaña IA con DCF Base vs Estresado, Reverse DCF expectativas, tesis Bull/Bear, 3 riesgos de ruina, acordeón <think> y botones Adoptar/Descartar
         │   │       ├── CategoriesModal.jsx  # Gestión completa de categorías de cartera (nombre y color HEX)
         │   │       ├── AddToWatchlistModal.jsx # Vinculación de activos a listas de seguimiento con notas
         │   │       ├── TradeModal.jsx       # Alta y edición de operaciones (compra/venta) con tenencia en tiempo real, preselección de plataforma y nombre limpio de plataforma (acc.name)
-│   │       ├── IbkrImportModal.jsx  # Modal guiado de importación de extractos de Interactive Brokers (upload CSV, preview clasificado con banner de auto-registro de activos, mapeo de cuentas/listings, botón dinámico de importación y confirmación/historial de lotes)
+        │   │       ├── IbkrImportModal.jsx  # Modal guiado de importación de extractos de Interactive Brokers (upload CSV, preview clasificado con banner de auto-registro de activos, mapeo de cuentas/listings, botón dinámico de importación y confirmación/historial de lotes)
+        │   │       ├── LlmFrameworkModal.jsx # Configuración de principios rectores de inversión (Munger, Buffett, Damodaran, Mauboussin) y selector de proveedor LLM primario
         │   │       └── WatchlistModal.jsx   # Creación y renombramiento de watchlists
         │   └── investments/        # [Módulo viejo] Patrimonio & Inversiones (se eliminará en Cartera C8)
         │       ├── labels.js       # Constantes de inversiones; re-exporta constantes de cuentas de accounts/labels.js para compatibilidad

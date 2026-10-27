@@ -495,6 +495,19 @@ export const confirmIbkrImport = (data) => sendJson('POST', `${API_BASE}/cartera
 export const fetchImportBatches = () => sendJson('GET', `${API_BASE}/cartera/import/batches`);
 export const undoImportBatch = (id) => sendJson('DELETE', `${API_BASE}/cartera/import/batches/${id}`);
 
+// ---------------- Cartera: Auditoría LLM de 3 Pasadas (C5) ----------------
+export const analyzeCarteraAssetLlm = (assetId, data = {}) => sendJson('POST', `${API_BASE}/cartera/llm/analyze/${assetId}`, data);
+export async function fetchCarteraLlmSuggestions(assetId) {
+  const res = await fetch(`${API_BASE}/cartera/llm/suggestions/${assetId}`);
+  return res.json();
+}
+export const decideCarteraLlmSuggestion = (data) => sendJson('POST', `${API_BASE}/cartera/llm/decision`, data);
+export async function fetchCarteraLlmFramework() {
+  const res = await fetch(`${API_BASE}/cartera/llm/framework`);
+  return res.json();
+}
+export const updateCarteraLlmFramework = (data) => sendJson('PUT', `${API_BASE}/cartera/llm/framework`, data);
+
 // ---------------- Runway de Emergencia ----------------
 export async function fetchRunway(params = {}) {
   const searchParams = new URLSearchParams();
