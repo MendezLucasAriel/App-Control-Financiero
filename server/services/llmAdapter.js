@@ -157,42 +157,68 @@ export async function callGeminiRest(systemPrompt, userPayload, options = {}) {
     throw new Error('GEMINI_API_KEY no configurada. Agregala en .env o en Configuración.');
   }
 
-  const model = getEffectiveGeminiModel(options);
+  const primaryModel = getEffectiveGeminiModel(options);
+  const candidateModels = [primaryModel, 'gemini-3.5-flash-lite', 'gemini-3.6-flash'].filter(
+    (m, i, arr) => m && arr.indexOf(m) === i
+  );
+
   const timeoutMs = options.timeoutMs || DEFAULT_CONFIG.timeoutMs;
-  const url = `${DEFAULT_CONFIG.endpoints.gemini}/${model}:generateContent?key=${apiKey}`;
+  let lastError = null;
 
-  const body = {
-    systemInstruction: {
-      parts: [{ text: systemPrompt }]
-    },
-    contents: [
-      {
-        role: 'user',
-        parts: [{ text: JSON.stringify(userPayload, null, 2) }]
+  for (const model of candidateModels) {
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        const url = `${DEFAULT_CONFIG.endpoints.gemini}/${model}:generateContent?key=${apiKey}`;
+        const body = {
+          systemInstruction: {
+            parts: [{ text: systemPrompt }]
+          },
+          contents: [
+            {
+              role: 'user',
+              parts: [{ text: JSON.stringify(userPayload, null, 2) }]
+            }
+          ],
+          generationConfig: {
+            temperature: 0.2,
+            responseMimeType: 'application/json'
+          }
+        };
+
+        const response = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(timeoutMs)
+        });
+
+        if (response.status === 503 || response.status === 429) {
+          const errText = await response.text().catch(() => '');
+          lastError = new Error(`[gemini] HTTP ${response.status} en ${model}: ${errText}`);
+          console.warn(`[llmAdapter:gemini] Modelo ${model} en alta demanda (HTTP ${response.status}). Intento ${attempt}/2. Reintentando en 1.5s...`);
+          await new Promise((r) => setTimeout(r, 1500));
+          continue;
+        }
+
+        if (!response.ok) {
+          const errText = await response.text().catch(() => '');
+          throw new Error(`[gemini] HTTP ${response.status}: ${errText}`);
+        }
+
+        const data = await response.json();
+        const content = data?.candidates?.[0]?.content?.parts?.map((p) => p.text).join('\n') || '';
+
+        return { rawText: content, nativeReasoning: null, providerUsed: 'gemini', modelUsed: model };
+      } catch (err) {
+        lastError = err;
+        if (err.name === 'AbortError' || err.message?.includes('timeout')) {
+          break;
+        }
       }
-    ],
-    generationConfig: {
-      temperature: 0.2,
-      responseMimeType: 'application/json'
     }
-  };
-
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(timeoutMs)
-  });
-
-  if (!response.ok) {
-    const errText = await response.text().catch(() => '');
-    throw new Error(`[gemini] HTTP ${response.status}: ${errText}`);
   }
 
-  const data = await response.json();
-  const content = data?.candidates?.[0]?.content?.parts?.map((p) => p.text).join('\n') || '';
-
-  return { rawText: content, nativeReasoning: null, providerUsed: 'gemini', modelUsed: model };
+  throw lastError || new Error('[gemini] Servicio temporalmente saturado en Google. Por favor reintentá en unos instantes.');
 }
 
 /**
