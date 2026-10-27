@@ -526,3 +526,9 @@ export async function fetchPacing(params = {}) {
 }
 
 
+
+// ---------------- Cartera: portfolio summary (C6) ----------------
+export async function fetchCarteraPortfolio(params = {}) {
+  const res = await fetch(`${API_BASE}/cartera/portfolio${buildQuery(params)}`);
+  return res.json();
+}
