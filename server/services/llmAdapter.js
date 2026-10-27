@@ -221,13 +221,36 @@ export async function callGeminiRest(systemPrompt, userPayload, options = {}) {
   throw lastError || new Error('[gemini] Servicio temporalmente saturado en Google. Por favor reintentá en unos instantes.');
 }
 
+export function getStoredFrameworkPrinciples() {
+  try {
+    const row = db.prepare("SELECT value FROM settings WHERE key = 'cartera_llm_framework'").get();
+    if (row?.value) {
+      const parsed = JSON.parse(row.value);
+      if (Array.isArray(parsed.principles) && parsed.principles.length > 0) {
+        return parsed.principles;
+      }
+    }
+  } catch {}
+  return [
+    'Enfocarse en ventajas competitivas duraderas (moats) y ROIC sostenido sobre WACC.',
+    'Evaluar el impacto de la intensidad de capital y vida útil de activos en el FCF futuro.',
+    'Contrastar las tasas de crecimiento implícitas del mercado (Reverse DCF) con catalizadores observables.',
+    'Priorizar preservación de capital: detectar riesgos de ruina estructurales antes de proyectar retornos.'
+  ];
+}
+
 /**
- * Construye el System Prompt con gobernanza estricta de parámetros
+ * Construye el System Prompt con gobernanza estricta de parámetros e inyección de principios rectores
  */
-export function buildSystemPrompt() {
+export function buildSystemPrompt(customPrinciples = null) {
+  const principles = customPrinciples || getStoredFrameworkPrinciples();
+  const principlesBlock = principles && principles.length > 0
+    ? `\nPRINCIPIOS RECTORES DE INVERSIÓN A RESPETAR:\n${principles.map((p, i) => `${i + 1}. ${p}`).join('\n')}\n`
+    : '';
+
   return `Eres un Analista Cuantitativo y Fundamental Senior (estilo Mauboussin/Damodaran/Buffett).
 Recibirás un JSON compacto con las métricas fundamentales de un activo, su DCF Base determinista, Reverse DCF y Lentes de Inversión.
-
+${principlesBlock}
 Tu tarea es auditar el contexto y devolver ÚNICAMENTE un objeto JSON válido con la siguiente estructura exacta:
 {
   "verdict": "BUY" | "HOLD" | "WAIT" | "SELL",
