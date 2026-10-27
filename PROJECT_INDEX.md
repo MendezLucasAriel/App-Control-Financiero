@@ -3,7 +3,7 @@
 > **⚠️ PROTOCOLO OBLIGATORIO DE MANTENIMIENTO PARA LA IA (Antigravity):**
 > Este documento es la fuente de verdad arquitectónica del proyecto. Cada vez que desarrollemos o modifiquemos una funcionalidad, agreguemos endpoints, creemos componentes o alteremos el esquema de base de datos, **la IA DEBE actualizar este archivo** para mantener sincronizado el mapa de navegación rápido y evitar inspecciones de carpetas innecesarias o pérdida de contexto entre sesiones.
 >
-> *Última actualización: 2026-10-27 (Cartera C5 completada: Bloques B1 a B5 - Pipeline Multi-Feeder SEC EDGAR/Yahoo, Motor DCF 6 Regímenes con Reverse DCF, Orquestador LLM de 3 Pasadas con Gobernanza, Interfaz Dual e Historial Persistente)*
+> *Última actualización: 2026-10-27 (Cartera C6 completada: Bloques B1 a B3 - Vistas: Resumen consolidado, 4 KPIs, tabla de posiciones con % Total Cartera y % Plataforma, agregación pura en memoria, endpoint /api/cartera/portfolio y métricas de mercado en Watchlists)*
 
 ---
 
@@ -92,6 +92,8 @@ Control-Financiero-AntiGravity/
 │   │   ├── carteraImport.test.js   # Tests de integración HTTP de importación de operaciones IBKR y auto-registro en catálogo
 │   │   ├── carteraLlm.js           # Endpoints REST de auditoría IA de 3 pasadas (/analyze, /suggestions, /decision, /framework)
 │   │   ├── carteraLlm.test.js      # Tests de integración HTTP de auditoría LLM de 3 pasadas y gobernanza
+│   │   ├── carteraPortfolio.js     # Endpoints REST del resumen consolidado de cartera y posiciones abiertas agregadas por activo
+│   │   ├── carteraPortfolio.test.js # Tests de integración HTTP del resumen de cartera, ponderaciones relativas, cotizaciones y valuación a costo
 │   │   ├── runway.js               # Motor de cálculo y endpoint de Runway de Emergencia y supervivencia (meses de cobertura y desendeudamiento)
 │   │   ├── runway.test.js          # Tests unitarios y de integración de Runway de Emergencia
 │   │   ├── pacing.js               # Endpoints REST de ritmo de gasto mensual y proyección (pacing) consumiendo el servicio modular pacingService
@@ -107,6 +109,8 @@ Control-Financiero-AntiGravity/
 │   │   ├── carteraFundamentals.js  # Lógica pura de fundamentales y valuación: snapshots, estados contables, WACC, DCF y múltiplos
 │   │   ├── carteraFundamentals.test.js # Tests unitarios de cálculo de fundamentales, valuación DCF y múltiplos
 │   │   ├── carteraImport.js        # Orquestador del importador de cartera: deduplicación, auto-registro automático de activos y cotizaciones desde IBKR Flex Query con vinculación de plataforma preferida (default_account_id), resolución de cuentas/listings y confirmación/deshecho transaccional de lotes
+│   │   ├── carteraPortfolio.js     # Agregación pura en memoria de posiciones abiertas de cartera, ponderaciones relativas sobre posiciones+cash y conversión a moneda base
+│   │   ├── carteraPortfolio.test.js # Tests unitarios de agregación de posiciones, cálculo de pesos y conversiones multimoneda
 │   │   ├── carteraQueue.js         # Cola persistente de consultas a Alpha Vantage (budget diario, reintentos y procesamiento asíncrono)
 │   │   ├── carteraQueries.js       # Consultas SQL optimizadas y lecturas de activos, listings, categorías y watchlists
 │   │   ├── carteraRefresh.js       # Orquestador del refresco de precios (Finnhub, Binance, Yahoo) y rotación de fundamentales
@@ -497,6 +501,16 @@ Base de datos SQLite secundaria e independiente (`data/market_fundamentals.db`),
 - `GET /api/cartera/llm/framework`: Consulta el marco cualitativo rector y la configuración de proveedores (`llama-server`, `ollama`, `openrouter`, `gemini`).
 - `PUT /api/cartera/llm/framework`: Actualiza el marco cualitativo de análisis personal en la base de datos.
 
+### U. Cartera: Resumen y Portafolio (`server/routes/carteraPortfolio.js` y `server/services/carteraPortfolio.js`)
+- `GET /api/cartera/portfolio`: Resumen consolidado de la cartera y posiciones abiertas agregadas por activo.
+  - Parámetros query: `base` ('USD' [default] | 'ARS'), `rate_type` ('ccl' [default] | 'cripto').
+  - Devuelve: `summary` (`base`, `total_value`, `positions_value`, `cost`, `unrealized_pnl`, `unrealized_return`, `cash` [ARS, USD, USDT], `cash_base`, `cash_weight`, `positions_count`, `price_missing_count`, `rate_type`, `rate`) y `rows` (array de activos con `asset_id`, `ticker`, `name`, `asset_class`, `category`, `my_call`, `my_thesis`, `llm_suggestion`, `price`, `fundamentals`, `quantity`, `value_base`, `cost_base`, `unrealized_pnl_base`, `unrealized_return`, `price_missing`, `weight`, `positions`).
+  - Reglas financieras:
+    - Ponderación de activos: Calculada sobre `posiciones + cash` (`total_value`). La suma de pesos de activos más el peso del cash da exactamente 100%.
+    - Cash de cartera: Suma de saldos líquidos de cuentas activas de tipo `broker` y `exchange`.
+    - Consolidación multimoneda: Conversión a moneda base on-the-fly con cotización de referencia; si falta cotización, totales y pesos quedan en `null` con warning descriptivo sin romper la respuesta.
+    - Valuación sin precio: Posiciones sin precio de mercado se valúan a costo base (`cost_basis`) con flag `price_missing: true` y advertencia informativa.
+
 ### S. Runway de Emergencia (`server/routes/runway.js`)
 - `GET /api/runway`: Motor de supervivencia y desendeudamiento futuro.
   - Parámetros: `mode` ('ars' [default] | 'consolidated'), `months_ahead` (1 a 60, default 24), `start_month` (YYYY-MM).
@@ -527,7 +541,7 @@ Base de datos SQLite secundaria e independiente (`data/market_fundamentals.db`),
 7. `'distribution'`: Renderiza `CategoryAnalyticsView.jsx` (vista analítica con Sunburst concéntrico, Pie Drill-down y Top 10).
 8. `'categories'`: Renderiza `CategoriesManager.jsx` (gestor de categorías y subdivisiones).
 9. `'investments'`: Renderiza `investments/InvestmentsView.jsx` (sub-pestañas Patrimonio y Cuentas / Portafolio / Estrategias / Historial). Incluye botón para vincular medios de pago con cuentas (`PaymentMethodMappingModal.jsx`).
-10. `'cartera'`: Renderiza `cartera/CarteraView.jsx` (nuevo módulo de Cartera C1–C4, disponible en perfil Pro; refresco automático al montar con TTL 15m, banner informativo y descartable de cola pausada ante cupo diario de Alpha Vantage [25/25], barra de estado y rotación en background; sub-pestañas Catálogo y Buscador `CatalogView.jsx` con columnas de mercado [Precio, Upside, PE fwd, ROIC, FCF yield] donde `AssetModal.jsx` permite configurar la plataforma preferida por cotización, Listas de seguimiento `WatchlistsView.jsx` y Operaciones `OperationsView.jsx` para registro y gestión de trades donde `TradeModal.jsx` la preselecciona automáticamente sin bloquear y botón para abrir `IbkrImportModal.jsx`).
+10. `'cartera'`: Renderiza `cartera/CarteraView.jsx` (nuevo módulo de Cartera C1–C6, disponible en perfil Pro; refresco automático al montar con TTL 15m; abre por defecto en sub-pestaña "Resumen" `SummaryView.jsx` con 4 tarjetas KPI, tabla de posiciones con % Total Cartera sobre posiciones+cash y % Plataforma, subtabla expandible por cuenta y selector USD/ARS; sub-pestañas secundarias: Catálogo `CatalogView.jsx`, Listas de seguimiento `WatchlistsView.jsx` enriquecida con métricas de mercado compartidas `MetricCells.jsx`, y Operaciones `OperationsView.jsx` para registro y gestión de trades con importador IBKR).
 
 ### B. Modales Globales y de Vistas
 - `SmartUploadModal.jsx`: Drag & drop, pegar comprobante (<kbd>Ctrl</kbd> + <kbd>V</kbd>), escaneo automático, selector opcional de cuenta y verificación lado a lado.
