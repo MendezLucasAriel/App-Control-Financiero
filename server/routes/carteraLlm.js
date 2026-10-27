@@ -59,8 +59,24 @@ export async function handleAnalyzeAsset(req, res) {
       });
     }
 
+    let effectiveProvider = req.body?.provider;
+    if (!effectiveProvider) {
+      try {
+        const cfgRow = db.prepare("SELECT value FROM settings WHERE key = 'cartera_llm_config'").get();
+        if (cfgRow?.value) {
+          const parsed = JSON.parse(cfgRow.value);
+          if (parsed.primary_provider) {
+            effectiveProvider = parsed.primary_provider;
+          }
+        }
+      } catch {}
+    }
+    if (!effectiveProvider) {
+      effectiveProvider = DEFAULT_CONFIG.primaryProvider;
+    }
+
     const options = {
-      provider: req.body?.provider,
+      provider: effectiveProvider,
       model: req.body?.model,
       timeoutMs: req.body?.timeoutMs
     };
@@ -187,12 +203,24 @@ router.get('/framework', (req, res) => {
         framework = JSON.parse(row.value);
       } catch {}
     }
+
+    let storedProvider = null;
+    try {
+      const cfgRow = db.prepare("SELECT value FROM settings WHERE key = 'cartera_llm_config'").get();
+      if (cfgRow?.value) {
+        const parsed = JSON.parse(cfgRow.value);
+        storedProvider = parsed.primary_provider;
+      }
+    } catch {}
+
+    const primaryProvider = storedProvider || DEFAULT_CONFIG.primaryProvider;
+
     res.json({
       success: true,
       data: {
         framework,
         config: {
-          primary_provider: DEFAULT_CONFIG.primaryProvider,
+          primary_provider: primaryProvider,
           enable_gemini_fallback: DEFAULT_CONFIG.enableGeminiFallback,
           endpoints: DEFAULT_CONFIG.endpoints,
           models: DEFAULT_CONFIG.models
@@ -212,6 +240,25 @@ router.put('/framework', (req, res) => {
       INSERT INTO settings (key, value) VALUES ('cartera_llm_framework', ?)
       ON CONFLICT(key) DO UPDATE SET value = excluded.value
     `).run(JSON.stringify(framework));
+
+    const provider = req.body?.provider ? String(req.body.provider).trim() : null;
+    if (provider) {
+      let currentCfg = {};
+      try {
+        const cfgRow = db.prepare("SELECT value FROM settings WHERE key = 'cartera_llm_config'").get();
+        if (cfgRow?.value) {
+          currentCfg = JSON.parse(cfgRow.value);
+        }
+      } catch {}
+
+      currentCfg.primary_provider = provider;
+      db.prepare(`
+        INSERT INTO settings (key, value) VALUES ('cartera_llm_config', ?)
+        ON CONFLICT(key) DO UPDATE SET value = excluded.value
+      `).run(JSON.stringify(currentCfg));
+
+      DEFAULT_CONFIG.primaryProvider = provider;
+    }
 
     res.json({ success: true, data: framework });
   } catch (err) {

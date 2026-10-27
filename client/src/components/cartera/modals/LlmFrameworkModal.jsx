@@ -68,6 +68,7 @@ export default function LlmFrameworkModal({ isOpen, onClose }) {
         .filter(Boolean);
 
       const payload = {
+        provider,
         framework: {
           principles,
           version

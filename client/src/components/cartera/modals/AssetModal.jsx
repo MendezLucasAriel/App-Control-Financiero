@@ -111,7 +111,7 @@ export default function AssetModal({ asset, categories = [], onClose, onSaved })
         }));
         onSaved?.();
       } else {
-        setLlmError(res.error || 'No se pudo completar el análisis de IA.');
+        setLlmError(res.details ? `${res.error}: ${res.details}` : (res.error || 'No se pudo completar el análisis de IA.'));
       }
     } catch (err) {
       setLlmError(err.message || 'Error de conexión con el servicio de IA.');

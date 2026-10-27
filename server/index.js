@@ -1,9 +1,9 @@
+import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import dotenv from 'dotenv';
 
 import { initDatabase } from './db.js';
 import categoriesRouter from './routes/categories.js';
@@ -32,7 +32,6 @@ import { registerAssetValuationProvider } from './services/assetValuation.js';
 import { loadCarteraPositions } from './services/carteraQueries.js';
 import { backfillYahooAssetProfiles } from './services/carteraRefresh.js';
 
-dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);

@@ -1,4 +1,6 @@
+import 'dotenv/config';
 import { runIndustryDCF } from './valuation/dcfEngine.js';
+import { db } from '../db.js';
 
 export const DEFAULT_CONFIG = {
   primaryProvider: process.env.LLM_PROVIDER || 'llama-server', // 'llama-server' | 'ollama' | 'openrouter' | 'gemini'
@@ -124,16 +126,38 @@ export async function callOpenAICompatible(provider, systemPrompt, userPayload, 
   return { rawText: content, nativeReasoning, providerUsed: provider, modelUsed: model };
 }
 
+
+export function getEffectiveGeminiApiKey(options = {}) {
+  if (options.apiKey) return options.apiKey;
+  if (process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim()) return process.env.GEMINI_API_KEY.trim();
+  if (process.env.GOOGLE_API_KEY && process.env.GOOGLE_API_KEY.trim()) return process.env.GOOGLE_API_KEY.trim();
+  try {
+    const row = db.prepare("SELECT value FROM settings WHERE key = 'gemini_api_key'").get();
+    if (row?.value?.trim()) return row.value.trim();
+  } catch {}
+  return null;
+}
+
+export function getEffectiveGeminiModel(options = {}) {
+  if (options.geminiModel) return options.geminiModel;
+  if (options.model && typeof options.model === 'string' && options.model.startsWith('gemini-')) {
+    return options.model;
+  }
+  if (process.env.GEMINI_MODEL && process.env.GEMINI_MODEL.trim()) return process.env.GEMINI_MODEL.trim();
+  if (process.env.LLM_MODEL && process.env.LLM_MODEL.startsWith('gemini-')) return process.env.LLM_MODEL.trim();
+  return DEFAULT_CONFIG.models.gemini || 'gemini-3.5-flash';
+}
+
 /**
  * Driver 2: Google Gemini REST (generateContent)
  */
 export async function callGeminiRest(systemPrompt, userPayload, options = {}) {
-  const apiKey = options.apiKey || process.env.GEMINI_API_KEY;
+  const apiKey = getEffectiveGeminiApiKey(options);
   if (!apiKey) {
-    throw new Error('GEMINI_API_KEY no configurada para el driver Gemini');
+    throw new Error('GEMINI_API_KEY no configurada. Agregala en .env o en Configuración.');
   }
 
-  const model = options.model || DEFAULT_CONFIG.models.gemini;
+  const model = getEffectiveGeminiModel(options);
   const timeoutMs = options.timeoutMs || DEFAULT_CONFIG.timeoutMs;
   const url = `${DEFAULT_CONFIG.endpoints.gemini}/${model}:generateContent?key=${apiKey}`;
 
@@ -355,9 +379,20 @@ export async function orchestrateThreePassAnalysis(rawAssetData, options = {}) {
         rawResponse = await callOpenAICompatible(provider, systemPrompt, prunedPayload, options);
       }
     } catch (primaryError) {
-      if (provider !== 'gemini' && DEFAULT_CONFIG.enableGeminiFallback && (options.apiKey || process.env.GEMINI_API_KEY)) {
+      const geminiKey = getEffectiveGeminiApiKey(options);
+      if (provider !== 'gemini' && DEFAULT_CONFIG.enableGeminiFallback && geminiKey) {
         console.warn(`[llmAdapter] Falló proveedor primario (${provider}): ${primaryError.message}. Activando fallback a Gemini...`);
-        rawResponse = await callGeminiRest(systemPrompt, prunedPayload, options);
+        try {
+          const fallbackOptions = {
+            ...options,
+            apiKey: geminiKey,
+            model: getEffectiveGeminiModel(options)
+          };
+          rawResponse = await callGeminiRest(systemPrompt, prunedPayload, fallbackOptions);
+        } catch (fallbackError) {
+          console.error(`[llmAdapter] Falló también el fallback a Gemini: ${fallbackError.message}`);
+          throw fallbackError;
+        }
       } else {
         throw primaryError;
       }
