@@ -62,6 +62,13 @@ Una branch por fase. **Secuenciales**: se crean desde la branch de integración 
 | 8 | `C7_calendario.md` | `feat/cartera-c7-calendario` | C6 | M | Escrito |
 | 9 | `C8_limpieza.md` | `feat/cartera-c8-limpieza` | C7 | M | Escrito |
 
+> **Nota sobre la secuencia de trabajo de C6 (Vistas, Estrategias, Radar y Calibración):**
+> Para permitir la visualización temprana del portafolio consolidado antes de perfeccionar detalles analíticos, el ecosistema C6 se aborda en la siguiente secuencia de co-diseño e implementación:
+> 1. **C6 Vistas (`C6_vistas.md`):** Cimiento obligatorio de datos (`carteraPortfolio.js` -> `aggregatePortfolio()`) y UI (`SummaryView.jsx` con 4 tarjetas de resumen, tabla de posiciones con `% Total Cartera` y `% Plataforma`, y columnas de métricas en `WatchlistsView.jsx`).
+> 2. **C6 Estrategias / Comité Macro (`C6_comite_estrategias_llm.md`):** Evaluación macro de la cartera consolidada (pesos relativos y cash sin exponer montos en USD) vs. watchlists y estrategia objetivo (`MANTENER`, `ACUMULAR`, `REBALANCEAR`, `ROTAR`).
+> 3. **C6 Radar de Oportunidades (`C6_radar_oportunidades.md`):** Screener quantamental masivo con SEC EDGAR + Yahoo Finance sobre ~500 empresas del mercado con filtros de oportunidad (QARP, Deep Value, GARP, Dividends) y auditoría LLM on-demand.
+> 4. **C6B Afinación Integral y Calibraciones:** Ajuste fino con la interfaz completa y datos reales en pantalla (calibración DCF para activos atípicos como FCFF de MELI, filtros de UI y performance).
+
 **Archivos "calientes":** `App.jsx`, `Header.jsx`, `api.js`, `db.js`, `settings.js`, `index.js`, `package.json` y `PROJECT_INDEX.md` se tocan en varias fases. Si uno de ustedes trabaja en otra feature en paralelo, coordinen para no editarlos a la vez, o mergeen `feat/cartera_de_inversiones_v2` en la branch antes de abrir el PR.
 
 ---
