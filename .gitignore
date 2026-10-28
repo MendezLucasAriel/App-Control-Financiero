@@ -44,8 +44,7 @@ Thumbs.db
 
 # Auditorías y reportes locales
 audit/
-benchmark/
-benchmark_runs/
+benchmark*/*
 
 # Kit Orquestador (experimental / local)
 docs/orquestador/
