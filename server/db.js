@@ -628,6 +628,56 @@ export function initDatabase() {
     );
     CREATE INDEX IF NOT EXISTS idx_cartera_llm_suggestions_asset ON cartera_llm_suggestions(asset_id, created_at DESC);
 
+    CREATE TABLE IF NOT EXISTS savings_goals (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL COLLATE NOCASE,
+      currency TEXT NOT NULL CHECK(currency IN ('ARS', 'USD', 'USDT')),
+      target_amount REAL NOT NULL CHECK(target_amount > 0),
+      start_date TEXT NOT NULL,
+      target_date TEXT,
+      color TEXT NOT NULL DEFAULT '#6366f1',
+      icon TEXT NOT NULL DEFAULT 'target',
+      status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'completed', 'cancelled')),
+      notes TEXT,
+      cancelled_at TEXT,
+      cancel_resolution TEXT CHECK(cancel_resolution IS NULL OR cancel_resolution IN ('no_spent', 'total_loss', 'partial_refund', 'full_refund')),
+      completed_at TEXT,
+      display_order INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_savings_goals_status ON savings_goals(status, display_order, id);
+
+    CREATE TABLE IF NOT EXISTS savings_goal_movements (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      goal_id INTEGER NOT NULL,
+      account_id INTEGER NOT NULL,
+      currency TEXT NOT NULL CHECK(currency IN ('ARS', 'USD', 'USDT')),
+      amount REAL NOT NULL CHECK(amount > 0),
+      kind TEXT NOT NULL CHECK(kind IN (
+        'contribute',
+        'withdraw',
+        'spend',
+        'auto_deduct',
+        'cancel_release',
+        'refund'
+      )),
+      is_initial INTEGER NOT NULL DEFAULT 0,
+      transaction_id INTEGER,
+      conversion_id INTEGER,
+      transfer_id INTEGER,
+      date TEXT NOT NULL,
+      notes TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (goal_id) REFERENCES savings_goals(id) ON DELETE CASCADE,
+      FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE RESTRICT,
+      FOREIGN KEY (transaction_id) REFERENCES transactions(id) ON DELETE SET NULL,
+      FOREIGN KEY (conversion_id) REFERENCES currency_conversions(id) ON DELETE SET NULL,
+      FOREIGN KEY (transfer_id) REFERENCES account_transfers(id) ON DELETE SET NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_sg_movements_goal ON savings_goal_movements(goal_id, date, id);
+    CREATE INDEX IF NOT EXISTS idx_sg_movements_account ON savings_goal_movements(account_id, currency, kind);
+
     INSERT OR IGNORE INTO cartera_cedear_ratios (ticker, underlying_ticker, ratio_cedear, ratio_underlying) VALUES
       ('AAPL', 'AAPL', 10, 1),
       ('SPY', 'SPY', 20, 1),
