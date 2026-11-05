@@ -453,7 +453,8 @@ export function createSavingsGoal(data) {
   if (!target || target <= 0) {
     throw new Error('El monto objetivo debe ser mayor a cero.');
   }
-  if (!isValidDate(start_date)) {
+  const effectiveStartDate = start_date ? start_date : todayISO();
+  if (!isValidDate(effectiveStartDate)) {
     throw new Error('Fecha de inicio inválida (YYYY-MM-DD).');
   }
   if (target_date && !isValidDate(target_date)) {
@@ -467,7 +468,7 @@ export function createSavingsGoal(data) {
     name.trim(),
     currency,
     target,
-    start_date,
+    effectiveStartDate,
     target_date || null,
     color || '#6366f1',
     icon || 'target',
@@ -1051,7 +1052,8 @@ export function checkAndApplyReserveInvasion({
   allow_goal_deduction = false,
   goal_deductions = null,
   date = todayISO(),
-  ref_info = {}
+  ref_info = {},
+  invasion_amount: explicitInvasionAmount = null
 }) {
   const accountBalances = getBalances(account_id);
   const total = accountBalances[currency] || 0;
@@ -1059,7 +1061,7 @@ export function checkAndApplyReserveInvasion({
   const reserved = reservedMap[account_id]?.[currency] || 0;
   const available = roundMoney(total - reserved, currency);
 
-  if (amount_needed <= available || reserved <= 0) {
+  if (explicitInvasionAmount === null && (amount_needed <= available || reserved <= 0)) {
     return {
       invaded: false,
       requires_confirmation: false,
@@ -1067,7 +1069,17 @@ export function checkAndApplyReserveInvasion({
     };
   }
 
-  const invasion_amount = roundMoney(Math.min(reserved, amount_needed - Math.max(0, available)), currency);
+  const invasion_amount = explicitInvasionAmount !== null
+    ? roundMoney(explicitInvasionAmount, currency)
+    : roundMoney(Math.min(reserved, amount_needed - Math.max(0, available)), currency);
+
+  if (invasion_amount <= 0) {
+    return {
+      invaded: false,
+      requires_confirmation: false,
+      warnings: []
+    };
+  }
   const affected_goals = getAccountReservedDetails(account_id, currency);
 
   if (!allow_goal_deduction) {
