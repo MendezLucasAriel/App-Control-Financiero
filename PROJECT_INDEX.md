@@ -3,7 +3,7 @@
 > **⚠️ PROTOCOLO OBLIGATORIO DE MANTENIMIENTO PARA LA IA (Antigravity):**
 > Este documento es la fuente de verdad arquitectónica del proyecto. Cada vez que desarrollemos o modifiquemos una funcionalidad, agreguemos endpoints, creemos componentes o alteremos el esquema de base de datos, **la IA DEBE actualizar este archivo** para mantener sincronizado el mapa de navegación rápido y evitar inspecciones de carpetas innecesarias o pérdida de contexto entre sesiones.
 >
-> *Última actualización: 2026-10-27 (Cartera C5 completada: Bloques B1 a B5 - Pipeline Multi-Feeder SEC EDGAR/Yahoo, Motor DCF 6 Regímenes con Reverse DCF, Orquestador LLM de 3 Pasadas con Gobernanza, Interfaz Dual e Historial Persistente)*
+> *Última actualización: 2026-11-05 (Objetivos de Ahorro O2 completada: Pestaña Objetivos, Tarjetas con Termómetro de Ritmo y 6 Modales Operativos)*
 
 ---
 
@@ -204,6 +204,16 @@ Control-Financiero-AntiGravity/
         │   │       ├── FxRateModal.jsx # Carga y consulta de cotizaciones de referencia
         │   │       ├── PaymentMethodMappingModal.jsx # Vinculación de medios de pago con cuentas (crear, vincular o ignorar)
         │   │       └── TransferModal.jsx # Transferencias entre cuentas con comisiones
+        │   ├── savingsGoals/       # Módulo de Objetivos de Ahorro (O1–O3)
+        │   │   ├── SavingsGoalsView.jsx # Vista principal de la pestaña Objetivos con KPIs consolidados por moneda, selector de estado y grilla reactiva
+        │   │   ├── SavingsGoalCard.jsx  # Tarjeta individual con barra dual (reservado vs gastado), marcador vertical a hoy, termómetro de ritmo/pacing y cuentas respaldatorias
+        │   │   └── modals/         # Modales de operaciones de objetivos
+        │   │       ├── GoalFormModal.jsx       # Alta y edición de objetivos con aporte inicial opcional y paleta de colores
+        │   │       ├── GoalContributeModal.jsx # Aporte directo o con conversión FX automática en vivo (CCL/MEP/Cripto/Manual)
+        │   │       ├── GoalWithdrawModal.jsx   # Retiro parcial hacia cuenta de origen respaldatoria
+        │   │       ├── GoalSpendModal.jsx      # Final Feliz: gasto real en transacciones imputado al objetivo liberando reservas sin reducir ahorro acumulado
+        │   │       ├── GoalCancelModal.jsx     # Cancelación de objetivo con devolución automática de reservas y resolución de gastos (pérdida total / reembolso 100% / reembolso parcial)
+        │   │       └── GoalHistoryModal.jsx    # Historial auditable de movimientos del objetivo con badges semánticos
         │   ├── cartera/            # Nuevo módulo integral de Cartera (C1–C5)
         │   │   ├── labels.js       # Constantes y etiquetas de clases de activos, monedas, calls, colores, proveedores, regímenes de DCF, lentes primarias, recomendaciones de IA y disclaimers
         │   │   ├── CarteraView.jsx # Vista contenedora con sub-pestañas (Catálogo, Watchlists y Operaciones), refresco con TTL 15m y barra de estado de rotación
@@ -238,10 +248,10 @@ Control-Financiero-AntiGravity/
         │           ├── TradeModal.jsx  # Compra y venta de activos con preview de PPP y validación de liquidez
         │           └── YieldModal.jsx  # Registro de rentas/dividendos con retención e ingreso espejo
         ├── services/
-        │   └── api.js              # Cliente HTTP centralizado con llamadas a todos los endpoints (incluye activos, trades, rentas, estrategias, vinculación de medios de pago, cola de mercado, deep-dive, runway y pacing)
+        │   └── api.js              # Cliente HTTP centralizado con llamadas a todos los endpoints (incluye activos, trades, rentas, estrategias, vinculación de medios de pago, cola de mercado, deep-dive, runway, pacing y objetivos de ahorro)
         └── utils/
             ├── format.js           # Formateadores de moneda (formatCurrency, formatMoney), cantidades (formatQuantity), porcentajes (formatPct), normalización decimal (normalizeDecimalInput) y cálculo de ciclo de cuotas (calculateInstallmentStartMonth)
-            └── viewModes.js        # Configuración de modos de vista (Simple, Estándar, Pro, Personalizado) y resolución de pestañas visibles en la barra superior
+            └── viewModes.js        # Configuración de modos de vista (Simple, Estándar, Pro, Personalizado) y resolución de pestañas visibles en la barra superior (incluyendo pestaña Objetivos)
 ```
 
 ---

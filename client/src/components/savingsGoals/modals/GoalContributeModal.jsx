@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Plus, ArrowRight, AlertTriangle, Calculator } from 'lucide-react';
+import { Plus, Calculator } from 'lucide-react';
 import { 
   ModalShell, 
   Field, 
