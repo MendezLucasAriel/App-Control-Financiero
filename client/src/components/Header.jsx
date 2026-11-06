@@ -15,6 +15,7 @@ import {
   CreditCard,
   PieChart,
   Landmark,
+  Target,
   Layers
 } from 'lucide-react';
 import { formatMonthName } from '../utils/format';
@@ -184,6 +185,20 @@ export default function Header({
               >
                 <Landmark className="w-3.5 h-3.5 text-indigo-300" />
                 <span>Cuentas</span>
+              </button>
+            )}
+
+            {isTabVisible('savings-goals') && (
+              <button
+                onClick={() => onTabChange('savings-goals')}
+                className={`flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg text-xs font-medium transition whitespace-nowrap ${
+                  activeTab === 'savings-goals'
+                    ? 'bg-indigo-600 text-white shadow-sm'
+                    : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+                }`}
+              >
+                <Target className="w-3.5 h-3.5 text-indigo-300" />
+                <span>Objetivos</span>
               </button>
             )}
 

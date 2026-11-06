@@ -3,6 +3,7 @@ import Header from './components/Header';
 import DashboardView from './components/DashboardView';
 import TransactionsView from './components/TransactionsView';
 import AccountsView from './components/AccountsView';
+import SavingsGoalsView from './components/savingsGoals/SavingsGoalsView';
 import FixedExpensesView from './components/FixedExpensesView';
 import InstallmentsView from './components/InstallmentsView';
 import CreditCardsView from './components/CreditCardsView';
@@ -179,6 +180,14 @@ export default function App() {
 
         {activeTab === 'accounts' && (
           <AccountsView
+            refreshKey={refreshKey}
+            onRefreshNeeded={handleRefreshNeeded}
+          />
+        )}
+
+        {activeTab === 'savings-goals' && (
+          <SavingsGoalsView
+            categories={categories}
             refreshKey={refreshKey}
             onRefreshNeeded={handleRefreshNeeded}
           />

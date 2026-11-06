@@ -5,19 +5,19 @@ export const VIEW_PROFILES = {
     id: 'simple',
     label: 'Simple',
     description: 'Vista limpia para el día a día (Dashboard, Transacciones, Cuentas y Gastos Fijos).',
-    tabs: ['dashboard', 'transactions', 'accounts', 'fixed-expenses']
+    tabs: ['dashboard', 'transactions', 'accounts', 'savings-goals', 'fixed-expenses']
   },
   standard: {
     id: 'standard',
     label: 'Estándar',
     description: 'Incluye cuotas, tarjetas y distribución de gastos.',
-    tabs: ['dashboard', 'transactions', 'accounts', 'distribution', 'fixed-expenses', 'installments', 'credit-cards']
+    tabs: ['dashboard', 'transactions', 'accounts', 'savings-goals', 'distribution', 'fixed-expenses', 'installments', 'credit-cards']
   },
   pro: {
     id: 'pro',
     label: 'Pro / Completo',
     description: 'Todas las pestañas disponibles, incluyendo Inversiones y Categorías.',
-    tabs: ['dashboard', 'transactions', 'accounts', 'distribution', 'fixed-expenses', 'installments', 'credit-cards', 'investments', 'cartera', 'categories']
+    tabs: ['dashboard', 'transactions', 'accounts', 'savings-goals', 'distribution', 'fixed-expenses', 'installments', 'credit-cards', 'investments', 'cartera', 'categories']
   }
 };
 
@@ -25,6 +25,7 @@ export const ALL_NAV_TABS = [
   { id: 'dashboard', label: 'Dashboard', required: true },
   { id: 'transactions', label: 'Transacciones', required: false },
   { id: 'accounts', label: 'Cuentas', required: false },
+  { id: 'savings-goals', label: 'Objetivos', required: false },
   { id: 'distribution', label: 'Distribución & %', required: false },
   { id: 'fixed-expenses', label: 'Gastos Fijos', required: false },
   { id: 'installments', label: 'Compras en Cuotas', required: false },
