@@ -79,14 +79,34 @@ export default function AccountCard({
           {activeCurrencies.length === 0 ? (
             <p className="text-xs text-slate-500">Sin saldo</p>
           ) : (
-            activeCurrencies.map((c) => (
-              <div key={c} className="flex items-center justify-between text-xs">
-                <span className="text-slate-400 font-medium">{c}</span>
-                <span className={`font-semibold ${amountColor(liquidity[c])}`}>
-                  {formatMoney(liquidity[c], c, { maxDecimals: c === 'USDT' ? 6 : 2 })}
-                </span>
-              </div>
-            ))
+            activeCurrencies.map((c) => {
+              const hasReserved = (account.reserved_balances?.[c] || 0) > 0;
+              const available = account.available_balances?.[c] !== undefined
+                ? account.available_balances[c]
+                : liquidity[c];
+              const reserved = account.reserved_balances?.[c] || 0;
+
+              return (
+                <div key={c} className="space-y-0.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-slate-400 font-medium">{c}</span>
+                    <span className={`font-semibold ${amountColor(liquidity[c])}`}>
+                      {formatMoney(liquidity[c], c, { maxDecimals: c === 'USDT' ? 6 : 2 })}
+                    </span>
+                  </div>
+                  {hasReserved && (
+                    <div className="flex items-center justify-between text-[11px] px-2 py-0.5 rounded-lg bg-slate-800/80 border border-slate-700/60">
+                      <span className="text-slate-400">
+                        Disponible: <span className="text-emerald-400 font-semibold">{formatMoney(available, c, { maxDecimals: c === 'USDT' ? 6 : 2 })}</span>
+                      </span>
+                      <span className="text-amber-300 font-medium text-[10px] px-1.5 py-0.2 rounded bg-amber-500/10 border border-amber-500/20">
+                        Reservado: {formatMoney(reserved, c, { maxDecimals: c === 'USDT' ? 6 : 2 })}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              );
+            })
           )}
 
           {activeAssetCurrencies.length > 0 && (
