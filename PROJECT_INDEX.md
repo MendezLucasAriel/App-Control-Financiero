@@ -3,7 +3,7 @@
 > **⚠️ PROTOCOLO OBLIGATORIO DE MANTENIMIENTO PARA LA IA (Antigravity):**
 > Este documento es la fuente de verdad arquitectónica del proyecto. Cada vez que desarrollemos o modifiquemos una funcionalidad, agreguemos endpoints, creemos componentes o alteremos el esquema de base de datos, **la IA DEBE actualizar este archivo** para mantener sincronizado el mapa de navegación rápido y evitar inspecciones de carpetas innecesarias o pérdida de contexto entre sesiones.
 >
-> *Última actualización: 2026-11-05 (Objetivos de Ahorro O2 completada: Pestaña Objetivos, Tarjetas con Termómetro de Ritmo y 6 Modales Operativos)*
+> *Última actualización: 2026-11-08 (Objetivos de Ahorro O3 completada: Desglose de reservas en Cuentas, confirmación interactiva de invasión en modales y Copiloto de Telegram con /objetivos y [Deshacer])*
 
 ---
 
@@ -144,8 +144,8 @@ Control-Financiero-AntiGravity/
 │   │   ├── savingsGoalsService.test.js # Tests unitarios de reservas, cálculo de ritmo de ahorro, pacing semáforos, cancelaciones y deducción en cascada
 │   │   ├── reminderScheduler.js    # Programador y monitor de alertas de vencimiento de gastos fijos y cuotas por Telegram (umbrales de 7d, 3d, 24h y día de vencimiento, consolidación de mensajes, ventana horaria 09:00-21:00 ART y deduplicación persistente en SQLite) junto con notificaciones proactivas: resumen semanal dominical, alerta de presupuesto y monitor proactivo de hitos de pacing de variables (50%, 75%, 100%, 125%+) con salto inteligente anti-spam y diagnóstico formal
 │   │   ├── reminderScheduler.test.js # Tests unitarios de cálculo de fechas, límites de mes, umbrales, ventana horaria, consolidación de avisos, resumen semanal dominical, alerta de ritmo de presupuesto y deduplicación
-│   │   ├── telegramBot.js          # Servicio de bot de Telegram: copiloto financiero con consultas rápidas (/cuentas con saldos y liquidez multimoneda, /tarjetas con ciclos, consumos y cierres, /ritmo y /pacing para consulta instantánea bajo demanda del estado exclusivo de gastos variables con 5 viñetas y diagnóstico objetivo, /hormiga con desglose de microgastos, /fijos con flujo interactivo en 2 toques para pagar con medio asignado u otra cuenta registrada y deshacer), long polling nativo, parseo heurístico con aprendizaje histórico, carga de compras en cuotas (texto/audio) con detección diacrítica insensible a acentos de tarjetas y asignación closest-match, transferencias entre cuentas (/transferir y lenguaje natural), OCR de comprobantes (fotos o documentos PDF) vía Gemini, notas de voz con Whisper, teclados inline interactivos ([Deshacer] / [Editar categoría con subcategorías y medios] / [Cambiar tarjeta en cuotas con selector y creación intencional] / [Selección de cuotas]), comandos (/resumen, /movimientos, /deshacer) y persistencia con timestamp original de Telegram
-│   │   ├── telegramBot.test.js     # Tests unitarios de estado, test de token, parseo de texto, detección diacrítica y cálculo de cuotas/fechas de ciclo, selector interactivo de tarjetas, transferencias, comandos de consulta (/cuentas, /tarjetas, /hormiga, /fijos), detección de documentos PDF/imágenes, lifecycle, teclados inline, recibos y callbacks
+│   │   ├── telegramBot.js          # Servicio de bot de Telegram: copiloto financiero con consultas rápidas (/cuentas con saldos y liquidez multimoneda, /objetivos y /metas para estado, ritmo y avance de objetivos de ahorro, /tarjetas con ciclos, consumos y cierres, /ritmo y /pacing para consulta instantánea bajo demanda del estado exclusivo de gastos variables con 5 viñetas y diagnóstico objetivo, /hormiga con desglose de microgastos, /fijos con flujo interactivo en 2 toques para pagar con medio asignado u otra cuenta registrada y deshacer), long polling nativo, parseo heurístico con aprendizaje histórico, carga de compras en cuotas (texto/audio) con detección diacrítica insensible a acentos de tarjetas y asignación closest-match, transferencias entre cuentas (/transferir y lenguaje natural), deducción automática de reservas de ahorro en gastos con aviso en el recibo de Telegram y reversión íntegra de reservas al pulsar [Deshacer], OCR de comprobantes (fotos o documentos PDF) vía Gemini, notas de voz con Whisper, teclados inline interactivos ([Deshacer] / [Editar categoría con subcategorías y medios] / [Cambiar tarjeta en cuotas con selector y creación intencional] / [Selección de cuotas]), comandos (/resumen, /movimientos, /deshacer) y persistencia con timestamp original de Telegram
+│   │   ├── telegramBot.test.js     # Tests unitarios de estado, test de token, parseo de texto, detección diacrítica y cálculo de cuotas/fechas de ciclo, selector interactivo de tarjetas, transferencias, comandos de consulta (/cuentas, /objetivos, /metas, /tarjetas, /hormiga, /fijos), invasión de reservas de objetivos con auto_deduct en recibos y reversión con [Deshacer], detección de documentos PDF/imágenes, lifecycle, teclados inline, recibos y callbacks
 │   │   ├── whisperService.js       # Servicio modular de transcripción con Whisper.cpp (GPU Vulkan AMD/NVIDIA/Intel, fallback CPU con -ng, modelo medium.bin/small.bin, prompt de sesgo in-context dinámico, diagnóstico y ffmpeg)
 │   │   └── whisperService.test.js  # Tests unitarios de configuración, parsing de dispositivos Vulkan, diagnósticos de hardware y prompt dinámico
 │   └── utils/
@@ -193,7 +193,7 @@ Control-Financiero-AntiGravity/
         │   │   └── ui.jsx          # Primitivas comunes de UI (ModalShell, Field, WarningBox, ErrorBox, SegmentedControl, clases de botones e inputs)
         │   ├── accounts/           # Componentes desacoplados del módulo de Cuentas
         │   │   ├── labels.js       # Constantes y etiquetas de cuentas, tipos de cuenta, cotizaciones y monedas
-        │   │   ├── AccountCard.jsx # Tarjeta individual de cuenta con saldos multimoneda, manija de arrastre y flechas de orden
+        │   │   ├── AccountCard.jsx # Tarjeta individual de cuenta con saldos multimoneda, desglose Total / Reservado / Disponible ante metas vinculadas, manija de arrastre y flechas de orden
         │   │   ├── AccountSelect.jsx # Selector opcional de cuenta para modales de carga de movimientos
         │   │   ├── NetWorthStrip.jsx # Franja resumen de patrimonio neto en el Dashboard
         │   │   ├── UsdAveragePanel.jsx # Panel y gráfico de costo y promedio ponderado del dólar
@@ -203,7 +203,7 @@ Control-Financiero-AntiGravity/
         │   │       ├── ConversionModal.jsx # Conversión/compra/venta de divisas (FX)
         │   │       ├── FxRateModal.jsx # Carga y consulta de cotizaciones de referencia
         │   │       ├── PaymentMethodMappingModal.jsx # Vinculación de medios de pago con cuentas (crear, vincular o ignorar)
-        │   │       └── TransferModal.jsx # Transferencias entre cuentas con comisiones
+        │   │       └── TransferModal.jsx # Transferencias entre cuentas con comisiones y confirmación interactiva de invasión de reservas (409)
         │   ├── savingsGoals/       # Módulo de Objetivos de Ahorro (O1–O3)
         │   │   ├── SavingsGoalsView.jsx # Vista principal de la pestaña Objetivos con KPIs consolidados por moneda, selector de estado y grilla reactiva
         │   │   ├── SavingsGoalCard.jsx  # Tarjeta individual con barra dual (reservado vs gastado), marcador vertical a hoy, termómetro de ritmo/pacing y cuentas respaldatorias
