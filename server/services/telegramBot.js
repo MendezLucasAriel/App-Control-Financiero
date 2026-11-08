@@ -13,6 +13,7 @@ import { transcribeAudio } from './whisperService.js';
 import { notifyTransactionChange } from './eventBus.js';
 import { startReminderScheduler, stopReminderScheduler } from './reminderScheduler.js';
 import { calculatePacing, formatPacingTelegramMessage } from './pacingService.js';
+import { getSavingsGoals, checkAndApplyReserveInvasion } from './savingsGoalsService.js';
 
 function formatMoney(amount, currency = 'ARS') {
   try {
@@ -152,6 +153,7 @@ export async function syncTelegramBotCommands(token) {
   try {
     const commands = [
       { command: 'cuentas', description: 'Saldos y disponibilidad por cuenta y moneda' },
+      { command: 'objetivos', description: 'Estado, ritmo y avance de objetivos de ahorro' },
       { command: 'tarjetas', description: 'Estado de tarjetas, cierres y consumos' },
       { command: 'ritmo', description: 'Ritmo de gastos variables y proyección' },
       { command: 'hormiga', description: 'Control de microgastos del mes' },
@@ -1264,6 +1266,7 @@ export function deleteTransferById(id) {
   try {
     withTransaction(() => {
       deleteMovementsFor('transfer', id);
+      db.prepare('DELETE FROM savings_goal_movements WHERE transfer_id = ?').run(id);
       db.prepare('DELETE FROM account_transfers WHERE id = ?').run(id);
     });
     return transfer;
@@ -1452,29 +1455,71 @@ function insertTransaction(data) {
     if (acc) finalPaymentMethod = acc.name;
   }
 
-  const stmt = db.prepare(`
-    INSERT INTO transactions (
-      type, amount, date, time, category_id, subdivision_id,
-      description, payment_method, is_microexpense, receipt_url, account_id
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
+  let invasionResult = null;
 
-  const info = stmt.run(
-    data.type,
-    Number(data.amount),
-    date,
-    time,
-    data.category_id || null,
-    data.subdivision_id || null,
-    data.description || (data.type === 'ingreso' ? 'Ingreso registrado' : 'Gasto registrado'),
-    finalPaymentMethod,
-    data.is_microexpense ? 1 : 0,
-    data.receipt_url || null,
-    resolved.accountId || null
-  );
+  const txId = withTransaction(() => {
+    let invCheck = { invaded: false };
+    if (data.type === 'gasto' && resolved.accountId) {
+      invCheck = checkAndApplyReserveInvasion({
+        account_id: resolved.accountId,
+        currency: data.currency || 'ARS',
+        amount_needed: Number(data.amount),
+        allow_goal_deduction: false,
+        date
+      });
+    }
 
-  const tx = getTransactionById(info.lastInsertRowid);
+    const stmt = db.prepare(`
+      INSERT INTO transactions (
+        type, amount, date, time, category_id, subdivision_id,
+        description, payment_method, is_microexpense, receipt_url, account_id, currency
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    const info = stmt.run(
+      data.type,
+      Number(data.amount),
+      date,
+      time,
+      data.category_id || null,
+      data.subdivision_id || null,
+      data.description || (data.type === 'ingreso' ? 'Ingreso registrado' : 'Gasto registrado'),
+      finalPaymentMethod,
+      data.is_microexpense ? 1 : 0,
+      data.receipt_url || null,
+      resolved.accountId || null,
+      data.currency || 'ARS'
+    );
+
+    const insertedId = Number(info.lastInsertRowid);
+
+    if (invCheck.invaded) {
+      invasionResult = checkAndApplyReserveInvasion({
+        account_id: resolved.accountId,
+        currency: data.currency || 'ARS',
+        amount_needed: Number(data.amount),
+        allow_goal_deduction: true,
+        date,
+        invasion_amount: invCheck.invasion_amount,
+        ref_info: {
+          transaction_id: insertedId,
+          notes: `Deducción por gasto Telegram: ${data.description || 'gasto'}`
+        }
+      });
+    }
+
+    return insertedId;
+  });
+
+  const tx = getTransactionById(txId);
   if (tx) {
+    if (invasionResult && invasionResult.invaded && invasionResult.deductions?.length > 0) {
+      const deductionsStr = invasionResult.deductions
+        .map(d => `${formatMoney(d.amount, tx.currency || 'ARS')} de tu objetivo "${d.goal_name}"`)
+        .join(', ');
+      tx.invasion_notice = `⚠️ *Aviso de Ahorros:* Tu saldo libre no alcanzaba y se descontaron ${deductionsStr}.`;
+    }
+
     notifyTransactionChange({ action: 'create', transaction: tx });
   }
   return tx;
@@ -1502,13 +1547,17 @@ export function deleteTransactionById(txId) {
     const tx = getTransactionById(txId);
     if (!tx) return null;
 
-    db.prepare(`
-      UPDATE fixed_expense_payments
-      SET status = 'pending', paid_at = NULL, transaction_id = NULL
-      WHERE transaction_id = ?
-    `).run(txId);
+    withTransaction(() => {
+      db.prepare(`
+        UPDATE fixed_expense_payments
+        SET status = 'pending', paid_at = NULL, transaction_id = NULL
+        WHERE transaction_id = ?
+      `).run(txId);
 
-    db.prepare('DELETE FROM transactions WHERE id = ?').run(txId);
+      db.prepare('DELETE FROM savings_goal_movements WHERE transaction_id = ?').run(txId);
+      db.prepare('DELETE FROM transactions WHERE id = ?').run(txId);
+    });
+
     notifyTransactionChange({ action: 'delete', transaction: tx });
     return tx;
   } catch (err) {
@@ -1535,6 +1584,9 @@ export function formatTransactionReceipt(tx, extraNote = '') {
   text += `📁 *Categoría:* ${catDisplay}\n`;
   text += `💳 *Medio:* ${methodDisplay}\n`;
   text += `📅 *Fecha:* ${tx.date}`;
+  if (tx.invasion_notice) {
+    text += `\n\n${tx.invasion_notice}`;
+  }
   return text;
 }
 
@@ -1627,6 +1679,51 @@ export function formatCuentasMessage(dbInstance = db, targetDate = getLocalDate(
   }
 
   text += `📅 _Fecha de corte: ${targetDate}_`;
+  return text.trim();
+}
+
+// Build formatted savings goals summary message
+export function formatObjetivosMessage(dbInstance = db, targetDate = getLocalDate()) {
+  const result = getSavingsGoals({ status: 'active' }, targetDate);
+  const activeGoals = result?.goals || [];
+
+  if (activeGoals.length === 0) {
+    return '🎯 *No tenés objetivos de ahorro activos en este momento.*\nPodés crear uno desde la pestaña *Objetivos* en la app web.';
+  }
+
+  let text = '🎯 *Tus Objetivos de Ahorro Activos*\n\n';
+
+  for (const g of activeGoals) {
+    const c = g.currency || 'ARS';
+    const progress = g.progress_pct != null ? g.progress_pct : 0;
+
+    let statusEmoji = '🟢';
+    if (g.pacing?.pacing_status === 'behind' || g.pacing?.pacing_status === 'overdue') {
+      statusEmoji = '🔴';
+    } else if (g.pacing?.pacing_status === 'completed') {
+      statusEmoji = '🎉';
+    } else if (g.pacing?.pacing_status === 'ahead') {
+      statusEmoji = '⚡';
+    }
+
+    text += `${statusEmoji} *${g.name}* (${c})\n`;
+    text += `• *Ahorrado:* ${formatMoney(g.saved_total, c)} / ${formatMoney(g.target_amount, c)} (${progress}%)\n`;
+
+    if (g.spent_total > 0) {
+      text += `  _(En cuentas: ${formatMoney(g.reserved_current, c)} | Ya usado: ${formatMoney(g.spent_total, c)})_\n`;
+    }
+
+    if (g.pacing?.required_monthly_rate && g.pacing.required_monthly_rate > 0) {
+      text += `• *Cuota necesaria:* ${formatMoney(g.pacing.required_monthly_rate, c)}/mes\n`;
+    }
+
+    if (g.pacing?.pacing_diagnosis) {
+      text += `• *Ritmo:* _${g.pacing.pacing_diagnosis}_\n`;
+    }
+
+    text += '\n';
+  }
+
   return text.trim();
 }
 
@@ -1919,6 +2016,7 @@ Enviame una foto de un ticket, captura de pantalla o documento PDF y lo extraigo
 
 📊 *Consultas rápidas:*
 • /cuentas - Saldos y disponibilidad por cuenta y moneda
+• /objetivos - Estado, ritmo y avance de objetivos de ahorro
 • /tarjetas - Estado de tarjetas de crédito, cierres y consumos
 • /ritmo - Control y proyección de ritmo de gastos variables
 • /hormiga - Control de microgastos y fugas de dinero del mes
@@ -1935,6 +2033,13 @@ Enviame una foto de un ticket, captura de pantalla o documento PDF y lo extraigo
   // Handle /cuentas or /saldos command
   if (text.startsWith('/cuentas') || text.startsWith('/saldos')) {
     const msg = formatCuentasMessage(db);
+    await sendTelegramMessage(token, chatId, msg);
+    return;
+  }
+
+  // Handle /objetivos or /metas command
+  if (text.startsWith('/objetivos') || text.startsWith('/metas')) {
+    const msg = formatObjetivosMessage(db);
     await sendTelegramMessage(token, chatId, msg);
     return;
   }
@@ -2630,6 +2735,7 @@ export async function handleTelegramCallbackQuery(callbackQuery, token, authoriz
     }
 
     let createdTx = null;
+    let invasionNotice = '';
 
     withTransaction(() => {
       const fe = db.prepare('SELECT * FROM fixed_expenses WHERE id = ?').get(feId);
@@ -2663,6 +2769,17 @@ export async function handleTelegramCallbackQuery(callbackQuery, token, authoriz
       const todayTime = getLocalTime();
       const nowIso = new Date().toISOString();
 
+      let invCheck = { invaded: false };
+      if (resolved.accountId) {
+        invCheck = checkAndApplyReserveInvasion({
+          account_id: resolved.accountId,
+          currency: finalCurrency,
+          amount_needed: finalAmount,
+          allow_goal_deduction: false,
+          date: todayDate
+        });
+      }
+
       const info = db.prepare(`
         INSERT INTO transactions (
           type, amount, date, time, category_id, subdivision_id,
@@ -2685,6 +2802,27 @@ export async function handleTelegramCallbackQuery(callbackQuery, token, authoriz
 
       const txId = Number(info.lastInsertRowid);
 
+      if (invCheck.invaded) {
+        const invResult = checkAndApplyReserveInvasion({
+          account_id: resolved.accountId,
+          currency: finalCurrency,
+          amount_needed: finalAmount,
+          allow_goal_deduction: true,
+          date: todayDate,
+          invasion_amount: invCheck.invasion_amount,
+          ref_info: {
+            transaction_id: txId,
+            notes: `Deducción por pago gasto fijo Telegram: ${fe.name}`
+          }
+        });
+        if (invResult && invResult.invaded && invResult.deductions?.length > 0) {
+          const deductionsStr = invResult.deductions
+            .map(d => `${formatMoney(d.amount, finalCurrency)} de tu objetivo "${d.goal_name}"`)
+            .join(', ');
+          invasionNotice = `\n\n⚠️ *Aviso de Ahorros:* Tu saldo libre no alcanzaba y se descontaron ${deductionsStr}.`;
+        }
+      }
+
       if (existing) {
         db.prepare(`
           UPDATE fixed_expense_payments
@@ -2702,10 +2840,12 @@ export async function handleTelegramCallbackQuery(callbackQuery, token, authoriz
     });
 
     if (createdTx) {
+
       notifyTransactionChange({ action: 'create', transaction: createdTx });
       await answerTelegramCallbackQuery(token, queryId, '¡Pago registrado exitosamente!');
       if (messageId) {
-        const receipt = `✅ *Pago de gasto fijo registrado*\n\n📝 *Concepto:* ${createdTx.description}\n💵 *Monto:* ${formatMoney(createdTx.amount, createdTx.currency || 'ARS')}\n💳 *Medio:* ${createdTx.payment_method}\n📅 *Fecha:* ${createdTx.date}`;
+        let receipt = `✅ *Pago de gasto fijo registrado*\n\n📝 *Concepto:* ${createdTx.description}\n💵 *Monto:* ${formatMoney(createdTx.amount, createdTx.currency || 'ARS')}\n💳 *Medio:* ${createdTx.payment_method}\n📅 *Fecha:* ${createdTx.date}`;
+        if (invasionNotice) receipt += invasionNotice;
         await editTelegramMessageText(token, chatId, messageId, receipt, {
           reply_markup: {
             inline_keyboard: [
