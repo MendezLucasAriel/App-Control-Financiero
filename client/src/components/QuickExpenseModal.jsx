@@ -6,10 +6,10 @@ import {
   Coffee,
   TrendingDown,
   TrendingUp,
-  AlertCircle
+  AlertTriangle, AlertCircle
 } from 'lucide-react';
 import { createTransaction, createSubdivision, fetchCreditCards } from '../services/api';
-import { getTodayLocalDate, getCurrentLocalTime } from '../utils/format';
+import { getTodayLocalDate, getCurrentLocalTime, formatMoney } from '../utils/format';
 import AccountSelect from './accounts/AccountSelect';
 
 export default function QuickExpenseModal({ 
@@ -31,6 +31,8 @@ export default function QuickExpenseModal({
   const [categoryId, setCategoryId] = useState('');
   const [subdivisionId, setSubdivisionId] = useState('');
   const [isMicroexpense, setIsMicroexpense] = useState(false);
+  const [invasionData, setInvasionData] = useState(null);
+  const [chosenGoalId, setChosenGoalId] = useState(null);
   
   // Quick Subdivision creation state
   const [isAddingSub, setIsAddingSub] = useState(false);
@@ -88,6 +90,7 @@ export default function QuickExpenseModal({
   const handleModeChange = (newMode) => {
     setMode(newMode);
     setError(null);
+    setInvasionData(null);
     if (newMode === 'hormiga') {
       setIsMicroexpense(true);
       const hormigaCat = categories.find(c => c.name === 'Gastos Hormiga' && c.type === 'gasto');
@@ -136,8 +139,7 @@ export default function QuickExpenseModal({
     }
   };
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  const handleExecuteTransaction = async (allowGoalDeduction = false, chosenGoalIdParam = null) => {
     if (!amount || isNaN(amount) || Number(amount) <= 0) {
       setError('Por favor ingresa un monto válido.');
       return;
@@ -150,7 +152,7 @@ export default function QuickExpenseModal({
     const isMicro = mode === 'hormiga' ? true : isMicroexpense;
 
     try {
-      const res = await createTransaction({
+      const payload = {
         type,
         amount: Number(amount),
         currency,
@@ -162,12 +164,29 @@ export default function QuickExpenseModal({
         payment_method: paymentMethod,
         account_id: accountId ? Number(accountId) : undefined,
         is_microexpense: isMicro
-      });
+      };
 
-      if (!res.success) {
-        throw new Error(res.message || 'Error al guardar la transacción');
+      if (allowGoalDeduction) {
+        payload.allow_goal_deduction = true;
+        if (chosenGoalIdParam) {
+          payload.goal_deductions = [{ goal_id: chosenGoalIdParam, amount: invasionData?.invasion_amount }];
+        }
       }
 
+      const res = await createTransaction(payload);
+
+      if (!res.success) {
+        if (res.code === 'GOAL_RESERVE_INVASION' || res.requires_confirmation) {
+          setInvasionData(res);
+          if (res.affected_goals && res.affected_goals.length > 0) {
+            setChosenGoalId(res.affected_goals[0].id);
+          }
+          return;
+        }
+        throw new Error(res.message || res.error || 'Error al guardar la transacción');
+      }
+
+      setInvasionData(null);
       onTransactionSaved(res.data);
       onClose();
     } catch (err) {
@@ -175,6 +194,11 @@ export default function QuickExpenseModal({
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    handleExecuteTransaction(false);
   };
 
   // Ant expense presets
@@ -287,7 +311,7 @@ export default function QuickExpenseModal({
                   <button
                     key={preset.value}
                     type="button"
-                    onClick={() => setAmount(String(preset.value))}
+                    onClick={() => { setAmount(String(preset.value)); setInvasionData(null); }}
                     className={`py-1.5 rounded-lg text-xs font-bold transition border ${
                       Number(amount) === preset.value
                         ? 'bg-amber-500 text-slate-950 border-amber-400 shadow-md shadow-amber-500/30'
@@ -333,7 +357,7 @@ export default function QuickExpenseModal({
                 <div className="inline-flex rounded-lg bg-slate-800 p-0.5 border border-slate-700">
                   <button
                     type="button"
-                    onClick={() => setCurrency('ARS')}
+                    onClick={() => { setCurrency('ARS'); setInvasionData(null); }}
                     className={`px-2.5 py-0.5 rounded-md text-xs font-semibold transition ${
                       currency === 'ARS'
                         ? 'bg-indigo-600 text-white shadow-sm'
@@ -344,7 +368,7 @@ export default function QuickExpenseModal({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setCurrency('USD')}
+                    onClick={() => { setCurrency('USD'); setInvasionData(null); }}
                     className={`px-2.5 py-0.5 rounded-md text-xs font-semibold transition ${
                       currency === 'USD'
                         ? 'bg-emerald-600 text-white shadow-sm'
@@ -368,7 +392,7 @@ export default function QuickExpenseModal({
                 required
                 autoFocus
                 value={amount}
-                onChange={(e) => setAmount(e.target.value)}
+                onChange={(e) => { setAmount(e.target.value); setInvasionData(null); }}
                 placeholder="0.00"
                 className={`w-full ${currency === 'USD' ? 'pl-12' : 'pl-8'} pr-3 py-2.5 bg-slate-800 border border-slate-700 rounded-xl text-white font-bold text-lg focus:outline-none focus:ring-2 ${
                   currency === 'USD' ? 'focus:ring-emerald-500' : 'focus:ring-indigo-500'
@@ -544,6 +568,7 @@ export default function QuickExpenseModal({
               value={accountId}
               onChange={(id, acc) => {
                 setAccountId(id);
+                setInvasionData(null);
                 if (acc) setPaymentMethod(acc.name);
               }}
               className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
@@ -569,23 +594,85 @@ export default function QuickExpenseModal({
             </div>
           )}
 
+          {/* Panel de Invasión de Ahorros Reservados */}
+          {invasionData && (
+            <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-3.5 space-y-3">
+              <div className="flex items-start gap-2 text-xs text-amber-300">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-semibold">Este gasto supera tu saldo disponible</p>
+                  <p className="text-[11px] text-amber-200/90 mt-0.5">
+                    Saldo disponible en la cuenta: <strong>{formatMoney(invasionData.available_balance, currency)}</strong>.
+                    Para cubrir este gasto de {formatMoney(Number(amount), currency)}, se utilizará el saldo disponible y se descontarán{' '}
+                    <strong className="text-white">{formatMoney(invasionData.invasion_amount, currency)}</strong> de tus objetivos de ahorro reservados.
+                  </p>
+                </div>
+              </div>
+
+              {invasionData.affected_goals && invasionData.affected_goals.length > 1 && (
+                <div className="space-y-1.5 pt-2 border-t border-amber-500/20 text-xs">
+                  <label className="block text-[11px] font-medium text-slate-300">
+                    ¿De qué objetivo preferís descontar primero?
+                  </label>
+                  <select
+                    value={chosenGoalId || ''}
+                    onChange={(e) => setChosenGoalId(Number(e.target.value))}
+                    className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-xs focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  >
+                    {invasionData.affected_goals.map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.name} — Reservado: {formatMoney(g.reserved_amount, currency)} (Meta: {g.target_date || 'Sin fecha'})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {invasionData.affected_goals && invasionData.affected_goals.length === 1 && (
+                <div className="text-[11px] text-slate-300 bg-slate-800/50 p-2 rounded-lg border border-slate-700/50">
+                  Objetivo afectado: <strong className="text-white">{invasionData.affected_goals[0].name}</strong> ({formatMoney(invasionData.affected_goals[0].reserved_amount, currency)} reservados).
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setInvasionData(null)}
+                  className="px-3 py-2 rounded-xl text-xs bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition"
+                >
+                  Modificar monto
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleExecuteTransaction(true, chosenGoalId)}
+                  disabled={isSubmitting}
+                  className="inline-flex items-center gap-1.5 bg-amber-600 hover:bg-amber-500 text-white rounded-xl px-3.5 py-2 text-xs font-semibold transition shadow-sm"
+                >
+                  Confirmar y descontar de ahorros
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Submit */}
-          <div className="pt-3">
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className={`w-full py-3 rounded-xl text-white font-bold text-sm shadow-lg transition active:scale-[0.99] flex items-center justify-center gap-2 disabled:opacity-50 ${
-                mode === 'ingreso'
-                  ? 'bg-emerald-600 hover:bg-emerald-500 shadow-emerald-600/25'
-                  : mode === 'hormiga'
-                  ? 'bg-amber-600 hover:bg-amber-500 shadow-amber-600/25'
-                  : 'bg-indigo-600 hover:bg-indigo-500 shadow-indigo-600/25'
-              }`}
-            >
-              <Check className="w-4 h-4" />
-              <span>Guardar {mode === 'ingreso' ? 'Ingreso' : mode === 'hormiga' ? 'Gasto Hormiga' : 'Gasto'}</span>
-            </button>
-          </div>
+          {!invasionData && (
+            <div className="pt-3">
+              <button
+                type="submit"
+                disabled={isSubmitting}
+                className={`w-full py-3 rounded-xl text-white font-bold text-sm shadow-lg transition active:scale-[0.99] flex items-center justify-center gap-2 disabled:opacity-50 ${
+                  mode === 'ingreso'
+                    ? 'bg-emerald-600 hover:bg-emerald-500 shadow-emerald-600/25'
+                    : mode === 'hormiga'
+                    ? 'bg-amber-600 hover:bg-amber-500 shadow-amber-600/25'
+                    : 'bg-indigo-600 hover:bg-indigo-500 shadow-indigo-600/25'
+                }`}
+              >
+                <Check className="w-4 h-4" />
+                <span>Guardar {mode === 'ingreso' ? 'Ingreso' : mode === 'hormiga' ? 'Gasto Hormiga' : 'Gasto'}</span>
+              </button>
+            </div>
+          )}
         </form>
       </div>
     </div>

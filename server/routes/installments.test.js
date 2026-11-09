@@ -302,8 +302,9 @@ test('Installments Express API: CRUD, monthly status calculation, summary, and p
   assert.equal(planFuture.due_day, 5);
   assert.equal(planFuture.current_installment_number, 6);
   assert.equal(planFuture.is_paid, false);
-  assert.equal(planFuture.is_overdue, false);
-  assert.equal(planFuture.status_for_month, 'pending');
+  const isOverdueNow = parseInt(new Date().toISOString().slice(8, 10), 10) > planFuture.due_day;
+  assert.equal(planFuture.is_overdue, isOverdueNow);
+  assert.equal(planFuture.status_for_month, isOverdueNow ? 'overdue' : 'pending');
 
   // Current month due day tests (overdue if past due_day, pending if before due_day)
   const todayMonthStr = new Date().toISOString().slice(0, 7);

@@ -1,25 +1,27 @@
 import React, { useState } from 'react';
+import { AlertTriangle } from 'lucide-react';
 import { ModalShell, Field, inputClass, primaryButtonClass, secondaryButtonClass, ErrorBox, WarningBox } from '../../common/ui';
 import { CURRENCIES, todayISO } from '../labels';
 import { formatMoney, normalizeDecimalInput } from '../../../utils/format';
 import { createAccountAdjustment } from '../../../services/api';
 
-export default function AdjustmentModal({ accounts = [], defaultAccountId, onClose, onSaved }) {
+export default function AdjustmentModal({ accounts = [], defaultAccountId = null, onClose, onSaved }) {
   const activeAccounts = accounts.filter((a) => a.is_active);
-  const defaultIsActive = defaultAccountId && activeAccounts.some((a) => String(a.id) === String(defaultAccountId));
 
   const [accountId, setAccountId] = useState(
-    defaultIsActive ? String(defaultAccountId) : (activeAccounts[0]?.id ? String(activeAccounts[0].id) : '')
+    defaultAccountId ? String(defaultAccountId) : (activeAccounts[0]?.id ? String(activeAccounts[0].id) : '')
   );
-  const [kind, setKind] = useState('adjustment');
   const [currency, setCurrency] = useState('ARS');
   const [amount, setAmount] = useState('');
+  const [kind, setKind] = useState('adjustment');
   const [date, setDate] = useState(todayISO());
   const [notes, setNotes] = useState('');
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(null);
   const [savedWarnings, setSavedWarnings] = useState(null);
+  const [invasionData, setInvasionData] = useState(null);
+  const [chosenGoalId, setChosenGoalId] = useState(null);
 
   const selectedAccount = accounts.find((a) => String(a.id) === String(accountId));
   const currentBalance = selectedAccount?.balances?.[currency] || 0;
@@ -27,8 +29,7 @@ export default function AdjustmentModal({ accounts = [], defaultAccountId, onClo
   const numAmount = normAmount ? Number(normAmount) : 0;
   const resultingBalance = currentBalance + numAmount;
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
+  const executeAdjustment = async (allowGoalDeduction = false, chosenGoalIdParam = null) => {
     if (!accountId) {
       setError('Seleccioná una cuenta.');
       return;
@@ -41,20 +42,37 @@ export default function AdjustmentModal({ accounts = [], defaultAccountId, onClo
     setSaving(true);
 
     try {
-      const res = await createAccountAdjustment(Number(accountId), {
+      const payload = {
         currency,
         amount: Number(normAmount),
         date,
         notes: notes.trim(),
         kind
-      });
+      };
+
+      if (allowGoalDeduction) {
+        payload.allow_goal_deduction = true;
+        if (chosenGoalIdParam) {
+          payload.goal_deductions = [{ goal_id: chosenGoalIdParam, amount: invasionData?.invasion_amount }];
+        }
+      }
+
+      const res = await createAccountAdjustment(Number(accountId), payload);
 
       setSaving(false);
       if (!res.success) {
+        if (res.code === 'GOAL_RESERVE_INVASION' || res.requires_confirmation) {
+          setInvasionData(res);
+          if (res.affected_goals && res.affected_goals.length > 0) {
+            setChosenGoalId(res.affected_goals[0].id);
+          }
+          return;
+        }
         setError(res.error || 'No se pudo guardar el ajuste.');
         return;
       }
 
+      setInvasionData(null);
       onSaved();
       if (res.warnings && res.warnings.length > 0) {
         setSavedWarnings(res.warnings);
@@ -65,6 +83,11 @@ export default function AdjustmentModal({ accounts = [], defaultAccountId, onClo
       setSaving(false);
       setError(err.message || 'Error de conexión.');
     }
+  };
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    executeAdjustment(false);
   };
 
   if (savedWarnings !== null) {
@@ -91,7 +114,10 @@ export default function AdjustmentModal({ accounts = [], defaultAccountId, onClo
           <Field label="Cuenta">
             <select
               value={accountId}
-              onChange={(e) => setAccountId(e.target.value)}
+              onChange={(e) => {
+                setAccountId(e.target.value);
+                setInvasionData(null);
+              }}
               className={inputClass}
             >
               {activeAccounts.map((a) => (
@@ -118,7 +144,10 @@ export default function AdjustmentModal({ accounts = [], defaultAccountId, onClo
           <Field label="Moneda">
             <select
               value={currency}
-              onChange={(e) => setCurrency(e.target.value)}
+              onChange={(e) => {
+                setCurrency(e.target.value);
+                setInvasionData(null);
+              }}
               className={inputClass}
             >
               {CURRENCIES.map((c) => (
@@ -135,7 +164,10 @@ export default function AdjustmentModal({ accounts = [], defaultAccountId, onClo
               inputMode="decimal"
               required
               value={amount}
-              onChange={(e) => setAmount(e.target.value)}
+              onChange={(e) => {
+                setAmount(e.target.value);
+                setInvasionData(null);
+              }}
               className={inputClass}
               placeholder="0,00"
             />
@@ -153,6 +185,66 @@ export default function AdjustmentModal({ accounts = [], defaultAccountId, onClo
             <span className="font-semibold text-slate-200">{formatMoney(resultingBalance, currency)}</span>
           </div>
         </div>
+
+        {/* Panel de Invasión de Ahorros Reservados */}
+        {invasionData && (
+          <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-3.5 space-y-3">
+            <div className="flex items-start gap-2 text-xs text-amber-300">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-semibold">Este ajuste negativo supera tu saldo disponible</p>
+                <p className="text-[11px] text-amber-200/90 mt-0.5">
+                  Saldo disponible en {selectedAccount?.name}: <strong>{formatMoney(invasionData.available_balance, currency)}</strong>.
+                  Para aplicar este ajuste, se utilizará el disponible y se descontarán{' '}
+                  <strong className="text-white">{formatMoney(invasionData.invasion_amount, currency)}</strong> de tus ahorros reservados.
+                </p>
+              </div>
+            </div>
+
+            {invasionData.affected_goals && invasionData.affected_goals.length > 1 && (
+              <div className="space-y-1.5 pt-2 border-t border-amber-500/20 text-xs">
+                <label className="block text-[11px] font-medium text-slate-300">
+                  ¿De qué objetivo preferís descontar primero?
+                </label>
+                <select
+                  value={chosenGoalId || ''}
+                  onChange={(e) => setChosenGoalId(Number(e.target.value))}
+                  className={inputClass}
+                >
+                  {invasionData.affected_goals.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name} — Reservado: {formatMoney(g.reserved_amount, currency)} (Meta: {g.target_date || 'Sin fecha'})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {invasionData.affected_goals && invasionData.affected_goals.length === 1 && (
+              <div className="text-[11px] text-slate-300 bg-slate-800/50 p-2 rounded-lg border border-slate-700/50">
+                Objetivo afectado: <strong className="text-white">{invasionData.affected_goals[0].name}</strong> ({formatMoney(invasionData.affected_goals[0].reserved_amount, currency)} reservados).
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setInvasionData(null)}
+                className={secondaryButtonClass}
+              >
+                Modificar monto
+              </button>
+              <button
+                type="button"
+                onClick={() => executeAdjustment(true, chosenGoalId)}
+                disabled={saving}
+                className="inline-flex items-center gap-1.5 bg-amber-600 hover:bg-amber-500 text-white rounded-xl px-3.5 py-2 text-xs font-semibold transition shadow-sm"
+              >
+                Confirmar y descontar de ahorros
+              </button>
+            </div>
+          </div>
+        )}
 
         <Field label="Fecha">
           <input
@@ -183,13 +275,15 @@ export default function AdjustmentModal({ accounts = [], defaultAccountId, onClo
           >
             Cancelar
           </button>
-          <button
-            type="submit"
-            disabled={saving || !normAmount || Number(normAmount) === 0}
-            className={primaryButtonClass}
-          >
-            {saving ? 'Guardando...' : 'Guardar'}
-          </button>
+          {!invasionData && (
+            <button
+              type="submit"
+              disabled={saving || !normAmount || Number(normAmount) === 0}
+              className={primaryButtonClass}
+            >
+              {saving ? 'Guardando...' : 'Guardar'}
+            </button>
+          )}
         </div>
       </form>
     </ModalShell>

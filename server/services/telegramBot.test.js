@@ -49,8 +49,12 @@ import {
   buildFixedExpensesListMessage,
   syncTelegramBotCommands,
   isReceiptDocument,
-  handleTelegramMessage
+  handleTelegramMessage,
+  formatObjetivosMessage,
+  deleteTransactionById
 } from './telegramBot.js';
+import { createSavingsGoal, getSavingsGoalById } from './savingsGoalsService.js';
+import { insertMovement } from '../utils/ledger.js';
 
 test('TelegramBot: getTelegramBotStatus returns expected shape', () => {
   const status = getTelegramBotStatus();
@@ -1622,6 +1626,215 @@ test('TelegramBot: handleTelegramMessage responds to /ritmo and /pacing commands
 
     assert.equal(sentMessages.length, 1);
     assert.ok(sentMessages[0].text.includes('/ritmo'));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+
+test('TelegramBot: formatObjetivosMessage returns friendly empty message when no active goals exist', () => {
+  // Clear any existing active goals from test db
+  db.prepare("UPDATE savings_goals SET status = 'completed' WHERE status = 'active'").run();
+
+  const msg = formatObjetivosMessage();
+  assert.ok(msg.includes('No tenés objetivos de ahorro activos'));
+  assert.ok(msg.includes('pestaña *Objetivos*'));
+});
+
+test('TelegramBot: formatObjetivosMessage formats active goals with pacing, progress and quota', () => {
+  const goalRes = createSavingsGoal({
+    name: 'Viaje a Japón Bot',
+    target_amount: 1000000,
+    currency: 'ARS',
+    target_date: '2028-12-31',
+    category: 'viajes',
+    priority: 'high'
+  });
+
+  const msg = formatObjetivosMessage();
+  assert.ok(msg.includes('Tus Objetivos de Ahorro Activos'));
+  assert.ok(msg.includes('Viaje a Japón Bot'));
+  assert.ok(msg.includes('Ahorrado:'));
+  assert.ok(msg.includes('1.000.000'));
+});
+
+test('TelegramBot: handleTelegramMessage responds to /objetivos, /metas and includes /objetivos in /ayuda', async () => {
+  const originalFetch = globalThis.fetch;
+  let sentMessages = [];
+  globalThis.fetch = async (url, opts) => {
+    if (url.includes('/sendMessage')) {
+      const payload = JSON.parse(opts.body);
+      sentMessages.push(payload);
+      return {
+        ok: true,
+        json: async () => ({ ok: true, result: { message_id: 2001 } })
+      };
+    }
+    return { ok: true, json: async () => ({ ok: true }) };
+  };
+
+  try {
+    // 1. /objetivos command
+    await handleTelegramMessage({
+      message_id: 101,
+      chat: { id: '654321' },
+      from: { id: '654321' },
+      text: '/objetivos',
+      date: Math.floor(Date.now() / 1000)
+    }, 'fake_token', '654321');
+
+    assert.equal(sentMessages.length, 1);
+    assert.ok(sentMessages[0].text.includes('Objetivos de Ahorro'));
+
+    // 2. /metas alias
+    sentMessages = [];
+    await handleTelegramMessage({
+      message_id: 102,
+      chat: { id: '654321' },
+      from: { id: '654321' },
+      text: '/metas',
+      date: Math.floor(Date.now() / 1000)
+    }, 'fake_token', '654321');
+
+    assert.equal(sentMessages.length, 1);
+    assert.ok(sentMessages[0].text.includes('Objetivos de Ahorro'));
+
+    // 3. /ayuda includes /objetivos
+    sentMessages = [];
+    await handleTelegramMessage({
+      message_id: 103,
+      chat: { id: '654321' },
+      from: { id: '654321' },
+      text: '/ayuda',
+      date: Math.floor(Date.now() / 1000)
+    }, 'fake_token', '654321');
+
+    assert.equal(sentMessages.length, 1);
+    assert.ok(sentMessages[0].text.includes('/objetivos'));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('TelegramBot: expense insertion invading reserves creates auto_deduct movement and notice, and undo restores reserve', async () => {
+  // 1. Setup account and goal
+  const accRes = db.prepare("INSERT INTO accounts (name, type, include_in_portfolio, is_active) VALUES ('Banco Meta Bot', 'bank', 0, 1)").run();
+  const accId = Number(accRes.lastInsertRowid);
+
+  const todayStr = new Date().toISOString().slice(0, 10);
+
+  // Credit 10,000 ARS initial balance
+  insertMovement({
+    account_id: accId,
+    currency: 'ARS',
+    amount: 10000,
+    kind: 'opening',
+    ref_type: null,
+    ref_id: null,
+    date: todayStr,
+    notes: 'Saldo inicial para test de reserva'
+  });
+
+  // Create goal with 8,000 ARS initial contribution in this account
+  const goalRes = createSavingsGoal({
+    name: 'Fondo Emergencia Bot',
+    target_amount: 50000,
+    currency: 'ARS',
+    target_date: '2029-01-01',
+    initial_contribution: {
+      account_id: accId,
+      amount: 8000
+    }
+  });
+  const goal = goalRes.goal;
+
+  // Available liquidity: 10,000 total - 8,000 reserved = 2,000 available
+  const goalBefore = getSavingsGoalById(goal.id);
+  assert.equal(goalBefore.reserved_current, 8000);
+
+  // 2. Register expense of 5,000 ARS from 'Banco Meta Bot' via Telegram message
+  const originalFetch = globalThis.fetch;
+  let sentMessages = [];
+  globalThis.fetch = async (url, opts) => {
+    if (url.includes('/sendMessage')) {
+      const payload = JSON.parse(opts.body);
+      sentMessages.push(payload);
+      return {
+        ok: true,
+        json: async () => ({ ok: true, result: { message_id: 3001 } })
+      };
+    }
+    return { ok: true, json: async () => ({ ok: true }) };
+  };
+
+  try {
+    await handleTelegramMessage({
+      message_id: 201,
+      chat: { id: '777888' },
+      from: { id: '777888' },
+      text: 'Gasto 5000 Farmacia con Banco Meta Bot',
+      date: Math.floor(Date.now() / 1000)
+    }, 'fake_token', '777888');
+
+    assert.equal(sentMessages.length, 1);
+    const receiptText = sentMessages[0].text;
+    assert.ok(receiptText.includes('Farmacia'));
+    assert.ok(receiptText.includes('5.000'));
+    // Must include invasion notice!
+    assert.ok(receiptText.includes('Aviso de Ahorros:'));
+    assert.ok(receiptText.includes('Fondo Emergencia Bot'));
+
+    // Check inline keyboard with undo button
+    const replyMarkup = sentMessages[0].reply_markup;
+    assert.ok(replyMarkup?.inline_keyboard?.[0]?.[0]?.callback_data?.startsWith('tx_del:'));
+    const txId = Number(replyMarkup.inline_keyboard[0][0].callback_data.split(':')[1]);
+
+    // Check that savings_goal_movements has an auto_deduct row for 3,000 ARS
+    const autoDeduct = db.prepare("SELECT * FROM savings_goal_movements WHERE transaction_id = ? AND kind = 'auto_deduct'").get(txId);
+    assert.ok(autoDeduct);
+    assert.equal(autoDeduct.amount, 3000);
+    assert.equal(autoDeduct.goal_id, goal.id);
+
+    // Goal reserved balance was reduced by 3,000 -> 5,000
+    const goalAfterExpense = getSavingsGoalById(goal.id);
+    assert.equal(goalAfterExpense.reserved_current, 5000);
+
+    // 3. User clicks [Deshacer] (tx_del)
+    let callbackAnswer = null;
+    let editedMessageText = null;
+    globalThis.fetch = async (url, opts) => {
+      if (url.includes('/answerCallbackQuery')) {
+        callbackAnswer = JSON.parse(opts.body);
+        return { ok: true, json: async () => ({ ok: true }) };
+      }
+      if (url.includes('/editMessageText')) {
+        editedMessageText = JSON.parse(opts.body);
+        return { ok: true, json: async () => ({ ok: true }) };
+      }
+      return { ok: true, json: async () => ({ ok: true }) };
+    };
+
+    await handleTelegramCallbackQuery({
+      id: 'cb_query_999',
+      from: { id: '777888' },
+      message: { message_id: 3001, chat: { id: '777888' } },
+      data: `tx_del:${txId}`
+    }, 'fake_token', '777888');
+
+    assert.ok(callbackAnswer);
+    assert.ok(editedMessageText);
+    assert.ok(editedMessageText.text.includes('Movimiento eliminado'));
+
+    // Verify transaction deleted from db
+    const txInDb = db.prepare("SELECT * FROM transactions WHERE id = ?").get(txId);
+    assert.equal(txInDb, undefined);
+
+    // Verify auto_deduct was deleted and goal reserve restored back to 8,000!
+    const remainingDeducts = db.prepare("SELECT * FROM savings_goal_movements WHERE transaction_id = ?").all(txId);
+    assert.equal(remainingDeducts.length, 0);
+
+    const goalRestored = getSavingsGoalById(goal.id);
+    assert.equal(goalRestored.reserved_current, 8000);
   } finally {
     globalThis.fetch = originalFetch;
   }

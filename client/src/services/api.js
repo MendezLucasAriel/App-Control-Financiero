@@ -525,4 +525,22 @@ export async function fetchPacing(params = {}) {
   return res.json();
 }
 
+// ---------------- Objetivos de Ahorro (O1 / O2) ----------------
+export async function fetchSavingsGoals(params = {}) {
+  const res = await fetch(`${API_BASE}/savings-goals${buildQuery(params)}`);
+  return res.json();
+}
+export async function fetchSavingsGoal(id) {
+  const res = await fetch(`${API_BASE}/savings-goals/${id}`);
+  return res.json();
+}
+export const createSavingsGoal = (data) => sendJson('POST', `${API_BASE}/savings-goals`, data);
+export const updateSavingsGoal = (id, data) => sendJson('PUT', `${API_BASE}/savings-goals/${id}`, data);
+export const contributeToSavingsGoal = (id, data) => sendJson('POST', `${API_BASE}/savings-goals/${id}/contribute`, data);
+export const withdrawFromSavingsGoal = (id, data) => sendJson('POST', `${API_BASE}/savings-goals/${id}/withdraw`, data);
+export const spendFromSavingsGoal = (id, data) => sendJson('POST', `${API_BASE}/savings-goals/${id}/spend`, data);
+export const cancelSavingsGoal = (id, data) => sendJson('POST', `${API_BASE}/savings-goals/${id}/cancel`, data);
+export const deleteSavingsGoal = (id) => sendJson('DELETE', `${API_BASE}/savings-goals/${id}`);
 
+export const getSavingsGoals = fetchSavingsGoals;
+export const getSavingsGoal = fetchSavingsGoal;

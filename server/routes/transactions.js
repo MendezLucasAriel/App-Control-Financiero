@@ -1,5 +1,6 @@
 import { Router } from 'express';
-import { db } from '../db.js';
+import { db, withTransaction } from '../db.js';
+import { checkAndApplyReserveInvasion } from '../services/savingsGoalsService.js';
 import { resolveTransactionAccount } from '../utils/paymentMethods.js';
 import { roundMoney } from '../utils/decimal.js';
 
@@ -84,7 +85,9 @@ router.post('/', (req, res) => {
       fixed_expense_id,
       receipt_url,
       extracted_data_json,
-      account_id
+      account_id,
+      allow_goal_deduction,
+      goal_deductions
     } = req.body;
 
     if (!type || amount === undefined || !date) {
@@ -110,30 +113,72 @@ router.post('/', (req, res) => {
       finalPaymentMethod = 'Mercado Pago';
     }
 
-    const stmt = db.prepare(`
-      INSERT INTO transactions (
-        type, amount, currency, date, time, category_id, subdivision_id,
-        description, payment_method, is_microexpense, fixed_expense_id,
-        receipt_url, extracted_data_json, account_id
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `);
+    const finalAmount = roundMoney(Number(amount), finalCurrency);
 
-    const info = stmt.run(
-      type,
-      roundMoney(Number(amount), finalCurrency),
-      finalCurrency,
-      date,
-      time || null,
-      category_id || null,
-      subdivision_id || null,
-      description ? description.trim() : '',
-      finalPaymentMethod,
-      is_microexpense ? 1 : 0,
-      fixed_expense_id || null,
-      receipt_url || null,
-      extracted_data_json ? (typeof extracted_data_json === 'string' ? extracted_data_json : JSON.stringify(extracted_data_json)) : null,
-      resolved.accountId
-    );
+    let invasionCheck = { invaded: false, warnings: [] };
+    if (type === 'gasto' && resolved.accountId) {
+      invasionCheck = checkAndApplyReserveInvasion({
+        account_id: resolved.accountId,
+        currency: finalCurrency,
+        amount_needed: finalAmount,
+        allow_goal_deduction: false,
+        date
+      });
+
+      if (invasionCheck.requires_confirmation && !allow_goal_deduction) {
+        return res.status(409).json({
+          success: false,
+          code: 'GOAL_RESERVE_INVASION',
+          message: `El gasto de ${finalAmount} ${finalCurrency} invade ${invasionCheck.invasion_amount} ${finalCurrency} reservados en objetivos de ahorro. Confirmá para deducir automáticamente de tus metas o ajustá el monto.`,
+          error: `El gasto de ${finalAmount} ${finalCurrency} invade ${invasionCheck.invasion_amount} ${finalCurrency} reservados en objetivos de ahorro.`,
+          ...invasionCheck
+        });
+      }
+    }
+
+    let invasionResult = { invaded: false, warnings: [] };
+    const txId = withTransaction(() => {
+      const stmt = db.prepare(`
+        INSERT INTO transactions (
+          type, amount, currency, date, time, category_id, subdivision_id,
+          description, payment_method, is_microexpense, fixed_expense_id,
+          receipt_url, extracted_data_json, account_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+
+      const info = stmt.run(
+        type,
+        finalAmount,
+        finalCurrency,
+        date,
+        time || null,
+        category_id || null,
+        subdivision_id || null,
+        description ? description.trim() : '',
+        finalPaymentMethod,
+        is_microexpense ? 1 : 0,
+        fixed_expense_id || null,
+        receipt_url || null,
+        extracted_data_json ? (typeof extracted_data_json === 'string' ? extracted_data_json : JSON.stringify(extracted_data_json)) : null,
+        resolved.accountId
+      );
+      const id = Number(info.lastInsertRowid);
+
+      if (type === 'gasto' && resolved.accountId && allow_goal_deduction && invasionCheck.invaded) {
+        invasionResult = checkAndApplyReserveInvasion({
+          account_id: resolved.accountId,
+          currency: finalCurrency,
+          amount_needed: finalAmount,
+          allow_goal_deduction: true,
+          goal_deductions,
+          date,
+          invasion_amount: invasionCheck.invasion_amount,
+          ref_info: { transaction_id: id, notes: `Deducción por gasto: ${description ? description.trim() : 'transacción'}` }
+        });
+      }
+
+      return id;
+    });
 
     const created = db.prepare(`
       SELECT t.*,
@@ -145,9 +190,17 @@ router.post('/', (req, res) => {
       LEFT JOIN subdivisions s ON t.subdivision_id = s.id
       LEFT JOIN accounts a ON t.account_id = a.id
       WHERE t.id = ?
-    `).get(info.lastInsertRowid);
+    `).get(txId);
 
-    res.json({ success: true, data: created });
+    const response = { success: true, data: created };
+    if (invasionResult.warnings && invasionResult.warnings.length > 0) {
+      response.warnings = invasionResult.warnings;
+    }
+    if (invasionResult.deductions) {
+      response.goal_deductions = invasionResult.deductions;
+    }
+
+    res.json(response);
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }

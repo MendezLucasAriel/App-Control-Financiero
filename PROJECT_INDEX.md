@@ -3,7 +3,7 @@
 > **⚠️ PROTOCOLO OBLIGATORIO DE MANTENIMIENTO PARA LA IA (Antigravity):**
 > Este documento es la fuente de verdad arquitectónica del proyecto. Cada vez que desarrollemos o modifiquemos una funcionalidad, agreguemos endpoints, creemos componentes o alteremos el esquema de base de datos, **la IA DEBE actualizar este archivo** para mantener sincronizado el mapa de navegación rápido y evitar inspecciones de carpetas innecesarias o pérdida de contexto entre sesiones.
 >
-> *Última actualización: 2026-10-27 (Cartera C5 completada: Bloques B1 a B5 - Pipeline Multi-Feeder SEC EDGAR/Yahoo, Motor DCF 6 Regímenes con Reverse DCF, Orquestador LLM de 3 Pasadas con Gobernanza, Interfaz Dual e Historial Persistente)*
+> *Última actualización: 2026-11-08 (Objetivos de Ahorro O3 completada: Desglose de reservas en Cuentas, confirmación interactiva de invasión en modales y Copiloto de Telegram con /objetivos y [Deshacer])*
 
 ---
 
@@ -37,6 +37,7 @@ Control-Financiero-AntiGravity/
 │   │   └── tasks_v2/               # Tareas atómicas históricas v2 (T1..T6)
 │   ├── plan-cartera/               # Plan de implementación modular del nuevo módulo Cartera de Inversiones
 │   ├── plan-inversiones/           # Planes y especificaciones del módulo previo
+│   ├── plan-objetivos/             # Plan modular de Objetivos de Ahorro (00_FLUJO_DE_TRABAJO y fases O1..O3)
 │   ├── plan-pacing/                # Plan de Pacing de Gastos y Predicción Mensual
 │   └── plan-runway/                # Plan de implementación del módulo de Runway de Emergencia y desendeudamiento
 ├── SECURITY_AUDIT.md               # Informe de auditoría de seguridad, vulnerabilidades y plan de mitigación
@@ -96,6 +97,8 @@ Control-Financiero-AntiGravity/
 │   │   ├── runway.test.js          # Tests unitarios y de integración de Runway de Emergencia
 │   │   ├── pacing.js               # Endpoints REST de ritmo de gasto mensual y proyección (pacing) consumiendo el servicio modular pacingService
 │   │   ├── pacing.test.js          # Tests unitarios y de integración de Pacing y proyección de gasto
+│   │   ├── savingsGoals.js         # Endpoints REST de Objetivos de Ahorro (/api/savings-goals: listado con pacing y resumen, detalle, aportes directos/FX, retiros, gastos y cancelación)
+│   │   ├── savingsGoals.test.js    # Tests de integración HTTP de endpoints de objetivos de ahorro y blindaje de cuentas/transacciones ante invasión de reservas
 │   │   └── cartera.test.js         # Tests de integración HTTP de catálogo, enriquecimiento externo, categorías y watchlists
 │   ├── services/
 │   │   ├── accountQueries.js       # Consultas de cuentas, cotizaciones y settings (desacopladas de cartera)
@@ -137,10 +140,12 @@ Control-Financiero-AntiGravity/
 │   │   ├── portfolioQueries.js     # [Módulo viejo Inversiones] Posiciones valuadas (loadPositions); re-exporta funciones migradas a accountQueries.js
 │   │   ├── positions.js            # Lógica pura de replay de posiciones on-the-fly con desempate por hora, valuación de mercado/costo y montos de trade
 │   │   ├── positions.test.js       # Tests unitarios de replay de posiciones, valuación de cartera y re-exports
+│   │   ├── savingsGoalsService.js  # Motor contable de bolsillos virtuales y reservas de ahorro vinculadas a cuentas reales: reservas y disponibles por cuenta/objetivo, pacing dual cronograma/real, aportes con conversión FX automática, retiros, imputación de gastos, cancelación y deducción en cascada por invasión de reservas
+│   │   ├── savingsGoalsService.test.js # Tests unitarios de reservas, cálculo de ritmo de ahorro, pacing semáforos, cancelaciones y deducción en cascada
 │   │   ├── reminderScheduler.js    # Programador y monitor de alertas de vencimiento de gastos fijos y cuotas por Telegram (umbrales de 7d, 3d, 24h y día de vencimiento, consolidación de mensajes, ventana horaria 09:00-21:00 ART y deduplicación persistente en SQLite) junto con notificaciones proactivas: resumen semanal dominical, alerta de presupuesto y monitor proactivo de hitos de pacing de variables (50%, 75%, 100%, 125%+) con salto inteligente anti-spam y diagnóstico formal
 │   │   ├── reminderScheduler.test.js # Tests unitarios de cálculo de fechas, límites de mes, umbrales, ventana horaria, consolidación de avisos, resumen semanal dominical, alerta de ritmo de presupuesto y deduplicación
-│   │   ├── telegramBot.js          # Servicio de bot de Telegram: copiloto financiero con consultas rápidas (/cuentas con saldos y liquidez multimoneda, /tarjetas con ciclos, consumos y cierres, /ritmo y /pacing para consulta instantánea bajo demanda del estado exclusivo de gastos variables con 5 viñetas y diagnóstico objetivo, /hormiga con desglose de microgastos, /fijos con flujo interactivo en 2 toques para pagar con medio asignado u otra cuenta registrada y deshacer), long polling nativo, parseo heurístico con aprendizaje histórico, carga de compras en cuotas (texto/audio) con detección diacrítica insensible a acentos de tarjetas y asignación closest-match, transferencias entre cuentas (/transferir y lenguaje natural), OCR de comprobantes (fotos o documentos PDF) vía Gemini, notas de voz con Whisper, teclados inline interactivos ([Deshacer] / [Editar categoría con subcategorías y medios] / [Cambiar tarjeta en cuotas con selector y creación intencional] / [Selección de cuotas]), comandos (/resumen, /movimientos, /deshacer) y persistencia con timestamp original de Telegram
-│   │   ├── telegramBot.test.js     # Tests unitarios de estado, test de token, parseo de texto, detección diacrítica y cálculo de cuotas/fechas de ciclo, selector interactivo de tarjetas, transferencias, comandos de consulta (/cuentas, /tarjetas, /hormiga, /fijos), detección de documentos PDF/imágenes, lifecycle, teclados inline, recibos y callbacks
+│   │   ├── telegramBot.js          # Servicio de bot de Telegram: copiloto financiero con consultas rápidas (/cuentas con saldos y liquidez multimoneda, /objetivos y /metas para estado, ritmo y avance de objetivos de ahorro, /tarjetas con ciclos, consumos y cierres, /ritmo y /pacing para consulta instantánea bajo demanda del estado exclusivo de gastos variables con 5 viñetas y diagnóstico objetivo, /hormiga con desglose de microgastos, /fijos con flujo interactivo en 2 toques para pagar con medio asignado u otra cuenta registrada y deshacer), long polling nativo, parseo heurístico con aprendizaje histórico, carga de compras en cuotas (texto/audio) con detección diacrítica insensible a acentos de tarjetas y asignación closest-match, transferencias entre cuentas (/transferir y lenguaje natural), deducción automática de reservas de ahorro en gastos con aviso en el recibo de Telegram y reversión íntegra de reservas al pulsar [Deshacer], OCR de comprobantes (fotos o documentos PDF) vía Gemini, notas de voz con Whisper, teclados inline interactivos ([Deshacer] / [Editar categoría con subcategorías y medios] / [Cambiar tarjeta en cuotas con selector y creación intencional] / [Selección de cuotas]), comandos (/resumen, /movimientos, /deshacer) y persistencia con timestamp original de Telegram
+│   │   ├── telegramBot.test.js     # Tests unitarios de estado, test de token, parseo de texto, detección diacrítica y cálculo de cuotas/fechas de ciclo, selector interactivo de tarjetas, transferencias, comandos de consulta (/cuentas, /objetivos, /metas, /tarjetas, /hormiga, /fijos), invasión de reservas de objetivos con auto_deduct en recibos y reversión con [Deshacer], detección de documentos PDF/imágenes, lifecycle, teclados inline, recibos y callbacks
 │   │   ├── whisperService.js       # Servicio modular de transcripción con Whisper.cpp (GPU Vulkan AMD/NVIDIA/Intel, fallback CPU con -ng, modelo medium.bin/small.bin, prompt de sesgo in-context dinámico, diagnóstico y ffmpeg)
 │   │   └── whisperService.test.js  # Tests unitarios de configuración, parsing de dispositivos Vulkan, diagnósticos de hardware y prompt dinámico
 │   └── utils/
@@ -188,7 +193,7 @@ Control-Financiero-AntiGravity/
         │   │   └── ui.jsx          # Primitivas comunes de UI (ModalShell, Field, WarningBox, ErrorBox, SegmentedControl, clases de botones e inputs)
         │   ├── accounts/           # Componentes desacoplados del módulo de Cuentas
         │   │   ├── labels.js       # Constantes y etiquetas de cuentas, tipos de cuenta, cotizaciones y monedas
-        │   │   ├── AccountCard.jsx # Tarjeta individual de cuenta con saldos multimoneda, manija de arrastre y flechas de orden
+        │   │   ├── AccountCard.jsx # Tarjeta individual de cuenta con saldos multimoneda, desglose Total / Reservado / Disponible ante metas vinculadas, manija de arrastre y flechas de orden
         │   │   ├── AccountSelect.jsx # Selector opcional de cuenta para modales de carga de movimientos
         │   │   ├── NetWorthStrip.jsx # Franja resumen de patrimonio neto en el Dashboard
         │   │   ├── UsdAveragePanel.jsx # Panel y gráfico de costo y promedio ponderado del dólar
@@ -198,7 +203,17 @@ Control-Financiero-AntiGravity/
         │   │       ├── ConversionModal.jsx # Conversión/compra/venta de divisas (FX)
         │   │       ├── FxRateModal.jsx # Carga y consulta de cotizaciones de referencia
         │   │       ├── PaymentMethodMappingModal.jsx # Vinculación de medios de pago con cuentas (crear, vincular o ignorar)
-        │   │       └── TransferModal.jsx # Transferencias entre cuentas con comisiones
+        │   │       └── TransferModal.jsx # Transferencias entre cuentas con comisiones y confirmación interactiva de invasión de reservas (409)
+        │   ├── savingsGoals/       # Módulo de Objetivos de Ahorro (O1–O3)
+        │   │   ├── SavingsGoalsView.jsx # Vista principal de la pestaña Objetivos con KPIs consolidados por moneda, selector de estado y grilla reactiva
+        │   │   ├── SavingsGoalCard.jsx  # Tarjeta individual con barra dual (reservado vs gastado), marcador vertical a hoy, termómetro de ritmo/pacing y cuentas respaldatorias
+        │   │   └── modals/         # Modales de operaciones de objetivos
+        │   │       ├── GoalFormModal.jsx       # Alta y edición de objetivos con aporte inicial opcional y paleta de colores
+        │   │       ├── GoalContributeModal.jsx # Aporte directo o con conversión FX automática en vivo (CCL/MEP/Cripto/Manual)
+        │   │       ├── GoalWithdrawModal.jsx   # Retiro parcial hacia cuenta de origen respaldatoria
+        │   │       ├── GoalSpendModal.jsx      # Final Feliz: gasto real en transacciones imputado al objetivo liberando reservas sin reducir ahorro acumulado
+        │   │       ├── GoalCancelModal.jsx     # Cancelación de objetivo con devolución automática de reservas y resolución de gastos (pérdida total / reembolso 100% / reembolso parcial)
+        │   │       └── GoalHistoryModal.jsx    # Historial auditable de movimientos del objetivo con badges semánticos
         │   ├── cartera/            # Nuevo módulo integral de Cartera (C1–C5)
         │   │   ├── labels.js       # Constantes y etiquetas de clases de activos, monedas, calls, colores, proveedores, regímenes de DCF, lentes primarias, recomendaciones de IA y disclaimers
         │   │   ├── CarteraView.jsx # Vista contenedora con sub-pestañas (Catálogo, Watchlists y Operaciones), refresco con TTL 15m y barra de estado de rotación
@@ -233,10 +248,10 @@ Control-Financiero-AntiGravity/
         │           ├── TradeModal.jsx  # Compra y venta de activos con preview de PPP y validación de liquidez
         │           └── YieldModal.jsx  # Registro de rentas/dividendos con retención e ingreso espejo
         ├── services/
-        │   └── api.js              # Cliente HTTP centralizado con llamadas a todos los endpoints (incluye activos, trades, rentas, estrategias, vinculación de medios de pago, cola de mercado, deep-dive, runway y pacing)
+        │   └── api.js              # Cliente HTTP centralizado con llamadas a todos los endpoints (incluye activos, trades, rentas, estrategias, vinculación de medios de pago, cola de mercado, deep-dive, runway, pacing y objetivos de ahorro)
         └── utils/
             ├── format.js           # Formateadores de moneda (formatCurrency, formatMoney), cantidades (formatQuantity), porcentajes (formatPct), normalización decimal (normalizeDecimalInput) y cálculo de ciclo de cuotas (calculateInstallmentStartMonth)
-            └── viewModes.js        # Configuración de modos de vista (Simple, Estándar, Pro, Personalizado) y resolución de pestañas visibles en la barra superior
+            └── viewModes.js        # Configuración de modos de vista (Simple, Estándar, Pro, Personalizado) y resolución de pestañas visibles en la barra superior (incluyendo pestaña Objetivos)
 ```
 
 ---
@@ -280,6 +295,9 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 | `cartera_api_calls` | `id`, `provider` ('finnhub'\|'alphavantage'), `endpoint`, `symbol`, `status`, `called_at` | Registro de auditoría y presupuesto de llamadas a APIs externas. **Queda fuera del backup**. (`INDEX: provider, called_at`). |
 | `cartera_cedear_ratios` | `ticker` (PRIMARY KEY), `underlying_ticker`, `ratio_cedear`, `ratio_underlying`, `updated_at` | Tabla de ratios de conversión CEDEAR ↔ activo subyacente para cálculo de paridad, precio teórico en ARS, dólar implícito y spread vs CCL (sembrada con los tickers más representativos de BYMA). |
 | `cartera_llm_suggestions` | `id`, `asset_id` (FK -> cartera_assets.id ON DELETE CASCADE), `provider`, `model`, `verdict` ('BUY'|'HOLD'|'WAIT'|'SELL'), `target_horizon`, `confidence`, `suggested_target_price`, `suggested_action`, `thesis_summary`, `bull_points_json`, `bear_points_json`, `raw_response_json`, `final_recommendation`, `bull_case`, `bear_case`, `riesgos_ruina_json`, `delta_g5y_bps`, `delta_wacc_bps`, `cap_years`, `adjustment_rationale`, `base_intrinsic_value`, `stressed_intrinsic_value`, `reasoning_audit`, `status` ('pending'|'accepted'|'edited'|'dismissed'), `decided_at`, `created_at` | Registro auditable de sugerencias y auditorías de 3 pasadas generadas por LLMs con gobernanza estricta, horizonte CAP estresado y tracking de adopción/descarte humano (`INDEX: idx_cartera_llm_suggestions_asset` sobre `asset_id, created_at DESC`). |
+
+| `savings_goals` | `id`, `name`, `currency` ('ARS'|'USD'|'USDT'), `target_amount` (>0), `start_date` (YYYY-MM-DD), `target_date` (YYYY-MM-DD|NULL), `color`, `icon`, `status` ('active'|'completed'|'cancelled'), `notes`, `cancelled_at`, `cancel_resolution` ('total_loss'|'full_refund'|'partial_refund'|'no_spent'|NULL), `completed_at`, `display_order`, `created_at`, `updated_at` | Registro maestro de objetivos de ahorro y metas financieras. (`INDEX: idx_savings_goals_status` sobre `status`). |
+| `savings_goal_movements` | `id`, `goal_id` (FK -> savings_goals.id ON DELETE CASCADE), `account_id` (FK -> accounts.id ON DELETE RESTRICT), `currency` ('ARS'|'USD'|'USDT'), `amount` (>0), `kind` ('contribute'|'withdraw'|'spend'|'auto_deduct'|'cancel_release'|'refund'), `is_initial` (0|1), `transaction_id` (FK -> transactions.id ON DELETE SET NULL), `conversion_id` (FK -> currency_conversions.id ON DELETE SET NULL), `transfer_id` (FK -> account_transfers.id ON DELETE SET NULL), `date` (YYYY-MM-DD), `notes`, `created_at` | Libro diario contable de reservas, liberaciones, gastos y deducciones automáticas por objetivo y cuenta. (`INDEX: idx_sg_movements_goal` sobre `goal_id`, `idx_sg_movements_account` sobre `account_id`). |
 
 ### 2.1 🏛️ Data Lake de Mercado y Cola Asíncrona (`server/marketDb.js` → `data/market_fundamentals.db`)
 

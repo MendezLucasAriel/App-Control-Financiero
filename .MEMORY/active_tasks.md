@@ -8,6 +8,10 @@
 
 | Plan / Fase | Ruta del Plan | Estado | Bloque Actual | Responsable |
 | :--- | :--- | :---: | :---: | :---: |
+| `objetivos_o4` | `docs/plan-objetivos/O4_blindaje_contable_telegram_y_reordenamiento.md` | `DISEÑO` | `B1` | — |
+| `objetivos_o1` | `docs/plan-objetivos/O1_motor_contable_y_api.md` | `COMPLETADO` | Todos (B1..B3) | — |
+| `objetivos_o2` | `docs/plan-objetivos/O2_pestana_objetivos_y_tarjetas.md` | `COMPLETADO` | Todos (B1..B3) | — |
+| `objetivos_o3` | `docs/plan-objetivos/O3_integracion_cuentas_alertas_y_telegram.md` | `COMPLETADO` | Todos (B1..B3) | — |
 | `runway_pagos_adelantados` | `docs/plan-runway-pagos-adelantados` | `COMPLETADO` | Todos | — |
 | `telegram_pacing` | `docs/plan-telegram-pacing` | `COMPLETADO` | Todos | — |
 | `cartera_c5` | `docs/plan-cartera/C5_apis_dcf_llm.md` | `COMPLETADO` | Todos (B1..B5) | — |

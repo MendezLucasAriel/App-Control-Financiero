@@ -593,3 +593,14 @@ test('ReminderScheduler: checkAndSendPacingAlert enforces notification window, m
     db.prepare('DELETE FROM settings WHERE key = ?').run(settingKey);
   }
 });
+test('ReminderScheduler: budget alert deduplication key persists properly in settings', () => {
+  const testKey = 'budget_alert_sent_2099-01';
+  try {
+    db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES (?, datetime('now'))").run(testKey);
+    const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(testKey);
+    assert.ok(row?.value, 'Should store a valid datetime value');
+  } finally {
+    db.prepare('DELETE FROM settings WHERE key = ?').run(testKey);
+  }
+});
+
