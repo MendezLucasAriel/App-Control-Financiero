@@ -1,0 +1,40 @@
+{
+  "project_config": {
+    "root_dir": ".",
+    "protected_files": [
+      "tests/**",
+      "package.json",
+      "go.mod",
+      "go.sum",
+      "Cargo.toml",
+      "pyproject.toml",
+      ".env*"
+    ],
+    "global_invariants": [
+      "Invariante 1: Prohibido modificar o debilitar archivos de test o contratos de interfaces.",
+      "Invariante 2: Cero dependencias externas que no figuren en dependencias.json (prioridad a la biblioteca estándar).",
+      "Invariante 3: Manejo estricto y explícito de errores; prohibido silenciar excepciones o usar panic/exit no controlado.",
+      "Invariante 4: Nomenclatura auto-explicativa para variables de negocio; prohibido usar identificadores crípticos o genéricos.",
+      "Invariante 5: Resistencia a casos límite en tests: contemplar colecciones vacías (len=0), buffers con capacidad pero vacíos, valores nil y límites numéricos."
+    ]
+  },
+  "tasks": [
+    {
+      "id": "T1_servicio_ejemplo",
+      "tier": "cascade",
+      "dual_sample": true,
+      "target_file": "src/services/example_service.go",
+      "context_files": [
+        "src/domain/types.go",
+        "src/interfaces/storage.go"
+      ],
+      "skeleton": "package services\n\nimport (\n\t\"context\"\n\t\"errors\"\n)\n\ntype ExampleService struct{}\n\nfunc NewExampleService() *ExampleService {\n\treturn &ExampleService{}\n}\n\nfunc (s *ExampleService) Execute(ctx context.Context, id string) error {\n\t// TODO: Stub neutro inicial (retorna nil o valor por defecto sin romper compilación)\n\treturn nil\n}\n",
+      "prefill": "package services\n\nimport (\n\t\"context\"\n\t\"errors\"\n\t\"fmt\"\n)\n\n",
+      "spec": "Implementar en src/services/example_service.go la función Execute(ctx, id) validando que el ID no sea vacío (retornar error descriptivo si lo es), verificando cancelación de contexto (ctx.Err()), e invocando la lógica de negocio. Debe cumplir el contrato acordado sin alucinar dependencias externas no autorizadas.",
+      "test_cmd": "go test -v ./src/services -run \"^TestExampleService$\"",
+      "commit_msg": "feat(services): T1 implementar ExampleService con validación de contexto y argumentos",
+      "status": "PENDING"
+    }
+  ],
+  "version": "v1.0"
+}

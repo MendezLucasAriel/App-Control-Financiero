@@ -1,5 +1,14 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { Loader2, Plus, Edit3, Trash2, X, Check } from 'lucide-react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import {
+  Loader2,
+  Plus,
+  Edit3,
+  Trash2,
+  X,
+  Check,
+  Target,
+  Layers
+} from 'lucide-react';
 import {
   primaryButtonClass,
   secondaryButtonClass,
@@ -7,7 +16,7 @@ import {
 } from '../common/ui';
 import {
   assetClassLabel,
-    DEFAULT_CATEGORY_COLOR,
+  DEFAULT_CATEGORY_COLOR,
   LLM_DISCLAIMER
 } from './labels';
 import {
@@ -21,10 +30,13 @@ import {
   fetchWatchlistItems,
   deleteWatchlist,
   updateWatchlistItem,
-  removeWatchlistItem
+  removeWatchlistItem,
+  fetchAccounts,
+  fetchCarteraAssets
 } from '../../services/api';
 import WatchlistModal from './modals/WatchlistModal';
 import AddToWatchlistModal from './modals/AddToWatchlistModal';
+import TradeModal from './modals/TradeModal';
 
 export default function WatchlistsView({ reloadToken = 0 }) {
   const [watchlists, setWatchlists] = useState([]);
@@ -33,23 +45,38 @@ export default function WatchlistsView({ reloadToken = 0 }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
-  // Edición inline de nota
+  // Edición inline de nota / bitácora
   const [editingNoteAssetId, setEditingNoteAssetId] = useState(null);
   const [noteDraft, setNoteDraft] = useState('');
   const [savingNote, setSavingNote] = useState(false);
 
   // Modales
   const [watchlistModalOpen, setWatchlistModalOpen] = useState(false);
-  const [editingWatchlist, setEditingWatchlist] = useState(null); // null = nueva, object = renombrar
+  const [editingWatchlist, setEditingWatchlist] = useState(null);
   const [addToWatchlistModalOpen, setAddToWatchlistModalOpen] = useState(false);
+
+  // Modal para operar directamente desde la Watchlist
+  const [tradeModalOpen, setTradeModalOpen] = useState(false);
+  const [tradeModalInitial, setTradeModalInitial] = useState(null);
+  const [accounts, setAccounts] = useState([]);
+  const [allAssets, setAllAssets] = useState([]);
+
+  // Cuentas broker/exchange activas
+  const brokerAccounts = useMemo(() => {
+    return accounts.filter(
+      (a) => Boolean(a.is_active) && (a.type === 'broker' || a.type === 'exchange')
+    );
+  }, [accounts]);
 
   const loadData = useCallback(async (currentSelectedId = selectedWatchlistId) => {
     setLoading(true);
     setError(null);
     try {
-      const [wlRes, itemsRes] = await Promise.all([
+      const [wlRes, itemsRes, accRes, astRes] = await Promise.all([
         fetchWatchlists(),
-        fetchWatchlistItems(currentSelectedId)
+        fetchWatchlistItems(currentSelectedId),
+        fetchAccounts(),
+        fetchCarteraAssets()
       ]);
 
       let loadedWatchlists = [];
@@ -64,6 +91,14 @@ export default function WatchlistsView({ reloadToken = 0 }) {
         setItems(itemsRes.data || []);
       } else {
         setError(itemsRes.error || 'Error al cargar los activos de la watchlist.');
+      }
+
+      if (accRes?.success && Array.isArray(accRes.data)) {
+        setAccounts(accRes.data);
+      }
+
+      if (astRes?.success && Array.isArray(astRes.data)) {
+        setAllAssets(astRes.data);
       }
 
       // Si la watchlist seleccionada ya no existe, volver a "Todas"
@@ -164,31 +199,38 @@ export default function WatchlistsView({ reloadToken = 0 }) {
     }
   };
 
+  // Acción rápida para operar directamente un activo de la watchlist
+  const handleOpenTradeForAsset = (asset) => {
+    const primaryListing = asset.listings?.find((l) => l.is_primary) || asset.listings?.[0];
+    setTradeModalInitial(primaryListing ? { listing_id: primaryListing.id } : null);
+    setTradeModalOpen(true);
+  };
+
   return (
-    <div className="space-y-4">
-      {/* Selector de listas (chips) y botonera de acciones */}
-      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
-        {/* Chips de listas */}
+    <div className="space-y-6">
+      {/* Selector de listas (Pestañas) y Botonera Superior */}
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+        {/* Pestañas de Watchlists */}
         <div className="flex flex-wrap items-center gap-2 flex-1">
           <button
             type="button"
             onClick={() => setSelectedWatchlistId(null)}
-            className={`px-3 py-1.5 rounded-xl text-xs font-medium transition ${
+            className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition ${
               selectedWatchlistId === null
-                ? 'bg-emerald-600 text-white'
+                ? 'bg-emerald-600 text-white shadow-sm'
                 : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
             }`}
           >
-            Todas
+            Todas ({items.length})
           </button>
           {watchlists.map((wl) => (
             <button
               key={wl.id}
               type="button"
               onClick={() => setSelectedWatchlistId(wl.id)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-medium transition ${
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition ${
                 selectedWatchlistId === wl.id
-                  ? 'bg-emerald-600 text-white'
+                  ? 'bg-emerald-600 text-white shadow-sm'
                   : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
               }`}
             >
@@ -231,6 +273,7 @@ export default function WatchlistsView({ reloadToken = 0 }) {
             onClick={() => setAddToWatchlistModalOpen(true)}
             className={secondaryButtonClass}
           >
+            <Plus className="w-3.5 h-3.5" />
             Agregar activo
           </button>
 
@@ -250,16 +293,20 @@ export default function WatchlistsView({ reloadToken = 0 }) {
 
       {error && <ErrorBox message={error} />}
 
-      {/* Tabla de ítems / estados vacíos */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-x-auto">
+      {/* Tabla de Seguimiento / Radar */}
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
         {loading ? (
-          <div className="flex items-center justify-center py-12">
+          <div className="flex items-center justify-center py-20 text-slate-400">
             <Loader2 className="w-8 h-8 text-emerald-500 animate-spin" />
           </div>
         ) : watchlists.length === 0 ? (
-          <div className="text-center py-12 px-4 space-y-3">
-            <p className="text-slate-400 text-sm">
-              Todavía no creaste watchlists. Creá una, por ejemplo «Considerables» o «En el radar».
+          <div className="text-center py-16 px-4 space-y-3">
+            <Target className="w-10 h-10 text-slate-600 mx-auto" />
+            <h3 className="text-base font-semibold text-slate-300">
+              Todavía no creaste listas de seguimiento
+            </h3>
+            <p className="text-xs text-slate-500 max-w-sm mx-auto">
+              Las watchlists te permiten monitorear oportunidades de compra, seguir tesis y fijar puntos de entrada.
             </p>
             <button
               type="button"
@@ -270,252 +317,224 @@ export default function WatchlistsView({ reloadToken = 0 }) {
               className={primaryButtonClass}
             >
               <Plus className="w-4 h-4" />
-              Nueva watchlist
+              Crear mi primera watchlist
             </button>
           </div>
         ) : items.length === 0 ? (
-          <div className="text-center py-12 px-4 space-y-3">
-            <p className="text-slate-400 text-sm">
-              Esta watchlist está vacía. Agregá activos desde el catálogo.
+          <div className="text-center py-16 px-4 space-y-3">
+            <Layers className="w-10 h-10 text-slate-600 mx-auto" />
+            <h3 className="text-base font-semibold text-slate-300">
+              Esta lista está vacía
+            </h3>
+            <p className="text-xs text-slate-500 max-w-sm mx-auto">
+              Agregá activos desde el catálogo para hacerles seguimiento periódico.
             </p>
             <button
               type="button"
               onClick={() => setAddToWatchlistModalOpen(true)}
-              className={secondaryButtonClass}
+              className={primaryButtonClass}
             >
               <Plus className="w-4 h-4" />
-              Agregar activo
+              Agregar activo a esta lista
             </button>
           </div>
         ) : (
-          <table className="w-full text-left text-sm text-slate-300">
-            <thead className="text-xs uppercase bg-slate-800/60 text-slate-400 border-b border-slate-800">
-              <tr>
-                <th className="px-4 py-3 font-semibold">Ticker</th>
-                <th className="px-4 py-3 font-semibold">Nombre</th>
-                <th className="px-4 py-3 font-semibold">Clase</th>
-                <th className="px-4 py-3 font-semibold">Categoría</th>
-                <th className="px-4 py-3 font-semibold whitespace-nowrap text-right">Precio</th>
-                <th className="px-4 py-3 font-semibold whitespace-nowrap">Call</th>
-                <MarketMetricsHeader />
-                <th className="px-4 py-3 font-semibold">Watchlists</th>
-                <th className="px-4 py-3 font-semibold min-w-[200px]">Nota</th>
-                <th className="px-4 py-3 font-semibold text-right w-16">Acción</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800/60">
-              {items.map((asset) => {
-                const primaryListing =
-                  asset.listings?.find((l) => l.is_primary) || asset.listings?.[0];
-                const ticker = primaryListing?.ticker || '—';
-                const hasMultipleListings = (asset.listings?.length || 0) > 1;
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm text-slate-300">
+              <thead className="text-[11px] uppercase bg-slate-800/60 text-slate-400 border-b border-slate-800">
+                <tr>
+                  <th className="px-4 py-3 font-semibold whitespace-nowrap">Activo</th>
+                  <th className="px-4 py-3 font-semibold whitespace-nowrap text-right">Precio Mercado</th>
+                  <th className="px-4 py-3 font-semibold whitespace-nowrap">Call</th>
+                  <MarketMetricsHeader />
+                  <th className="px-4 py-3 font-semibold whitespace-nowrap min-w-[220px]">
+                    Bitácora / Tesis
+                  </th>
+                  <th className="px-4 py-3 font-semibold whitespace-nowrap text-right w-24">Acciones</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60">
+                {items.map((asset) => {
+                  const primaryListing =
+                    asset.listings?.find((l) => l.is_primary) || asset.listings?.[0];
+                  const ticker = primaryListing?.ticker || '—';
+                  const hasMultipleListings = (asset.listings?.length || 0) > 1;
 
-                // Nota a mostrar
-                const currentWlItem = selectedWatchlistId
-                  ? asset.watchlists?.find((w) => w.id === selectedWatchlistId)
-                  : asset.watchlists?.[0];
-                const currentNote = currentWlItem?.note || '';
-                const isEditingThisNote = editingNoteAssetId === asset.id;
+                  // Nota de la watchlist actual
+                  const currentWlItem = selectedWatchlistId
+                    ? asset.watchlists?.find((w) => w.id === selectedWatchlistId)
+                    : asset.watchlists?.[0];
+                  const currentNote = currentWlItem?.note || '';
+                  const isEditingThisNote = editingNoteAssetId === asset.id;
 
-                // Watchlist para remover con botón X
-                const removeWlId =
-                  selectedWatchlistId ||
-                  (asset.watchlists?.length === 1 ? asset.watchlists[0].id : null);
+                  // Watchlist para remover con botón X
+                  const removeWlId =
+                    selectedWatchlistId ||
+                    (asset.watchlists?.length === 1 ? asset.watchlists[0].id : null);
 
-                return (
-                  <tr
-                    key={asset.id}
-                    className="transition hover:bg-slate-800/40"
-                  >
-                    {/* Ticker */}
-                    <td className="px-4 py-3 font-mono font-bold text-white whitespace-nowrap">
-                      <div className="flex items-center gap-1.5">
-                        <span>{ticker}</span>
-                        {hasMultipleListings && (
-                          <span
-                            className="text-[11px] font-sans font-medium bg-slate-800 text-slate-400 px-1.5 py-0.5 rounded border border-slate-700/60"
-                            title={`${asset.listings.length} cotizaciones`}
-                          >
-                            +{asset.listings.length - 1}
-                          </span>
-                        )}
-                      </div>
-                    </td>
-
-                    {/* Nombre */}
-                    <td className="px-4 py-3 font-medium text-slate-100 min-w-[160px]">
-                      {asset.name}
-                    </td>
-
-                    {/* Clase */}
-                    <td className="px-4 py-3 text-slate-300 whitespace-nowrap">
-                      {assetClassLabel(asset.asset_class)}
-                    </td>
-
-                    {/* Categoría */}
-                    <td className="px-4 py-3 whitespace-nowrap">
-                      {asset.category ? (
-                        <div className="flex items-center gap-2">
-                          <span
-                            className="inline-block w-2.5 h-2.5 rounded-full shrink-0"
-                            style={{
-                              backgroundColor:
-                                asset.category.color || DEFAULT_CATEGORY_COLOR
-                            }}
-                          />
-                          <span className="text-slate-200">
-                            {asset.category.name}
-                          </span>
+                  return (
+                    <tr
+                      key={asset.id}
+                      className="transition hover:bg-slate-800/40"
+                    >
+                      {/* Activo (Ticker + Nombre + Dot Categoría + Clase) */}
+                      <td className="px-4 py-3.5 whitespace-nowrap">
+                        <div className="flex items-center gap-2.5">
+                          {asset.category && (
+                            <span
+                              className="w-2.5 h-2.5 rounded-full shrink-0 shadow-sm"
+                              style={{
+                                backgroundColor: asset.category.color || DEFAULT_CATEGORY_COLOR
+                              }}
+                              title={asset.category.name}
+                            />
+                          )}
+                          <div>
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-mono font-bold text-slate-100">
+                                {ticker}
+                              </span>
+                              {hasMultipleListings && (
+                                <span
+                                  className="text-[10px] font-sans font-medium bg-slate-800 text-slate-400 px-1 py-0.2 rounded border border-slate-700/60"
+                                  title={`${asset.listings.length} cotizaciones`}
+                                >
+                                  +{asset.listings.length - 1}
+                                </span>
+                              )}
+                              <span className="text-[10px] text-slate-400 bg-slate-800 px-1 py-0.2 rounded border border-slate-700/60">
+                                {assetClassLabel(asset.asset_class)}
+                              </span>
+                            </div>
+                            <div className="text-xs text-slate-500 truncate max-w-[170px]" title={asset.name}>
+                              {asset.name}
+                            </div>
+                          </div>
                         </div>
-                      ) : (
-                        <span className="text-slate-500">—</span>
-                      )}
-                    </td>
+                      </td>
 
-                    {/* Precio */}
-                    <td className="px-4 py-3 whitespace-nowrap text-right">
-                      <PriceCell price={asset.price} />
-                    </td>
+                      {/* Precio Mercado en Vivo */}
+                      <td className="px-4 py-3.5 whitespace-nowrap text-right">
+                        <PriceCell price={asset.price} />
+                      </td>
 
-                    {/* Call */}
-                    <td className="px-4 py-3 whitespace-nowrap">
-                      <CallBadge myCall={asset.my_call} suggestion={asset.llm_suggestion} />
-                    </td>
+                      {/* Call & Sugerencia IA */}
+                      <td className="px-4 py-3.5 whitespace-nowrap">
+                        <CallBadge myCall={asset.my_call} suggestion={asset.llm_suggestion} />
+                      </td>
 
-                    {/* Métricas compartidas */}
-                    <MarketMetricsCells fundamentals={asset.fundamentals} />
+                      {/* Métricas Fundamentales Compartidas */}
+                      <MarketMetricsCells fundamentals={asset.fundamentals} />
 
-                    {/* Watchlists chips */}
-                    <td className="px-4 py-3">
-                      <div className="flex flex-wrap gap-1">
-                        {asset.watchlists && asset.watchlists.length > 0 ? (
-                          asset.watchlists.map((w) => (
+                      {/* Bitácora / Nota Personal Inline */}
+                      <td className="px-4 py-3.5 min-w-[220px]">
+                        {isEditingThisNote ? (
+                          <div
+                            className="flex items-center gap-1.5"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <input
+                              type="text"
+                              value={noteDraft}
+                              onChange={(e) => setNoteDraft(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') handleSaveNote(asset.id);
+                                if (e.key === 'Escape') setEditingNoteAssetId(null);
+                              }}
+                              autoFocus
+                              maxLength={300}
+                              placeholder="Escribí tu tesis o precio de entrada..."
+                              className="w-full bg-slate-800 border border-emerald-500/50 rounded-lg px-2.5 py-1 text-xs text-white focus:outline-none"
+                            />
                             <button
-                              key={w.id}
                               type="button"
-                              onClick={() => setSelectedWatchlistId(w.id)}
-                              className={`px-2 py-0.5 rounded-md text-[11px] font-medium border transition ${
-                                selectedWatchlistId === w.id
-                                  ? 'bg-emerald-600/30 text-emerald-300 border-emerald-500/50'
-                                  : 'bg-slate-800 text-slate-300 border-slate-700/60 hover:border-emerald-500/50 hover:text-emerald-400'
-                              }`}
-                              title={`Filtrar por ${w.name}`}
+                              onClick={() => handleSaveNote(asset.id)}
+                              disabled={savingNote}
+                              className="p-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white transition shrink-0"
+                              title="Guardar nota"
                             >
-                              {w.name}
+                              {savingNote ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Check className="w-3.5 h-3.5" />
+                              )}
                             </button>
-                          ))
+                            <button
+                              type="button"
+                              onClick={() => setEditingNoteAssetId(null)}
+                              disabled={savingNote}
+                              className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-white transition shrink-0"
+                              title="Cancelar"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         ) : (
-                          <span className="text-slate-500 text-xs">—</span>
-                        )}
-                      </div>
-                    </td>
-
-                    {/* Nota (editable al hacer clic en la celda) */}
-                    <td className="px-4 py-3 min-w-[200px]">
-                      {isEditingThisNote ? (
-                        <div
-                          className="flex items-center gap-1.5"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <input
-                            type="text"
-                            value={noteDraft}
-                            onChange={(e) => setNoteDraft(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') handleSaveNote(asset.id);
-                              if (e.key === 'Escape') setEditingNoteAssetId(null);
+                          <div
+                            onClick={() => {
+                              if (selectedWatchlistId) {
+                                setEditingNoteAssetId(asset.id);
+                                setNoteDraft(currentNote);
+                              }
                             }}
-                            autoFocus
-                            maxLength={300}
-                            placeholder="Escribí una nota..."
-                            className="w-full bg-slate-800 border border-emerald-500/50 rounded-lg px-2.5 py-1 text-xs text-white focus:outline-none"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => handleSaveNote(asset.id)}
-                            disabled={savingNote}
-                            className="p-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white transition shrink-0"
-                            title="Guardar nota"
-                          >
-                            {savingNote ? (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                            ) : (
-                              <Check className="w-3.5 h-3.5" />
-                            )}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setEditingNoteAssetId(null)}
-                            disabled={savingNote}
-                            className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-white transition shrink-0"
-                            title="Cancelar"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      ) : (
-                        <div
-                          onClick={() => {
-                            if (selectedWatchlistId) {
-                              setEditingNoteAssetId(asset.id);
-                              setNoteDraft(currentNote);
-                            }
-                          }}
-                          className={`group flex items-center justify-between gap-1 py-1 px-1.5 rounded-lg transition ${
-                            selectedWatchlistId
-                              ? 'cursor-pointer hover:bg-slate-800/70'
-                              : ''
-                          }`}
-                          title={
-                            selectedWatchlistId
-                              ? 'Clic para editar la nota'
-                              : 'Seleccioná una watchlist para editar la nota'
-                          }
-                        >
-                          <span
-                            className={`text-xs truncate max-w-xs ${
-                              currentNote
-                                ? 'text-slate-200'
-                                : 'text-slate-500 italic'
+                            className={`group flex items-center justify-between gap-1.5 py-1 px-2 rounded-lg transition ${
+                              selectedWatchlistId
+                                ? 'cursor-pointer hover:bg-slate-800/70 border border-transparent hover:border-slate-700/60'
+                                : ''
                             }`}
+                            title={
+                              selectedWatchlistId
+                                ? 'Clic para editar la nota o target de compra'
+                                : 'Seleccioná una watchlist específica para editar la nota'
+                            }
                           >
-                            {currentNote ||
-                              (selectedWatchlistId
-                                ? 'Agregar nota...'
-                                : '—')}
-                          </span>
-                          {selectedWatchlistId && (
-                            <Edit3 className="w-3 h-3 text-slate-500 opacity-0 group-hover:opacity-100 transition shrink-0" />
+                            <span
+                              className={`text-xs truncate max-w-xs ${
+                                currentNote
+                                  ? 'text-slate-200'
+                                  : 'text-slate-500 italic'
+                              }`}
+                            >
+                              {currentNote || (selectedWatchlistId ? 'Fijar target o nota...' : '—')}
+                            </span>
+                            {selectedWatchlistId && (
+                              <Edit3 className="w-3.5 h-3.5 text-slate-500 opacity-0 group-hover:opacity-100 transition shrink-0" />
+                            )}
+                          </div>
+                        )}
+                      </td>
+
+                      {/* Acciones: Botón Operar + Quitar */}
+                      <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleOpenTradeForAsset(asset)}
+                            className="inline-flex items-center gap-1 text-[11px] font-semibold bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 px-2 py-1 rounded-lg transition"
+                            title={`Cargar operación de compra/venta para ${ticker}`}
+                          >
+                            <Plus className="w-3 h-3" />
+                            Operar
+                          </button>
+
+                          {removeWlId && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveAsset(asset, removeWlId)}
+                              className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-slate-800 transition"
+                              title="Quitar de esta watchlist"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
                           )}
                         </div>
-                      )}
-                    </td>
-
-                    {/* Botón X para remover */}
-                    <td className="px-4 py-3 text-right whitespace-nowrap">
-                      {removeWlId ? (
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveAsset(asset, removeWlId)}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-slate-800 transition"
-                          title="Remover de la watchlist"
-                        >
-                          <X className="w-4 h-4" />
-                        </button>
-                      ) : (
-                        <span
-                          className="text-slate-600 text-xs px-2"
-                          title="Seleccioná una watchlist para remover el activo"
-                        >
-                          —
-                        </span>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
         )}
       </div>
 
@@ -525,7 +544,7 @@ export default function WatchlistsView({ reloadToken = 0 }) {
         </p>
       )}
 
-      {/* Modales */}
+      {/* Modal de Crear / Renombrar Watchlist */}
       {watchlistModalOpen && (
         <WatchlistModal
           watchlist={editingWatchlist}
@@ -542,6 +561,7 @@ export default function WatchlistsView({ reloadToken = 0 }) {
         />
       )}
 
+      {/* Modal de Agregar Activo a Watchlist */}
       {addToWatchlistModalOpen && (
         <AddToWatchlistModal
           watchlists={watchlists}
@@ -550,6 +570,25 @@ export default function WatchlistsView({ reloadToken = 0 }) {
           onSaved={async () => {
             await loadData(selectedWatchlistId);
           }}
+        />
+      )}
+
+      {/* Modal de Trade precargado desde Watchlist */}
+      {tradeModalOpen && (
+        <TradeModal
+          isOpen={tradeModalOpen}
+          onClose={() => {
+            setTradeModalOpen(false);
+            setTradeModalInitial(null);
+          }}
+          onSaved={() => {
+            setTradeModalOpen(false);
+            setTradeModalInitial(null);
+            loadData(selectedWatchlistId);
+          }}
+          initialTrade={tradeModalInitial}
+          accounts={brokerAccounts}
+          assets={allAssets}
         />
       )}
     </div>

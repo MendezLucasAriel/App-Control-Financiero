@@ -439,3 +439,46 @@ Con backup previo: `Copy-Item data\finanzas.db data\finanzas.pre-c6.db`.
 ## Qué queda para fases siguientes (no hacer acá)
 - C7: calendario de earnings y reuniones de la Fed.
 - C8: limpieza del módulo viejo.
+
+
+---
+
+## 📋 Plan de Ejecución por Bloques: Cartera C6 (Vistas, Resumen y Métricas)
+
+- **Objetivo:** Implementar la vista principal "Resumen" (4 tarjetas consolidadas + tabla de posiciones con % Total Cartera y % Plataforma), el servicio de agregación pura en memoria, el endpoint HTTP correspondiente y las columnas de métricas de mercado en Watchlists.
+- **Documento del Plan:** `docs/plan-cartera/C6_vistas.md`
+- **Archivos Involucrados:**
+  - `server/services/carteraPortfolio.js` (CREAR)
+  - `server/services/carteraPortfolio.test.js` (CREAR)
+  - `server/routes/carteraPortfolio.js` (CREAR)
+  - `server/routes/carteraPortfolio.test.js` (CREAR)
+  - `server/index.js` (MODIFICAR)
+  - `client/src/services/api.js` (MODIFICAR)
+  - `client/src/components/cartera/MetricCells.jsx` (CREAR)
+  - `client/src/components/cartera/SummaryView.jsx` (CREAR)
+  - `client/src/components/cartera/CarteraView.jsx` (MODIFICAR)
+  - `client/src/components/cartera/WatchlistsView.jsx` (MODIFICAR)
+  - `PROJECT_INDEX.md` (MODIFICAR)
+  - `.MEMORY/active_tasks.md` (MODIFICAR)
+
+### Bloques Cohesivos de Implementación (1 solo Ejecutor con Prompt Cache)
+| Bloque | Capa / Alcance | Archivos a Modificar | Validación Determinista (Consola) | Commit Previsto |
+| :---: | :--- | :--- | :--- | :--- |
+| **B1** | Backend Core, Agregación y Tests HTTP (T1 + T2 + T3) | `server/services/carteraPortfolio.js`, `server/services/carteraPortfolio.test.js`, `server/routes/carteraPortfolio.js`, `server/routes/carteraPortfolio.test.js`, `server/index.js` | `npm test` | `feat(cartera-c6): B1 agregacion y endpoint de cartera con tests` |
+| **B2** | Frontend: Métricas Compartidas, Resumen y Watchlists (T4 + T5 + T6) | `client/src/services/api.js`, `client/src/components/cartera/MetricCells.jsx`, `client/src/components/cartera/SummaryView.jsx`, `client/src/components/cartera/CarteraView.jsx`, `client/src/components/cartera/WatchlistsView.jsx` | `npm run build ; npm --prefix client run lint` | `feat(cartera-c6): B2 vistas de resumen, tabla de posiciones y watchlists` |
+| **B3** | Cierre, Documentación y Suite Completa (T7) | `PROJECT_INDEX.md`, `.MEMORY/active_tasks.md` | `npm test ; npm run build ; npm --prefix client run lint` | `docs(cartera-c6): B3 actualizar PROJECT_INDEX y cierre de fase` |
+
+### Decisiones y Casos Borde Acordados
+1. **Pureza de Agregación e Invariantes de Datos:**
+   - Cero persistencia de saldos, tenencias o pesos en base de datos. `aggregatePortfolio()` corre on-the-fly al recibir la petición.
+   - Cantidades operadas exclusivamente con strings y `dec` (`server/utils/decimal.js`).
+   - Moneda base configurable (`base='USD'` o `'ARS'`). Si falta cotización de referencia (CCL o Cripto), los totales y pesos quedan en `null` y se genera warning descriptivo sin romper la respuesta.
+   - Posiciones sin precio de mercado se valúan a costo base (`cost_basis`) con flag `price_missing: true` y aviso explícito.
+2. **Cálculo de Pesos y Liquidez:**
+   - `% Total Cartera` se calcula sobre `posiciones + cash` consolidado (`total_value`). La suma de activos más cash da 100%.
+   - Cash proviene exclusivamente de cuentas activas de tipo `broker` y `exchange`.
+   - `% Plataforma`: En la fila agrupada principal se indica el broker o exchange donde reside el activo. En la subtabla expandida se desagrega cada cuenta y su peso relativo dentro de esa plataforma (`platform_weight`).
+3. **Frontend y Componentes Reutilizables:**
+   - `MetricCells.jsx` centraliza `MarketMetricsHeader`, `MarketMetricsCells`, `ConsensusBar`, `CallBadge` y `PriceCell`, reutilizados tanto en `SummaryView.jsx` como en `WatchlistsView.jsx`.
+   - `SummaryView.jsx` incluye 4 tarjetas de KPI, filtros por clase y categoría, ordenamiento interactivo por columnas clave (`% Total`, `Valor`, `P&L`, `Upside`, `PE fwd`, `ROIC`, `FCF yield`), subtabla expandible y disclaimer paramétrico si hay llamadas de IA.
+   - `CarteraView.jsx` establece "Resumen" como vista por defecto en el selector inicial.

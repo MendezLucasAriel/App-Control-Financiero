@@ -4,11 +4,9 @@ import {
   AlertTriangle,
   Check,
   Loader2,
-  Info,
-  ArrowRight,
-  Plus,
-  Wallet,
-  History
+  ArrowDownLeft,
+  History,
+  Landmark
 } from 'lucide-react';
 import {
   ModalShell,
@@ -17,8 +15,7 @@ import {
   Field,
   inputClass,
   primaryButtonClass,
-  secondaryButtonClass,
-  SegmentedControl
+  secondaryButtonClass
 } from '../../common/ui';
 import {
   formatMoney,
@@ -53,31 +50,30 @@ export default function IbkrImportModal({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
 
-  // Batches history
+  // Historial de lotes
   const [batches, setBatches] = useState([]);
   const [loadingBatches, setLoadingBatches] = useState(false);
   const [undoingBatchId, setUndoingBatchId] = useState(null);
 
-  // File and preview state
+  // Archivo y estado de vista previa
   const [csvText, setCsvText] = useState('');
   const [fileName, setFileName] = useState('');
   const [isDragging, setIsDragging] = useState(false);
   const [preview, setPreview] = useState(null);
   const [accountMap, setAccountMap] = useState({});
-  const [filterStatus, setFilterStatus] = useState('all');
+  const [activeTab, setActiveTab] = useState('new'); // 'new' | 'assets' | 'duplicates'
 
-  // Sub-modal for registering unmapped assets
+  // Sub-modal para registrar activos no resueltos
   const [searchModalAsset, setSearchModalAsset] = useState(null);
 
-  // Final confirmation result
+  // Resultado final de confirmación
   const [importResult, setImportResult] = useState(null);
 
-  // Local accounts fallback
+  // Cuentas locales fallback
   const [fetchedAccounts, setFetchedAccounts] = useState([]);
 
   const fileInputRef = useRef(null);
 
-  // Load broker/exchange accounts if not provided
   useEffect(() => {
     if (!isOpen) return;
     if (!accounts || accounts.length === 0) {
@@ -96,7 +92,6 @@ export default function IbkrImportModal({
     return list.filter((a) => a.is_active && (a.type === 'broker' || a.type === 'exchange'));
   }, [accounts, fetchedAccounts]);
 
-  // Load batches history on step 1
   const loadBatches = async () => {
     setLoadingBatches(true);
     try {
@@ -105,7 +100,7 @@ export default function IbkrImportModal({
         setBatches(res.data);
       }
     } catch {
-      // Non-blocking error for batches list
+      // Error no bloqueante
     } finally {
       setLoadingBatches(false);
     }
@@ -135,7 +130,7 @@ export default function IbkrImportModal({
     setIsDragging(false);
     setPreview(null);
     setAccountMap({});
-    setFilterStatus('all');
+    setActiveTab('new');
     setSearchModalAsset(null);
     setImportResult(null);
     onClose?.();
@@ -158,7 +153,6 @@ export default function IbkrImportModal({
       const data = res.data;
       setPreview(data);
 
-      // Auto-assign if exactly one broker account is active
       const nextMap = { ...currentMap };
       if (Array.isArray(data.ibkr_accounts) && brokerAccounts.length === 1) {
         for (const ibkrAcc of data.ibkr_accounts) {
@@ -295,33 +289,79 @@ export default function IbkrImportModal({
     }
   };
 
-  const filteredRows = useMemo(() => {
-    if (!preview?.rows) return [];
-    if (filterStatus === 'all') return preview.rows;
-    return preview.rows.filter((r) => r.status === filterStatus);
-  }, [preview, filterStatus]);
+  // Listas divididas por estado para staging limpio
+  const newTrades = useMemo(() => {
+    return (preview?.rows || []).filter((r) => r.status === 'new');
+  }, [preview]);
+
+  const duplicateTrades = useMemo(() => {
+    return (preview?.rows || []).filter((r) => r.status === 'duplicate');
+  }, [preview]);
+
+  const assetsToCreate = useMemo(() => {
+    return preview?.assets_to_create || [];
+  }, [preview]);
 
   if (!isOpen) return null;
 
-  const modalTitle =
-    step === 1
-      ? 'Importar operaciones (IBKR)'
-      : step === 2
-        ? 'Vista previa de importación (IBKR)'
-        : 'Importación finalizada';
-
-  const filterOptions = [
-    { value: 'all', label: `Todas (${preview?.summary?.total ?? 0})` },
-    { value: 'new', label: `Nuevas (${preview?.summary?.new ?? 0})` },
-    { value: 'duplicate', label: `Duplicadas (${preview?.summary?.duplicate ?? 0})` },
-    { value: 'unmapped', label: `Sin activo (${preview?.summary?.unmapped ?? 0})` },
-    { value: 'invalid', label: `Inválidas (${preview?.summary?.invalid ?? 0})` }
-  ];
-
   return (
     <>
-      <ModalShell title={modalTitle} onClose={handleClose} maxWidth="max-w-4xl">
-        <div className="space-y-4">
+      <ModalShell title="Asistente de Importación IBKR" onClose={handleClose} maxWidth="max-w-4xl">
+        <div className="space-y-6">
+          {/* Stepper Visual de 3 Pasos */}
+          <div className="flex items-center justify-between px-2 pt-1 pb-4 border-b border-slate-800">
+            <div className="flex items-center gap-2">
+              <span
+                className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold font-mono ${
+                  step === 1
+                    ? 'bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/20'
+                    : 'bg-emerald-500/20 text-emerald-400'
+                }`}
+              >
+                1
+              </span>
+              <span className={`text-xs font-semibold ${step === 1 ? 'text-white' : 'text-slate-400'}`}>
+                Carga de extracto
+              </span>
+            </div>
+
+            <div className="w-12 h-px bg-slate-800" />
+
+            <div className="flex items-center gap-2">
+              <span
+                className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold font-mono ${
+                  step === 2
+                    ? 'bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/20'
+                    : step > 2
+                    ? 'bg-emerald-500/20 text-emerald-400'
+                    : 'bg-slate-800 text-slate-500'
+                }`}
+              >
+                2
+              </span>
+              <span className={`text-xs font-semibold ${step === 2 ? 'text-white' : 'text-slate-400'}`}>
+                Conciliación y cuentas
+              </span>
+            </div>
+
+            <div className="w-12 h-px bg-slate-800" />
+
+            <div className="flex items-center gap-2">
+              <span
+                className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold font-mono ${
+                  step === 3
+                    ? 'bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/20'
+                    : 'bg-slate-800 text-slate-500'
+                }`}
+              >
+                3
+              </span>
+              <span className={`text-xs font-semibold ${step === 3 ? 'text-white' : 'text-slate-400'}`}>
+                Confirmación
+              </span>
+            </div>
+          </div>
+
           {error && <ErrorBox message={error} />}
 
           {/* PASO 1: Carga de archivo e Historial */}
@@ -332,7 +372,7 @@ export default function IbkrImportModal({
                 onDragEnter={handleDragOver}
                 onDragLeave={handleDragLeave}
                 onDrop={handleDrop}
-                className={`p-6 border-2 border-dashed rounded-2xl text-center transition ${
+                className={`p-8 border-2 border-dashed rounded-2xl text-center transition ${
                   isDragging
                     ? 'border-emerald-500 bg-emerald-500/10 shadow-lg shadow-emerald-500/10'
                     : 'border-slate-700 hover:border-slate-600 bg-slate-950/40'
@@ -349,83 +389,79 @@ export default function IbkrImportModal({
                 />
                 <label
                   htmlFor="ibkr-csv-file-input"
-                  className="cursor-pointer flex flex-col items-center justify-center space-y-2"
+                  className="cursor-pointer flex flex-col items-center justify-center space-y-2.5"
                 >
                   {loading ? (
-                    <Loader2 className="w-8 h-8 text-emerald-400 animate-spin" />
+                    <Loader2 className="w-10 h-10 text-emerald-400 animate-spin" />
                   ) : (
                     <div
-                      className={`w-10 h-10 rounded-full flex items-center justify-center mb-1 transition ${
+                      className={`w-12 h-12 rounded-2xl flex items-center justify-center mb-1 transition ${
                         isDragging
                           ? 'bg-emerald-500/20 text-emerald-300 scale-110'
-                          : 'bg-slate-800 text-slate-300'
+                          : 'bg-slate-800 text-slate-300 border border-slate-700'
                       }`}
                     >
-                      <ArrowRight className="w-5 h-5 rotate-90 text-emerald-400" />
+                      <ArrowDownLeft className="w-6 h-6 text-emerald-400" />
                     </div>
                   )}
-                  <p
-                    className={`text-sm font-semibold transition ${
-                      isDragging ? 'text-emerald-400' : 'text-slate-200'
-                    }`}
-                  >
+                  <p className="text-base font-bold text-white tracking-tight">
                     {loading
                       ? 'Analizando operaciones del archivo...'
                       : isDragging
-                      ? 'Soltá tu archivo CSV acá...'
+                      ? 'Soltá el archivo CSV acá...'
                       : 'Arrastrá o seleccioná tu archivo CSV de IBKR'}
                   </p>
                   <p className="text-xs text-slate-400 max-w-sm">
-                    Flex Query de Interactive Brokers (Trades / Executions en formato CSV).
+                    Reporte Activity Flex Query de Interactive Brokers en formato CSV.
                   </p>
-                  <span className={`${secondaryButtonClass} mt-2`}>
+                  <span className={`${primaryButtonClass} mt-2`}>
                     Examinar archivo
                   </span>
                 </label>
               </div>
 
-              {/* Historial de lotes anteriores */}
+              {/* Historial de lotes previos con opción a deshacer */}
               <div className="space-y-3 pt-2">
                 <div className="flex items-center justify-between">
                   <h4 className="text-xs font-semibold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
-                    <History className="w-3.5 h-3.5 text-slate-400" />
-                    Historial de lotes importados
+                    <History className="w-4 h-4 text-emerald-400" />
+                    Historial de Lotes Importados
                   </h4>
                   {loadingBatches && <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-400" />}
                 </div>
 
                 {batches.length === 0 && !loadingBatches ? (
-                  <p className="text-xs text-slate-500 py-4 text-center border border-slate-800/80 rounded-xl bg-slate-950/20">
+                  <p className="text-xs text-slate-500 py-6 text-center border border-slate-800/80 rounded-xl bg-slate-950/20">
                     No hay lotes de importación previos.
                   </p>
                 ) : (
-                  <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                  <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
                     {batches.map((batch) => (
                       <div
                         key={batch.id}
-                        className="flex items-center justify-between p-3 rounded-xl bg-slate-950/40 border border-slate-800 hover:border-slate-700/80 transition"
+                        className="flex items-center justify-between p-3.5 rounded-xl bg-slate-950/40 border border-slate-800 hover:border-slate-700 transition"
                       >
                         <div className="space-y-1">
                           <div className="flex items-center gap-2">
-                            <span className="text-xs font-semibold text-slate-200">
+                            <span className="text-xs font-bold text-slate-200">
                               {batch.file_name || `Lote #${batch.id}`}
                             </span>
-                            <span className="text-[11px] text-slate-500">
+                            <span className="text-[11px] font-mono text-slate-500">
                               {formatBatchDate(batch.created_at)}
                             </span>
                           </div>
-                          <div className="flex items-center gap-3 text-xs text-slate-400">
-                            <span className="text-emerald-400 font-medium">
+                          <div className="flex items-center gap-3 text-xs text-slate-400 font-mono">
+                            <span className="text-emerald-400 font-semibold">
                               {batch.rows_new ?? 0} importadas
                             </span>
                             {batch.trades_left !== undefined && (
-                              <span className="text-slate-500 text-[11px]">
+                              <span className="text-slate-400">
                                 Vigentes: {batch.trades_left}
                               </span>
                             )}
                             {(batch.rows_duplicate > 0 || batch.rows_skipped > 0) && (
                               <span className="text-slate-500 text-[11px]">
-                                (omitidas: {(batch.rows_duplicate || 0) + (batch.rows_skipped || 0)})
+                                (duplicadas: {(batch.rows_duplicate || 0) + (batch.rows_skipped || 0)})
                               </span>
                             )}
                           </div>
@@ -436,7 +472,7 @@ export default function IbkrImportModal({
                           onClick={() => handleUndoBatch(batch.id)}
                           disabled={loading || undoingBatchId === batch.id}
                           className="p-2 text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition"
-                          title="Deshacer lote"
+                          title="Deshacer este lote (revierte los movimientos)"
                         >
                           {undoingBatchId === batch.id ? (
                             <Loader2 className="w-4 h-4 animate-spin text-rose-400" />
@@ -462,47 +498,33 @@ export default function IbkrImportModal({
             </div>
           )}
 
-          {/* PASO 2: Vista previa, Mapeo y Activos no registrados */}
+          {/* PASO 2: Staging Visual & Conciliación */}
           {step === 2 && preview && (
-            <div className="space-y-4">
-              {/* Chips de resumen cuantitativo */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30">
-                  <p className="text-xs text-emerald-400 font-medium">Nuevas</p>
-                  <p className="text-xl font-bold text-emerald-400">{preview.summary?.new ?? 0}</p>
+            <div className="space-y-5">
+              {/* Tarjeta de Asignación de Cuenta */}
+              <div className="p-4 rounded-xl bg-slate-950/60 border border-slate-800 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
+                    <Landmark className="w-4 h-4 text-emerald-400" />
+                    <span>Cuenta de destino en Control Financiero</span>
+                  </div>
+                  <span className="text-[11px] text-slate-400">
+                    Archivo: <strong className="text-slate-200">{fileName}</strong>
+                  </span>
                 </div>
-                <div className="p-3 rounded-xl bg-slate-800/60 border border-slate-700">
-                  <p className="text-xs text-slate-400 font-medium">Duplicadas</p>
-                  <p className="text-xl font-bold text-slate-300">{preview.summary?.duplicate ?? 0}</p>
-                </div>
-                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30">
-                  <p className="text-xs text-amber-400 font-medium">Sin activo</p>
-                  <p className="text-xl font-bold text-amber-400">{preview.summary?.unmapped ?? 0}</p>
-                </div>
-                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30">
-                  <p className="text-xs text-rose-400 font-medium">Inválidas</p>
-                  <p className="text-xl font-bold text-rose-400">{preview.summary?.invalid ?? 0}</p>
-                </div>
-              </div>
 
-              {/* Mapeo de cuentas IBKR -> Cuentas locales broker/exchange */}
-              <div className="p-4 rounded-xl bg-slate-950/40 border border-slate-800 space-y-3">
-                <div className="flex items-center gap-2 text-xs font-semibold text-slate-200">
-                  <Wallet className="w-4 h-4 text-emerald-400" />
-                  <span>Asignación de Cuentas Destino</span>
-                </div>
                 {brokerAccounts.length === 0 ? (
                   <div className="text-xs text-amber-400 flex items-center gap-2">
                     <AlertTriangle className="w-4 h-4 shrink-0" />
-                    <span>No hay cuentas activas de tipo Broker o Exchange registradas. Creá o activá una primero en Cuentas.</span>
+                    <span>No hay cuentas activas de tipo Broker registradas. Creá una primero en Cuentas.</span>
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     {preview.ibkr_accounts?.map((ibkrAcc) => (
                       <Field
                         key={ibkrAcc}
-                        label={`Cuenta IBKR: ${ibkrAcc}`}
-                        hint="Cuenta local donde se registrarán las operaciones y movimientos"
+                        label={`Cuenta detectada en extracto: ${ibkrAcc}`}
+                        hint="Cuenta donde impactarán los saldos líquidos y posiciones"
                       >
                         <select
                           value={accountMap[ibkrAcc] || ''}
@@ -525,179 +547,181 @@ export default function IbkrImportModal({
                 )}
               </div>
 
-              {/* Activos a registrar automáticamente */}
-              {preview.assets_to_create && preview.assets_to_create.length > 0 && (
-                <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2 text-xs font-semibold text-emerald-300">
-                      <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                      <span>Activos a registrar automáticamente ({preview.assets_to_create.length})</span>
-                    </div>
-                    <span className="text-[11px] text-emerald-400/80">
-                      Se incorporarán al catálogo y asignarán a la cuenta seleccionada
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap gap-2 pt-1">
-                    {preview.assets_to_create.map((asset, idx) => (
-                      <div
-                        key={asset.ticker || asset.symbol || idx}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-950/60 border border-emerald-500/30 text-emerald-300 text-xs"
-                      >
-                        <span className="font-mono font-bold">{asset.ticker || asset.symbol}</span>
-                        <span className="text-[10px] text-emerald-400/70 uppercase px-1.5 py-0.5 rounded bg-emerald-500/10 font-sans">
-                          {asset.inferred_asset_class || asset.asset_class || 'stock'}
-                        </span>
-                        {(asset.name || asset.description) && (
-                          <span className="text-slate-300 text-[11px] max-w-xs truncate font-sans">
-                            {asset.name || asset.description}
-                          </span>
-                        )}
-                      </div>
-                    ))}
-                  </div>
+              {/* Banner de Impacto Patrimonial */}
+              <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-emerald-300">
+                <div className="space-y-1">
+                  <p className="font-bold text-sm text-emerald-400 flex items-center gap-1.5">
+                    <Check className="w-4 h-4" />
+                    {newTrades.length} {newTrades.length === 1 ? 'operación lista' : 'operaciones listas'} para importar
+                  </p>
+                  <p className="text-emerald-400/80">
+                    {assetsToCreate.length > 0
+                      ? `Se registrarán ${assetsToCreate.length} nuevos activos en tu catálogo automáticamente.`
+                      : 'Todos los activos ya se encuentran registrados en tu catálogo.'}
+                  </p>
                 </div>
-              )}
+                {duplicateTrades.length > 0 && (
+                  <span className="text-[11px] font-mono text-slate-400 bg-slate-900/60 border border-slate-700/60 px-2.5 py-1 rounded-lg shrink-0">
+                    {duplicateTrades.length} duplicadas ignoradas
+                  </span>
+                )}
+              </div>
 
-              {/* Activos sin registrar en el catálogo */}
-              {preview.unmapped_assets && preview.unmapped_assets.length > 0 && (
-                <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2 text-xs font-semibold text-amber-300">
-                      <Info className="w-4 h-4 text-amber-400 shrink-0" />
-                      <span>Activos sin registrar en el catálogo ({preview.unmapped_assets.length})</span>
-                    </div>
-                    <span className="text-[11px] text-amber-400/80">
-                      No pudieron identificarse automáticamente para el catálogo
-                    </span>
-                  </div>
-                  <div className="divide-y divide-amber-500/20 max-h-40 overflow-y-auto">
-                    {preview.unmapped_assets.map((asset, idx) => (
-                      <div
-                        key={`${asset.symbol || asset.conid || idx}`}
-                        className="py-2 flex items-center justify-between gap-2 text-xs"
-                      >
-                        <div>
-                          <span className="font-mono font-semibold text-slate-100">{asset.symbol || '—'}</span>
-                          {asset.isin && <span className="text-slate-400 text-[11px] ml-2">ISIN: {asset.isin}</span>}
-                          {asset.description && (
-                            <span className="text-slate-400 text-[11px] ml-2">• {asset.description}</span>
-                          )}
-                          {asset.currency && (
-                            <span className="text-amber-400/80 text-[11px] ml-1">({asset.currency})</span>
-                          )}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setSearchModalAsset({ symbol: asset.symbol, isin: asset.isin })}
-                          className={secondaryButtonClass}
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                          Registrar
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
+              {/* Pestañas de Staging: Nuevas / Activos a registrar / Duplicadas */}
+              <div className="space-y-3">
+                <div className="flex items-center gap-2 border-b border-slate-800 pb-2">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('new')}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
+                      activeTab === 'new'
+                        ? 'bg-emerald-600 text-white'
+                        : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+                    }`}
+                  >
+                    Operaciones a ingresar ({newTrades.length})
+                  </button>
 
-              {/* Filtro y tabla de operaciones */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <h4 className="text-xs font-semibold text-slate-300 uppercase tracking-wider">
-                    Operaciones ({preview.summary?.total ?? 0})
-                  </h4>
-                  <SegmentedControl
-                    options={filterOptions}
-                    value={filterStatus}
-                    onChange={setFilterStatus}
-                  />
+                  {assetsToCreate.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('assets')}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
+                        activeTab === 'assets'
+                          ? 'bg-emerald-600 text-white'
+                          : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+                      }`}
+                    >
+                      Activos nuevos ({assetsToCreate.length})
+                    </button>
+                  )}
+
+                  {duplicateTrades.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('duplicates')}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition ${
+                        activeTab === 'duplicates'
+                          ? 'bg-slate-700 text-white'
+                          : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
+                      }`}
+                    >
+                      Duplicadas ({duplicateTrades.length})
+                    </button>
+                  )}
                 </div>
 
-                <div className="max-h-64 overflow-y-auto border border-slate-800 rounded-xl bg-slate-950/40 text-xs">
-                  <table className="w-full text-left border-collapse">
-                    <thead className="sticky top-0 bg-slate-900 border-b border-slate-800 text-slate-400 text-[11px]">
-                      <tr>
-                        <th className="py-2 px-3 font-semibold">Fecha</th>
-                        <th className="py-2 px-3 font-semibold">Tipo</th>
-                        <th className="py-2 px-3 font-semibold">Símbolo</th>
-                        <th className="py-2 px-3 font-semibold text-right">Cantidad</th>
-                        <th className="py-2 px-3 font-semibold text-right">Precio</th>
-                        <th className="py-2 px-3 font-semibold text-right">Comisión</th>
-                        <th className="py-2 px-3 font-semibold">Estado / Motivo</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-800/60 text-slate-300">
-                      {filteredRows.length === 0 ? (
+                {/* Contenido Pestaña 1: Operaciones Nuevas */}
+                {activeTab === 'new' && (
+                  <div className="max-h-64 overflow-y-auto border border-slate-800 rounded-xl bg-slate-950/40 text-xs">
+                    <table className="w-full text-left border-collapse">
+                      <thead className="sticky top-0 bg-slate-900 border-b border-slate-800 text-slate-400 text-[11px]">
                         <tr>
-                          <td colSpan={7} className="py-4 text-center text-slate-500">
-                            No hay operaciones para este filtro.
-                          </td>
+                          <th className="py-2.5 px-3 font-semibold">Fecha</th>
+                          <th className="py-2.5 px-3 font-semibold">Tipo</th>
+                          <th className="py-2.5 px-3 font-semibold">Ticker</th>
+                          <th className="py-2.5 px-3 font-semibold text-right">Cantidad</th>
+                          <th className="py-2.5 px-3 font-semibold text-right">Precio</th>
+                          <th className="py-2.5 px-3 font-semibold text-right">Comisión</th>
                         </tr>
-                      ) : (
-                        filteredRows.map((row, idx) => {
-                          const isBuy = row.trade_type === 'buy';
-                          return (
-                            <tr key={`${row.external_id || idx}`} className="hover:bg-slate-800/30">
-                              <td className="py-2 px-3 whitespace-nowrap font-mono text-[11px]">
-                                {formatDate(row.trade_date)}
-                              </td>
-                              <td className="py-2 px-3">
-                                <span
-                                  className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold uppercase ${
-                                    isBuy
-                                      ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
-                                      : 'bg-rose-500/10 text-rose-400 border border-rose-500/20'
-                                  }`}
-                                >
-                                  {isBuy ? 'Compra' : 'Venta'}
-                                </span>
-                              </td>
-                              <td className="py-2 px-3 font-mono font-semibold text-slate-100">
-                                {row.symbol || row.ticker || '—'}
-                              </td>
-                              <td className="py-2 px-3 text-right font-mono">
-                                {formatQuantity(row.quantity)}
-                              </td>
-                              <td className="py-2 px-3 text-right font-mono">
-                                {formatMoney(row.price, row.currency)}
-                              </td>
-                              <td className="py-2 px-3 text-right font-mono text-slate-400">
-                                {row.fee ? formatMoney(row.fee, row.currency) : '—'}
-                              </td>
-                              <td className="py-2 px-3">
-                                <div className="space-y-0.5">
-                                  {row.status === 'new' && (
-                                    <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-                                      Nueva
-                                    </span>
-                                  )}
-                                  {row.status === 'duplicate' && (
-                                    <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold bg-slate-800 text-slate-400 border border-slate-700">
-                                      Duplicada
-                                    </span>
-                                  )}
-                                  {row.status === 'unmapped' && (
-                                    <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold bg-amber-500/20 text-amber-400 border border-amber-500/30">
-                                      Sin activo
-                                    </span>
-                                  )}
-                                  {row.status === 'invalid' && (
-                                    <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold bg-rose-500/20 text-rose-400 border border-rose-500/30">
-                                      Inválida
-                                    </span>
-                                  )}
-                                  {row.reason && (
-                                    <p className="text-[11px] text-slate-400">{row.reason}</p>
-                                  )}
-                                </div>
-                              </td>
-                            </tr>
-                          );
-                        })
-                      )}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+                      <tbody className="divide-y divide-slate-800/60 text-slate-300">
+                        {newTrades.length === 0 ? (
+                          <tr>
+                            <td colSpan={6} className="py-6 text-center text-slate-500">
+                              No hay operaciones nuevas en este archivo.
+                            </td>
+                          </tr>
+                        ) : (
+                          newTrades.map((row, idx) => {
+                            const isBuy = row.trade_type === 'buy';
+                            return (
+                              <tr key={idx} className="hover:bg-slate-800/30">
+                                <td className="py-2 px-3 whitespace-nowrap font-mono text-[11px]">
+                                  {formatDate(row.trade_date)}
+                                </td>
+                                <td className="py-2 px-3">
+                                  <span
+                                    className={`inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${
+                                      isBuy
+                                        ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
+                                        : 'bg-rose-500/10 text-rose-400 border border-rose-500/30'
+                                    }`}
+                                  >
+                                    {isBuy ? 'Compra' : 'Venta'}
+                                  </span>
+                                </td>
+                                <td className="py-2 px-3 font-mono font-bold text-slate-100">
+                                  {row.symbol || row.ticker || '—'}
+                                </td>
+                                <td className="py-2 px-3 text-right font-mono">
+                                  {formatQuantity(row.quantity)}
+                                </td>
+                                <td className="py-2 px-3 text-right font-mono text-slate-200">
+                                  {formatMoney(row.price, row.currency)}
+                                </td>
+                                <td className="py-2 px-3 text-right font-mono text-slate-400">
+                                  {row.fee ? formatMoney(row.fee, row.currency) : '—'}
+                                </td>
+                              </tr>
+                            );
+                          })
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {/* Contenido Pestaña 2: Activos Nuevos a Registrar */}
+                {activeTab === 'assets' && (
+                  <div className="space-y-2">
+                    <p className="text-xs text-slate-400">
+                      Estos activos no existían previamente en tu catálogo y se darán de alta de forma automática vinculados a la cuenta seleccionada:
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-56 overflow-y-auto">
+                      {assetsToCreate.map((asset, idx) => (
+                        <div
+                          key={asset.ticker || asset.symbol || idx}
+                          className="p-3 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-between"
+                        >
+                          <div>
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-mono font-bold text-sm text-slate-100">
+                                {asset.ticker || asset.symbol}
+                              </span>
+                              <span className="text-[10px] bg-slate-800 text-emerald-400 px-1.5 py-0.5 rounded border border-slate-700">
+                                {asset.inferred_asset_class || asset.asset_class || 'stock'}
+                              </span>
+                            </div>
+                            <p className="text-xs text-slate-400 truncate max-w-[200px]" title={asset.name || asset.description}>
+                              {asset.name || asset.description || 'Activo IBKR'}
+                            </p>
+                          </div>
+                          <span className="text-[10px] text-emerald-400 font-semibold bg-emerald-500/10 px-2 py-1 rounded-lg border border-emerald-500/30">
+                            Alta automática
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Contenido Pestaña 3: Duplicadas */}
+                {activeTab === 'duplicates' && (
+                  <div className="max-h-56 overflow-y-auto border border-slate-800 rounded-xl bg-slate-950/40 text-xs p-3">
+                    <p className="text-slate-400 text-xs mb-2">
+                      Estas {duplicateTrades.length} operaciones ya se encuentran registradas en la base de datos y se omitirán para evitar duplicar saldos:
+                    </p>
+                    <div className="space-y-1.5 font-mono text-[11px] text-slate-500">
+                      {duplicateTrades.map((d, i) => (
+                        <div key={i} className="flex items-center justify-between py-1 border-b border-slate-800/40">
+                          <span>{formatDate(d.trade_date)} · {d.symbol || d.ticker}</span>
+                          <span>{d.quantity} @ {d.price} {d.currency}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Botones de acción */}
@@ -708,7 +732,7 @@ export default function IbkrImportModal({
                   className={secondaryButtonClass}
                   disabled={loading}
                 >
-                  Volver
+                  Volver al paso 1
                 </button>
                 <div className="flex items-center gap-2">
                   <button
@@ -722,33 +746,40 @@ export default function IbkrImportModal({
                   <button
                     type="button"
                     onClick={handleConfirmImport}
-                    disabled={loading || (preview.summary?.new ?? 0) === 0 || !areAccountsMapped}
+                    disabled={loading || newTrades.length === 0 || !areAccountsMapped}
                     className={primaryButtonClass}
                   >
                     {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
-                    {preview?.assets_to_create?.length > 0
-                      ? `Importar ${preview.summary?.new ?? 0} operaciones (y registrar ${preview.assets_to_create.length} activos)`
-                      : `Importar ${preview.summary?.new ?? 0} operaciones`}
+                    {assetsToCreate.length > 0
+                      ? `Importar ${newTrades.length} operaciones (y registrar ${assetsToCreate.length} activos)`
+                      : `Importar ${newTrades.length} operaciones`}
                   </button>
                 </div>
               </div>
             </div>
           )}
 
-          {/* PASO 3: Confirmación y Advertencias */}
+          {/* PASO 3: Confirmación y Éxito */}
           {step === 3 && (
-            <div className="py-6 text-center space-y-4">
-              <div className="w-12 h-12 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center mx-auto">
-                <Check className="w-6 h-6" />
+            <div className="py-8 text-center space-y-4">
+              <div className="w-14 h-14 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center mx-auto shadow-lg shadow-emerald-500/10">
+                <Check className="w-7 h-7" />
               </div>
               <div className="space-y-1">
-                <h4 className="text-base font-bold text-white">¡Importación completada!</h4>
+                <h4 className="text-lg font-bold text-white tracking-tight">
+                  ¡Importación completada con éxito!
+                </h4>
                 <p className="text-sm text-slate-300">
-                  {importResult?.imported ?? preview?.summary?.new ?? 0} operaciones importadas exitosamente
+                  {importResult?.imported ?? newTrades.length} operaciones registradas en el libro mayor
                 </p>
                 {importResult?.assets_created > 0 && (
-                  <p className="text-xs text-emerald-400">
-                    Se registraron automáticamente {importResult.assets_created} activos en el catálogo
+                  <p className="text-xs text-emerald-400 font-medium">
+                    Se dieron de alta {importResult.assets_created} nuevos activos en tu catálogo
+                  </p>
+                )}
+                {importResult?.batch_id && (
+                  <p className="text-xs font-mono text-slate-500 pt-1">
+                    Identificador de lote: #{importResult.batch_id}
                   </p>
                 )}
               </div>
@@ -762,7 +793,7 @@ export default function IbkrImportModal({
                 </div>
               )}
 
-              <div className="pt-4 border-t border-slate-800">
+              <div className="pt-6 border-t border-slate-800 flex justify-center">
                 <button
                   type="button"
                   onClick={() => {
@@ -771,7 +802,7 @@ export default function IbkrImportModal({
                   }}
                   className={primaryButtonClass}
                 >
-                  Entendido
+                  Ver operaciones importadas
                 </button>
               </div>
             </div>
@@ -779,7 +810,7 @@ export default function IbkrImportModal({
         </div>
       </ModalShell>
 
-      {/* Modal secundario para dar de alta activo no registrado */}
+      {/* Sub-modal secundario si hace falta buscar manualmente */}
       {searchModalAsset && (
         <AssetSearchModal
           isOpen={true}
