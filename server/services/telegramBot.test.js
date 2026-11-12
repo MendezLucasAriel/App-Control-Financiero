@@ -1839,3 +1839,40 @@ test('TelegramBot: expense insertion invading reserves creates auto_deduct movem
     globalThis.fetch = originalFetch;
   }
 });
+
+test('TelegramBot: detects distinctive bank aliases (Supervielle, Superville typo, Ualá) and maps to DB card', () => {
+  let card1Id = null;
+  let card2Id = null;
+  try {
+    const c1 = db.prepare(`
+      INSERT INTO credit_cards (name, brand, closing_day, due_day, is_active)
+      VALUES ('Mastercard Supervielle', 'mastercard', 29, 11, 1)
+    `).run();
+    card1Id = Number(c1.lastInsertRowid);
+
+    const c2 = db.prepare(`
+      INSERT INTO credit_cards (name, brand, closing_day, due_day, is_active)
+      VALUES ('Mastercard Ualá', 'mastercard', 24, 11, 1)
+    `).run();
+    card2Id = Number(c2.lastInsertRowid);
+
+    // 1. "Supervielle" alias -> resolves to "Mastercard Supervielle"
+    const res1 = extractInstallmentInfo('Agua+ coca 1 cuota 3584 Supervielle');
+    assert.ok(res1);
+    assert.strictEqual(res1.card_or_entity, 'Mastercard Supervielle');
+
+    // 2. "Superville" typo -> resolves to "Mastercard Supervielle" and cleans description
+    const res2 = extractInstallmentInfo('Puma Pris Nafta Super sin interés Superville 1 cuota 27000');
+    assert.ok(res2);
+    assert.strictEqual(res2.card_or_entity, 'Mastercard Supervielle');
+    assert.ok(!res2.description.toLowerCase().includes('superville'));
+
+    // 3. "Uala" alias -> resolves to "Mastercard Ualá"
+    const res3 = extractInstallmentInfo('YPF GNC 1 cuota 9316 Uala');
+    assert.ok(res3);
+    assert.strictEqual(res3.card_or_entity, 'Mastercard Ualá');
+  } finally {
+    if (card1Id) db.prepare('DELETE FROM credit_cards WHERE id = ?').run(card1Id);
+    if (card2Id) db.prepare('DELETE FROM credit_cards WHERE id = ?').run(card2Id);
+  }
+});

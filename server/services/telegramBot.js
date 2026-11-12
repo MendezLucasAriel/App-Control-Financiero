@@ -723,11 +723,13 @@ export function detectCreditCardOrEntity(text) {
     { pattern: /(?<![a-záéíóúñ0-9])(?:macro|banco\s*macro)(?![a-záéíóúñ0-9])/i, name: 'Banco Macro' },
     { pattern: /(?<![a-záéíóúñ0-9])(?:naci[oó]n|banco\s*naci[oó]n)(?![a-záéíóúñ0-9])/i, name: 'Banco Nación' },
     { pattern: /(?<![a-záéíóúñ0-9])(?:provincia|banco\s*provincia)(?![a-záéíóúñ0-9])/i, name: 'Banco Provincia' },
-    { pattern: /(?<![a-záéíóúñ0-9])(?:supervielle)(?![a-záéíóúñ0-9])/i, name: 'Supervielle' },
+    { pattern: /(?<![a-záéíóúñ0-9])(?:supervielle|superville)(?![a-záéíóúñ0-9])/i, name: 'Supervielle' },
     { pattern: /(?<![a-záéíóúñ0-9])(?:brubank)(?![a-záéíóúñ0-9])/i, name: 'Brubank' },
     { pattern: /(?<![a-záéíóúñ0-9])(?:ual[aá])(?![a-záéíóúñ0-9])/i, name: 'Ualá' },
     { pattern: /(?<![a-záéíóúñ0-9])(?:mp|mercado\s*pago)(?![a-záéíóúñ0-9])/i, name: 'Mercado Pago' }
   ];
+
+  const genericNetworks = new Set(['visa', 'mastercard', 'master', 'american express', 'amex', 'cabal']);
 
   for (const item of cardAliases) {
     if (item.pattern.test(clean)) {
@@ -736,8 +738,19 @@ export function detectCreditCardOrEntity(text) {
         const normItem = normalizeDiacritics(item.name);
         return normC.includes(normItem) || normItem.includes(normC);
       });
+
+      const isGenericNetwork = genericNetworks.has(item.name.toLowerCase());
+      let finalName = item.name;
+      if (matchedCard) {
+        if (!isGenericNetwork) {
+          finalName = matchedCard.name;
+        } else if (normalizeDiacritics(matchedCard.name) === normalizeDiacritics(item.name)) {
+          finalName = matchedCard.name;
+        }
+      }
+
       return {
-        name: item.name,
+        name: finalName,
         closing_day: matchedCard?.closing_day || null,
         due_day: matchedCard?.due_day || 10,
         matchedPattern: item.pattern,
@@ -747,7 +760,13 @@ export function detectCreditCardOrEntity(text) {
   }
 
   // 3. Fallback when no brand or bank is found
-  return { name: 'Tarjeta de Crédito', closing_day: null, due_day: 10, matchedPattern: null };
+  return {
+    name: 'Tarjeta de Crédito',
+    closing_day: null,
+    due_day: 10,
+    matchedPattern: null,
+    is_unspecified: true
+  };
 }
 
 
@@ -789,7 +808,8 @@ export function extractInstallmentInfo(text) {
         total_amount: totalAmount,
         installment_amount: installmentAmount,
         description: desc || 'Compra en cuotas',
-        card_or_entity: cardInfo.name
+        card_or_entity: cardInfo.name,
+        is_unspecified: Boolean(cardInfo.is_unspecified)
       };
     }
   }
@@ -823,7 +843,8 @@ export function extractInstallmentInfo(text) {
         total_amount: totalAmount,
         installment_amount: installmentAmount,
         description: desc || 'Compra en cuotas',
-        card_or_entity: cardInfo.name
+        card_or_entity: cardInfo.name,
+        is_unspecified: Boolean(cardInfo.is_unspecified)
       };
     }
   }
@@ -1052,9 +1073,28 @@ export const pendingInstallments = new Map();
 export const pendingCardInputs = new Map();
 
 export async function handleInstallmentFlow(instInfo, token, chatId, extraHeader = '') {
+  let effectiveCard = instInfo.card_or_entity;
+  const isUnspecified = Boolean(instInfo.is_unspecified) || effectiveCard === 'Tarjeta de Crédito';
+
+  let activeCards = [];
+  try {
+    activeCards = db.prepare(`
+      SELECT c.id, c.name, c.closing_day, c.due_day,
+             (SELECT COUNT(*) FROM installments i WHERE LOWER(TRIM(i.card_or_entity)) = LOWER(TRIM(c.name))) as usage_count
+      FROM credit_cards c
+      WHERE c.is_active = 1
+      ORDER BY usage_count DESC, c.id ASC
+    `).all();
+  } catch (_) {}
+
+  // If card was not specified or fallback 'Tarjeta de Crédito', assign to primary created card
+  if (isUnspecified && activeCards.length > 0) {
+    effectiveCard = activeCards[0].name;
+  }
+
   if (instInfo.has_count && instInfo.total_installments > 0) {
-    const dates = calculateInstallmentDates(instInfo.card_or_entity, instInfo.total_installments, new Date());
-    const obligations = getOrCreateObligationsCategory(db, instInfo.card_or_entity);
+    const dates = calculateInstallmentDates(effectiveCard, instInfo.total_installments, new Date());
+    const obligations = getOrCreateObligationsCategory(db, effectiveCard);
 
     const inst = insertInstallment({
       description: instInfo.description,
@@ -1064,14 +1104,22 @@ export async function handleInstallmentFlow(instInfo, token, chatId, extraHeader
       start_month: dates.startMonth,
       end_month: dates.endMonth,
       due_day: dates.dueDay,
-      card_or_entity: instInfo.card_or_entity,
+      card_or_entity: effectiveCard,
       category_id: obligations.categoryId,
       subdivision_id: obligations.subdivisionId
     });
 
-    const reply = formatInstallmentReceipt(inst, extraHeader);
+    let headerMsg = extraHeader;
+    let keyboardMarkup = buildInstallmentInlineKeyboard(inst.id);
+
+    if (isUnspecified && activeCards.length > 1) {
+      headerMsg = (headerMsg ? headerMsg + '\n\n' : '') + `⚠️ _No especificaste tarjeta, se asignó a *${effectiveCard}*. Podés tocar abajo para cambiarla:_`;
+      keyboardMarkup = buildInstallmentCardSelectorKeyboard(inst.id);
+    }
+
+    const reply = formatInstallmentReceipt(inst, headerMsg);
     await sendTelegramMessage(token, chatId, reply, {
-      reply_markup: buildInstallmentInlineKeyboard(inst.id)
+      reply_markup: keyboardMarkup
     });
     return;
   }
@@ -1081,7 +1129,7 @@ export async function handleInstallmentFlow(instInfo, token, chatId, extraHeader
   pendingInstallments.set(tempId, {
     description: instInfo.description,
     total_amount: instInfo.total_amount,
-    card_or_entity: instInfo.card_or_entity,
+    card_or_entity: effectiveCard,
     extraHeader,
     createdAt: Date.now()
   });
