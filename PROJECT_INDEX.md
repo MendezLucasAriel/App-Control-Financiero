@@ -3,7 +3,7 @@
 > **⚠️ PROTOCOLO OBLIGATORIO DE MANTENIMIENTO PARA LA IA (Antigravity):**
 > Este documento es la fuente de verdad arquitectónica del proyecto. Cada vez que desarrollemos o modifiquemos una funcionalidad, agreguemos endpoints, creemos componentes o alteremos el esquema de base de datos, **la IA DEBE actualizar este archivo** para mantener sincronizado el mapa de navegación rápido y evitar inspecciones de carpetas innecesarias o pérdida de contexto entre sesiones.
 >
-> *Última actualización: 2026-11-06 (Rediseño integral UX Cartera completado: Resumen con Hero P&L y Lentes, Operaciones con Timeline mensual y KPIs, Watchlists con radar y bitácora, Catálogo con chips de clase y acciones directas, y Asistente IBKR en 3 pasos)*
+> *Última actualización: 2026-11-11 (Rediseño integral UX Cartera V2 con 5 pestañas: Resumen Macro con gráficos Recharts y Top 5 de concentración, Posiciones dedicada con agrupación por tipo y badges de broker, Catálogo con estado, Watchlists con radar de entrada y Operaciones con timeline mensual e importador IBKR)*
 
 ---
 
@@ -205,10 +205,14 @@ Control-Financiero-AntiGravity/
         │   │       └── TransferModal.jsx # Transferencias entre cuentas con comisiones
         │   ├── cartera/            # Nuevo módulo integral de Cartera (C1–C5)
         │   │   ├── labels.js       # Constantes y etiquetas de clases de activos, monedas, calls, colores, proveedores, regímenes de DCF, lentes primarias, recomendaciones de IA y disclaimers
-        │   │   ├── CarteraView.jsx # Vista contenedora con sub-pestañas (Catálogo, Watchlists y Operaciones), refresco con TTL 15m y barra de estado de rotación
-        │   │   ├── CatalogView.jsx # Catálogo de activos con buscador, filtros, calls, columna Call IA (recomendación y estrés), Señal DCF (lente primaria y gap de expectativas), disclaimer legal y botón Marco IA
-        │   │   ├── WatchlistsView.jsx # Gestor interactivo de listas de seguimiento con notas por activo y accesos rápidos
-        │   │   ├── OperationsView.jsx # Vista de operaciones (trades) con filtros por activo/cuenta y acciones de carga, edición y borrado
+        │   │   ├── MetricCells.jsx # Componentes de celdas de métricas de mercado, consensos y calls
+        │   │   ├── PositionDrawer.jsx # Panel lateral deslizante de auditoría por posición: desglose por cuentas de custodia, fundamentales y notas
+        │   │   ├── CarteraView.jsx # Vista contenedora con 5 sub-pestañas (Resumen, Posiciones, Catálogo, Watchlists y Operaciones), refresco con TTL 15m y banner de cola
+        │   │   ├── SummaryView.jsx # Dashboard macro ejecutivo: Hero de P&L no realizado, liquidez, 2 gráficos Recharts (por tipo de inversión y por broker/custodio) y Top 5 de concentración
+        │   │   ├── PositionsView.jsx # Auditoría financiera de tenencias activas agrupada por tipo de inversión (Renta Variable, Cripto, Renta Fija) con subtotales, brokers visibles en fila y lentes financiera/fundamental
+        │   │   ├── CatalogView.jsx # Catálogo de activos con buscador, filtros, chips de clase, estado de seguimiento ("En Cartera", "En Watchlist") y acciones directas [+ Operar] y [⭐ Watchlist]
+        │   │   ├── WatchlistsView.jsx # Radar de oportunidades con comparación Precio Actual vs Precio Objetivo (Buy Target), bitácora de tesis visible y acción [+ Operar]
+        │   │   ├── OperationsView.jsx # Vista de operaciones (trades) con timeline mensual cronológico, KPIs de flujo de fondos y asistente visual de importación IBKR en 3 pasos
         │   │   └── modals/         # Modales de operaciones de cartera
         │   │       ├── AssetSearchModal.jsx # Buscador en vivo de activos con autocompletado externo o alta manual, selector de plataforma preferida en Paso 2 y nombre limpio de plataforma (acc.name)
         │   │       ├── AssetModal.jsx       # Alta y edición integral: tesis, calls, categoría, notas, pestaña Mercado con insignias de régimen y lente primaria, pestaña IA con DCF Base vs Estresado, Reverse DCF expectativas, tesis Bull/Bear, 3 riesgos de ruina, acordeón <think> y botones Adoptar/Descartar
@@ -541,7 +545,7 @@ Base de datos SQLite secundaria e independiente (`data/market_fundamentals.db`),
 7. `'distribution'`: Renderiza `CategoryAnalyticsView.jsx` (vista analítica con Sunburst concéntrico, Pie Drill-down y Top 10).
 8. `'categories'`: Renderiza `CategoriesManager.jsx` (gestor de categorías y subdivisiones).
 9. `'investments'`: Renderiza `investments/InvestmentsView.jsx` (sub-pestañas Patrimonio y Cuentas / Portafolio / Estrategias / Historial). Incluye botón para vincular medios de pago con cuentas (`PaymentMethodMappingModal.jsx`).
-10. `'cartera'`: Renderiza `cartera/CarteraView.jsx` (módulo de Cartera rediseñado integralmente bajo modo Operate y directivas de PRODUCT.md; refresco automático al montar con TTL 15m; abre por defecto en sub-pestaña "Resumen" `SummaryView.jsx` con Hero asimétrico de Rendimiento & Liquidez, barra de asignación patrimonial, selector de Lente Financiera vs Lente Fundamental, y panel lateral deslizante `PositionDrawer.jsx` para desglose multi-cuenta y fundamentales completos; sub-pestañas secundarias: Catálogo `CatalogView.jsx` con barra de chips de clase, estado de seguimiento y acción directa [+ Operar], Listas de seguimiento `WatchlistsView.jsx` como radar de puntos de entrada con bitácora de tesis inline, y Operaciones `OperationsView.jsx` con timeline cronológico mensual, 4 KPIs de actividad y asistente de importación IBKR en 3 pasos `IbkrImportModal.jsx`).
+10. `'cartera'`: Renderiza `cartera/CarteraView.jsx` (módulo de Cartera rediseñado integralmente en 5 sub-pestañas independientes: 1. "Resumen" `SummaryView.jsx` como dashboard macro ejecutivo con Hero de P&L no realizado, liquidez, 2 gráficos Recharts de asignación patrimonial y Top 5 de concentración; 2. "Posiciones" `PositionsView.jsx` para auditoría financiera de tenencias activas agrupada por tipo con subtotales, brokers visibles en fila y panel lateral `PositionDrawer.jsx`; 3. "Catálogo" `CatalogView.jsx` con chips de clase, estado de tenencia y acción directa [+ Operar]; 4. "Watchlists" `WatchlistsView.jsx` como radar de precio actual vs buy target y bitácora de tesis; 5. "Operaciones" `OperationsView.jsx` con timeline mensual, KPIs y asistente de importación IBKR en 3 pasos `IbkrImportModal.jsx`).
 
 ### B. Modales Globales y de Vistas
 - `SmartUploadModal.jsx`: Drag & drop, pegar comprobante (<kbd>Ctrl</kbd> + <kbd>V</kbd>), escaneo automático, selector opcional de cuenta y verificación lado a lado.

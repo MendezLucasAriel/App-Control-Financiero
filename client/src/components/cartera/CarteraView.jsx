@@ -8,6 +8,7 @@ import {
   retryCarteraQueue
 } from '../../services/api';
 import SummaryView from './SummaryView.jsx';
+import PositionsView from './PositionsView.jsx';
 import CatalogView from './CatalogView';
 import WatchlistsView from './WatchlistsView';
 import OperationsView from './OperationsView.jsx';
@@ -198,6 +199,7 @@ export default function CarteraView() {
             onChange={setView}
             options={[
               { value: 'summary', label: 'Resumen' },
+              { value: 'positions', label: 'Posiciones' },
               { value: 'catalog', label: 'Catálogo' },
               { value: 'watchlists', label: 'Watchlists' },
               { value: 'operations', label: 'Operaciones' }
@@ -223,6 +225,7 @@ export default function CarteraView() {
       <WarningBox items={warnings} />
 
       {view === 'summary' && <SummaryView reloadToken={reloadToken} />}
+      {view === 'positions' && <PositionsView reloadToken={reloadToken} />}
       {view === 'catalog' && <CatalogView reloadToken={reloadToken} />}
       {view === 'watchlists' && <WatchlistsView reloadToken={reloadToken} />}
       {view === 'operations' && <OperationsView reloadToken={reloadToken} />}

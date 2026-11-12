@@ -1,32 +1,55 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   Loader2,
-  ChevronDown,
-  ChevronRight,
   TrendingUp,
-  PieChart
+  PieChart as PieChartIcon,
+  Landmark,
+  Layers,
+  ArrowUpRight,
+  Wallet
 } from 'lucide-react';
+import {
+  ResponsiveContainer,
+  PieChart,
+  Pie,
+  Cell,
+  Tooltip
+} from 'recharts';
 import {
   SegmentedControl,
   WarningBox,
   ErrorBox,
   amountColor
 } from '../common/ui';
-import { formatMoney, formatPct, formatQuantity, formatDate } from '../../utils/format';
+import { formatMoney, formatPct, formatDate } from '../../utils/format';
 import {
-  ASSET_CLASSES,
   DEFAULT_CATEGORY_COLOR,
-  LLM_DISCLAIMER,
   assetClassLabel
 } from './labels';
 import { rateTypeLabel } from '../accounts/labels';
 import { fetchCarteraPortfolio } from '../../services/api';
-import {
-  CallBadge,
-  MarketMetricsHeader,
-  MarketMetricsCells
-} from './MetricCells';
 import PositionDrawer from './PositionDrawer';
+
+// Tooltip estilizado para gráficos Recharts en tema oscuro
+function CustomChartTooltip({ active, payload, base }) {
+  if (!active || !payload || !payload.length) return null;
+  const item = payload[0].payload;
+  return (
+    <div className="bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2.5 shadow-2xl text-xs z-20">
+      <div className="flex items-center gap-2 mb-1">
+        <span
+          className="w-2.5 h-2.5 rounded-full shrink-0"
+          style={{ backgroundColor: item.color }}
+        />
+        <span className="font-semibold text-white">{item.name}</span>
+      </div>
+      <div className="flex items-center justify-between gap-4 font-mono text-slate-300">
+        <span>{formatMoney(item.value, base)}</span>
+        <span className="text-emerald-400 font-semibold">{item.pct?.toFixed(1)}%</span>
+      </div>
+    </div>
+  );
+}
 
 export default function SummaryView({ reloadToken = 0 }) {
   const [base, setBase] = useState('USD');
@@ -34,18 +57,7 @@ export default function SummaryView({ reloadToken = 0 }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
-  // Modo de lente en la tabla: 'financial' (P&L y tenencia) o 'analysis' (ratios y fundamentales)
-  const [viewMode, setViewMode] = useState('financial');
-
-  // Filtros
-  const [selectedClass, setSelectedClass] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState('');
-
-  // Ordenamiento
-  const [sortKey, setSortKey] = useState('weight');
-  const [sortDir, setSortDir] = useState('desc');
-
-  // Drawer lateral de detalle
+  // Drawer de detalle para abrir al tocar un activo del Top 5
   const [selectedAssetForDrawer, setSelectedAssetForDrawer] = useState(null);
 
   const loadData = useCallback(async () => {
@@ -68,20 +80,11 @@ export default function SummaryView({ reloadToken = 0 }) {
     loadData();
   }, [loadData, reloadToken]);
 
-  const handleSort = (key) => {
-    if (sortKey === key) {
-      setSortDir((prev) => (prev === 'desc' ? 'asc' : 'desc'));
-    } else {
-      setSortKey(key);
-      setSortDir('desc');
-    }
-  };
-
   const summary = data?.summary || {};
   const rows = useMemo(() => data?.rows || [], [data?.rows]);
   const warnings = data?.warnings || [];
 
-  // Calcular valor total por cuenta para el peso relativo en la subtabla (% en esta cuenta)
+  // Totales por cuenta para PositionDrawer
   const accountTotals = useMemo(() => {
     const map = new Map();
     for (const r of rows) {
@@ -93,68 +96,92 @@ export default function SummaryView({ reloadToken = 0 }) {
     return map;
   }, [rows]);
 
-  // Lista de categorías distintas presentes en las filas
-  const categoryOptions = useMemo(() => {
-    const map = new Map();
+  // Desglose de Cash
+  const cashEntries = summary.cash
+    ? Object.entries(summary.cash).filter(([, amt]) => amt !== 0)
+    : [];
+
+  // Ponderaciones macro Invertido vs Cash
+  const totalVal = summary.total_value || 0;
+  const positionsVal = summary.positions_value || 0;
+  const cashVal = summary.cash_base || 0;
+  const investedPct = totalVal > 0 ? (positionsVal / totalVal) * 100 : 0;
+  const cashPct = totalVal > 0 ? (cashVal / totalVal) * 100 : 0;
+
+  // 1. Asignación por Tipo de Inversión (Donut Chart)
+  const typeAllocation = useMemo(() => {
+    const groups = {
+      'Renta Variable': { value: 0, color: '#10b981' },
+      'Criptoactivos': { value: 0, color: '#6366f1' },
+      'Renta Fija': { value: 0, color: '#06b6d4' },
+      'Otros Instrumentos': { value: 0, color: '#f59e0b' }
+    };
+
     for (const r of rows) {
-      if (r.category?.id) {
-        map.set(r.category.id, r.category);
+      const val = r.value_base || 0;
+      if (['stock', 'etf', 'cedear'].includes(r.asset_class)) {
+        groups['Renta Variable'].value += val;
+      } else if (r.asset_class === 'crypto') {
+        groups['Criptoactivos'].value += val;
+      } else if (r.asset_class === 'bond') {
+        groups['Renta Fija'].value += val;
+      } else {
+        groups['Otros Instrumentos'].value += val;
       }
     }
-    return Array.from(map.values()).sort((a, b) => a.name.localeCompare(b.name, 'es'));
+
+    const list = [
+      { name: 'Renta Variable', value: groups['Renta Variable'].value, color: groups['Renta Variable'].color },
+      { name: 'Criptoactivos', value: groups['Criptoactivos'].value, color: groups['Criptoactivos'].color },
+      { name: 'Renta Fija', value: groups['Renta Fija'].value, color: groups['Renta Fija'].color },
+      { name: 'Otros Instrumentos', value: groups['Otros Instrumentos'].value, color: groups['Otros Instrumentos'].color },
+      { name: 'Efectivo (Cash)', value: cashVal, color: '#64748b' }
+    ].filter((item) => item.value > 0);
+
+    const sumTotal = totalVal > 0 ? totalVal : list.reduce((a, b) => a + b.value, 0);
+    return list.map((item) => ({
+      ...item,
+      pct: sumTotal > 0 ? (item.value / sumTotal) * 100 : 0
+    }));
+  }, [rows, cashVal, totalVal]);
+
+  // 2. Asignación por Broker / Custodio (Donut Chart)
+  const brokerAllocation = useMemo(() => {
+    const map = new Map();
+    for (const r of rows) {
+      for (const p of r.positions || []) {
+        const accName = p.account_name || 'Cuenta General';
+        const val = p.value !== null && p.value !== undefined ? p.value : (p.cost_basis || 0);
+        map.set(accName, (map.get(accName) || 0) + val);
+      }
+    }
+
+    const BROKER_PALETTE = [
+      '#3b82f6', '#10b981', '#8b5cf6', '#f59e0b',
+      '#ec4899', '#06b6d4', '#14b8a6', '#f97316'
+    ];
+
+    const list = Array.from(map.entries())
+      .map(([name, value], i) => ({
+        name,
+        value,
+        color: BROKER_PALETTE[i % BROKER_PALETTE.length]
+      }))
+      .sort((a, b) => b.value - a.value);
+
+    const sumBrokers = list.reduce((a, b) => a + b.value, 0);
+    return list.map((item) => ({
+      ...item,
+      pct: sumBrokers > 0 ? (item.value / sumBrokers) * 100 : 0
+    }));
   }, [rows]);
 
-  // Filas filtradas y ordenadas
-  const processedRows = useMemo(() => {
-    let result = rows.filter((r) => {
-      if (selectedClass && r.asset_class !== selectedClass) return false;
-      if (selectedCategory && String(r.category?.id) !== String(selectedCategory)) return false;
-      return true;
-    });
-
-    result = [...result].sort((a, b) => {
-      let valA, valB;
-      if (sortKey === 'weight') {
-        valA = a.weight;
-        valB = b.weight;
-      } else if (sortKey === 'ticker') {
-        valA = a.ticker || '';
-        valB = b.ticker || '';
-        return sortDir === 'asc' ? valA.localeCompare(valB, 'es') : valB.localeCompare(valA, 'es');
-      } else if (sortKey === 'value') {
-        valA = a.value_base;
-        valB = b.value_base;
-      } else if (sortKey === 'pnl') {
-        valA = a.unrealized_pnl_base;
-        valB = b.unrealized_pnl_base;
-      } else if (sortKey === 'upside') {
-        valA = a.fundamentals?.upside;
-        valB = b.fundamentals?.upside;
-      } else if (sortKey === 'pe_fwd') {
-        valA = a.fundamentals?.pe_forward ?? a.fundamentals?.pe_fwd;
-        valB = b.fundamentals?.pe_forward ?? b.fundamentals?.pe_fwd;
-      } else if (sortKey === 'roic') {
-        valA = a.fundamentals?.roic;
-        valB = b.fundamentals?.roic;
-      } else if (sortKey === 'fcf_yield') {
-        valA = a.fundamentals?.fcf_yield;
-        valB = b.fundamentals?.fcf_yield;
-      }
-
-      const isNullA = valA === null || valA === undefined;
-      const isNullB = valB === null || valB === undefined;
-      if (isNullA && isNullB) return 0;
-      if (isNullA) return 1;
-      if (isNullB) return -1;
-
-      if (typeof valA === 'string') {
-        return sortDir === 'asc' ? valA.localeCompare(valB, 'es') : valB.localeCompare(valA, 'es');
-      }
-      return sortDir === 'asc' ? valA - valB : valB - valA;
-    });
-
-    return result;
-  }, [rows, selectedClass, selectedCategory, sortKey, sortDir]);
+  // 3. Top 5 Holdings de Concentración
+  const topHoldings = useMemo(() => {
+    return [...rows]
+      .sort((a, b) => (b.value_base || 0) - (a.value_base || 0))
+      .slice(0, 5);
+  }, [rows]);
 
   if (loading && !data) {
     return (
@@ -164,31 +191,21 @@ export default function SummaryView({ reloadToken = 0 }) {
     );
   }
 
-  const hasLlmSuggestion = rows.some((r) => r.llm_suggestion);
-
-  // Cash detalle
-  const cashEntries = summary.cash
-    ? Object.entries(summary.cash).filter(([, amt]) => amt !== 0)
-    : [];
-
-  // Ponderaciones para la barra de asignación patrimonial
-  const totalVal = summary.total_value || 0;
-  const positionsVal = summary.positions_value || 0;
-  const cashVal = summary.cash_base || 0;
-  const investedPct = totalVal > 0 ? (positionsVal / totalVal) * 100 : 0;
-  const cashPct = totalVal > 0 ? (cashVal / totalVal) * 100 : 0;
-
   return (
     <div className="space-y-6">
-      {/* Encabezado: Selector de moneda base y cotización */}
+      {/* Encabezado: Título y Moneda Base */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
-          <h2 className="text-xl font-bold text-white tracking-tight">Resumen de Cartera</h2>
+          <h2 className="text-xl font-bold text-white tracking-tight">Resumen Ejecutivo de Cartera</h2>
           {summary.rate ? (
             <p className="text-xs text-slate-400 mt-1">
               Cotización {rateTypeLabel(summary.rate_type)}: {formatMoney(summary.rate.ars_per_usd, 'ARS')} por USD · {formatDate(summary.rate.date)}
             </p>
-          ) : null}
+          ) : (
+            <p className="text-xs text-slate-400 mt-1">
+              Visión macro de rendimiento, liquidez y riesgo de concentración.
+            </p>
+          )}
         </div>
         <div className="flex items-center gap-2">
           <SegmentedControl
@@ -205,7 +222,7 @@ export default function SummaryView({ reloadToken = 0 }) {
         </div>
       </div>
 
-      {/* Avisos y advertencias */}
+      {/* Avisos */}
       {error && <ErrorBox message={error} />}
       {warnings.length > 0 && <WarningBox items={warnings} />}
 
@@ -274,7 +291,7 @@ export default function SummaryView({ reloadToken = 0 }) {
           <div className="space-y-4">
             <div>
               <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
-                <PieChart className="w-4 h-4 text-emerald-400" />
+                <PieChartIcon className="w-4 h-4 text-emerald-400" />
                 Valor Total de Cartera
               </span>
               <div className="text-2xl sm:text-3xl font-bold font-mono text-white mt-1">
@@ -328,323 +345,265 @@ export default function SummaryView({ reloadToken = 0 }) {
         </div>
       </div>
 
-      {/* Controles de Vista: Selector de Lentes y Filtros */}
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 pt-2">
-        {/* Selector de Lente */}
-        <div className="flex items-center gap-2">
-          <SegmentedControl
-            options={[
-              { value: 'financial', label: 'Lente Financiera (P&L y Tenencia)' },
-              { value: 'analysis', label: 'Lente Fundamental (Ratios y Tesis)' }
-            ]}
-            value={viewMode}
-            onChange={setViewMode}
-          />
-        </div>
+      {/* Sección Gráfica de Asignación Patrimonial (2 Gráficos en Grid) */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* Gráfico 1: Asignación por Tipo de Inversión */}
+        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl flex flex-col justify-between">
+          <div className="flex items-center justify-between pb-4 border-b border-slate-800">
+            <div className="flex items-center gap-2">
+              <Layers className="w-4 h-4 text-emerald-400" />
+              <h3 className="font-bold text-sm text-white">Asignación por Tipo de Inversión</h3>
+            </div>
+            <span className="text-xs text-slate-400 font-mono">
+              Total {formatMoney(totalVal, base)}
+            </span>
+          </div>
 
-        {/* Filtros por Clase y Categoría */}
-        <div className="flex flex-wrap items-center gap-2.5">
-          <select
-            value={selectedClass}
-            onChange={(e) => setSelectedClass(e.target.value)}
-            className="bg-slate-800 border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/50"
-          >
-            <option value="">Todas las clases</option>
-            {ASSET_CLASSES.map((c) => (
-              <option key={c.value} value={c.value}>
-                {c.label}
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={selectedCategory}
-            onChange={(e) => setSelectedCategory(e.target.value)}
-            className="bg-slate-800 border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/50"
-          >
-            <option value="">Todas las categorías</option>
-            {categoryOptions.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
-
-      {/* Tabla Principal de Posiciones */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
-        <div className="overflow-x-auto">
-          {processedRows.length === 0 ? (
-            <div className="text-center py-16 px-4">
-              <p className="text-slate-400 text-sm">
-                No hay posiciones que coincidan con los filtros seleccionados.
-              </p>
+          {typeAllocation.length === 0 ? (
+            <div className="py-16 text-center text-slate-500 text-xs">
+              Sin activos ni liquidez disponible para graficar.
             </div>
           ) : (
-            <table className="w-full text-left text-sm text-slate-300">
-              <thead className="text-xs uppercase bg-slate-800/60 text-slate-400 border-b border-slate-800">
-                <tr>
-                  {/* Columna Activo común a ambas lentes */}
-                  <th
-                    onClick={() => handleSort('ticker')}
-                    className="px-4 py-3 font-semibold whitespace-nowrap cursor-pointer hover:text-white transition select-none"
-                  >
-                    <div className="inline-flex items-center gap-1">
-                      <span>Activo</span>
-                      {sortKey === 'ticker' && (
-                        sortDir === 'asc' ? (
-                          <ChevronRight className="w-3.5 h-3.5 text-emerald-400" />
-                        ) : (
-                          <ChevronDown className="w-3.5 h-3.5 text-emerald-400" />
-                        )
-                      )}
-                    </div>
-                  </th>
-
-                  {/* LENTE FINANCIERA */}
-                  {viewMode === 'financial' && (
-                    <>
-                      {/* % Total Cartera */}
-                      <th
-                        onClick={() => handleSort('weight')}
-                        className="px-4 py-3 font-semibold whitespace-nowrap text-right cursor-pointer hover:text-white transition select-none"
-                      >
-                        <div className="inline-flex items-center gap-1 justify-end">
-                          <span>% Cartera</span>
-                          {sortKey === 'weight' && (
-                            sortDir === 'asc' ? (
-                              <ChevronRight className="w-3.5 h-3.5 text-emerald-400" />
-                            ) : (
-                              <ChevronDown className="w-3.5 h-3.5 text-emerald-400" />
-                            )
-                          )}
-                        </div>
-                      </th>
-
-                      {/* Tenencia / Cantidad y Costo Promedio */}
-                      <th className="px-4 py-3 font-semibold whitespace-nowrap text-right">
-                        Tenencia & PPP
-                      </th>
-
-                      {/* Cotización Actual */}
-                      <th className="px-4 py-3 font-semibold whitespace-nowrap text-right">
-                        Precio Mercado
-                      </th>
-
-                      {/* Valor de Mercado */}
-                      <th
-                        onClick={() => handleSort('value')}
-                        className="px-4 py-3 font-semibold whitespace-nowrap text-right cursor-pointer hover:text-white transition select-none"
-                      >
-                        <div className="inline-flex items-center gap-1 justify-end">
-                          <span>Valor Mercado</span>
-                          {sortKey === 'value' && (
-                            sortDir === 'asc' ? (
-                              <ChevronRight className="w-3.5 h-3.5 text-emerald-400" />
-                            ) : (
-                              <ChevronDown className="w-3.5 h-3.5 text-emerald-400" />
-                            )
-                          )}
-                        </div>
-                      </th>
-
-                      {/* P&L No Realizado */}
-                      <th
-                        onClick={() => handleSort('pnl')}
-                        className="px-4 py-3 font-semibold whitespace-nowrap text-right cursor-pointer hover:text-white transition select-none"
-                      >
-                        <div className="inline-flex items-center gap-1 justify-end">
-                          <span>P&L No Realizado</span>
-                          {sortKey === 'pnl' && (
-                            sortDir === 'asc' ? (
-                              <ChevronRight className="w-3.5 h-3.5 text-emerald-400" />
-                            ) : (
-                              <ChevronDown className="w-3.5 h-3.5 text-emerald-400" />
-                            )
-                          )}
-                        </div>
-                      </th>
-                    </>
-                  )}
-
-                  {/* LENTE FUNDAMENTAL */}
-                  {viewMode === 'analysis' && (
-                    <>
-                      <th className="px-4 py-3 font-semibold whitespace-nowrap">Call</th>
-                      <MarketMetricsHeader
-                        sortKey={sortKey}
-                        sortDir={sortDir}
-                        onSort={handleSort}
-                      />
-                      <th className="px-4 py-3 font-semibold whitespace-nowrap min-w-[140px]">
-                        Tesis
-                      </th>
-                    </>
-                  )}
-
-                  {/* Acciones */}
-                  <th className="px-4 py-3 font-semibold whitespace-nowrap text-right w-16">
-                    Detalle
-                  </th>
-                </tr>
-              </thead>
-
-              <tbody className="divide-y divide-slate-800/60">
-                {processedRows.map((row) => {
-                  const weightPct = row.weight !== null && row.weight !== undefined ? row.weight * 100 : null;
-                  const price = row.price;
-
-                  return (
-                    <tr
-                      key={row.asset_id}
-                      onClick={() => setSelectedAssetForDrawer(row)}
-                      className="cursor-pointer transition hover:bg-slate-800/50 group"
-                      title="Hacé clic para ver el desglose por cuenta y detalles"
+            <div className="pt-4 flex flex-col sm:flex-row items-center gap-6">
+              {/* Donut Chart */}
+              <div className="w-full sm:w-1/2 h-56 relative flex items-center justify-center">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie
+                      data={typeAllocation}
+                      dataKey="value"
+                      nameKey="name"
+                      cx="50%"
+                      cy="50%"
+                      innerRadius={48}
+                      outerRadius={78}
+                      paddingAngle={3}
                     >
-                      {/* Activo (Común) */}
-                      <td className="px-4 py-3.5 whitespace-nowrap">
-                        <div className="flex items-center gap-2.5">
-                          {row.category && (
-                            <span
-                              className="inline-block w-2.5 h-2.5 rounded-full shrink-0 shadow-sm"
-                              style={{
-                                backgroundColor: row.category.color || DEFAULT_CATEGORY_COLOR
-                              }}
-                              title={row.category.name}
-                            />
-                          )}
-                          <div>
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-mono font-bold text-slate-100 group-hover:text-emerald-400 transition-colors">
-                                {row.ticker}
-                              </span>
-                              <span className="text-[10px] text-slate-400 bg-slate-800/80 px-1.5 py-0.2 rounded border border-slate-700/60">
-                                {assetClassLabel(row.asset_class)}
-                              </span>
-                            </div>
-                            <div className="text-xs text-slate-500 truncate max-w-[180px]" title={row.name}>
-                              {row.name}
-                            </div>
-                          </div>
-                        </div>
-                      </td>
+                      {typeAllocation.map((entry, index) => (
+                        <Cell key={`type-cell-${index}`} fill={entry.color} />
+                      ))}
+                    </Pie>
+                    <Tooltip content={<CustomChartTooltip base={base} />} />
+                  </PieChart>
+                </ResponsiveContainer>
+                {/* Centro del Donut */}
+                <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none text-center">
+                  <span className="text-[10px] text-slate-500 uppercase tracking-wider font-semibold">
+                    Activos
+                  </span>
+                  <span className="text-sm font-bold font-mono text-white">
+                    {summary.positions_count ?? 0}
+                  </span>
+                </div>
+              </div>
 
-                      {/* COLUMNAS LENTE FINANCIERA */}
-                      {viewMode === 'financial' && (
-                        <>
-                          {/* % Cartera con micro-barra */}
-                          <td className="px-4 py-3.5 whitespace-nowrap text-right">
-                            <div className="font-mono text-xs font-semibold text-slate-100">
-                              {formatPct(weightPct, { signed: false, decimals: 1 })}
-                            </div>
-                            {weightPct !== null && (
-                              <div className="w-16 bg-slate-800 h-1.5 rounded-full overflow-hidden ml-auto mt-1.5">
-                                <div
-                                  className="bg-emerald-500/80 h-full rounded-full transition-all"
-                                  style={{ width: `${Math.min(100, Math.max(0, weightPct))}%` }}
-                                />
-                              </div>
-                            )}
-                          </td>
+              {/* Leyenda Detallada */}
+              <div className="w-full sm:w-1/2 space-y-2.5">
+                {typeAllocation.map((item) => (
+                  <div key={item.name} className="flex items-center justify-between text-xs">
+                    <div className="flex items-center gap-2 truncate">
+                      <span
+                        className="w-2.5 h-2.5 rounded-full shrink-0 shadow-sm"
+                        style={{ backgroundColor: item.color }}
+                      />
+                      <span className="text-slate-300 truncate">{item.name}</span>
+                    </div>
+                    <div className="flex items-center gap-2 font-mono shrink-0 pl-2">
+                      <span className="text-slate-200 font-medium">
+                        {formatMoney(item.value, base)}
+                      </span>
+                      <span className="text-slate-500 text-[11px] w-12 text-right">
+                        {item.pct.toFixed(1)}%
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
 
-                          {/* Tenencia y PPP */}
-                          <td className="px-4 py-3.5 whitespace-nowrap text-right font-mono text-xs">
-                            <div className="font-semibold text-slate-200">
-                              {formatQuantity(row.quantity)} títulos
-                            </div>
-                            <div className="text-[11px] text-slate-500 mt-0.5">
-                              PPP {row.cost_base !== null && row.cost_base !== undefined ? formatMoney(row.cost_base, base) : '—'}
-                            </div>
-                          </td>
+        {/* Gráfico 2: Asignación por Custodio / Broker */}
+        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl flex flex-col justify-between">
+          <div className="flex items-center justify-between pb-4 border-b border-slate-800">
+            <div className="flex items-center gap-2">
+              <Landmark className="w-4 h-4 text-sky-400" />
+              <h3 className="font-bold text-sm text-white">Custodia por Broker / Cuenta</h3>
+            </div>
+            <span className="text-xs text-slate-400 font-mono">
+              {brokerAllocation.length} {brokerAllocation.length === 1 ? 'cuenta' : 'cuentas'}
+            </span>
+          </div>
 
-                          {/* Precio Mercado */}
-                          <td className="px-4 py-3.5 whitespace-nowrap text-right font-mono text-xs">
-                            {price ? (
-                              <div className="text-slate-200 font-medium">
-                                {formatMoney(price.price, price.currency)}
-                              </div>
-                            ) : (
-                              <span className="text-slate-500">—</span>
-                            )}
-                            {row.price_missing && (
-                              <div className="text-[10px] font-sans text-amber-300 font-medium">
-                                a costo
-                              </div>
-                            )}
-                          </td>
+          {brokerAllocation.length === 0 ? (
+            <div className="py-16 text-center text-slate-500 text-xs">
+              No hay posiciones registradas en cuentas de broker o exchange.
+            </div>
+          ) : (
+            <div className="pt-4 flex flex-col sm:flex-row items-center gap-6">
+              {/* Donut Chart */}
+              <div className="w-full sm:w-1/2 h-56 relative flex items-center justify-center">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie
+                      data={brokerAllocation}
+                      dataKey="value"
+                      nameKey="name"
+                      cx="50%"
+                      cy="50%"
+                      innerRadius={48}
+                      outerRadius={78}
+                      paddingAngle={3}
+                    >
+                      {brokerAllocation.map((entry, index) => (
+                        <Cell key={`broker-cell-${index}`} fill={entry.color} />
+                      ))}
+                    </Pie>
+                    <Tooltip content={<CustomChartTooltip base={base} />} />
+                  </PieChart>
+                </ResponsiveContainer>
+                {/* Centro del Donut */}
+                <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none text-center">
+                  <span className="text-[10px] text-slate-500 uppercase tracking-wider font-semibold">
+                    Cuentas
+                  </span>
+                  <span className="text-sm font-bold font-mono text-white">
+                    {brokerAllocation.length}
+                  </span>
+                </div>
+              </div>
 
-                          {/* Valor Mercado */}
-                          <td className="px-4 py-3.5 whitespace-nowrap text-right font-mono text-xs font-semibold text-slate-100">
-                            {formatMoney(row.value_base, base)}
-                          </td>
-
-                          {/* Rendimiento (P&L) */}
-                          <td className="px-4 py-3.5 whitespace-nowrap text-right font-mono text-xs">
-                            {row.unrealized_pnl_base !== null && row.unrealized_pnl_base !== undefined ? (
-                              <div>
-                                <div className={`font-bold ${amountColor(row.unrealized_pnl_base)}`}>
-                                  {formatMoney(row.unrealized_pnl_base, base)}
-                                </div>
-                                <div className={`text-[11px] font-semibold ${amountColor(row.unrealized_pnl_base)} mt-0.5`}>
-                                  {formatPct(row.unrealized_return * 100)}
-                                </div>
-                              </div>
-                            ) : (
-                              <span className="text-slate-500">—</span>
-                            )}
-                          </td>
-                        </>
-                      )}
-
-                      {/* COLUMNAS LENTE FUNDAMENTAL */}
-                      {viewMode === 'analysis' && (
-                        <>
-                          <td className="px-4 py-3.5 whitespace-nowrap">
-                            <CallBadge myCall={row.my_call} suggestion={row.llm_suggestion} />
-                          </td>
-                          <MarketMetricsCells fundamentals={row.fundamentals} />
-                          <td className="px-4 py-3.5 text-xs text-slate-400 max-w-[200px]">
-                            {row.my_thesis ? (
-                              <span className="block truncate" title={row.my_thesis}>
-                                {row.my_thesis.length > 80 ? `${row.my_thesis.slice(0, 80)}…` : row.my_thesis}
-                              </span>
-                            ) : (
-                              <span className="text-slate-500">—</span>
-                            )}
-                          </td>
-                        </>
-                      )}
-
-                      {/* Botón Detalle */}
-                      <td className="px-4 py-3.5 whitespace-nowrap text-right">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setSelectedAssetForDrawer(row);
-                          }}
-                          className="p-1 rounded text-slate-400 hover:text-white hover:bg-slate-800 transition"
-                          title="Abrir panel de detalle"
-                        >
-                          <ChevronRight className="w-4 h-4 text-slate-400 group-hover:text-emerald-400 transition-colors" />
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+              {/* Leyenda Detallada */}
+              <div className="w-full sm:w-1/2 space-y-2.5">
+                {brokerAllocation.map((item) => (
+                  <div key={item.name} className="flex items-center justify-between text-xs">
+                    <div className="flex items-center gap-2 truncate">
+                      <span
+                        className="w-2.5 h-2.5 rounded-full shrink-0 shadow-sm"
+                        style={{ backgroundColor: item.color }}
+                      />
+                      <span className="text-slate-300 truncate" title={item.name}>
+                        {item.name}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 font-mono shrink-0 pl-2">
+                      <span className="text-slate-200 font-medium">
+                        {formatMoney(item.value, base)}
+                      </span>
+                      <span className="text-slate-500 text-[11px] w-12 text-right">
+                        {item.pct.toFixed(1)}%
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
           )}
         </div>
       </div>
 
-      {/* Disclaimer de IA si alguna fila tiene sugerencia */}
-      {hasLlmSuggestion && (
-        <p className="text-[10px] text-slate-500">
-          {LLM_DISCLAIMER}
-        </p>
-      )}
+      {/* Widget de Concentración Patrimonial: Top 5 Holdings */}
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between pb-4 border-b border-slate-800 gap-2">
+          <div>
+            <div className="flex items-center gap-2">
+              <Wallet className="w-4 h-4 text-emerald-400" />
+              <h3 className="font-bold text-sm text-white">Mayor Concentración de Cartera (Top 5 Holdings)</h3>
+            </div>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Los activos que mayor peso representan sobre tu capital invertido.
+            </p>
+          </div>
+          <span className="text-xs text-slate-400 font-mono">
+            Top 5 de {rows.length} posiciones
+          </span>
+        </div>
+
+        {topHoldings.length === 0 ? (
+          <div className="py-12 text-center text-slate-500 text-xs">
+            Aún no hay posiciones registradas para calcular la concentración.
+          </div>
+        ) : (
+          <div className="divide-y divide-slate-800/70 pt-2">
+            {topHoldings.map((asset, index) => {
+              const weightPct = asset.weight !== null && asset.weight !== undefined ? asset.weight * 100 : null;
+              return (
+                <div
+                  key={asset.asset_id}
+                  onClick={() => setSelectedAssetForDrawer(asset)}
+                  className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-800/40 px-3 rounded-xl transition cursor-pointer group"
+                  title="Hacé clic para ver el detalle completo en el panel lateral"
+                >
+                  {/* Identificación del Activo */}
+                  <div className="flex items-center gap-3">
+                    <span className="text-xs font-mono font-bold text-slate-500 w-5">
+                      #{index + 1}
+                    </span>
+                    {asset.category && (
+                      <span
+                        className="w-2.5 h-2.5 rounded-full shrink-0 shadow-sm"
+                        style={{
+                          backgroundColor: asset.category.color || DEFAULT_CATEGORY_COLOR
+                        }}
+                        title={asset.category.name}
+                      />
+                    )}
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono font-bold text-slate-100 group-hover:text-emerald-400 transition-colors">
+                          {asset.ticker}
+                        </span>
+                        <span className="text-[10px] text-slate-400 bg-slate-800 px-1.5 py-0.2 rounded border border-slate-700/60">
+                          {assetClassLabel(asset.asset_class)}
+                        </span>
+                      </div>
+                      <div className="text-xs text-slate-400 truncate max-w-[220px]" title={asset.name}>
+                        {asset.name}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Métricas: P&L, Valor y % con Micro-barra */}
+                  <div className="flex items-center justify-between sm:justify-end gap-6 font-mono text-xs">
+                    {/* P&L */}
+                    <div className="text-right">
+                      <div className={`font-semibold ${amountColor(asset.unrealized_pnl_base)}`}>
+                        {asset.unrealized_pnl_base !== null ? formatMoney(asset.unrealized_pnl_base, base) : '—'}
+                      </div>
+                      <div className={`text-[11px] ${amountColor(asset.unrealized_pnl_base)}`}>
+                        {asset.unrealized_return !== null ? formatPct(asset.unrealized_return * 100) : '—'}
+                      </div>
+                    </div>
+
+                    {/* Valor Mercado */}
+                    <div className="text-right">
+                      <div className="font-bold text-slate-100">
+                        {formatMoney(asset.value_base, base)}
+                      </div>
+                      <div className="text-[11px] text-slate-400">
+                        {formatPct(weightPct, { signed: false, decimals: 1 })} cartera
+                      </div>
+                    </div>
+
+                    {/* Micro-barra de peso */}
+                    <div className="w-16 hidden md:block">
+                      <div className="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden">
+                        <div
+                          className="bg-emerald-500 h-full rounded-full transition-all"
+                          style={{ width: `${Math.min(100, Math.max(0, weightPct || 0))}%` }}
+                        />
+                      </div>
+                    </div>
+
+                    {/* Icono de flecha */}
+                    <ArrowUpRight className="w-4 h-4 text-slate-500 group-hover:text-emerald-400 transition-colors" />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
 
       {/* Drawer Lateral Deslizante de Posición */}
       <PositionDrawer
