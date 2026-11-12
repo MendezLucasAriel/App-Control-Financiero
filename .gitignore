@@ -51,7 +51,11 @@ docs/orquestador/
 PROMPT_RELEVO.md
 
 
-# Atomic Local Engine (artefactos temporales de ejecucion)
-.ai/candidates/
-.ai/tasks/**/.local_logs/
-.ai/tasks/**/local_run_status.json
+# Python y compilados
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyo
+.pytest_cache/
+.venv/
+venv/
