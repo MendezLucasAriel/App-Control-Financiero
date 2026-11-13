@@ -7,6 +7,7 @@ import { addMonths, getLocalDate, getLocalTime } from '../utils/dates.js';
 import { insertMovement, deleteMovementsFor, getAllBalances } from '../utils/ledger.js';
 import { roundMoney } from '../utils/decimal.js';
 import { getOrCreateObligationsCategory } from '../utils/obligationsCategory.js';
+import { deleteTransactionWithChildren } from '../utils/creditNotes.js';
 import { getCardBillingPeriod } from '../routes/creditCards.js';
 import { parseReceiptWithGemini } from './geminiParser.js';
 import { transcribeAudio } from './whisperService.js';
@@ -1607,14 +1608,7 @@ export function deleteTransactionById(txId) {
     if (!tx) return null;
 
     withTransaction(() => {
-      db.prepare(`
-        UPDATE fixed_expense_payments
-        SET status = 'pending', paid_at = NULL, transaction_id = NULL
-        WHERE transaction_id = ?
-      `).run(txId);
-
-      db.prepare('DELETE FROM savings_goal_movements WHERE transaction_id = ?').run(txId);
-      db.prepare('DELETE FROM transactions WHERE id = ?').run(txId);
+      deleteTransactionWithChildren(txId);
     });
 
     notifyTransactionChange({ action: 'delete', transaction: tx });

@@ -41,18 +41,20 @@ export default function TransactionsView({
     setExpandedParents(prev => ({ ...prev, [parentId]: !prev[parentId] }));
   };
 
+  const buildFilters = (extra = {}) => ({
+    month: currentMonth,
+    search: searchTerm || undefined,
+    type: typeFilter === 'hormiga' ? 'gasto' : (typeFilter || undefined),
+    is_microexpense: typeFilter === 'hormiga' ? '1' : undefined,
+    category_id: categoryFilter || undefined,
+    currency: currencyFilter || undefined,
+    ...extra
+  });
+
   const loadData = async () => {
     setLoading(true);
     try {
-      const filters = {
-        month: currentMonth,
-        search: searchTerm || undefined,
-        type: typeFilter === 'hormiga' ? 'gasto' : (typeFilter || undefined),
-        is_microexpense: typeFilter === 'hormiga' ? '1' : undefined,
-        category_id: categoryFilter || undefined,
-        currency: currencyFilter || undefined
-      };
-      const res = await fetchTransactions(filters);
+      const res = await fetchTransactions(buildFilters());
       if (res.success) {
         setTransactions(res.data || []);
       }
@@ -80,47 +82,73 @@ export default function TransactionsView({
 
   const handleDelete = async (id, desc) => {
     if (!window.confirm(`¿Eliminar la transacción "${desc || 'este registro'}"?`)) return;
-    // Optimistic removal from UI for instant feedback
-    setTransactions(prev => prev.filter(t => t.id !== id));
+    // Optimistic removal from UI (including any child credit notes linked to this expense)
+    setTransactions(prev => prev.filter(t => t.id !== id && t.parent_transaction_id !== id));
     try {
       await deleteTransaction(id);
       if (onRefreshNeeded) onRefreshNeeded();
+      else await loadData();
     } catch (err) {
       alert('Error al eliminar: ' + err.message);
       await loadData();
     }
   };
 
-  // Export to CSV
-  const handleExportCSV = () => {
-    if (transactions.length === 0) {
+  // Export to CSV (fetches full filtered month with limit=5000 and downloads via Blob to preserve UTF-8 & #)
+  const handleExportCSV = async () => {
+    let exportRows = transactions;
+    try {
+      const res = await fetchTransactions(buildFilters({ limit: 5000, offset: 0 }));
+      if (res.success && Array.isArray(res.data)) {
+        exportRows = res.data;
+      }
+    } catch (err) {
+      console.error('Error refreshing transactions before CSV export:', err);
+    }
+
+    if (!exportRows || exportRows.length === 0) {
       alert('No hay transacciones para exportar.');
       return;
     }
 
-    const headers = ['ID', 'Fecha', 'Hora', 'Tipo', 'Monto', 'Moneda', 'Categoría', 'Subdivisión', 'Descripción', 'Medio de Pago', 'Es Hormiga'];
-    const rows = transactions.map(t => [
-      t.id,
-      t.date,
-      t.time || '',
-      t.type,
-      t.amount,
-      t.currency || 'ARS',
-      `"${t.category_name || ''}"`,
-      `"${t.subdivision_name || ''}"`,
-      `"${(t.description || '').replace(/"/g, '""')}"`,
-      `"${t.payment_method || ''}"`,
-      t.is_microexpense ? 'SI' : 'NO'
-    ]);
+    const escCsv = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
+    const headers = [
+      'ID', 'Fecha', 'Hora', 'Tipo', 'Monto', 'Moneda', 'Categoría', 'Subdivisión',
+      'Descripción', 'Medio de Pago', 'Es Hormiga', 'Es Nota de Crédito',
+      'ID Gasto Origen', 'Concepto Gasto Origen', 'Monto Neto'
+    ];
+    const rows = exportRows.map(t => {
+      const isExpense = t.type === 'gasto' && !t.is_credit_note;
+      const netAmount = isExpense ? (t.net_amount ?? t.amount) : '';
+      return [
+        t.id,
+        t.date,
+        t.time || '',
+        t.type,
+        t.amount,
+        t.currency || 'ARS',
+        escCsv(t.category_name),
+        escCsv(t.subdivision_name),
+        escCsv(t.description),
+        escCsv(t.payment_method),
+        t.is_microexpense ? 'SI' : 'NO',
+        t.is_credit_note ? 'SI' : 'NO',
+        t.parent_transaction_id || '',
+        escCsv(t.parent_description),
+        netAmount
+      ];
+    });
 
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n');
-    const encodedUri = encodeURI(csvContent);
+    const csvBody = '\uFEFF' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n');
+    const blob = new Blob([csvBody], { type: 'text/csv;charset=utf-8;' });
+    const url = window.URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
+    link.setAttribute('href', url);
     link.setAttribute('download', `transacciones_${currentMonth}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    window.URL.revokeObjectURL(url);
   };
 
   return (

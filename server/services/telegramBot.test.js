@@ -2002,3 +2002,29 @@ test('TelegramBot NC1: extractCreditNoteInfo detects natural-language reimbursem
     db.prepare('DELETE FROM transactions WHERE id = ?').run(parentId);
   }
 });
+
+test('TelegramBot NC1: deleteTransactionById cascades deletion to child credit notes', () => {
+  const today = new Date().toLocaleDateString('en-CA');
+  const gastoCat = db.prepare("SELECT id FROM categories WHERE type = 'gasto' LIMIT 1").get();
+  const pInfo = db.prepare(`
+    INSERT INTO transactions (type, amount, date, category_id, description, payment_method, account_id, currency, is_credit_note)
+    VALUES ('gasto', 30000, ?, ?, 'Compra Cascada Telegram', 'Mercado Pago', 2, 'ARS', 0)
+  `).run(today, gastoCat ? gastoCat.id : null);
+  const parentId = Number(pInfo.lastInsertRowid);
+
+  const cInfo = db.prepare(`
+    INSERT INTO transactions (type, amount, date, category_id, description, payment_method, account_id, currency, is_credit_note, parent_transaction_id)
+    VALUES ('ingreso', 10000, ?, ?, 'Reintegro Cascada Telegram', 'Ualá', 3, 'ARS', 1, ?)
+  `).run(today, gastoCat ? gastoCat.id : null, parentId);
+  const childId = Number(cInfo.lastInsertRowid);
+
+  try {
+    const deleted = deleteTransactionById(parentId);
+    assert.ok(deleted);
+    assert.strictEqual(db.prepare('SELECT id FROM transactions WHERE id = ?').get(parentId), undefined);
+    assert.strictEqual(db.prepare('SELECT id FROM transactions WHERE id = ?').get(childId), undefined);
+  } finally {
+    db.prepare('DELETE FROM transactions WHERE id = ?').run(childId);
+    db.prepare('DELETE FROM transactions WHERE id = ?').run(parentId);
+  }
+});

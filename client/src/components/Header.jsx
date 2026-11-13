@@ -18,7 +18,7 @@ import {
   Target,
   Layers
 } from 'lucide-react';
-import { formatMonthName } from '../utils/format';
+import { formatMonthName, getTodayLocalDate } from '../utils/format';
 
 export default function Header({ 
   currentMonth, 
@@ -35,7 +35,7 @@ export default function Header({
     if (!visibleTabs || !Array.isArray(visibleTabs)) return true;
     return visibleTabs.includes(tabId);
   };
-  const currentRealMonth = new Date().toISOString().slice(0, 7);
+  const currentRealMonth = getTodayLocalDate().slice(0, 7);
 
   const handlePrevMonth = () => {
     const [year, month] = currentMonth.split('-').map(Number);

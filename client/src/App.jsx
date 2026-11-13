@@ -15,10 +15,11 @@ import SmartUploadModal from './components/SmartUploadModal';
 import QuickExpenseModal from './components/QuickExpenseModal';
 import SettingsView from './components/SettingsView';
 import { fetchAnalytics, fetchCategories, fetchSettings } from './services/api';
+import { getTodayLocalDate } from './utils/format';
 import { resolveVisibleTabs } from './utils/viewModes';
 
 export default function App() {
-  const [currentMonth, setCurrentMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [currentMonth, setCurrentMonth] = useState(() => getTodayLocalDate().slice(0, 7));
   const [dashboardCurrency, setDashboardCurrency] = useState('ARS');
   const [activeTab, setActiveTab] = useState('dashboard');
   const [viewProfile, setViewProfile] = useState('pro');

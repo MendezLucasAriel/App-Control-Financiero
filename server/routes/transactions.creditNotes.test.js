@@ -388,4 +388,86 @@ describe('Transactions NC1 - Notas de Crédito y Reintegros', () => {
     assert.strictEqual(restoredCn.type, 'ingreso');
     assert.strictEqual(restoredCn.amount, 10000);
   });
+
+  test('DELETE /api/transactions/:id elimina en cascada los reintegros hijos y revierte saldos', async () => {
+    const mpBefore = getBalances(2, '2099-12-31').ARS ?? 0;
+    const ualaBefore = getBalances(3, '2099-12-31').ARS ?? 0;
+    const cashBefore = getBalances(1, '2099-12-31').ARS ?? 0;
+
+    const pRes = await req('/api/transactions', {
+      method: 'POST',
+      body: JSON.stringify({
+        type: 'gasto',
+        amount: 40000,
+        date: '2098-07-10',
+        category_id: gastoCatId,
+        description: 'Gasto Padre Cascada',
+        account_id: 2
+      })
+    });
+    assert.strictEqual(pRes.status, 200);
+    const parentId = pRes.data.data.id;
+    createdTxIds.push(parentId);
+
+    const cn1Res = await req('/api/transactions', {
+      method: 'POST',
+      body: JSON.stringify({
+        is_credit_note: true,
+        parent_transaction_id: parentId,
+        amount: 15000,
+        date: '2098-07-11',
+        description: 'Reintegro Hijo 1',
+        account_id: 3
+      })
+    });
+    assert.strictEqual(cn1Res.status, 200);
+    const cn1Id = cn1Res.data.data.id;
+    createdTxIds.push(cn1Id);
+
+    const cn2Res = await req('/api/transactions', {
+      method: 'POST',
+      body: JSON.stringify({
+        is_credit_note: true,
+        parent_transaction_id: parentId,
+        amount: 5000,
+        date: '2098-07-12',
+        description: 'Reintegro Hijo 2',
+        account_id: 1
+      })
+    });
+    assert.strictEqual(cn2Res.status, 200);
+    const cn2Id = cn2Res.data.data.id;
+    createdTxIds.push(cn2Id);
+
+    // Loose credit note must NOT be deleted when parent is deleted
+    const looseRes = await req('/api/transactions', {
+      method: 'POST',
+      body: JSON.stringify({
+        is_credit_note: true,
+        parent_transaction_id: null,
+        amount: 2000,
+        date: '2098-07-12',
+        category_id: gastoCatId,
+        description: 'Reintegro Suelto No Borrar',
+        account_id: 3
+      })
+    });
+    assert.strictEqual(looseRes.status, 200);
+    const looseId = looseRes.data.data.id;
+    createdTxIds.push(looseId);
+
+    const delRes = await req(`/api/transactions/${parentId}`, { method: 'DELETE' });
+    assert.strictEqual(delRes.status, 200);
+    assert.strictEqual(delRes.data.deleted_children_count, 2);
+
+    assert.strictEqual(db.prepare('SELECT id FROM transactions WHERE id = ?').get(parentId), undefined);
+    assert.strictEqual(db.prepare('SELECT id FROM transactions WHERE id = ?').get(cn1Id), undefined);
+    assert.strictEqual(db.prepare('SELECT id FROM transactions WHERE id = ?').get(cn2Id), undefined);
+    assert.ok(db.prepare('SELECT id FROM transactions WHERE id = ?').get(looseId), 'Loose credit note should remain intact');
+
+    // Verify account balances reverted cleanly (only looseId +2000 remains in Uala)
+    assert.strictEqual(Math.round(((getBalances(2, '2099-12-31').ARS ?? 0) - mpBefore) * 100) / 100, 0);
+    assert.strictEqual(Math.round(((getBalances(3, '2099-12-31').ARS ?? 0) - ualaBefore) * 100) / 100, 2000);
+    assert.strictEqual(Math.round(((getBalances(1, '2099-12-31').ARS ?? 0) - cashBefore) * 100) / 100, 0);
+  });
 });

@@ -3,6 +3,7 @@ import { db, withTransaction } from '../db.js';
 import { checkAndApplyReserveInvasion } from '../services/savingsGoalsService.js';
 import { resolveTransactionAccount } from '../utils/paymentMethods.js';
 import { roundMoney } from '../utils/decimal.js';
+import { validateCreditNoteLink, deleteTransactionWithChildren } from '../utils/creditNotes.js';
 
 const router = Router();
 
@@ -23,38 +24,6 @@ const TX_SELECT_SQL = `
 
 function parseBoolFlag(val) {
   return val === true || val === 1 || val === '1' || val === 'true';
-}
-
-function validateCreditNoteLink({ parentId, categoryId, amount, excludeTxId = null }) {
-  if (parentId) {
-    if (excludeTxId && Number(parentId) === Number(excludeTxId)) {
-      return { status: 400, message: 'Solo se puede asociar una nota de crédito a un gasto original' };
-    }
-    const parentTx = db.prepare('SELECT * FROM transactions WHERE id = ?').get(Number(parentId));
-    if (!parentTx) {
-      return { status: 404, message: 'El gasto original especificado no existe' };
-    }
-    if (parentTx.type !== 'gasto' || parentTx.is_credit_note) {
-      return { status: 400, message: 'Solo se puede asociar una nota de crédito a un gasto original' };
-    }
-    const existingSumRow = excludeTxId
-      ? db.prepare('SELECT COALESCE(SUM(amount), 0) AS total FROM transactions WHERE parent_transaction_id = ? AND is_credit_note = 1 AND id <> ?').get(parentTx.id, Number(excludeTxId))
-      : db.prepare('SELECT COALESCE(SUM(amount), 0) AS total FROM transactions WHERE parent_transaction_id = ? AND is_credit_note = 1').get(parentTx.id);
-    const alreadyReimbursed = Number(existingSumRow?.total || 0);
-    if (alreadyReimbursed + Number(amount) > Number(parentTx.amount) + 0.01) {
-      return { status: 400, message: 'El total de reintegros supera el monto del gasto original' };
-    }
-    return { parentTx };
-  }
-
-  if (!categoryId) {
-    return { status: 400, message: 'Una nota de crédito debe asociarse a un gasto o a una categoría de gasto' };
-  }
-  const catRow = db.prepare('SELECT id, type FROM categories WHERE id = ?').get(Number(categoryId));
-  if (!catRow || catRow.type !== 'gasto') {
-    return { status: 400, message: 'Una nota de crédito debe asociarse a un gasto o a una categoría de gasto' };
-  }
-  return { parentTx: null };
 }
 
 // GET /api/transactions with filtering
@@ -516,15 +485,15 @@ router.delete('/:id', (req, res) => {
   try {
     const { id } = req.params;
 
-    // Check if this transaction was linked to fixed_expense_payments
-    db.prepare(`
-      UPDATE fixed_expense_payments
-      SET status = 'pending', paid_at = NULL, transaction_id = NULL
-      WHERE transaction_id = ?
-    `).run(id);
+    const result = withTransaction(() => deleteTransactionWithChildren(id));
 
-    db.prepare('DELETE FROM transactions WHERE id = ?').run(id);
-    res.json({ success: true, message: 'Transacción eliminada.' });
+    res.json({
+      success: true,
+      message: result.deletedChildrenCount > 0
+        ? `Transacción y ${result.deletedChildrenCount} reintegro(s) asociados eliminados.`
+        : 'Transacción eliminada.',
+      deleted_children_count: result.deletedChildrenCount
+    });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
