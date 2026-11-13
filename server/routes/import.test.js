@@ -268,3 +268,314 @@ test('Import API: POST /api/import/classify-ai validates request format', async 
   });
   assert.equal(resNoItems.status, 400);
 });
+
+test('Import API: soporta moneda USD (defaultCurrency, columna Moneda y prefijo U$S), aislacion de duplicados y account_id', async () => {
+  const suffix = Date.now();
+  const descArs = `TEST_Dup_ARS_${suffix}`;
+  const descDefaultUsd = `TEST_Import_DefaultUSD_${suffix}`;
+  const descColUsd = `TEST_Import_ColUSD_${suffix}`;
+  const descPrefixUsd = `TEST_Import_PrefixUSD_${suffix}`;
+  const descColArs = `TEST_Import_ColARS_${suffix}`;
+  let existingArsId = null;
+  let accountId = null;
+
+  try {
+    // Existing ARS expense on same date & amount as a USD row should NOT flag USD row as duplicate
+    existingArsId = Number(
+      db.prepare(`
+        INSERT INTO transactions (type, amount, currency, date, description, payment_method)
+        VALUES ('gasto', 50, 'ARS', '2026-10-15', ?, 'Efectivo')
+      `).run(descArs).lastInsertRowid
+    );
+
+    const testAccName = `TEST_AccUSD_${suffix}`;
+    const accInfo = db.prepare(`
+      INSERT INTO accounts (name, type, is_active) VALUES (?, 'bank', 1)
+    `).run(testAccName);
+    accountId = Number(accInfo.lastInsertRowid);
+
+    // 1) defaultCurrency='USD' when no currency column exists and amount uses '$'
+    const csvDefaultUsd = `Fecha;Concepto;Monto\n2026-10-15;${descDefaultUsd};-$50.00\n`;
+    const resDefaultUsd = await fetch(`${baseUrl}/preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        csvText: csvDefaultUsd,
+        defaultCurrency: 'USD',
+        defaultPaymentMethod: 'Efectivo',
+        defaultType: 'auto'
+      })
+    });
+    assert.equal(resDefaultUsd.status, 200);
+    const jsonDefaultUsd = await resDefaultUsd.json();
+    assert.equal(jsonDefaultUsd.data.transactions.length, 1);
+    assert.equal(jsonDefaultUsd.data.transactions[0].currency, 'USD');
+    assert.equal(jsonDefaultUsd.data.transactions[0].amount, 50);
+    assert.equal(jsonDefaultUsd.data.transactions[0].type, 'gasto');
+    assert.equal(jsonDefaultUsd.data.transactions[0].is_microexpense, 0, 'USD expenses are never microexpenses');
+    assert.equal(jsonDefaultUsd.data.transactions[0].is_duplicate, false, 'ARS row on same date/amount does not collide with USD');
+    assert.equal(jsonDefaultUsd.data.summary.byCurrency.USD.gastos, 50);
+
+    // 2) Mixed ARS + USD via Moneda column and U$S prefix + Tipo=gasto with positive amount
+    const csvMixed = [
+      'Fecha;Concepto;Tipo;Moneda;Monto',
+      `2026-10-16;${descColUsd};gasto;USD;25.50`,
+      `2026-10-17;${descPrefixUsd};;;-U$S 19.99`,
+      `2026-10-18;${descColArs};gasto;ARS;500.00`
+    ].join('\n');
+
+    const resMixed = await fetch(`${baseUrl}/preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        csvText: csvMixed,
+        defaultCurrency: 'ARS',
+        defaultType: 'auto'
+      })
+    });
+    assert.equal(resMixed.status, 200);
+    const jsonMixed = await resMixed.json();
+    const rows = jsonMixed.data.transactions;
+    assert.equal(rows.length, 3);
+    assert.equal(rows[0].currency, 'USD');
+    assert.equal(rows[0].type, 'gasto', 'Positive amount with Tipo=gasto stays gasto');
+    assert.equal(rows[0].amount, 25.5);
+    assert.equal(rows[1].currency, 'USD');
+    assert.equal(rows[1].type, 'gasto');
+    assert.equal(rows[1].amount, 19.99);
+    assert.equal(rows[2].currency, 'ARS');
+    assert.equal(rows[2].amount, 500);
+    assert.equal(jsonMixed.data.summary.byCurrency.USD.gastos, 45.49);
+    assert.equal(jsonMixed.data.summary.byCurrency.ARS.gastos, 500);
+
+    // 3) Confirm USD transactions with account_id
+    const resConfirm = await fetch(`${baseUrl}/confirm`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        transactions: [
+          {
+            ...jsonDefaultUsd.data.transactions[0],
+            description: descDefaultUsd,
+            account_id: accountId
+          },
+          rows[0]
+        ]
+      })
+    });
+    assert.equal(resConfirm.status, 200);
+    const jsonConfirm = await resConfirm.json();
+    assert.equal(jsonConfirm.data.count, 2);
+
+    const saved1 = db.prepare('SELECT * FROM transactions WHERE description = ?').get(descDefaultUsd);
+    const saved2 = db.prepare('SELECT * FROM transactions WHERE description = ?').get(descColUsd);
+    assert.equal(saved1.currency, 'USD');
+    assert.equal(saved1.amount, 50);
+    assert.equal(saved1.is_microexpense, 0);
+    if (accountId) assert.equal(saved1.account_id, accountId);
+    assert.equal(saved2.currency, 'USD');
+    assert.equal(saved2.amount, 25.5);
+  } finally {
+    db.prepare('DELETE FROM transactions WHERE id = ?').run(existingArsId || -1);
+    db.prepare('DELETE FROM transactions WHERE description IN (?, ?, ?, ?)')
+      .run(descDefaultUsd, descColUsd, descPrefixUsd, descColArs);
+    db.prepare('DELETE FROM accounts WHERE id = ?').run(accountId || -1);
+  }
+});
+
+test('Import API: soporta notas de credito sueltas, vinculadas a gasto existente y vinculadas en el mismo CSV (2 pasadas)', async () => {
+  const suffix = Date.now();
+  const dbParentDesc = `TEST_ParentDB_${suffix}`;
+  const dbChildDesc = `TEST_ReintegroDB_${suffix}`;
+  const batchParentDesc = `TEST_ParentBatch_${suffix}`;
+  const batchChildDesc = `TEST_ReintegroBatch_${suffix}`;
+  const looseChildDesc = `TEST_ReintegroSuelto_${suffix}`;
+  let dbParentId = null;
+
+  try {
+    const expCat = db.prepare("SELECT id FROM categories WHERE type = 'gasto' ORDER BY id LIMIT 1").get();
+    assert.ok(expCat, 'Debe existir al menos una categoria de gasto');
+
+    dbParentId = Number(
+      db.prepare(`
+        INSERT INTO transactions (type, amount, currency, date, category_id, description, payment_method)
+        VALUES ('gasto', 10000, 'ARS', '2026-10-10', ?, ?, 'Mercado Pago')
+      `).run(expCat.id, dbParentDesc).lastInsertRowid
+    );
+
+    // Child batch row intentionally placed BEFORE parent batch row to exercise 2-pass batch linking
+    const csvWithNotes = [
+      'ID;Fecha;Tipo;Moneda;Es Nota de Crédito;ID Gasto Origen;Descripción;Monto',
+      `901;2026-10-12;ingreso;ARS;Sí;902;${batchChildDesc};1200.00`,
+      `902;2026-10-11;gasto;ARS;No;;${batchParentDesc};5000.00`,
+      `903;2026-10-12;ingreso;ARS;Sí;${dbParentId};${dbChildDesc};2500.00`,
+      `904;2026-10-13;Reintegro;ARS;;;${looseChildDesc};800.00`
+    ].join('\n');
+
+    const resPreview = await fetch(`${baseUrl}/preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ csvText: csvWithNotes, defaultType: 'auto' })
+    });
+    assert.equal(resPreview.status, 200);
+    const jsonPreview = await resPreview.json();
+    const txs = jsonPreview.data.transactions;
+    assert.equal(txs.length, 4);
+
+    const pBatchChild = txs.find(t => t.description === batchChildDesc);
+    const pBatchParent = txs.find(t => t.description === batchParentDesc);
+    const pDbChild = txs.find(t => t.description === dbChildDesc);
+    const pLooseChild = txs.find(t => t.description === looseChildDesc);
+
+    assert.equal(pBatchChild.is_credit_note, 1);
+    assert.equal(pBatchChild.parent_batch_id, pBatchParent.batch_id);
+    assert.equal(pBatchParent.is_credit_note, 0);
+    assert.equal(pBatchParent.type, 'gasto');
+
+    assert.equal(pDbChild.is_credit_note, 1);
+    assert.equal(pDbChild.parent_transaction_id, dbParentId);
+    assert.equal(pDbChild.category_id, expCat.id, 'Inherits category from existing DB parent');
+
+    assert.equal(pLooseChild.is_credit_note, 1);
+    assert.equal(pLooseChild.parent_transaction_id, null);
+    assert.equal(pLooseChild.parent_batch_id, null);
+    assert.equal(jsonPreview.data.summary.creditNotesCount, 3);
+    assert.ok(
+      jsonPreview.data.availableParentExpenses.some(p => p.id === dbParentId && p.remaining_reimbursable >= 7500),
+      'availableParentExpenses exposes DB parent remaining reimbursable'
+    );
+
+    // Assign categories to batch parent and loose credit note (parent category cascades to batch child if empty)
+    const confirmRows = txs.map((t) => {
+      if (t.description === batchParentDesc || t.description === looseChildDesc) {
+        return { ...t, category_id: expCat.id };
+      }
+      return t;
+    });
+
+    const resConfirm = await fetch(`${baseUrl}/confirm`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ transactions: confirmRows })
+    });
+    assert.equal(resConfirm.status, 200);
+    const jsonConfirm = await resConfirm.json();
+    assert.equal(jsonConfirm.data.count, 4);
+
+    const savedBatchParent = db.prepare('SELECT * FROM transactions WHERE description = ?').get(batchParentDesc);
+    const savedBatchChild = db.prepare('SELECT * FROM transactions WHERE description = ?').get(batchChildDesc);
+    const savedDbChild = db.prepare('SELECT * FROM transactions WHERE description = ?').get(dbChildDesc);
+    const savedLooseChild = db.prepare('SELECT * FROM transactions WHERE description = ?').get(looseChildDesc);
+
+    assert.equal(savedBatchChild.is_credit_note, 1);
+    assert.equal(savedBatchChild.parent_transaction_id, savedBatchParent.id);
+    assert.equal(savedBatchChild.category_id, expCat.id);
+    assert.equal(savedDbChild.is_credit_note, 1);
+    assert.equal(savedDbChild.parent_transaction_id, dbParentId);
+    assert.equal(savedLooseChild.is_credit_note, 1);
+    assert.equal(savedLooseChild.parent_transaction_id, null);
+    assert.equal(savedLooseChild.category_id, expCat.id);
+  } finally {
+    db.prepare('DELETE FROM transactions WHERE description IN (?, ?, ?, ?)')
+      .run(batchChildDesc, batchParentDesc, dbChildDesc, looseChildDesc);
+    db.prepare('DELETE FROM transactions WHERE id = ?').run(dbParentId || -1);
+  }
+});
+
+test('Import API: POST /api/import/confirm valida reintegros y hace rollback atomico ante errores', async () => {
+  const suffix = Date.now();
+  const validDesc = `TEST_RollbackGuard_${suffix}`;
+  const parentDesc = `TEST_ParentCap_${suffix}`;
+  let parentId = null;
+
+  try {
+    const expCat = db.prepare("SELECT id FROM categories WHERE type = 'gasto' ORDER BY id LIMIT 1").get();
+    const incCat = db.prepare("SELECT id FROM categories WHERE type = 'ingreso' ORDER BY id LIMIT 1").get();
+    assert.ok(expCat);
+    assert.ok(incCat);
+
+    parentId = Number(
+      db.prepare(`
+        INSERT INTO transactions (type, amount, currency, date, category_id, description, payment_method)
+        VALUES ('gasto', 1000, 'ARS', '2026-10-10', ?, ?, 'Efectivo')
+      `).run(expCat.id, parentDesc).lastInsertRowid
+    );
+
+    // 1. Loose credit note missing category -> 400 + atomic rollback of valid row
+    const resMissingCat = await fetch(`${baseUrl}/confirm`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        transactions: [
+          { type: 'gasto', amount: 100, currency: 'ARS', date: '2026-10-10', description: validDesc },
+          { type: 'ingreso', amount: 50, currency: 'ARS', date: '2026-10-10', description: 'NC sin cat', is_credit_note: 1 }
+        ]
+      })
+    });
+    assert.equal(resMissingCat.status, 400);
+    assert.equal(db.prepare('SELECT id FROM transactions WHERE description = ?').get(validDesc), undefined);
+
+    // 2. Loose credit note with income category -> 400
+    const resWrongCat = await fetch(`${baseUrl}/confirm`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        transactions: [
+          {
+            type: 'ingreso',
+            amount: 50,
+            currency: 'ARS',
+            date: '2026-10-10',
+            description: 'NC cat ingreso',
+            is_credit_note: 1,
+            category_id: incCat.id
+          }
+        ]
+      })
+    });
+    assert.equal(resWrongCat.status, 400);
+
+    // 3. Reintegro exceeding parent remaining reimbursable -> 400
+    const resExceedCap = await fetch(`${baseUrl}/confirm`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        transactions: [
+          {
+            type: 'ingreso',
+            amount: 1500,
+            currency: 'ARS',
+            date: '2026-10-11',
+            description: 'NC excede tope',
+            is_credit_note: 1,
+            parent_transaction_id: parentId
+          }
+        ]
+      })
+    });
+    assert.equal(resExceedCap.status, 400);
+
+    // 4. Currency mismatch against parent -> 400
+    const resCurrencyMismatch = await fetch(`${baseUrl}/confirm`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        transactions: [
+          {
+            type: 'ingreso',
+            amount: 100,
+            currency: 'USD',
+            date: '2026-10-11',
+            description: 'NC moneda distinta',
+            is_credit_note: 1,
+            parent_transaction_id: parentId
+          }
+        ]
+      })
+    });
+    assert.equal(resCurrencyMismatch.status, 400);
+  } finally {
+    db.prepare('DELETE FROM transactions WHERE description = ?').run(validDesc);
+    db.prepare('DELETE FROM transactions WHERE id = ?').run(parentId || -1);
+  }
+});
