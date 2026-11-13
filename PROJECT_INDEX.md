@@ -3,7 +3,7 @@
 > **⚠️ PROTOCOLO OBLIGATORIO DE MANTENIMIENTO PARA LA IA (Antigravity):**
 > Este documento es la fuente de verdad arquitectónica del proyecto. Cada vez que desarrollemos o modifiquemos una funcionalidad, agreguemos endpoints, creemos componentes o alteremos el esquema de base de datos, **la IA DEBE actualizar este archivo** para mantener sincronizado el mapa de navegación rápido y evitar inspecciones de carpetas innecesarias o pérdida de contexto entre sesiones.
 >
-> *Última actualización: 2026-11-08 (Objetivos de Ahorro O3 completada: Desglose de reservas en Cuentas, confirmación interactiva de invasión en modales y Copiloto de Telegram con /objetivos y [Deshacer])*
+> *Última actualización: 2026-11-13 (Borrado en cascada de reintegros al eliminar gasto origen, exportación CSV completa con BOM UTF-8, corrección de fecha local, e importación CSV multimoneda ARS/USD con notas de crédito y vínculo a gasto origen)*
 
 ---
 
@@ -81,8 +81,8 @@ Control-Financiero-AntiGravity/
 │   │   ├── strategies.js           # CRUD de estrategias, asignaciones, comparación cartera real vs modelo, overlap y rebalanceo
 │   │   ├── creditCards.js          # CRUD de tarjetas de crédito, ciclos de facturación, consolidación de resúmenes y pagos
 │   │   ├── creditCards.test.js     # Tests unitarios de cálculo de ciclos y vinculación retroactiva
-│   │   ├── import.js               # Procesamiento de CSVs, detección de duplicados, clasificación IA y confirmación batch
-│   │   ├── import.test.js          # Tests unitarios de endpoints de importación masiva
+│   │   ├── import.js               # Procesamiento de CSVs ARS/USD, notas de crédito/reintegros vinculados (DB o CSV), detección de duplicados, clasificación IA y confirmación batch en 2 pasadas
+│   │   ├── import.test.js          # Tests de integración de importación CSV multimoneda, notas de crédito y rollbacks atómicos
 │   │   ├── events.js               # Endpoint SSE (Server-Sent Events) para sincronización en vivo del frontend
 │   │   ├── carteraCatalog.js       # Endpoints REST del catálogo de Cartera, buscador, enriquecimiento y CRUD de categorías
 │   │   ├── carteraWatchlists.js    # Endpoints REST de listas de seguimiento (watchlists) y gestión de notas de activos
@@ -150,9 +150,10 @@ Control-Financiero-AntiGravity/
 │   │   ├── whisperService.js       # Servicio modular de transcripción con Whisper.cpp (GPU Vulkan AMD/NVIDIA/Intel, fallback CPU con -ng, modelo medium.bin/small.bin, prompt de sesgo in-context dinámico, diagnóstico y ffmpeg)
 │   │   └── whisperService.test.js  # Tests unitarios de configuración, parsing de dispositivos Vulkan, diagnósticos de hardware y prompt dinámico
 │   └── utils/
-│       ├── csvParser.js            # Parser nativo RFC-4180 optimizado para extractos bancarios argentinos
-│       ├── csvParser.test.js       # Tests unitarios del parser CSV nativo
-│       ├── dates.js                # Funciones auxiliares de cálculo y formateo de fechas
+│       ├── creditNotes.js          # Validación de notas de crédito/reintegros y borrado en cascada transaccional (gasto padre + reintegros hijos)
+│       ├── csvParser.js            # Parser nativo RFC-4180 multimoneda (ARS/USD), flags booleanos y auto-detección de columnas CSV
+│       ├── csvParser.test.js       # Tests unitarios del parser CSV nativo (montos, fechas, monedas y mapeo)
+│       ├── dates.js                # Funciones auxiliares de cálculo y formateo de fechas locales (Argentina)
 │       ├── decimal.js              # Aritmética decimal exacta con big.js (hasta 12 decimales)
 │       ├── decimal.test.js         # Tests unitarios de utilidades decimales
 │       ├── ledger.js               # Motor de ledger contable: inserción de movimientos, saldos, getLiquidBalance consolidado, mirrorIncomeExclusionSql() tolerante y alertas de liquidez
@@ -348,7 +349,7 @@ Base de datos SQLite secundaria e independiente (`data/market_fundamentals.db`),
 - `POST /api/transactions`: Crea un movimiento con resolución automática de cuenta (`account_id` o `payment_method`). Para notas de crédito/reintegros (`is_credit_note` / `parent_transaction_id`) fuerza `type = 'ingreso'`, valida padre (`gasto` no-NC) y tope reintegrable, hereda categoría/subdivisión/moneda/microgasto y valida categoría de `gasto` en reintegros sueltos.
 - `GET /api/transactions/:id`: Detalle de una transacción.
 - `PUT /api/transactions/:id`: Modifica una transacción existente (admite actualizar o desvincular `account_id` y protege consistencia de notas de crédito y gastos padre con reintegros).
-- `DELETE /api/transactions/:id`: Elimina una transacción.
+- `DELETE /api/transactions/:id`: Elimina una transacción y borra en cascada sus notas de crédito/reintegros hijos vinculados dentro de `withTransaction`.
 - `GET /api/transactions/export/csv`: Descarga transacciones en formato CSV delimitado.
 
 ### B. Categorías y Subdivisiones (`server/routes/categories.js`)
@@ -457,9 +458,9 @@ Base de datos SQLite secundaria e independiente (`data/market_fundamentals.db`),
 - `POST /api/credit-cards/:id/pay-statement`: Marca las cuotas pendientes del resumen como pagadas.
 
 ### L. Importador Masivo CSV (`server/routes/import.js`)
-- `POST /api/import/preview`: Parsea archivo CSV o texto crudo, detecta delimitadores (`;`, `,`, `\t`), infiere columnas de fecha, concepto y montos, previene duplicados contra la base de datos y auto-asigna categorías mediante memoria histórica local (0 tokens).
+- `POST /api/import/preview`: Parsea archivo CSV o texto crudo, detecta delimitadores (`;`, `,`, `\t`), infiere columnas (fecha, concepto, monto, moneda `ARS`/`USD`, nota de crédito y `parent_transaction_id`), soporta `defaultCurrency` / `defaultType='nota_credito'`, vincula reintegros contra `availableParentExpenses` o gastos del mismo CSV (`parent_batch_id`), previene duplicados por moneda y auto-asigna categorías mediante memoria histórica local (0 tokens).
 - `POST /api/import/classify-ai`: Auto-clasifica conceptos desconocidos con Gemini en un único lote estructurado (máx 50 ítems) respetando la privacidad del usuario (sin montos ni saldos).
-- `POST /api/import/confirm`: Inserción atómica en lote dentro de `withTransaction` en la tabla `transactions`.
+- `POST /api/import/confirm`: Inserción atómica en 2 pasadas dentro de `withTransaction` en `transactions` (regulares/DB-linked en pasada 1 y reintegros vinculados intra-CSV en pasada 2), con validación de moneda, cuenta, categoría y tope reintegrable.
 
 ### M. Eventos en Tiempo Real SSE (`server/routes/events.js`)
 - `GET /api/events`: Canal Server-Sent Events (SSE) nativo para emitir notificaciones en tiempo real al frontend (`transaction_change`) ante creaciones, modificaciones o bajas de transacciones (ej. desde el bot de Telegram o APIs), con heartbeat keep-alive automático cada 30 segundos y limpieza en desconexión.
@@ -538,7 +539,7 @@ Base de datos SQLite secundaria e independiente (`data/market_fundamentals.db`),
 - Invoca `loadData()`, actualizando el estado global `analytics` que alimenta inmediatamente a `DashboardView`.
 - Conserva el mes actualmente visualizado por el usuario para no interrumpir la navegación histórica.
 1. `'dashboard'`: Renderiza `DashboardView.jsx` (resumen general, tarjetas métricas, franja de patrimonio neto `NetWorthStrip`, tarjeta de ritmo de gasto `PacingCard.jsx` [integrada con `fetchPacing` de `api.js` para termómetro de consumo vs días del mes, proyección y semáforo visual], tarjeta de Runway de Emergencia `RunwayCard.jsx` [integrada con `fetchRunway` de `api.js` para simulación de supervivencia y desendeudamiento en modo ARS o Consolidado], gráficos globales y radar hormiga; enlace de "Ver detalle" navega a Cuentas).
-2. `'transactions'`: Renderiza `TransactionsView.jsx` (tabla de movimientos con badge de cuenta vinculada, filtro de notas de crédito, acción rápida de reintegro en gastos, sub-filas desplegables con bruto tachado y neto, filtros, paginación, comprobantes, exportar e importar CSV).
+2. `'transactions'`: Renderiza `TransactionsView.jsx` (tabla de movimientos con badge de cuenta vinculada, filtro de notas de crédito, acción rápida de reintegro en gastos, borrado en cascada sincronizado en UI, sub-filas desplegables con bruto tachado y neto, filtros, paginación, comprobantes, exportación CSV completa con BOM UTF-8 hasta 5000 registros e importación CSV).
 3. `'accounts'`: Renderiza `AccountsView.jsx` (hub de Cuentas con botonera, liquidez multimoneda ARS/USD/USDT, operaciones, botón "Cargar cotización", reordenamiento interactivo e historial integrado).
 4. `'fixed-expenses'`: Renderiza `FixedExpensesView.jsx` (administración y versionador de gastos fijos, estados de pago).
 5. `'installments'`: Renderiza `InstallmentsView.jsx` (gestión de compras financiadas en cuotas con selector de tarjetas registradas, auto-completado de vencimiento y cálculo automático de mes inicial de facturación según cierre y vencimiento con opción de override manual).
@@ -552,7 +553,7 @@ Base de datos SQLite secundaria e independiente (`data/market_fundamentals.db`),
 - `SmartUploadModal.jsx`: Drag & drop, pegar comprobante (<kbd>Ctrl</kbd> + <kbd>V</kbd>), escaneo automático, selector opcional de cuenta y verificación lado a lado.
 - `QuickExpenseModal.jsx`: Registro exprés de gastos variables, ingresos, gastos hormiga y reintegros/notas de crédito (`nota_credito`, vinculados a un gasto padre o por categoría de gasto) con sugerencia de medios de pago, selector opcional de cuenta y botones predefinidos.
 - `CreditCardModal.jsx`: Alta y edición de plásticos con selector de marcas y días de ciclo.
-- `ImportModal.jsx`: Modal guiado paso a paso para carga, mapeo interactivo, previsualización con detección de duplicados, asignación masiva/IA y confirmación en batch de extractos CSV.
+- `ImportModal.jsx`: Modal guiado paso a paso para carga (ARS/USD y tipo de movimiento incluyendo reintegros), mapeo interactivo opcional (`Moneda`, `Es Nota de Crédito`, `ID Gasto Origen`), previsualización multimoneda con vínculo a gastos del CSV o cuenta existente, detección de duplicados, asignación masiva/IA y confirmación en batch.
 - `SettingsModal.jsx`: Configuración del sistema (API key, moneda, backup JSON, restore, integración con Bot de Telegram para celular, test de conexión, transcripción local de notas de voz con Whisper en GPU Vulkan/CPU con autodiagnóstico de hardware y enlace al manual instructivo PDF).
 
 ### C. Modales del Módulo de Cartera (`client/src/components/cartera/modals/`)
