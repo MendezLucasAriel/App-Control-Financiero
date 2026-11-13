@@ -63,8 +63,9 @@ Control-Financiero-AntiGravity/
 │   │   ├── seed_dummy_data.js      # Generador de datos simulados realistas (400+ transacciones, 9 meses de historial)
 │   │   └── seed_dev_db.js          # Reseteo y siembra de datos de desarrollo realistas para Patrimonio, Inversiones y Estrategias
 │   ├── routes/                     # Controladores y endpoints REST
-│   │   ├── transactions.js         # CRUD de movimientos con soporte multi-moneda (ARS/USD) y exportación CSV
+│   │   ├── transactions.js         # CRUD de movimientos con soporte multi-moneda (ARS/USD), notas de crédito/reintegros vinculados o por categoría y exportación CSV
 │   │   ├── transactions.test.js    # Tests unitarios de endpoints y cálculos de transacciones multi-moneda (ARS/USD)
+│   │   ├── transactions.creditNotes.test.js # Tests integrales NC1: notas de crédito/reintegros, herencia, topes, saldos por cuenta, analytics, pacing y backup/restore
 │   │   ├── categories.js           # CRUD de categorías y subdivisiones
 │   │   ├── fixedExpenses.js        # Gastos fijos con versionado temporal de montos y medios de pago, y estado mensual
 │   │   ├── fixedExpenses.test.js   # Tests unitarios de versionado temporal de medios de pago, estabilidad histórica y override mensual
@@ -173,7 +174,7 @@ Control-Financiero-AntiGravity/
         ├── components/             # Componentes de vistas, tarjetas y modales
         │   ├── Header.jsx          # Barra de navegación superior, selector de mes y accesos rápidos
         │   ├── DashboardView.jsx   # Vista principal bimonetaria con KPIs (conmutador ARS/USD e indicador contraparte simultáneo en esquina), franja de patrimonio neto, ritmo de gasto (PacingCard), Runway de Emergencia (RunwayCard) y gráficos
-        │   ├── TransactionsView.jsx# Vista de movimientos con filtros avanzados, búsqueda, comprobantes y badge de cuenta
+        │   ├── TransactionsView.jsx# Vista de movimientos con filtros avanzados (incl. notas de crédito), sub-filas desplegables de reintegros, búsqueda, comprobantes y badge de cuenta
         │   ├── AccountsView.jsx    # Hub integral de Cuentas, liquidez multimoneda (ARS/USD/USDT), operaciones (crear, transferir, convertir FX, ajustar, vincular medios de pago), modo de ordenamiento interactivo (drag-and-drop / flechas con actualización optimista) e historial integrado
         │   ├── AccountsHistory.jsx # Historial operativo de Cuentas con 3 pestañas (Conversiones FX con Dólar Promedio, Transferencias y Movimientos) y filtro por cuenta
         │   ├── FixedExpensesView.jsx # Vista de gastos fijos bimonetaria (ARS/USD) con versionado temporal de montos y medios de pago, pago a 1 clic y override mensual
@@ -185,7 +186,7 @@ Control-Financiero-AntiGravity/
         │   ├── PacingCard.jsx          # Widget de ritmo de gasto mensual (termómetro visual de días vs variables, proyección y semáforo)
         │   ├── RunwayCard.jsx              # Tarjeta de Runway de Emergencia (supervivencia, semáforo de salud y desendeudamiento progresivo)
         │   ├── SmartUploadModal.jsx # Modal para subir/pegar imágenes y escanear comprobantes con IA (con selector opcional de cuenta)
-        │   ├── QuickExpenseModal.jsx # Modal de carga manual rápida para gastos normales u hormiga (con selector opcional de cuenta)
+        │   ├── QuickExpenseModal.jsx # Modal de carga manual rápida para gastos normales, ingresos, hormiga o reintegros/notas de crédito (vinculados o por categoría)
         │   ├── CreditCardModal.jsx # Modal de creación y edición de tarjetas de crédito
         │   ├── ImportModal.jsx     # Modal guiado paso a paso para importación de extractos bancarios CSV
         │   ├── SettingsView.jsx    # Vista completa de configuración con grupos temáticos en menú lateral y guardado global
@@ -270,7 +271,7 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 | `installments` | `id`, `description`, `total_amount`, `installment_amount`, `total_installments`, `start_month`, `end_month`, `due_day`, `card_or_entity`, `category_id`, `subdivision_id`, `is_active` | Planes de compras en cuotas (tarjetas o préstamos) categorizadas automáticamente en "Pago de obligaciones". |
 | `installment_payments` | `id`, `installment_id`, `month`, `installment_number`, `status` ('pending'\|'paid'), `paid_at`, `transaction_id` | Seguimiento mensual de cada cuota individual (`UNIQUE(installment_id, month)`). |
 | `due_reminders` | `id`, `reminder_type` ('fixed_expense'\|'installment'), `ref_id`, `month` (YYYY-MM), `threshold_days` (7\|3\|1\|0), `sent_at` | Registro y deduplicación persistente de avisos de vencimiento enviados por Telegram (`UNIQUE(reminder_type, ref_id, month, threshold_days)`). |
-| `transactions` | `id`, `type` ('ingreso'\|'gasto'), `amount`, `currency` ('ARS'\|'USD'), `date` (YYYY-MM-DD), `time`, `category_id`, `subdivision_id`, `description`, `payment_method`, `is_microexpense`, `fixed_expense_id`, `receipt_url`, `extracted_data_json`, `account_id` | Movimientos individuales registrados con soporte multi-moneda (ARS/USD) vinculados opcionalmente a una cuenta (`FK: account_id -> accounts.id ON DELETE SET NULL`). |
+| `transactions` | `id`, `type` ('ingreso'\|'gasto'), `amount`, `currency` ('ARS'\|'USD'), `date` (YYYY-MM-DD), `time`, `category_id`, `subdivision_id`, `description`, `payment_method`, `is_microexpense`, `fixed_expense_id`, `receipt_url`, `extracted_data_json`, `account_id`, `is_credit_note` (0\|1), `parent_transaction_id` | Movimientos individuales multi-moneda (ARS/USD) vinculados opcionalmente a una cuenta (`FK: account_id -> accounts.id ON DELETE SET NULL`). Soporta notas de crédito / reintegros (`is_credit_note = 1`, `type = 'ingreso'`) asociados opcionalmente a un gasto padre (`FK: parent_transaction_id -> transactions.id ON DELETE SET NULL`, `INDEX: idx_tx_parent_id`). |
 | `settings` | `key` (PRIMARY KEY), `value` | Pares clave-valor: `gemini_api_key`, `currency_symbol`, `currency_code`, `ant_expense_threshold`, `consolidation_rate_type`, `usdt_usd_rate`, `telegram_bot_token`, `telegram_chat_id`, `telegram_bot_enabled`, `whisper_exe_path`, `whisper_model_path`, `whisper_device_id`, `whisper_backend`, `whisper_threads`, `whisper_enabled`. |
 | `accounts` | `id`, `name`, `type` ('bank'\|'wallet'\|'broker'\|'exchange'\|'cash'), `include_in_portfolio`, `color`, `is_active`, `notes`, `created_at` | Registro maestro de cuentas y entidades financieras. |
 | `account_movements` | `id`, `account_id`, `currency` ('ARS'\|'USD'\|'USDT'), `amount`, `kind`, `ref_type`, `ref_id`, `date`, `notes` | **Ledger de movimientos contables**. Constraints CHECK cerrados: `currency` ∈ 'ARS'\|'USD'\|'USDT', `kind` ∈ ('opening', 'adjustment', 'transfer_in', 'transfer_out', 'transfer_fee', 'fx_in', 'fx_out', 'fx_fee', 'trade_buy', 'trade_sell', 'yield'), `ref_type` ∈ ('transfer', 'conversion', 'trade', 'yield') o NULL. Los saldos NO se guardan: se calculan como `SUM(account_movements.amount)` con `date <= hoy`. |
@@ -343,10 +344,10 @@ Base de datos SQLite secundaria e independiente (`data/market_fundamentals.db`),
 ## 3. 🌐 Endpoints REST del Backend (`server/routes/`)
 
 ### A. Transacciones (`server/routes/transactions.js`)
-- `GET /api/transactions`: Lista movimientos con filtros (`type`, `category_id`, `month`, `start_date`, `end_date`, `is_microexpense`, `search`, `account_id`). Devuelve `account_name` vía JOIN con `accounts`.
-- `POST /api/transactions`: Crea un nuevo movimiento con resolución automática de cuenta (`account_id` explícito o por mapeo de `payment_method`).
+- `GET /api/transactions`: Lista movimientos con filtros (`type` incluyendo `'nota_credito'`, `is_credit_note`, `parent_transaction_id`, `category_id`, `month`, `start_date`, `end_date`, `is_microexpense`, `search`, `account_id`). Devuelve `account_name` vía JOIN con `accounts`, enriquece los gastos padre con `credit_notes`, `reimbursed_amount` y `net_amount`, y las notas de crédito con `parent_description`, `parent_date` y `parent_amount`.
+- `POST /api/transactions`: Crea un movimiento con resolución automática de cuenta (`account_id` o `payment_method`). Para notas de crédito/reintegros (`is_credit_note` / `parent_transaction_id`) fuerza `type = 'ingreso'`, valida padre (`gasto` no-NC) y tope reintegrable, hereda categoría/subdivisión/moneda/microgasto y valida categoría de `gasto` en reintegros sueltos.
 - `GET /api/transactions/:id`: Detalle de una transacción.
-- `PUT /api/transactions/:id`: Modifica una transacción existente (admite actualizar o desvincular `account_id`).
+- `PUT /api/transactions/:id`: Modifica una transacción existente (admite actualizar o desvincular `account_id` y protege consistencia de notas de crédito y gastos padre con reintegros).
 - `DELETE /api/transactions/:id`: Elimina una transacción.
 - `GET /api/transactions/export/csv`: Descarga transacciones en formato CSV delimitado.
 
@@ -374,7 +375,7 @@ Base de datos SQLite secundaria e independiente (`data/market_fundamentals.db`),
 - `DELETE /api/installments/:id`: Elimina un plan de cuotas.
 
 ### E. Analítica e Inteligencia Financiera (`server/routes/analytics.js`)
-- `GET /api/analytics/monthly?month=YYYY-MM&currency=ARS|USD`: Resumen integral bimonetario del mes filtrado estrictamente por `currency`: ingresos totales, gastos variables, gastos fijos devengados, pagos de cuotas (ARS), tasa de ahorro, gastos hormiga y balance neto. Los saldos actuales y proyectados (`current_balance`, `todayMonthEndBalance`, `projected_month_balance`) se calculan a través de `getLiquidBalance`, sumando las cuentas líquidas activas (`cash`, `bank`, `wallet`) del ledger más el blindaje de transacciones huérfanas sin cuenta (`account_id IS NULL`), con fallback automático a `initial_balance`. Devuelve además `counterpart_summary` con las métricas de la divisa contraparte en la misma respuesta para alimentar el indicador secundario del Dashboard.
+- `GET /api/analytics/monthly?month=YYYY-MM&currency=ARS|USD`: Resumen integral bimonetario del mes filtrado estrictamente por `currency`: ingresos totales (excluyendo notas de crédito `is_credit_note = 1`), gastos variables neteados con notas de crédito en el mes efectivo del gasto padre (`COALESCE(pt.date, t.date)`), gastos fijos devengados, pagos de cuotas (ARS), tasa de ahorro, gastos hormiga neteados y balance neto. Los saldos actuales y proyectados (`current_balance`, `todayMonthEndBalance`, `projected_month_balance`) se calculan a través de `getLiquidBalance`, sumando las cuentas líquidas activas (`cash`, `bank`, `wallet`) del ledger más el blindaje de transacciones huérfanas sin cuenta (`account_id IS NULL`), con fallback automático a `initial_balance`. Devuelve además `counterpart_summary` con las métricas de la divisa contraparte en la misma respuesta para alimentar el indicador secundario del Dashboard.
 - `GET /api/analytics/projection`: **Proyección de capital y ahorro**:
   - Parámetros: `month` (YYYY-MM), `currency` ('ARS' | 'USD'), `months_ahead` (1 a 24), `mode` ('runway' | 'with_salary' | 'realistic'), `base_income`, `variable_expense`.
   - Modos de simulación:
@@ -537,7 +538,7 @@ Base de datos SQLite secundaria e independiente (`data/market_fundamentals.db`),
 - Invoca `loadData()`, actualizando el estado global `analytics` que alimenta inmediatamente a `DashboardView`.
 - Conserva el mes actualmente visualizado por el usuario para no interrumpir la navegación histórica.
 1. `'dashboard'`: Renderiza `DashboardView.jsx` (resumen general, tarjetas métricas, franja de patrimonio neto `NetWorthStrip`, tarjeta de ritmo de gasto `PacingCard.jsx` [integrada con `fetchPacing` de `api.js` para termómetro de consumo vs días del mes, proyección y semáforo visual], tarjeta de Runway de Emergencia `RunwayCard.jsx` [integrada con `fetchRunway` de `api.js` para simulación de supervivencia y desendeudamiento en modo ARS o Consolidado], gráficos globales y radar hormiga; enlace de "Ver detalle" navega a Cuentas).
-2. `'transactions'`: Renderiza `TransactionsView.jsx` (tabla de movimientos con badge de cuenta vinculada, filtros, paginación, comprobantes, exportar e importar CSV).
+2. `'transactions'`: Renderiza `TransactionsView.jsx` (tabla de movimientos con badge de cuenta vinculada, filtro de notas de crédito, acción rápida de reintegro en gastos, sub-filas desplegables con bruto tachado y neto, filtros, paginación, comprobantes, exportar e importar CSV).
 3. `'accounts'`: Renderiza `AccountsView.jsx` (hub de Cuentas con botonera, liquidez multimoneda ARS/USD/USDT, operaciones, botón "Cargar cotización", reordenamiento interactivo e historial integrado).
 4. `'fixed-expenses'`: Renderiza `FixedExpensesView.jsx` (administración y versionador de gastos fijos, estados de pago).
 5. `'installments'`: Renderiza `InstallmentsView.jsx` (gestión de compras financiadas en cuotas con selector de tarjetas registradas, auto-completado de vencimiento y cálculo automático de mes inicial de facturación según cierre y vencimiento con opción de override manual).
@@ -549,7 +550,7 @@ Base de datos SQLite secundaria e independiente (`data/market_fundamentals.db`),
 
 ### B. Modales Globales y de Vistas
 - `SmartUploadModal.jsx`: Drag & drop, pegar comprobante (<kbd>Ctrl</kbd> + <kbd>V</kbd>), escaneo automático, selector opcional de cuenta y verificación lado a lado.
-- `QuickExpenseModal.jsx`: Registro exprés de gastos variables y gastos hormiga con sugerencia de medios de pago, selector opcional de cuenta y botones predefinidos.
+- `QuickExpenseModal.jsx`: Registro exprés de gastos variables, ingresos, gastos hormiga y reintegros/notas de crédito (`nota_credito`, vinculados a un gasto padre o por categoría de gasto) con sugerencia de medios de pago, selector opcional de cuenta y botones predefinidos.
 - `CreditCardModal.jsx`: Alta y edición de plásticos con selector de marcas y días de ciclo.
 - `ImportModal.jsx`: Modal guiado paso a paso para carga, mapeo interactivo, previsualización con detección de duplicados, asignación masiva/IA y confirmación en batch de extractos CSV.
 - `SettingsModal.jsx`: Configuración del sistema (API key, moneda, backup JSON, restore, integración con Bot de Telegram para celular, test de conexión, transcripción local de notas de voz con Whisper en GPU Vulkan/CPU con autodiagnóstico de hardware y enlace al manual instructivo PDF).
