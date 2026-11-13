@@ -32,7 +32,14 @@ export default function App() {
   const [isSmartUploadOpen, setIsSmartUploadOpen] = useState(false);
   const [isQuickExpenseOpen, setIsQuickExpenseOpen] = useState(false);
   const [quickExpenseMode, setQuickExpenseMode] = useState('gasto');
+  const [quickExpenseParentTx, setQuickExpenseParentTx] = useState(null);
   const [refreshKey, setRefreshKey] = useState(0);
+
+  const handleOpenQuickExpense = (mode = 'gasto', parentTx = null) => {
+    setQuickExpenseMode(typeof mode === 'string' ? mode : 'gasto');
+    setQuickExpenseParentTx(parentTx || null);
+    setIsQuickExpenseOpen(true);
+  };
 
   const loadData = async (targetMonth = currentMonth, currency = dashboardCurrency) => {
     setLoading(true);
@@ -130,14 +137,8 @@ export default function App() {
         activeTab={activeTab}
         onTabChange={setActiveTab}
         onOpenSmartUpload={() => setIsSmartUploadOpen(true)}
-        onOpenQuickExpense={() => {
-          setQuickExpenseMode('gasto');
-          setIsQuickExpenseOpen(true);
-        }}
-        onOpenAntExpense={() => {
-          setQuickExpenseMode('hormiga');
-          setIsQuickExpenseOpen(true);
-        }}
+        onOpenQuickExpense={() => handleOpenQuickExpense('gasto')}
+        onOpenAntExpense={() => handleOpenQuickExpense('hormiga')}
         fixedPendingCount={pendingFixedCount}
         visibleTabs={visibleTabs}
       />
@@ -152,14 +153,8 @@ export default function App() {
             onCurrencyChange={setDashboardCurrency}
             refreshKey={refreshKey}
             onOpenSmartUpload={() => setIsSmartUploadOpen(true)}
-            onOpenQuickExpense={() => {
-              setQuickExpenseMode('gasto');
-              setIsQuickExpenseOpen(true);
-            }}
-            onOpenAntExpense={() => {
-              setQuickExpenseMode('hormiga');
-              setIsQuickExpenseOpen(true);
-            }}
+            onOpenQuickExpense={() => handleOpenQuickExpense('gasto')}
+            onOpenAntExpense={() => handleOpenQuickExpense('hormiga')}
             onNavigateToTab={setActiveTab}
           />
         )}
@@ -170,10 +165,7 @@ export default function App() {
             categories={categories}
             refreshKey={refreshKey}
             onRefreshNeeded={handleRefreshNeeded}
-            onOpenQuickExpense={() => {
-              setQuickExpenseMode('gasto');
-              setIsQuickExpenseOpen(true);
-            }}
+            onOpenQuickExpense={handleOpenQuickExpense}
             onOpenSmartUpload={() => setIsSmartUploadOpen(true)}
           />
         )}
@@ -266,9 +258,13 @@ export default function App() {
 
       <QuickExpenseModal
         isOpen={isQuickExpenseOpen}
-        onClose={() => setIsQuickExpenseOpen(false)}
+        onClose={() => {
+          setIsQuickExpenseOpen(false);
+          setQuickExpenseParentTx(null);
+        }}
         categories={categories}
         initialMode={quickExpenseMode}
+        initialParentTx={quickExpenseParentTx}
         onTransactionSaved={handleRefreshNeeded}
         onRefreshCategories={loadData}
       />

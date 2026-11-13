@@ -10,7 +10,10 @@ import {
   Upload,
   Image as ImageIcon,
   X,
-  Plus
+  Plus,
+  RotateCcw,
+  ChevronDown,
+  ChevronRight
 } from 'lucide-react';
 import { fetchTransactions, deleteTransaction } from '../services/api';
 import { formatMoney, formatDate, formatMonthName } from '../utils/format';
@@ -32,6 +35,11 @@ export default function TransactionsView({
   const [currencyFilter, setCurrencyFilter] = useState(''); // '', 'ARS', 'USD'
   const [previewImage, setPreviewImage] = useState(null);
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
+  const [expandedParents, setExpandedParents] = useState({});
+
+  const toggleExpandParent = (parentId) => {
+    setExpandedParents(prev => ({ ...prev, [parentId]: !prev[parentId] }));
+  };
 
   const loadData = async () => {
     setLoading(true);
@@ -157,7 +165,7 @@ export default function TransactionsView({
           </button>
 
           <button
-            onClick={onOpenQuickExpense}
+            onClick={() => onOpenQuickExpense('gasto')}
             className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition shadow-md shadow-indigo-600/25 flex items-center gap-1.5"
           >
             <Plus className="w-4 h-4" />
@@ -191,6 +199,7 @@ export default function TransactionsView({
             <option value="ingreso">Solo Ingresos</option>
             <option value="gasto">Todos los Gastos</option>
             <option value="hormiga">Solo Gastos Hormiga 🐜</option>
+            <option value="nota_credito">Solo Notas de Crédito / Reintegros ↩️</option>
           </select>
         </div>
 
@@ -252,115 +261,221 @@ export default function TransactionsView({
               </thead>
               <tbody className="divide-y divide-slate-800/60">
                 {transactions.map(item => {
-                  const isIncome = item.type === 'ingreso';
-                  const isAnt = item.is_microexpense;
+                  const isCreditNote = Boolean(item.is_credit_note);
+                  const isIncome = item.type === 'ingreso' && !isCreditNote;
+                  const isExpense = item.type === 'gasto' && !isCreditNote;
+                  const isAnt = Boolean(item.is_microexpense);
+                  const creditNotes = isExpense && Array.isArray(item.credit_notes) ? item.credit_notes : [];
+                  const hasCreditNotes = creditNotes.length > 0;
+                  const isExpanded = Boolean(expandedParents[item.id]);
+                  const currency = item.currency || 'ARS';
 
                   return (
-                    <tr key={item.id} className="hover:bg-slate-850/50 transition">
-                      {/* Fecha */}
-                      <td className="px-6 py-4 whitespace-nowrap text-slate-300">
-                        <div className="font-medium text-slate-200">{formatDate(item.date)}</div>
-                        {item.time && <div className="text-[11px] text-slate-500">{item.time} hs</div>}
-                      </td>
+                    <React.Fragment key={item.id}>
+                      <tr className="hover:bg-slate-850/50 transition">
+                        {/* Fecha */}
+                        <td className="px-6 py-4 whitespace-nowrap text-slate-300">
+                          <div className="font-medium text-slate-200">{formatDate(item.date)}</div>
+                          {item.time && <div className="text-[11px] text-slate-500">{item.time} hs</div>}
+                        </td>
 
-                      {/* Concepto */}
-                      <td className="px-6 py-4">
-                        <div className="flex items-center gap-2">
-                          <div className={`p-1.5 rounded-lg shrink-0 ${
-                            isIncome 
-                              ? 'bg-emerald-500/15 text-emerald-400' 
-                              : isAnt 
-                              ? 'bg-amber-500/15 text-amber-400' 
-                              : 'bg-red-500/15 text-red-400'
-                          }`}>
-                            {isIncome ? (
-                              <TrendingUp className="w-4 h-4" />
-                            ) : isAnt ? (
-                              <Coffee className="w-4 h-4" />
-                            ) : (
-                              <TrendingDown className="w-4 h-4" />
-                            )}
+                        {/* Concepto */}
+                        <td className="px-6 py-4">
+                          <div className="flex items-center gap-2">
+                            <div className={`p-1.5 rounded-lg shrink-0 ${
+                              isCreditNote
+                                ? 'bg-cyan-500/15 text-cyan-400'
+                                : isIncome
+                                ? 'bg-emerald-500/15 text-emerald-400'
+                                : isAnt
+                                ? 'bg-amber-500/15 text-amber-400'
+                                : 'bg-red-500/15 text-red-400'
+                            }`}>
+                              {isCreditNote ? (
+                                <RotateCcw className="w-4 h-4" />
+                              ) : isIncome ? (
+                                <TrendingUp className="w-4 h-4" />
+                              ) : isAnt ? (
+                                <Coffee className="w-4 h-4" />
+                              ) : (
+                                <TrendingDown className="w-4 h-4" />
+                              )}
+                            </div>
+                            <div>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <p className="font-semibold text-white text-sm">
+                                  {item.description || (isCreditNote ? 'Nota de Crédito / Reintegro' : isIncome ? 'Ingreso' : 'Gasto')}
+                                </p>
+                                {isCreditNote && (
+                                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-cyan-500/15 border border-cyan-500/30 text-[10px] text-cyan-300 font-semibold">
+                                    ↩️ Nota de Crédito
+                                  </span>
+                                )}
+                              </div>
+                              {isCreditNote && item.parent_description && (
+                                <div className="text-[11px] text-slate-400 mt-0.5">
+                                  Compensa: {item.parent_description}
+                                </div>
+                              )}
+                              <div className="flex flex-wrap items-center gap-2 mt-0.5">
+                                {isAnt && (
+                                  <span className="inline-flex items-center gap-1 text-[10px] text-amber-400 font-medium">
+                                    Gasto Hormiga
+                                  </span>
+                                )}
+                                {hasCreditNotes && (
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleExpandParent(item.id)}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-300 text-[10px] font-semibold transition"
+                                  >
+                                    {isExpanded ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
+                                    <span>
+                                      ↩️ +{formatMoney(item.reimbursed_amount || 0, currency)} ({creditNotes.length} {creditNotes.length === 1 ? 'reintegro' : 'reintegros'})
+                                    </span>
+                                  </button>
+                                )}
+                              </div>
+                            </div>
                           </div>
-                          <div>
-                            <p className="font-semibold text-white text-sm">
-                              {item.description || (isIncome ? 'Ingreso' : 'Gasto')}
-                            </p>
-                            {isAnt && (
-                              <span className="inline-flex items-center gap-1 text-[10px] text-amber-400 font-medium">
-                                Gasto Hormiga
+                        </td>
+
+                        {/* Categoría & Subdivisión */}
+                        <td className="px-6 py-4 whitespace-nowrap">
+                          <span className="font-medium text-slate-200">
+                            {item.category_name || 'Sin categoría'}
+                          </span>
+                          {item.subdivision_name && (
+                            <div className="text-[11px] text-indigo-400">
+                              › {item.subdivision_name}
+                            </div>
+                          )}
+                        </td>
+
+                        {/* Medio de Pago */}
+                        <td className="px-6 py-4 whitespace-nowrap">
+                          <span className="px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-700 text-slate-300 text-[11px] font-medium">
+                            {item.payment_method || 'Mercado Pago'}
+                          </span>
+                          {item.account_name && item.account_name !== item.payment_method && (
+                            <span className="ml-1 px-2 py-0.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-[10px]">
+                              {item.account_name}
+                            </span>
+                          )}
+                        </td>
+
+                        {/* Comprobante */}
+                        <td className="px-6 py-4 whitespace-nowrap">
+                          {item.receipt_url ? (
+                            <button
+                              type="button"
+                              onClick={() => setPreviewImage(item.receipt_url)}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 hover:bg-indigo-500/25 transition text-[11px] font-medium"
+                            >
+                              <ImageIcon className="w-3.5 h-3.5" />
+                              <span>Ver foto</span>
+                            </button>
+                          ) : (
+                            <span className="text-slate-600 text-[11px]">—</span>
+                          )}
+                        </td>
+
+                        {/* Monto */}
+                        <td className="px-6 py-4 whitespace-nowrap text-right">
+                          <div className="flex flex-col items-end">
+                            <div className="flex items-center justify-end gap-1.5">
+                              {currency === 'USD' && (
+                                <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                                  USD
+                                </span>
+                              )}
+                              {hasCreditNotes ? (
+                                <span className="text-xs text-slate-500 line-through">
+                                  - {formatMoney(item.amount, currency)}
+                                </span>
+                              ) : (
+                                <span className={`font-bold text-sm ${
+                                  isCreditNote ? 'text-cyan-400' : isIncome ? 'text-emerald-400' : 'text-red-400'
+                                }`}>
+                                  {isIncome || isCreditNote ? '+' : '-'} {formatMoney(item.amount, currency)}
+                                </span>
+                              )}
+                            </div>
+                            {hasCreditNotes && (
+                              <span className="font-bold text-sm text-red-400 mt-0.5">
+                                Neto: - {formatMoney(item.net_amount ?? Math.max(0, Number(item.amount) - Number(item.reimbursed_amount || 0)), currency)}
                               </span>
                             )}
                           </div>
-                        </div>
-                      </td>
+                        </td>
 
-                      {/* Categoría & Subdivisión */}
-                      <td className="px-6 py-4 whitespace-nowrap">
-                        <span className="font-medium text-slate-200">
-                          {item.category_name || 'Sin categoría'}
-                        </span>
-                        {item.subdivision_name && (
-                          <div className="text-[11px] text-indigo-400">
-                            › {item.subdivision_name}
+                        {/* Acciones */}
+                        <td className="px-6 py-4 whitespace-nowrap text-center">
+                          <div className="inline-flex items-center justify-center gap-1">
+                            {isExpense && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenQuickExpense('nota_credito', item)}
+                                className="p-1.5 text-slate-500 hover:text-cyan-400 hover:bg-slate-800 rounded-lg transition"
+                                title="Registrar reintegro / nota de crédito sobre este gasto"
+                              >
+                                <RotateCcw className="w-4 h-4" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleDelete(item.id, item.description)}
+                              className="p-1.5 text-slate-500 hover:text-red-400 hover:bg-slate-800 rounded-lg transition"
+                              title="Eliminar"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
                           </div>
-                        )}
-                      </td>
+                        </td>
+                      </tr>
 
-                      {/* Medio de Pago */}
-                      <td className="px-6 py-4 whitespace-nowrap">
-                        <span className="px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-700 text-slate-300 text-[11px] font-medium">
-                          {item.payment_method || 'Mercado Pago'}
-                        </span>
-                        {item.account_name && item.account_name !== item.payment_method && (
-                          <span className="ml-1 px-2 py-0.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-[10px]">
-                            {item.account_name}
-                          </span>
-                        )}
-                      </td>
-
-                      {/* Comprobante */}
-                      <td className="px-6 py-4 whitespace-nowrap">
-                        {item.receipt_url ? (
-                          <button
-                            type="button"
-                            onClick={() => setPreviewImage(item.receipt_url)}
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 hover:bg-indigo-500/25 transition text-[11px] font-medium"
-                          >
-                            <ImageIcon className="w-3.5 h-3.5" />
-                            <span>Ver foto</span>
-                          </button>
-                        ) : (
-                          <span className="text-slate-600 text-[11px]">—</span>
-                        )}
-                      </td>
-
-                      {/* Monto */}
-                      <td className="px-6 py-4 whitespace-nowrap text-right">
-                        <div className="flex items-center justify-end gap-1.5">
-                          {item.currency === 'USD' && (
-                            <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-                              USD
-                            </span>
-                          )}
-                          <span className={`font-bold text-sm ${
-                            isIncome ? 'text-emerald-400' : 'text-red-400'
-                          }`}>
-                            {isIncome ? '+' : '-'} {formatMoney(item.amount, item.currency || 'ARS')}
-                          </span>
-                        </div>
-                      </td>
-
-                      {/* Acciones */}
-                      <td className="px-6 py-4 whitespace-nowrap text-center">
-                        <button
-                          onClick={() => handleDelete(item.id, item.description)}
-                          className="p-1.5 text-slate-500 hover:text-red-400 hover:bg-slate-800 rounded-lg transition"
-                          title="Eliminar"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </td>
-                    </tr>
+                      {/* Sub-filas de Notas de Crédito / Reintegros */}
+                      {isExpanded && creditNotes.map((cn) => {
+                        const cnCurr = cn.currency || currency;
+                        return (
+                          <tr key={`cn-${cn.id}`} className="bg-slate-950/60 hover:bg-slate-900/80 transition">
+                            <td className="pl-10 pr-6 py-2.5 whitespace-nowrap text-slate-400 text-[11px]">
+                              {formatDate(cn.date)}
+                            </td>
+                            <td className="px-6 py-2.5">
+                              <div className="flex items-center gap-2 pl-4 border-l-2 border-cyan-500/40">
+                                <RotateCcw className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                                <span className="text-slate-200 font-medium text-xs">
+                                  {cn.description || 'Reintegro / Nota de Crédito'}
+                                </span>
+                              </div>
+                            </td>
+                            <td className="px-6 py-2.5 whitespace-nowrap text-[11px] text-cyan-300/80">
+                              Reintegro vinculado
+                            </td>
+                            <td className="px-6 py-2.5 whitespace-nowrap">
+                              <span className="px-2 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300 text-[10px]">
+                                {cn.account_name || cn.payment_method || 'Mercado Pago'}
+                              </span>
+                            </td>
+                            <td className="px-6 py-2.5 whitespace-nowrap text-slate-600 text-[11px]">—</td>
+                            <td className="px-6 py-2.5 whitespace-nowrap text-right font-semibold text-xs text-cyan-400">
+                              + {formatMoney(cn.amount, cnCurr)}
+                            </td>
+                            <td className="px-6 py-2.5 whitespace-nowrap text-center">
+                              <button
+                                type="button"
+                                onClick={() => handleDelete(cn.id, cn.description)}
+                                className="p-1 text-slate-500 hover:text-red-400 hover:bg-slate-800 rounded transition"
+                                title="Eliminar reintegro"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </React.Fragment>
                   );
                 })}
               </tbody>

@@ -1,26 +1,28 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { 
   X, 
   Check, 
   Plus, 
   Coffee,
+  RotateCcw,
   TrendingDown,
   TrendingUp,
   AlertTriangle, AlertCircle
 } from 'lucide-react';
-import { createTransaction, createSubdivision, fetchCreditCards } from '../services/api';
-import { getTodayLocalDate, getCurrentLocalTime, formatMoney } from '../utils/format';
+import { createTransaction, createSubdivision, fetchCreditCards, fetchTransactions } from '../services/api';
+import { getTodayLocalDate, getCurrentLocalTime, formatMoney, formatDate } from '../utils/format';
 import AccountSelect from './accounts/AccountSelect';
 
 export default function QuickExpenseModal({ 
   isOpen, 
   onClose, 
   categories, 
-  initialMode = 'gasto', // 'gasto' | 'ingreso' | 'hormiga'
+  initialMode = 'gasto', // 'gasto' | 'ingreso' | 'hormiga' | 'nota_credito'
+  initialParentTx = null,
   onTransactionSaved,
   onRefreshCategories 
 }) {
-  const [mode, setMode] = useState(initialMode); // 'gasto', 'ingreso', 'hormiga'
+  const [mode, setMode] = useState(initialMode); // 'gasto', 'ingreso', 'hormiga', 'nota_credito'
   const [amount, setAmount] = useState('');
   const [currency, setCurrency] = useState('ARS'); // 'ARS' | 'USD'
   const [date, setDate] = useState(getTodayLocalDate);
@@ -33,6 +35,11 @@ export default function QuickExpenseModal({
   const [isMicroexpense, setIsMicroexpense] = useState(false);
   const [invasionData, setInvasionData] = useState(null);
   const [chosenGoalId, setChosenGoalId] = useState(null);
+
+  // Credit note / reimbursement state
+  const [parentTxId, setParentTxId] = useState('');
+  const [parentSearch, setParentSearch] = useState('');
+  const [recentExpenses, setRecentExpenses] = useState([]);
   
   // Quick Subdivision creation state
   const [isAddingSub, setIsAddingSub] = useState(false);
@@ -51,46 +58,135 @@ export default function QuickExpenseModal({
       // eslint-disable-next-line react/set-state-in-effect -- reset form state each time the modal opens
       setMode(initialMode);
       setAmount('');
-      setCurrency('ARS');
-      setDescription('');
+      setCurrency(initialMode === 'nota_credito' && initialParentTx?.currency ? initialParentTx.currency : 'ARS');
+      setDescription(initialMode === 'nota_credito' && initialParentTx?.description ? `Reintegro ${initialParentTx.description}` : '');
       setAccountId('');
       setError(null);
       setIsAddingSub(false);
       setNewSubName('');
+      setParentSearch('');
       setDate(getTodayLocalDate());
       setTime(getCurrentLocalTime());
 
-      if (initialMode === 'hormiga') {
-        setIsMicroexpense(true);
-        // Find Hormiga category
-        const hormigaCat = categories.find(c => c.name === 'Gastos Hormiga' && c.type === 'gasto');
-        if (hormigaCat) {
-          setCategoryId(String(hormigaCat.id));
-          if (hormigaCat.subdivisions?.length > 0) {
-            setSubdivisionId(String(hormigaCat.subdivisions[0].id));
-          }
-        }
+      if (initialMode === 'nota_credito' && initialParentTx) {
+        setParentTxId(String(initialParentTx.id));
+        setIsMicroexpense(Boolean(initialParentTx.is_microexpense));
+        setCategoryId(initialParentTx.category_id ? String(initialParentTx.category_id) : '');
+        setSubdivisionId(initialParentTx.subdivision_id ? String(initialParentTx.subdivision_id) : '');
       } else {
-        setIsMicroexpense(false);
-        const filtered = categories.filter(c => c.type === (initialMode === 'ingreso' ? 'ingreso' : 'gasto'));
-        if (filtered.length > 0) {
-          setCategoryId(String(filtered[0].id));
-          if (filtered[0].subdivisions?.length > 0) {
-            setSubdivisionId(String(filtered[0].subdivisions[0].id));
-          } else {
-            setSubdivisionId('');
+        setParentTxId('');
+        if (initialMode === 'hormiga') {
+          setIsMicroexpense(true);
+          // Find Hormiga category
+          const hormigaCat = categories.find(c => c.name === 'Gastos Hormiga' && c.type === 'gasto');
+          if (hormigaCat) {
+            setCategoryId(String(hormigaCat.id));
+            if (hormigaCat.subdivisions?.length > 0) {
+              setSubdivisionId(String(hormigaCat.subdivisions[0].id));
+            }
+          }
+        } else {
+          setIsMicroexpense(false);
+          const filtered = categories.filter(c => c.type === (initialMode === 'ingreso' ? 'ingreso' : 'gasto'));
+          if (filtered.length > 0) {
+            setCategoryId(String(filtered[0].id));
+            if (filtered[0].subdivisions?.length > 0) {
+              setSubdivisionId(String(filtered[0].subdivisions[0].id));
+            } else {
+              setSubdivisionId('');
+            }
           }
         }
       }
     }
-  }, [isOpen, initialMode, categories]);
+  }, [isOpen, initialMode, initialParentTx, categories]);
+
+  useEffect(() => {
+    if (!isOpen || mode !== 'nota_credito') return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      fetchTransactions({
+        type: 'gasto',
+        is_credit_note: '0',
+        search: parentSearch.trim() || undefined,
+        limit: 60
+      }).then((res) => {
+        if (!cancelled && res.success) {
+          setRecentExpenses(res.data || []);
+        }
+      }).catch(() => {});
+    }, 200);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [isOpen, mode, parentSearch]);
+
+  const parentOptions = useMemo(() => {
+    const map = new Map();
+    if (initialParentTx && initialParentTx.id) {
+      map.set(String(initialParentTx.id), initialParentTx);
+    }
+    for (const exp of recentExpenses) {
+      if (!map.has(String(exp.id))) {
+        map.set(String(exp.id), exp);
+      }
+    }
+    return Array.from(map.values()).filter((exp) => {
+      const rem = Number(exp.amount) - Number(exp.reimbursed_amount || 0);
+      return rem > 0.01 || String(exp.id) === String(parentTxId);
+    });
+  }, [recentExpenses, initialParentTx, parentTxId]);
+
+  const selectedParentTx = useMemo(() => {
+    if (!parentTxId) return null;
+    return parentOptions.find(p => String(p.id) === String(parentTxId)) || null;
+  }, [parentOptions, parentTxId]);
+
+  const remainingReimbursable = useMemo(() => {
+    if (!selectedParentTx) return null;
+    const rem = Number(selectedParentTx.amount) - Number(selectedParentTx.reimbursed_amount || 0);
+    return Math.max(0, Math.round(rem * 100) / 100);
+  }, [selectedParentTx]);
 
   if (!isOpen) return null;
+
+  const handleParentChange = (nextId) => {
+    setParentTxId(nextId);
+    setError(null);
+    const chosen = parentOptions.find(p => String(p.id) === String(nextId)) || null;
+    if (chosen) {
+      setCurrency(chosen.currency || 'ARS');
+      setCategoryId(chosen.category_id ? String(chosen.category_id) : '');
+      setSubdivisionId(chosen.subdivision_id ? String(chosen.subdivision_id) : '');
+      setIsMicroexpense(Boolean(chosen.is_microexpense));
+      if (!description || description.startsWith('Reintegro')) {
+        setDescription(chosen.description ? `Reintegro ${chosen.description}` : 'Reintegro');
+      }
+    } else {
+      setIsMicroexpense(false);
+      const gastoCats = categories.filter(c => c.type === 'gasto');
+      if (gastoCats.length > 0 && !categoryId) {
+        setCategoryId(String(gastoCats[0].id));
+        setSubdivisionId(gastoCats[0].subdivisions?.length > 0 ? String(gastoCats[0].subdivisions[0].id) : '');
+      }
+    }
+  };
 
   const handleModeChange = (newMode) => {
     setMode(newMode);
     setError(null);
     setInvasionData(null);
+    if (newMode !== 'nota_credito') {
+      setParentTxId('');
+    } else if (initialParentTx && initialParentTx.id) {
+      setParentTxId(String(initialParentTx.id));
+      setCurrency(initialParentTx.currency || 'ARS');
+      setCategoryId(initialParentTx.category_id ? String(initialParentTx.category_id) : '');
+      setSubdivisionId(initialParentTx.subdivision_id ? String(initialParentTx.subdivision_id) : '');
+      setIsMicroexpense(Boolean(initialParentTx.is_microexpense));
+      return;
+    }
     if (newMode === 'hormiga') {
       setIsMicroexpense(true);
       const hormigaCat = categories.find(c => c.name === 'Gastos Hormiga' && c.type === 'gasto');
@@ -145,10 +241,16 @@ export default function QuickExpenseModal({
       return;
     }
 
+    if (mode === 'nota_credito' && selectedParentTx && remainingReimbursable !== null && Number(amount) > remainingReimbursable + 0.01) {
+      setError(`El reintegro supera el saldo restante reembolsable (${formatMoney(remainingReimbursable, selectedParentTx.currency || 'ARS')}).`);
+      return;
+    }
+
     setIsSubmitting(true);
     setError(null);
 
-    const type = mode === 'ingreso' ? 'ingreso' : 'gasto';
+    const isCreditNoteMode = mode === 'nota_credito';
+    const type = (mode === 'ingreso' || isCreditNoteMode) ? 'ingreso' : 'gasto';
     const isMicro = mode === 'hormiga' ? true : isMicroexpense;
 
     try {
@@ -160,10 +262,20 @@ export default function QuickExpenseModal({
         time,
         category_id: categoryId ? Number(categoryId) : null,
         subdivision_id: subdivisionId ? Number(subdivisionId) : null,
-        description: description || (mode === 'hormiga' ? 'Gasto Hormiga rápido' : (type === 'ingreso' ? 'Ingreso registrado' : 'Gasto registrado')),
+        description: description || (
+          isCreditNoteMode
+            ? (selectedParentTx ? `Reintegro ${selectedParentTx.description}` : 'Reintegro / Nota de crédito')
+            : mode === 'hormiga'
+            ? 'Gasto Hormiga rápido'
+            : (type === 'ingreso' ? 'Ingreso registrado' : 'Gasto registrado')
+        ),
         payment_method: paymentMethod,
         account_id: accountId ? Number(accountId) : undefined,
-        is_microexpense: isMicro
+        is_microexpense: isMicro,
+        ...(isCreditNoteMode ? {
+          is_credit_note: true,
+          parent_transaction_id: parentTxId ? Number(parentTxId) : null
+        } : {})
       };
 
       if (allowGoalDeduction) {
@@ -226,22 +338,34 @@ export default function QuickExpenseModal({
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-800 bg-slate-900/60">
           <div className="flex items-center gap-2">
             <div className={`p-2 rounded-xl text-white shadow-md ${
-              mode === 'ingreso' ? 'bg-emerald-600' : mode === 'hormiga' ? 'bg-amber-600' : 'bg-red-600'
+              mode === 'ingreso' ? 'bg-emerald-600' : mode === 'hormiga' ? 'bg-amber-600' : mode === 'nota_credito' ? 'bg-cyan-600' : 'bg-red-600'
             }`}>
               {mode === 'ingreso' ? (
                 <TrendingUp className="w-5 h-5" />
               ) : mode === 'hormiga' ? (
                 <Coffee className="w-5 h-5" />
+              ) : mode === 'nota_credito' ? (
+                <RotateCcw className="w-5 h-5" />
               ) : (
                 <TrendingDown className="w-5 h-5" />
               )}
             </div>
             <div>
               <h2 className="text-base font-bold text-white tracking-tight">
-                {mode === 'ingreso' ? 'Registrar Ingreso' : mode === 'hormiga' ? 'Gasto Hormiga Rápido' : 'Registrar Gasto'}
+                {mode === 'ingreso'
+                  ? 'Registrar Ingreso'
+                  : mode === 'hormiga'
+                  ? 'Gasto Hormiga Rápido'
+                  : mode === 'nota_credito'
+                  ? 'Registrar Reintegro / Nota de Crédito'
+                  : 'Registrar Gasto'}
               </h2>
               <p className="text-xs text-slate-400">
-                {mode === 'hormiga' ? 'Carga micro-gastos en segundos con presets' : 'Carga manual con categorización'}
+                {mode === 'hormiga'
+                  ? 'Carga micro-gastos en segundos con presets'
+                  : mode === 'nota_credito'
+                  ? 'Acredita en la cuenta y netea el gasto sin inflar ingresos'
+                  : 'Carga manual con categorización'}
               </p>
             </div>
           </div>
@@ -254,7 +378,7 @@ export default function QuickExpenseModal({
         </div>
 
         {/* Mode Selector Tabs */}
-        <div className="grid grid-cols-3 p-2 bg-slate-950/60 border-b border-slate-800 gap-1 text-xs font-semibold">
+        <div className="grid grid-cols-2 sm:grid-cols-4 p-2 bg-slate-950/60 border-b border-slate-800 gap-1 text-xs font-semibold">
           <button
             type="button"
             onClick={() => handleModeChange('gasto')}
@@ -289,6 +413,18 @@ export default function QuickExpenseModal({
             <Coffee className="w-3.5 h-3.5" />
             Hormiga Exprés
           </button>
+          <button
+            type="button"
+            onClick={() => handleModeChange('nota_credito')}
+            className={`py-2 rounded-lg transition flex items-center justify-center gap-1.5 ${
+              mode === 'nota_credito'
+                ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            Reintegro
+          </button>
         </div>
 
         {/* Form Body */}
@@ -297,6 +433,63 @@ export default function QuickExpenseModal({
             <div className="p-3 rounded-xl bg-red-950/40 border border-red-800 text-xs text-red-200 flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0 text-red-400" />
               <span>{error}</span>
+            </div>
+          )}
+
+          {/* Parent Expense Selector for Credit Note / Reimbursement */}
+          {mode === 'nota_credito' && (
+            <div className="p-3.5 rounded-xl bg-cyan-950/20 border border-cyan-500/30 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="block text-xs font-semibold text-cyan-200">
+                  Gasto original a compensar (opcional)
+                </label>
+                <span className="text-[11px] text-slate-400">
+                  {parentTxId ? 'Vinculado' : 'Por categoría'}
+                </span>
+              </div>
+              <input
+                type="text"
+                value={parentSearch}
+                onChange={(e) => setParentSearch(e.target.value)}
+                placeholder="Filtrar gastos recientes por comercio o concepto..."
+                className="w-full px-3 py-1.5 bg-slate-900 border border-slate-700 rounded-lg text-white text-xs focus:outline-none focus:ring-2 focus:ring-cyan-500"
+              />
+              <select
+                value={parentTxId}
+                onChange={(e) => handleParentChange(e.target.value)}
+                className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-xs focus:outline-none focus:ring-2 focus:ring-cyan-500"
+              >
+                <option value="">Sin gasto puntual (Reintegro general a categoría)</option>
+                {parentOptions.map((exp) => {
+                  const rem = Math.max(0, Number(exp.amount) - Number(exp.reimbursed_amount || 0));
+                  const cur = exp.currency || 'ARS';
+                  return (
+                    <option key={exp.id} value={exp.id}>
+                      [{formatDate(exp.date)}] {exp.description || 'Gasto'} — {formatMoney(exp.amount, cur)} (Resta: {formatMoney(rem, cur)})
+                    </option>
+                  );
+                })}
+              </select>
+
+              {selectedParentTx && (
+                <div className="p-2.5 rounded-lg bg-slate-900/80 border border-slate-700/80 flex items-center justify-between gap-2 text-[11px]">
+                  <div className="text-slate-300">
+                    Compensando: <strong className="text-white">{selectedParentTx.description || 'Gasto'}</strong> — Pagado:{' '}
+                    <span className="text-slate-200 font-medium">{formatMoney(selectedParentTx.amount, selectedParentTx.currency || 'ARS')}</span>{' '}
+                    (Restante reembolsable:{' '}
+                    <strong className="text-cyan-300">{formatMoney(remainingReimbursable, selectedParentTx.currency || 'ARS')}</strong>)
+                  </div>
+                  {remainingReimbursable > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setAmount(String(remainingReimbursable))}
+                      className="shrink-0 px-2 py-1 rounded bg-cyan-500/20 hover:bg-cyan-500/30 text-cyan-200 border border-cyan-500/30 font-semibold transition"
+                    >
+                      Total
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -353,7 +546,7 @@ export default function QuickExpenseModal({
               <label className="text-xs font-semibold text-slate-300">
                 Monto ({currency === 'USD' ? 'US$' : '$'}) *
               </label>
-              {mode !== 'hormiga' && (
+              {mode !== 'hormiga' && !(mode === 'nota_credito' && selectedParentTx) && (
                 <div className="inline-flex rounded-lg bg-slate-800 p-0.5 border border-slate-700">
                   <button
                     type="button"
@@ -389,6 +582,7 @@ export default function QuickExpenseModal({
               <input
                 type="number"
                 step="0.01"
+                inputMode="decimal"
                 required
                 autoFocus
                 value={amount}
@@ -410,7 +604,13 @@ export default function QuickExpenseModal({
               type="text"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder={mode === 'ingreso' ? 'Ej: Sueldo, Cobro trabajo freelance, etc.' : 'Ej: Café con medialuna, Supermercado Coto, etc.'}
+              placeholder={
+                mode === 'ingreso'
+                  ? 'Ej: Sueldo, Cobro trabajo freelance, etc.'
+                  : mode === 'nota_credito'
+                  ? 'Ej: Reintegro promo MODO, Juan me pagó su parte, Devolución...'
+                  : 'Ej: Café con medialuna, Supermercado Coto, etc.'
+              }
               className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
             />
           </div>
@@ -419,10 +619,11 @@ export default function QuickExpenseModal({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-300 mb-1">
-                Categoría *
+                {mode === 'nota_credito' ? 'Categoría de gasto a compensar *' : 'Categoría *'}
               </label>
               <select
                 value={categoryId}
+                disabled={mode === 'nota_credito' && Boolean(selectedParentTx)}
                 onChange={(e) => {
                   setCategoryId(e.target.value);
                   const cat = categories.find(c => String(c.id) === e.target.value);
@@ -432,7 +633,7 @@ export default function QuickExpenseModal({
                     setSubdivisionId('');
                   }
                 }}
-                className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-60"
               >
                 {categories
                   .filter(c => c.type === (mode === 'ingreso' ? 'ingreso' : 'gasto'))
@@ -440,6 +641,9 @@ export default function QuickExpenseModal({
                     <option key={c.id} value={c.id}>{c.name}</option>
                   ))}
               </select>
+              {mode === 'nota_credito' && selectedParentTx && (
+                <p className="text-[10px] text-cyan-300 mt-1">Sincronizada automáticamente con el gasto padre</p>
+              )}
             </div>
 
             <div>
@@ -447,20 +651,23 @@ export default function QuickExpenseModal({
                 <label className="text-xs font-semibold text-slate-300">
                   Subdivisión
                 </label>
-                <button
-                  type="button"
-                  onClick={() => setIsAddingSub(!isAddingSub)}
-                  className="text-[11px] text-indigo-400 hover:text-indigo-300 font-medium inline-flex items-center gap-0.5"
-                >
-                  <Plus className="w-3 h-3" /> Nueva
-                </button>
+                {!(mode === 'nota_credito' && selectedParentTx) && (
+                  <button
+                    type="button"
+                    onClick={() => setIsAddingSub(!isAddingSub)}
+                    className="text-[11px] text-indigo-400 hover:text-indigo-300 font-medium inline-flex items-center gap-0.5"
+                  >
+                    <Plus className="w-3 h-3" /> Nueva
+                  </button>
+                )}
               </div>
 
               {!isAddingSub ? (
                 <select
                   value={subdivisionId}
+                  disabled={mode === 'nota_credito' && Boolean(selectedParentTx)}
                   onChange={(e) => setSubdivisionId(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-60"
                 >
                   <option value="">Sin subdivisión</option>
                   {availableSubdivisions.map(sub => (
@@ -545,7 +752,7 @@ export default function QuickExpenseModal({
 
             <div>
               <label className="block text-xs font-semibold text-slate-300 mb-1">
-                Billetera / Medio
+                {mode === 'nota_credito' ? 'Medio destino' : 'Billetera / Medio'}
               </label>
               <input
                 type="text"
@@ -564,15 +771,22 @@ export default function QuickExpenseModal({
                 ))}
               </datalist>
             </div>
-            <AccountSelect
-              value={accountId}
-              onChange={(id, acc) => {
-                setAccountId(id);
-                setInvasionData(null);
-                if (acc) setPaymentMethod(acc.name);
-              }}
-              className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-            />
+            <div className="sm:col-span-3">
+              {mode === 'nota_credito' && (
+                <p className="text-[11px] text-cyan-300 font-medium mb-1">
+                  ¿A qué cuenta o medio entró el reintegro?
+                </p>
+              )}
+              <AccountSelect
+                value={accountId}
+                onChange={(id, acc) => {
+                  setAccountId(id);
+                  setInvasionData(null);
+                  if (acc) setPaymentMethod(acc.name);
+                }}
+                className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              />
+            </div>
           </div>
 
           {/* Hormiga toggle if mode === 'gasto' */}
@@ -665,11 +879,15 @@ export default function QuickExpenseModal({
                     ? 'bg-emerald-600 hover:bg-emerald-500 shadow-emerald-600/25'
                     : mode === 'hormiga'
                     ? 'bg-amber-600 hover:bg-amber-500 shadow-amber-600/25'
+                    : mode === 'nota_credito'
+                    ? 'bg-cyan-600 hover:bg-cyan-500 shadow-cyan-600/25'
                     : 'bg-indigo-600 hover:bg-indigo-500 shadow-indigo-600/25'
                 }`}
               >
                 <Check className="w-4 h-4" />
-                <span>Guardar {mode === 'ingreso' ? 'Ingreso' : mode === 'hormiga' ? 'Gasto Hormiga' : 'Gasto'}</span>
+                <span>
+                  Guardar {mode === 'ingreso' ? 'Ingreso' : mode === 'hormiga' ? 'Gasto Hormiga' : mode === 'nota_credito' ? 'Reintegro' : 'Gasto'}
+                </span>
               </button>
             </div>
           )}
