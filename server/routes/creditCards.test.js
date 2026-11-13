@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import express from 'express';
 import creditCardsRouter, { getCardBillingPeriod, getCardStatus } from './creditCards.js';
 import { db, initDatabase } from '../db.js';
+import { addMonths, getLocalDate } from '../utils/dates.js';
 
 initDatabase();
 
@@ -277,166 +278,175 @@ test('Credit Cards Express API: CRUD, statement calculations, and paying stateme
     db.prepare('DELETE FROM credit_cards WHERE id = ?').run(c.id);
   }
 
-  // 1. Validation tests on POST /
-  const badPostRes = await fetch(baseUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name: '', closing_day: 24, due_day: 5 })
-  });
-  assert.equal(badPostRes.status, 400);
+  let cardId = null;
+  let instId = null;
+  let cardNoInstId = null;
 
-  // 2. Create card successfully
-  const createRes = await fetch(baseUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      name: CARD_NAME,
-      brand: 'visa',
-      closing_day: 24,
-      due_day: 5,
-      color: '#3b82f6'
-    })
-  });
-  assert.equal(createRes.status, 201);
-  const createdCard = (await createRes.json()).data;
-  assert.ok(createdCard.id > 0);
-  const cardId = createdCard.id;
+  try {
+    // 1. Validation tests on POST /
+    const badPostRes = await fetch(baseUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: '', closing_day: 24, due_day: 5 })
+    });
+    assert.equal(badPostRes.status, 400);
 
-  // 3. Duplicate name returns 409
-  const dupRes = await fetch(baseUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      name: CARD_NAME,
-      brand: 'visa',
-      closing_day: 24,
-      due_day: 5
-    })
-  });
-  assert.equal(dupRes.status, 409);
+    // 2. Create card successfully
+    const createRes = await fetch(baseUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: CARD_NAME,
+        brand: 'visa',
+        closing_day: 24,
+        due_day: 5,
+        color: '#3b82f6'
+      })
+    });
+    assert.equal(createRes.status, 201);
+    const createdCard = (await createRes.json()).data;
+    assert.ok(createdCard.id > 0);
+    cardId = createdCard.id;
 
-  // 4. Create one installment and one transaction in cycle 2026-09 (period 2026-07-25 to 2026-08-24)
-  const instInfo = db.prepare(`
-    INSERT INTO installments (description, total_amount, installment_amount, total_installments, start_month, end_month, due_day, card_or_entity)
-    VALUES (?, 30000, 10000, 3, '2026-08', '2026-10', 5, ?)
-  `).run('Notebook Cuotas', CARD_NAME);
-  const instId = Number(instInfo.lastInsertRowid);
+    // 3. Duplicate name returns 409
+    const dupRes = await fetch(baseUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: CARD_NAME,
+        brand: 'visa',
+        closing_day: 24,
+        due_day: 5
+      })
+    });
+    assert.equal(dupRes.status, 409);
 
-  db.prepare(`
-    INSERT INTO transactions (type, amount, date, description, payment_method)
-    VALUES ('gasto', 5000, '2026-08-10', 'Compra Supermercado', ?)
-  `).run(CARD_NAME);
+    // 4. Create one installment and one transaction in cycle 2026-09 (period 2026-07-25 to 2026-08-24)
+    const instInfo = db.prepare(`
+      INSERT INTO installments (description, total_amount, installment_amount, total_installments, start_month, end_month, due_day, card_or_entity)
+      VALUES (?, 30000, 10000, 3, '2026-08', '2026-10', 5, ?)
+    `).run('Notebook Cuotas', CARD_NAME);
+    instId = Number(instInfo.lastInsertRowid);
 
-  // Transaction outside period (should not be counted in 2026-09 cycle)
-  db.prepare(`
-    INSERT INTO transactions (type, amount, date, description, payment_method)
-    VALUES ('gasto', 2000, '2026-08-25', 'Compra Fuera Periodo', ?)
-  `).run(CARD_NAME);
+    db.prepare(`
+      INSERT INTO transactions (type, amount, date, description, payment_method)
+      VALUES ('gasto', 5000, '2026-08-10', 'Compra Supermercado', ?)
+    `).run(CARD_NAME);
 
-  // 5. GET /api/credit-cards with default month and specific month
-  const listDefaultRes = await fetch(baseUrl);
-  assert.equal(listDefaultRes.status, 200);
-  const listDefaultData = await listDefaultRes.json();
-  assert.equal(listDefaultData.success, true);
+    // Transaction outside period (should not be counted in 2026-09 cycle)
+    db.prepare(`
+      INSERT INTO transactions (type, amount, date, description, payment_method)
+      VALUES ('gasto', 2000, '2026-08-25', 'Compra Fuera Periodo', ?)
+    `).run(CARD_NAME);
 
-  const listSepRes = await fetch(`${baseUrl}?month=2026-09`);
-  assert.equal(listSepRes.status, 200);
-  const listSepData = await listSepRes.json();
-  const cardSummary = listSepData.data.find(c => c.id === cardId);
-  assert.ok(cardSummary);
-  assert.equal(cardSummary.summary.installments_count, 1);
-  assert.equal(cardSummary.summary.installments_total, 10000);
-  assert.equal(cardSummary.summary.installments_pending_total, 10000);
-  assert.equal(cardSummary.summary.installments_paid_total, 0);
-  assert.equal(cardSummary.summary.one_time_count, 1);
-  assert.equal(cardSummary.summary.one_time_total, 5000);
-  assert.equal(cardSummary.summary.statement_total, 15000);
-  assert.equal(cardSummary.summary.is_overdue, true);
+    // 5. GET /api/credit-cards with default month and specific month
+    const listDefaultRes = await fetch(baseUrl);
+    assert.equal(listDefaultRes.status, 200);
+    const listDefaultData = await listDefaultRes.json();
+    assert.equal(listDefaultData.success, true);
 
-  // 6. GET /api/credit-cards/:id/statement
-  const notFoundStatement = await fetch(`${baseUrl}/999999/statement`);
-  assert.equal(notFoundStatement.status, 404);
+    const listSepRes = await fetch(`${baseUrl}?month=2026-09`);
+    assert.equal(listSepRes.status, 200);
+    const listSepData = await listSepRes.json();
+    const cardSummary = listSepData.data.find(c => c.id === cardId);
+    assert.ok(cardSummary);
+    assert.equal(cardSummary.summary.installments_count, 1);
+    assert.equal(cardSummary.summary.installments_total, 10000);
+    assert.equal(cardSummary.summary.installments_pending_total, 10000);
+    assert.equal(cardSummary.summary.installments_paid_total, 0);
+    assert.equal(cardSummary.summary.one_time_count, 1);
+    assert.equal(cardSummary.summary.one_time_total, 5000);
+    assert.equal(cardSummary.summary.statement_total, 15000);
+    assert.equal(cardSummary.summary.is_overdue, true);
 
-  const statementRes = await fetch(`${baseUrl}/${cardId}/statement?month=2026-09`);
-  assert.equal(statementRes.status, 200);
-  const statementData = await statementRes.json();
-  assert.equal(statementData.data.installments.length, 1);
-  assert.equal(statementData.data.installments[0].payment_status, null);
-  assert.equal(statementData.data.installments[0].is_paid, false);
-  assert.equal(statementData.data.totals.is_fully_paid, false);
-  assert.equal(statementData.data.one_time_charges.length, 1);
-  assert.equal(statementData.data.one_time_charges[0].amount, 5000);
-  assert.equal(statementData.data.next_statement_preview.installments_total, 10000);
-  assert.equal(statementData.data.next_statement_preview.one_time_charges.length, 1);
+    // 6. GET /api/credit-cards/:id/statement
+    const notFoundStatement = await fetch(`${baseUrl}/999999/statement`);
+    assert.equal(notFoundStatement.status, 404);
 
-  // 7. POST /api/credit-cards/:id/pay-statement
-  const notFoundPay = await fetch(`${baseUrl}/999999/pay-statement`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ month: '2026-09' })
-  });
-  assert.equal(notFoundPay.status, 404);
+    const statementRes = await fetch(`${baseUrl}/${cardId}/statement?month=2026-09`);
+    assert.equal(statementRes.status, 200);
+    const statementData = await statementRes.json();
+    assert.equal(statementData.data.installments.length, 1);
+    assert.equal(statementData.data.installments[0].payment_status, null);
+    assert.equal(statementData.data.installments[0].is_paid, false);
+    assert.equal(statementData.data.totals.is_fully_paid, false);
+    assert.equal(statementData.data.one_time_charges.length, 1);
+    assert.equal(statementData.data.one_time_charges[0].amount, 5000);
+    assert.equal(statementData.data.next_statement_preview.installments_total, 10000);
+    assert.equal(statementData.data.next_statement_preview.one_time_charges.length, 1);
 
-  const payRes = await fetch(`${baseUrl}/${cardId}/pay-statement`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ month: '2026-09' })
-  });
-  assert.equal(payRes.status, 200);
-  const payData = await payRes.json();
-  assert.equal(payData.success, true);
-  assert.equal(payData.updated_count, 1);
+    // 7. POST /api/credit-cards/:id/pay-statement
+    const notFoundPay = await fetch(`${baseUrl}/999999/pay-statement`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ month: '2026-09' })
+    });
+    assert.equal(notFoundPay.status, 404);
 
-  // Verify payment status updated in credit-cards summary and statement detail
-  const paidListRes = await fetch(`${baseUrl}?month=2026-09`);
-  const paidSummary = (await paidListRes.json()).data.find(c => c.id === cardId);
-  assert.equal(paidSummary.summary.installments_paid_total, 10000);
-  assert.equal(paidSummary.summary.installments_pending_total, 0);
-  assert.equal(paidSummary.summary.is_overdue, false);
+    const payRes = await fetch(`${baseUrl}/${cardId}/pay-statement`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ month: '2026-09' })
+    });
+    assert.equal(payRes.status, 200);
+    const payData = await payRes.json();
+    assert.equal(payData.success, true);
+    assert.equal(payData.updated_count, 1);
 
-  const paidStatementRes = await fetch(`${baseUrl}/${cardId}/statement?month=2026-09`);
-  assert.equal(paidStatementRes.status, 200);
-  const paidStatementData = await paidStatementRes.json();
-  assert.equal(paidStatementData.data.installments[0].payment_status, 'paid');
-  assert.equal(paidStatementData.data.installments[0].is_paid, true);
-  assert.equal(paidStatementData.data.totals.is_fully_paid, true);
+    // Verify payment status updated in credit-cards summary and statement detail
+    const paidListRes = await fetch(`${baseUrl}?month=2026-09`);
+    const paidSummary = (await paidListRes.json()).data.find(c => c.id === cardId);
+    assert.equal(paidSummary.summary.installments_paid_total, 10000);
+    assert.equal(paidSummary.summary.installments_pending_total, 0);
+    assert.equal(paidSummary.summary.is_overdue, false);
 
-  // Test card with 0 installments and only one-time expenses in future month: is_fully_paid must be false
-  db.prepare('DELETE FROM transactions WHERE payment_method = ?').run('Master No Cuotas');
-  db.prepare('DELETE FROM credit_cards WHERE name = ?').run('Master No Cuotas');
-  const cardNoInstInfo = db.prepare(`
-    INSERT INTO credit_cards (name, brand, closing_day, due_day)
-    VALUES ('Master No Cuotas', 'mastercard', 28, 10)
-  `).run();
-  const cardNoInstId = Number(cardNoInstInfo.lastInsertRowid);
-  db.prepare(`
-    INSERT INTO transactions (type, amount, date, description, payment_method)
-    VALUES ('gasto', 8000, '2026-10-15', 'Consumo Solo', 'Master No Cuotas')
-  `).run();
+    const paidStatementRes = await fetch(`${baseUrl}/${cardId}/statement?month=2026-09`);
+    assert.equal(paidStatementRes.status, 200);
+    const paidStatementData = await paidStatementRes.json();
+    assert.equal(paidStatementData.data.installments[0].payment_status, 'paid');
+    assert.equal(paidStatementData.data.installments[0].is_paid, true);
+    assert.equal(paidStatementData.data.totals.is_fully_paid, true);
 
-  const stmtNoInstRes = await fetch(`${baseUrl}/${cardNoInstId}/statement?month=2026-11`);
-  const stmtNoInstData = await stmtNoInstRes.json();
-  assert.equal(stmtNoInstData.data.installments.length, 0);
-  assert.equal(stmtNoInstData.data.totals.statement_total, 8000);
-  assert.equal(stmtNoInstData.data.totals.is_fully_paid, false);
+    // Test card with 0 installments and only one-time expenses in future month: is_fully_paid must be false
+    const futureMonth = addMonths(getLocalDate().slice(0, 7), 1);
+    const prevCycleMonth = addMonths(futureMonth, -1);
 
-  db.prepare('DELETE FROM transactions WHERE payment_method = ?').run('Master No Cuotas');
-  db.prepare('DELETE FROM credit_cards WHERE id = ?').run(cardNoInstId);
+    db.prepare('DELETE FROM transactions WHERE payment_method = ?').run('Master No Cuotas');
+    db.prepare('DELETE FROM credit_cards WHERE name = ?').run('Master No Cuotas');
+    const cardNoInstInfo = db.prepare(`
+      INSERT INTO credit_cards (name, brand, closing_day, due_day)
+      VALUES ('Master No Cuotas', 'mastercard', 28, 10)
+    `).run();
+    cardNoInstId = Number(cardNoInstInfo.lastInsertRowid);
+    db.prepare(`
+      INSERT INTO transactions (type, amount, date, description, payment_method)
+      VALUES ('gasto', 8000, ?, 'Consumo Solo', 'Master No Cuotas')
+    `).run(`${prevCycleMonth}-15`);
 
-  // 8. PUT /api/credit-cards/:id and DELETE /api/credit-cards/:id
-  const putRes = await fetch(`${baseUrl}/${cardId}`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ closing_day: 20, due_day: 10 })
-  });
-  assert.equal(putRes.status, 200);
+    const stmtNoInstRes = await fetch(`${baseUrl}/${cardNoInstId}/statement?month=${futureMonth}`);
+    const stmtNoInstData = await stmtNoInstRes.json();
+    assert.equal(stmtNoInstData.data.installments.length, 0);
+    assert.equal(stmtNoInstData.data.totals.statement_total, 8000);
+    assert.equal(stmtNoInstData.data.totals.is_fully_paid, false);
 
-  const delRes = await fetch(`${baseUrl}/${cardId}`, { method: 'DELETE' });
-  assert.equal(delRes.status, 200);
+    // 8. PUT /api/credit-cards/:id and DELETE /api/credit-cards/:id
+    const putRes = await fetch(`${baseUrl}/${cardId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ closing_day: 20, due_day: 10 })
+    });
+    assert.equal(putRes.status, 200);
 
-  // Clean up
-  db.prepare('DELETE FROM installments WHERE id = ?').run(instId);
-  db.prepare('DELETE FROM installment_payments WHERE installment_id = ?').run(instId);
-  db.prepare('DELETE FROM transactions WHERE payment_method = ?').run(CARD_NAME);
-  db.prepare('DELETE FROM credit_cards WHERE id = ?').run(cardId);
+    const delRes = await fetch(`${baseUrl}/${cardId}`, { method: 'DELETE' });
+    assert.equal(delRes.status, 200);
+  } finally {
+    db.prepare('DELETE FROM transactions WHERE payment_method = ?').run('Master No Cuotas');
+    if (cardNoInstId) db.prepare('DELETE FROM credit_cards WHERE id = ?').run(cardNoInstId);
+    if (instId) {
+      db.prepare('DELETE FROM installments WHERE id = ?').run(instId);
+      db.prepare('DELETE FROM installment_payments WHERE installment_id = ?').run(instId);
+    }
+    db.prepare('DELETE FROM transactions WHERE payment_method = ?').run(CARD_NAME);
+    if (cardId) db.prepare('DELETE FROM credit_cards WHERE id = ?').run(cardId);
+  }
 });
