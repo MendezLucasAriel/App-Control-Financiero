@@ -18,7 +18,7 @@ import {
   fetchCreditCards,
   fetchAccounts
 } from '../services/api';
-import { formatCurrency } from '../utils/format';
+import { formatMoney } from '../utils/format';
 
 export default function ImportModal({ isOpen, onClose, categories, onImportSuccess }) {
   const [step, setStep] = useState(1); // 1: upload, 2: mapping, 3: preview, 4: success
@@ -27,7 +27,8 @@ export default function ImportModal({ isOpen, onClose, categories, onImportSucce
   const [useTextInput, setUseTextInput] = useState(false);
   const [delimiter, setDelimiter] = useState('auto');
   const [defaultPaymentMethod, setDefaultPaymentMethod] = useState('Mercado Pago');
-  const [defaultType, setDefaultType] = useState('auto'); // 'auto', 'gasto', 'ingreso'
+  const [defaultCurrency, setDefaultCurrency] = useState('ARS');
+  const [defaultType, setDefaultType] = useState('auto'); // 'auto', 'gasto', 'ingreso', 'nota_credito'
   const [paymentMethods, setPaymentMethods] = useState(['Mercado Pago', 'Efectivo', 'Transferencia']);
 
   // Loading and error states
@@ -45,10 +46,14 @@ export default function ImportModal({ isOpen, onClose, categories, onImportSucce
     debitCol: -1,
     creditCol: -1,
     typeCol: -1,
-    paymentMethodCol: -1
+    paymentMethodCol: -1,
+    currencyCol: -1,
+    isCreditNoteCol: -1,
+    parentIdCol: -1
   });
   const [sampleRows, setSampleRows] = useState([]);
   const [transactions, setTransactions] = useState([]);
+  const [availableParentExpenses, setAvailableParentExpenses] = useState([]);
   const [_summary, setSummary] = useState(null);
   const [importedCount, setImportedCount] = useState(0);
 
@@ -153,6 +158,7 @@ export default function ImportModal({ isOpen, onClose, categories, onImportSucce
           csvText,
           delimiter: delimiter === 'auto' ? null : delimiter,
           defaultPaymentMethod,
+          defaultCurrency,
           defaultType,
           mapping: customMapping
         };
@@ -166,6 +172,7 @@ export default function ImportModal({ isOpen, onClose, categories, onImportSucce
         formData.append('file', file);
         if (delimiter !== 'auto') formData.append('delimiter', delimiter);
         formData.append('defaultPaymentMethod', defaultPaymentMethod);
+        formData.append('defaultCurrency', defaultCurrency);
         formData.append('defaultType', defaultType);
         if (customMapping) formData.append('mapping', JSON.stringify(customMapping));
         payload = formData;
@@ -178,11 +185,19 @@ export default function ImportModal({ isOpen, onClose, categories, onImportSucce
         return;
       }
 
-      const { headers: h, detectedMapping, sampleRows: sRows, transactions: txs, summary: sm } = res.data;
+      const {
+        headers: h,
+        detectedMapping,
+        sampleRows: sRows,
+        transactions: txs,
+        availableParentExpenses: parentExpenses,
+        summary: sm
+      } = res.data;
       setHeaders(h || []);
       setMapping(customMapping || detectedMapping || {});
       setSampleRows(sRows || []);
       setTransactions(txs || []);
+      setAvailableParentExpenses(parentExpenses || []);
       setSummary(sm || null);
 
       // Check if crucial columns were detected
@@ -206,34 +221,141 @@ export default function ImportModal({ isOpen, onClose, categories, onImportSucce
   };
 
   // Row interaction handlers
+  const sanitizeOrphanBatchLinks = (rows) => {
+    const validParents = new Map();
+    for (const r of rows) {
+      if (r.selected && r.type === 'gasto' && !r.is_credit_note && r.batch_id !== undefined && r.batch_id !== null) {
+        validParents.set(r.batch_id, r);
+      }
+    }
+    return rows.map((r) => {
+      if (r.parent_batch_id !== undefined && r.parent_batch_id !== null) {
+        const parent = validParents.get(r.parent_batch_id);
+        if (!parent || (parent.currency || 'ARS') !== (r.currency || 'ARS')) {
+          return { ...r, parent_batch_id: null };
+        }
+      }
+      return r;
+    });
+  };
+
   const handleToggleSelect = (index) => {
-    setTransactions(prev => prev.map((t, idx) => idx === index ? { ...t, selected: !t.selected } : t));
+    setTransactions(prev => sanitizeOrphanBatchLinks(
+      prev.map((t, idx) => idx === index ? { ...t, selected: !t.selected } : t)
+    ));
   };
 
   const handleSelectAll = (select) => {
-    setTransactions(prev => prev.map(t => ({ ...t, selected: select })));
+    setTransactions(prev => sanitizeOrphanBatchLinks(
+      prev.map(t => ({ ...t, selected: select }))
+    ));
   };
 
   const handleExcludeDuplicates = () => {
-    setTransactions(prev => prev.map(t => ({ ...t, selected: t.is_duplicate ? false : true })));
+    setTransactions(prev => sanitizeOrphanBatchLinks(
+      prev.map(t => ({ ...t, selected: t.is_duplicate ? false : true }))
+    ));
+  };
+
+  const getCategoryType = (catId) => {
+    if (!catId) return null;
+    const cat = (categories || []).find(c => String(c.id) === String(catId));
+    return cat ? cat.type : null;
   };
 
   const handleRowChange = (index, field, value) => {
-    setTransactions(prev => prev.map((t, idx) => {
+    setTransactions(prev => sanitizeOrphanBatchLinks(prev.map((t, idx) => {
       if (idx !== index) return t;
       const updated = { ...t, [field]: value };
       if (field === 'category_id') {
         updated.subdivision_id = null; // reset subdivision when category changes
       }
+      if (field === 'currency') {
+        updated.parent_transaction_id = null;
+        updated.parent_batch_id = null;
+        if (value !== 'ARS') {
+          updated.is_microexpense = 0;
+        }
+      }
       return updated;
+    })));
+  };
+
+  const handleCycleRowKind = (index) => {
+    setTransactions(prev => sanitizeOrphanBatchLinks(prev.map((t, idx) => {
+      if (idx !== index) return t;
+      const currentKind = t.is_credit_note ? 'nota_credito' : t.type;
+      const nextKind = currentKind === 'gasto'
+        ? 'ingreso'
+        : currentKind === 'ingreso'
+        ? 'nota_credito'
+        : 'gasto';
+
+      const targetCategoryType = nextKind === 'ingreso' ? 'ingreso' : 'gasto';
+      const curCatType = getCategoryType(t.category_id);
+      const keepCat = !curCatType || curCatType === targetCategoryType;
+
+      return {
+        ...t,
+        type: nextKind === 'gasto' ? 'gasto' : 'ingreso',
+        is_credit_note: nextKind === 'nota_credito' ? 1 : 0,
+        parent_transaction_id: nextKind === 'nota_credito' ? t.parent_transaction_id : null,
+        parent_batch_id: nextKind === 'nota_credito' ? t.parent_batch_id : null,
+        category_id: keepCat ? t.category_id : null,
+        subdivision_id: keepCat ? t.subdivision_id : null,
+        is_microexpense: nextKind === 'gasto' ? t.is_microexpense : 0
+      };
+    })));
+  };
+
+  const handleParentSelection = (index, rawValue) => {
+    setTransactions(prev => prev.map((t, idx) => {
+      if (idx !== index) return t;
+      if (!rawValue) {
+        return {
+          ...t,
+          parent_transaction_id: null,
+          parent_batch_id: null
+        };
+      }
+      if (rawValue.startsWith('batch:')) {
+        const batchId = Number(rawValue.slice(6));
+        const parentTx = prev.find(p => p.batch_id === batchId);
+        return {
+          ...t,
+          parent_batch_id: batchId,
+          parent_transaction_id: null,
+          currency: parentTx ? (parentTx.currency || 'ARS') : (t.currency || 'ARS'),
+          category_id: parentTx && parentTx.category_id ? parentTx.category_id : t.category_id,
+          subdivision_id: parentTx && parentTx.category_id ? (parentTx.subdivision_id || null) : t.subdivision_id
+        };
+      }
+      if (rawValue.startsWith('db:')) {
+        const dbId = Number(rawValue.slice(3));
+        const parentDb = availableParentExpenses.find(p => p.id === dbId);
+        return {
+          ...t,
+          parent_transaction_id: dbId,
+          parent_batch_id: null,
+          currency: parentDb ? (parentDb.currency || 'ARS') : (t.currency || 'ARS'),
+          category_id: parentDb && parentDb.category_id ? parentDb.category_id : t.category_id,
+          subdivision_id: parentDb && parentDb.category_id ? (parentDb.subdivision_id || null) : t.subdivision_id
+        };
+      }
+      return t;
     }));
   };
 
   // Bulk category application
   const handleApplyBulkCategory = () => {
     if (!bulkCategoryId) return;
+    const bulkCat = (categories || []).find(c => String(c.id) === String(bulkCategoryId));
+    const bulkType = bulkCat ? bulkCat.type : null;
+
     setTransactions(prev => prev.map(t => {
       if (!t.selected) return t;
+      const effectiveType = t.is_credit_note ? 'gasto' : t.type;
+      if (bulkType && effectiveType !== bulkType) return t;
       return {
         ...t,
         category_id: Number(bulkCategoryId),
@@ -266,7 +388,7 @@ export default function ImportModal({ isOpen, onClose, categories, onImportSucce
       const itemsToClassify = candidates.map(c => ({
         id: c.originalIndex,
         description: c.description,
-        type: c.type
+        type: c.is_credit_note ? 'gasto' : c.type
       }));
 
       const res = await classifyImportRowsWithAi(itemsToClassify);
@@ -322,6 +444,27 @@ export default function ImportModal({ isOpen, onClose, categories, onImportSucce
       return;
     }
 
+    const looseMissingCategory = selectedTxs.find(
+      t => t.is_credit_note && !t.parent_transaction_id && !t.parent_batch_id && !t.category_id
+    );
+    if (looseMissingCategory) {
+      setError(`El reintegro "${looseMissingCategory.description || 'Sin descripción'}" no tiene gasto origen y requiere una categoría de gasto.`);
+      return;
+    }
+
+    const selectedBatchExpenseIds = new Set(
+      selectedTxs
+        .filter(t => t.type === 'gasto' && !t.is_credit_note && t.batch_id !== undefined && t.batch_id !== null)
+        .map(t => t.batch_id)
+    );
+    const missingBatchParent = selectedTxs.find(
+      t => t.is_credit_note && t.parent_batch_id !== undefined && t.parent_batch_id !== null && !selectedBatchExpenseIds.has(t.parent_batch_id)
+    );
+    if (missingBatchParent) {
+      setError(`El reintegro "${missingBatchParent.description || 'Sin descripción'}" apunta a un gasto del CSV que no está seleccionado.`);
+      return;
+    }
+
     setIsLoading(true);
     try {
       const res = await confirmCsvImport(selectedTxs);
@@ -363,9 +506,27 @@ export default function ImportModal({ isOpen, onClose, categories, onImportSucce
     return cat ? (cat.subdivisions || []) : [];
   };
 
-  const selectedCount = transactions.filter(t => t.selected).length;
-  const selectedGastos = transactions.filter(t => t.selected && t.type === 'gasto').reduce((s, t) => s + t.amount, 0);
-  const selectedIngresos = transactions.filter(t => t.selected && t.type === 'ingreso').reduce((s, t) => s + t.amount, 0);
+  const selectedRows = transactions.filter(t => t.selected);
+  const selectedCount = selectedRows.length;
+  const selectedGastosArs = selectedRows
+    .filter(t => t.type === 'gasto' && !t.is_credit_note && (t.currency || 'ARS') === 'ARS')
+    .reduce((s, t) => s + t.amount, 0);
+  const selectedGastosUsd = selectedRows
+    .filter(t => t.type === 'gasto' && !t.is_credit_note && t.currency === 'USD')
+    .reduce((s, t) => s + t.amount, 0);
+  const selectedIngresosArs = selectedRows
+    .filter(t => t.type === 'ingreso' && !t.is_credit_note && (t.currency || 'ARS') === 'ARS')
+    .reduce((s, t) => s + t.amount, 0);
+  const selectedIngresosUsd = selectedRows
+    .filter(t => t.type === 'ingreso' && !t.is_credit_note && t.currency === 'USD')
+    .reduce((s, t) => s + t.amount, 0);
+  const selectedCreditNotes = selectedRows.filter(t => Boolean(t.is_credit_note));
+  const selectedCreditNotesArs = selectedCreditNotes
+    .filter(t => (t.currency || 'ARS') === 'ARS')
+    .reduce((s, t) => s + t.amount, 0);
+  const selectedCreditNotesUsd = selectedCreditNotes
+    .filter(t => t.currency === 'USD')
+    .reduce((s, t) => s + t.amount, 0);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/80 backdrop-blur-sm overflow-y-auto">
@@ -507,7 +668,7 @@ export default function ImportModal({ isOpen, onClose, categories, onImportSucce
               )}
 
               {/* Options panel */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-4 rounded-2xl bg-slate-800/40 border border-slate-800">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 p-4 rounded-2xl bg-slate-800/40 border border-slate-800">
                 <div>
                   <label className="block text-[11px] font-medium text-slate-400 mb-1">
                     Medio de Pago por defecto
@@ -525,6 +686,20 @@ export default function ImportModal({ isOpen, onClose, categories, onImportSucce
                       <option key={pm} value={pm} />
                     ))}
                   </datalist>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-400 mb-1">
+                    Moneda por defecto
+                  </label>
+                  <select
+                    value={defaultCurrency}
+                    onChange={(e) => setDefaultCurrency(e.target.value)}
+                    className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  >
+                    <option value="ARS">Pesos (ARS)</option>
+                    <option value="USD">Dólares (USD)</option>
+                  </select>
                 </div>
 
                 <div>
@@ -555,6 +730,7 @@ export default function ImportModal({ isOpen, onClose, categories, onImportSucce
                     <option value="auto">Auto (negativos = gastos)</option>
                     <option value="gasto">Forzar todo como Gasto (resumen tarjeta)</option>
                     <option value="ingreso">Forzar todo como Ingreso</option>
+                    <option value="nota_credito">Forzar todo como Nota de Crédito / Reintegro</option>
                   </select>
                 </div>
               </div>
@@ -621,6 +797,56 @@ export default function ImportModal({ isOpen, onClose, categories, onImportSucce
                 </div>
               </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-4 rounded-2xl bg-slate-800/30 border border-slate-800/80">
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-400 mb-1">
+                    Columna de Moneda (opcional)
+                  </label>
+                  <select
+                    value={mapping.currencyCol ?? -1}
+                    onChange={(e) => setMapping(m => ({ ...m, currencyCol: Number(e.target.value) }))}
+                    className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  >
+                    <option value={-1}>-- Usar moneda por defecto --</option>
+                    {headers.map((h, idx) => (
+                      <option key={idx} value={idx}>{idx + 1}. {h || `Columna ${idx + 1}`}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-400 mb-1">
+                    Columna Es Nota de Crédito (opcional)
+                  </label>
+                  <select
+                    value={mapping.isCreditNoteCol ?? -1}
+                    onChange={(e) => setMapping(m => ({ ...m, isCreditNoteCol: Number(e.target.value) }))}
+                    className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  >
+                    <option value={-1}>-- Ninguna / Auto --</option>
+                    {headers.map((h, idx) => (
+                      <option key={idx} value={idx}>{idx + 1}. {h || `Columna ${idx + 1}`}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-400 mb-1">
+                    Columna ID Gasto Origen (opcional)
+                  </label>
+                  <select
+                    value={mapping.parentIdCol ?? -1}
+                    onChange={(e) => setMapping(m => ({ ...m, parentIdCol: Number(e.target.value) }))}
+                    className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-xs text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  >
+                    <option value={-1}>-- Ninguna --</option>
+                    {headers.map((h, idx) => (
+                      <option key={idx} value={idx}>{idx + 1}. {h || `Columna ${idx + 1}`}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
               {/* Sample Raw Rows Preview */}
               <div>
                 <p className="text-xs font-semibold text-slate-400 mb-2">Primeras filas del archivo cargado:</p>
@@ -657,7 +883,7 @@ export default function ImportModal({ isOpen, onClose, categories, onImportSucce
           {step === 3 && (
             <div className="space-y-4">
               {/* Summary KPIs bar */}
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
                 <div className="p-3 rounded-2xl bg-slate-800/50 border border-slate-800">
                   <span className="text-[10px] text-slate-400 uppercase font-semibold">Total Detectados</span>
                   <p className="text-base font-bold text-white mt-0.5">{transactions.length}</p>
@@ -668,13 +894,35 @@ export default function ImportModal({ isOpen, onClose, categories, onImportSucce
                 </div>
                 <div className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/20">
                   <span className="text-[10px] text-rose-300 uppercase font-semibold">Total Gastos</span>
-                  <p className="text-base font-bold text-rose-400 mt-0.5">{formatCurrency(selectedGastos)}</p>
+                  {(selectedGastosArs > 0 || selectedGastosUsd === 0) && (
+                    <p className="text-base font-bold text-rose-400 mt-0.5">{formatMoney(selectedGastosArs, 'ARS')}</p>
+                  )}
+                  {selectedGastosUsd > 0 && (
+                    <p className="text-xs font-bold text-rose-300 mt-0.5">{formatMoney(selectedGastosUsd, 'USD')}</p>
+                  )}
                 </div>
                 <div className="p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/20">
                   <span className="text-[10px] text-emerald-300 uppercase font-semibold">Total Ingresos</span>
-                  <p className="text-base font-bold text-emerald-400 mt-0.5">{formatCurrency(selectedIngresos)}</p>
+                  {(selectedIngresosArs > 0 || selectedIngresosUsd === 0) && (
+                    <p className="text-base font-bold text-emerald-400 mt-0.5">{formatMoney(selectedIngresosArs, 'ARS')}</p>
+                  )}
+                  {selectedIngresosUsd > 0 && (
+                    <p className="text-xs font-bold text-emerald-300 mt-0.5">{formatMoney(selectedIngresosUsd, 'USD')}</p>
+                  )}
                 </div>
-                <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/20 col-span-2 sm:col-span-1">
+                <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/20">
+                  <span className="text-[10px] text-amber-300 uppercase font-semibold">Reintegros (NC)</span>
+                  <p className="text-base font-bold text-amber-300 mt-0.5">
+                    {selectedCreditNotes.length}
+                  </p>
+                  {selectedCreditNotesArs > 0 && (
+                    <p className="text-[11px] font-semibold text-amber-200/90">{formatMoney(selectedCreditNotesArs, 'ARS')}</p>
+                  )}
+                  {selectedCreditNotesUsd > 0 && (
+                    <p className="text-[11px] font-semibold text-amber-200/90">{formatMoney(selectedCreditNotesUsd, 'USD')}</p>
+                  )}
+                </div>
+                <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/20">
                   <span className="text-[10px] text-amber-300 uppercase font-semibold">Duplicados</span>
                   <p className="text-base font-bold text-amber-400 mt-0.5">
                     {transactions.filter(t => t.is_duplicate).length}
@@ -794,7 +1042,8 @@ export default function ImportModal({ isOpen, onClose, categories, onImportSucce
                         </th>
                         <th className="p-3 font-semibold">Fecha</th>
                         <th className="p-3 font-semibold">Tipo</th>
-                        <th className="p-3 font-semibold min-w-[200px]">Descripción</th>
+                        <th className="p-3 font-semibold">Moneda</th>
+                        <th className="p-3 font-semibold min-w-[230px]">Descripción</th>
                         <th className="p-3 font-semibold text-right">Importe</th>
                         <th className="p-3 font-semibold min-w-[150px]">Categoría</th>
                         <th className="p-3 font-semibold min-w-[140px]">Subdivisión</th>
@@ -802,7 +1051,33 @@ export default function ImportModal({ isOpen, onClose, categories, onImportSucce
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-800/60">
-                      {transactions.map((t, idx) => (
+                      {transactions.map((t, idx) => {
+                        const rowCurrency = t.currency || 'ARS';
+                        const isLinkedToParent = Boolean(
+                          t.is_credit_note &&
+                          (t.parent_transaction_id || (t.parent_batch_id !== null && t.parent_batch_id !== undefined))
+                        );
+                        const currentParentVal = t.parent_batch_id !== null && t.parent_batch_id !== undefined
+                          ? `batch:${t.parent_batch_id}`
+                          : t.parent_transaction_id
+                          ? `db:${t.parent_transaction_id}`
+                          : '';
+                        const matchingBatchParents = t.is_credit_note
+                          ? transactions.filter(
+                            p => p.selected && p.type === 'gasto' && !p.is_credit_note &&
+                              (p.currency || 'ARS') === rowCurrency &&
+                              p.batch_id !== t.batch_id &&
+                              (p.amount + 0.01 >= t.amount || p.batch_id === t.parent_batch_id)
+                          )
+                          : [];
+                        const matchingDbParents = t.is_credit_note
+                          ? availableParentExpenses.filter(
+                            p => (p.currency || 'ARS') === rowCurrency &&
+                              (p.remaining_reimbursable + 0.01 >= t.amount || p.id === t.parent_transaction_id)
+                          )
+                          : [];
+
+                        return (
                         <tr
                           key={idx}
                           className={`transition ${
@@ -832,27 +1107,76 @@ export default function ImportModal({ isOpen, onClose, categories, onImportSucce
                           <td className="p-2 whitespace-nowrap">
                             <button
                               type="button"
-                              onClick={() => handleRowChange(idx, 'type', t.type === 'gasto' ? 'ingreso' : 'gasto')}
-                              className={`px-2 py-0.5 rounded-lg text-[11px] font-semibold border cursor-pointer ${
-                                t.type === 'gasto'
+                              onClick={() => handleCycleRowKind(idx)}
+                              title="Click para alternar entre Gasto, Ingreso y Reintegro (Nota de Crédito)"
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-semibold border cursor-pointer ${
+                                t.is_credit_note
+                                  ? 'bg-amber-500/10 border-amber-500/30 text-amber-300'
+                                  : t.type === 'gasto'
                                   ? 'bg-rose-500/10 border-rose-500/30 text-rose-400'
                                   : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
                               }`}
                             >
-                              {t.type === 'gasto' ? 'Gasto' : 'Ingreso'}
+                              {t.is_credit_note && <RotateCcw className="w-3 h-3" />}
+                              <span>{t.is_credit_note ? 'Reintegro' : t.type === 'gasto' ? 'Gasto' : 'Ingreso'}</span>
                             </button>
                           </td>
-                          <td className="p-2">
+                          <td className="p-2 whitespace-nowrap">
+                            <select
+                              value={rowCurrency}
+                              disabled={isLinkedToParent}
+                              onChange={(e) => handleRowChange(idx, 'currency', e.target.value)}
+                              title={isLinkedToParent ? 'Moneda heredada del gasto origen vinculado' : 'Moneda del movimiento'}
+                              className="bg-slate-800 border border-slate-700 rounded-lg px-1.5 py-1 text-xs text-white focus:outline-none disabled:opacity-50"
+                            >
+                              <option value="ARS">ARS</option>
+                              <option value="USD">USD</option>
+                            </select>
+                          </td>
+                          <td className="p-2 space-y-1">
                             <input
                               type="text"
                               value={t.description}
                               onChange={(e) => handleRowChange(idx, 'description', e.target.value)}
                               className="w-full bg-slate-800 border border-slate-700 rounded-lg px-2 py-1 text-xs text-white focus:outline-none"
                             />
+                            {Boolean(t.is_credit_note) && (
+                              <select
+                                value={currentParentVal}
+                                onChange={(e) => handleParentSelection(idx, e.target.value)}
+                                className="w-full bg-amber-950/40 border border-amber-500/30 rounded-lg px-2 py-1 text-[11px] text-amber-200 focus:outline-none"
+                              >
+                                <option value="">Sin gasto puntual (reintegro a categoría)</option>
+                                {matchingBatchParents.length > 0 && (
+                                  <optgroup label="Gastos en este CSV">
+                                    {matchingBatchParents.map(p => (
+                                      <option key={`batch-${p.batch_id}`} value={`batch:${p.batch_id}`}>
+                                        [CSV {p.date}] {p.description} ({formatMoney(p.amount, p.currency || 'ARS')})
+                                      </option>
+                                    ))}
+                                  </optgroup>
+                                )}
+                                {matchingDbParents.length > 0 && (
+                                  <optgroup label="Gastos existentes en tu cuenta">
+                                    {matchingDbParents.map(p => (
+                                      <option key={`db-${p.id}`} value={`db:${p.id}`}>
+                                        [#{p.id} · {p.date}] {p.description} (Disp: {formatMoney(p.remaining_reimbursable, p.currency || 'ARS')})
+                                      </option>
+                                    ))}
+                                  </optgroup>
+                                )}
+                              </select>
+                            )}
                           </td>
                           <td className="p-2 text-right whitespace-nowrap font-mono font-medium">
-                            <span className={t.type === 'gasto' ? 'text-rose-400' : 'text-emerald-400'}>
-                              {t.type === 'gasto' ? '-' : '+'}{formatCurrency(t.amount)}
+                            <span className={
+                              t.is_credit_note
+                                ? 'text-amber-300'
+                                : t.type === 'gasto'
+                                ? 'text-rose-400'
+                                : 'text-emerald-400'
+                            }>
+                              {t.type === 'gasto' && !t.is_credit_note ? '-' : '+'}{formatMoney(t.amount, rowCurrency)}
                             </span>
                           </td>
                           <td className="p-2">
@@ -863,7 +1187,7 @@ export default function ImportModal({ isOpen, onClose, categories, onImportSucce
                             >
                               <option value="">Sin categoría</option>
                               {(categories || [])
-                                .filter(c => c.type === t.type)
+                                .filter(c => c.type === (t.is_credit_note ? 'gasto' : t.type))
                                 .map(c => (
                                   <option key={c.id} value={c.id}>{c.name}</option>
                                 ))}
@@ -888,6 +1212,10 @@ export default function ImportModal({ isOpen, onClose, categories, onImportSucce
                                 <AlertTriangle className="w-3 h-3 text-amber-400" />
                                 <span>Posible duplicado</span>
                               </span>
+                            ) : isLinkedToParent ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-200 text-[10px] font-medium" title="Reintegro vinculado al gasto origen">
+                                <span>↩️ Vinculado</span>
+                              </span>
                             ) : t.categorized_by === 'history' ? (
                               <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-500/20 text-blue-300 text-[10px] font-medium" title="Categorizado por historial local">
                                 <span>⚡ Historial</span>
@@ -901,7 +1229,8 @@ export default function ImportModal({ isOpen, onClose, categories, onImportSucce
                             )}
                           </td>
                         </tr>
-                      ))}
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
