@@ -12,6 +12,12 @@ const NON_VARIABLE_EXPENSE_FILTER = `
   AND id NOT IN (SELECT transaction_id FROM fixed_expense_payments WHERE transaction_id IS NOT NULL)
 `;
 
+const NON_VARIABLE_EXPENSE_FILTER_T = `
+  t.fixed_expense_id IS NULL
+  AND t.id NOT IN (SELECT transaction_id FROM installment_payments WHERE transaction_id IS NOT NULL)
+  AND t.id NOT IN (SELECT transaction_id FROM fixed_expense_payments WHERE transaction_id IS NOT NULL)
+`;
+
 // Helper function to get commitments for any month and currency
 function getMonthCommitments(targetMonth, targetCurrency) {
   const activeFEs = db.prepare('SELECT id, currency FROM fixed_expenses WHERE is_active = 1').all();
@@ -46,16 +52,25 @@ function computeMonthlyData(month, targetCurrency, includeDetails = true) {
   const todayMonth = todayDate.slice(0, 7);
   const todayDay = parseInt(todayDate.slice(8, 10), 10);
 
-  // 1. Transactions of the month for targetCurrency
+  // 1. Transactions of the month for targetCurrency (credit notes impact parent expense month)
   const transactions = db.prepare(`
-    SELECT t.*, c.name as category_name, c.color as category_color, s.name as subdivision_name,
+    SELECT t.*, c.name as category_name, c.color as category_color, c.type as category_type,
+           s.name as subdivision_name,
+           pt.date as parent_date, pt.is_microexpense as parent_is_microexpense,
+           pt.description as parent_description,
            (SELECT ip.id FROM installment_payments ip WHERE ip.transaction_id = t.id LIMIT 1) as installment_payment_id,
            (SELECT fep.id FROM fixed_expense_payments fep WHERE fep.transaction_id = t.id LIMIT 1) as fixed_expense_payment_id
     FROM transactions t
     LEFT JOIN categories c ON t.category_id = c.id
     LEFT JOIN subdivisions s ON t.subdivision_id = s.id
-    WHERE strftime('%Y-%m', t.date) = ? AND COALESCE(t.currency, 'ARS') = ?
-  `).all(month, targetCurrency);
+    LEFT JOIN transactions pt ON t.parent_transaction_id = pt.id
+    WHERE COALESCE(t.currency, 'ARS') = ?
+      AND (
+        (COALESCE(t.is_credit_note, 0) = 0 AND strftime('%Y-%m', t.date) = ?)
+        OR
+        (t.is_credit_note = 1 AND strftime('%Y-%m', COALESCE(pt.date, t.date)) = ?)
+      )
+  `).all(targetCurrency, month, month);
 
   let totalIncome = 0;
   let totalVariableExpenses = 0;
@@ -70,7 +85,25 @@ function computeMonthlyData(month, targetCurrency, includeDetails = true) {
 
   for (const tx of transactions) {
     const amount = Number(tx.amount);
-    if (tx.type === 'ingreso') {
+    if (tx.is_credit_note) {
+      const isMicroCreditNote = Boolean(tx.is_microexpense || tx.parent_is_microexpense);
+      if (isMicroCreditNote) {
+        totalMicroExpenses -= amount;
+        if (includeDetails) {
+          const subName = tx.subdivision_name || tx.parent_description || tx.description || 'Gasto Hormiga';
+          microExpensesBySubdivisionMap[subName] = (microExpensesBySubdivisionMap[subName] || 0) - amount;
+        }
+      } else {
+        totalVariableExpenses -= amount;
+      }
+
+      if (includeDetails) {
+        const catName = tx.category_name || 'Otros Gastos';
+        expensesByCategoryMap[catName] = (expensesByCategoryMap[catName] || 0) - amount;
+        const subName = tx.subdivision_name || 'Sin subdivisión';
+        expensesBySubdivisionMap[subName] = (expensesBySubdivisionMap[subName] || 0) - amount;
+      }
+    } else if (tx.type === 'ingreso') {
       totalIncome += amount;
       if (includeDetails) {
         const catName = tx.category_name || 'Otros Ingresos';
@@ -99,6 +132,9 @@ function computeMonthlyData(month, targetCurrency, includeDetails = true) {
       }
     }
   }
+
+  totalVariableExpenses = Math.max(0, totalVariableExpenses);
+  totalMicroExpenses = Math.max(0, totalMicroExpenses);
 
   // 2. Fixed Expenses for this month based on historical versions matching targetCurrency
   const activeFixedExpenses = db.prepare(`
@@ -354,13 +390,22 @@ function computeMonthlyData(month, targetCurrency, includeDetails = true) {
 
     const incRow = db.prepare(`
       SELECT COALESCE(SUM(amount), 0) as total FROM transactions
-      WHERE type = 'ingreso' AND strftime('%Y-%m', date) = ? AND COALESCE(currency, 'ARS') = ?
+      WHERE type = 'ingreso' AND COALESCE(is_credit_note, 0) = 0 AND strftime('%Y-%m', date) = ? AND COALESCE(currency, 'ARS') = ?
     `).get(hMonth, targetCurrency);
 
     const varExpRow = db.prepare(`
-      SELECT COALESCE(SUM(amount), 0) as total FROM transactions
-      WHERE type = 'gasto' AND ${NON_VARIABLE_EXPENSE_FILTER} AND strftime('%Y-%m', date) = ? AND COALESCE(currency, 'ARS') = ?
-    `).get(hMonth, targetCurrency);
+      SELECT COALESCE(SUM(
+        CASE WHEN COALESCE(t.is_credit_note, 0) = 1 THEN -t.amount ELSE t.amount END
+      ), 0) as total
+      FROM transactions t
+      LEFT JOIN transactions pt ON t.parent_transaction_id = pt.id
+      WHERE COALESCE(t.currency, 'ARS') = ?
+        AND (
+          (t.type = 'gasto' AND COALESCE(t.is_credit_note, 0) = 0 AND ${NON_VARIABLE_EXPENSE_FILTER_T} AND strftime('%Y-%m', t.date) = ?)
+          OR
+          (t.is_credit_note = 1 AND strftime('%Y-%m', COALESCE(pt.date, t.date)) = ?)
+        )
+    `).get(targetCurrency, hMonth, hMonth);
 
     let fixedTotalH = 0;
     for (const fe of activeFixedExpenses) {
@@ -391,7 +436,7 @@ function computeMonthlyData(month, targetCurrency, includeDetails = true) {
       }
     }
 
-    const hTotalExpenses = Number(varExpRow.total) + fixedTotalH;
+    const hTotalExpenses = Math.max(0, Number(varExpRow.total)) + fixedTotalH;
     historyMonths.push({
       month: hMonth,
       label: d.toLocaleDateString('es-ES', { month: 'short', year: '2-digit' }),
@@ -409,13 +454,13 @@ function computeMonthlyData(month, targetCurrency, includeDetails = true) {
       daily_average: Math.round(dailyAverageMicro),
       projected_monthly: Math.round(projectedMicro),
       percentage_of_expenses: totalExpenses > 0 ? ((totalMicroExpenses / totalExpenses) * 100).toFixed(1) : 0,
-      breakdown: Object.entries(microExpensesBySubdivisionMap).map(([name, value]) => ({ name, value }))
+      breakdown: Object.entries(microExpensesBySubdivisionMap).filter(([, value]) => value > 0).map(([name, value]) => ({ name, value }))
     },
     breakdowns: {
-      income_by_category: Object.entries(incomeByCategoryMap).map(([name, value]) => ({ name, value })),
-      income_by_subdivision: Object.entries(incomeBySubdivisionMap).map(([name, value]) => ({ name, value })),
-      expenses_by_category: Object.entries(expensesByCategoryMap).map(([name, value]) => ({ name, value })),
-      expenses_by_subdivision: Object.entries(expensesBySubdivisionMap).map(([name, value]) => ({ name, value }))
+      income_by_category: Object.entries(incomeByCategoryMap).filter(([, value]) => value > 0).map(([name, value]) => ({ name, value })),
+      income_by_subdivision: Object.entries(incomeBySubdivisionMap).filter(([, value]) => value > 0).map(([name, value]) => ({ name, value })),
+      expenses_by_category: Object.entries(expensesByCategoryMap).filter(([, value]) => value > 0).map(([name, value]) => ({ name, value })),
+      expenses_by_subdivision: Object.entries(expensesBySubdivisionMap).filter(([, value]) => value > 0).map(([name, value]) => ({ name, value }))
     },
     fixed_expenses_status: fixedExpensesList,
     history: historyMonths
@@ -496,7 +541,7 @@ router.get('/projection', (req, res) => {
           SELECT COALESCE(SUM(t.amount), 0) as total
           FROM transactions t
           LEFT JOIN categories c ON t.category_id = c.id
-          WHERE t.type = 'ingreso' AND strftime('%Y-%m', t.date) = ?
+          WHERE t.type = 'ingreso' AND COALESCE(t.is_credit_note, 0) = 0 AND strftime('%Y-%m', t.date) = ?
             AND (c.name LIKE '%Sueldo%' OR t.description LIKE '%Sueldo%')
             AND COALESCE(t.currency, 'ARS') = ?
         `).get(startMonth, currency);
@@ -507,7 +552,7 @@ router.get('/projection', (req, res) => {
           const curMonthInc = db.prepare(`
             SELECT COALESCE(SUM(amount), 0) as total
             FROM transactions
-            WHERE type = 'ingreso' AND strftime('%Y-%m', date) = ?
+            WHERE type = 'ingreso' AND COALESCE(is_credit_note, 0) = 0 AND strftime('%Y-%m', date) = ?
               AND COALESCE(currency, 'ARS') = ?
           `).get(startMonth, currency);
           baseIncome = Number(curMonthInc.total) > 0 ? Number(curMonthInc.total) : (currency === 'USD' ? 500 : 500000);
@@ -515,19 +560,29 @@ router.get('/projection', (req, res) => {
       }
     }
 
-    // 3. Calculate historical variable (non-fixed) expenses average for last 3 and 6 months
+    // 3. Calculate historical variable (non-fixed) expenses average for last 3 and 6 months (netting credit notes by effective month)
+    const varHistoryStmt = db.prepare(`
+      SELECT COALESCE(SUM(
+        CASE WHEN COALESCE(t.is_credit_note, 0) = 1 THEN -t.amount ELSE t.amount END
+      ), 0) as total
+      FROM transactions t
+      LEFT JOIN transactions pt ON t.parent_transaction_id = pt.id
+      WHERE COALESCE(t.currency, 'ARS') = ?
+        AND (
+          (t.type = 'gasto' AND COALESCE(t.is_credit_note, 0) = 0 AND ${NON_VARIABLE_EXPENSE_FILTER_T} AND strftime('%Y-%m', t.date) = ?)
+          OR
+          (t.is_credit_note = 1 AND strftime('%Y-%m', COALESCE(pt.date, t.date)) = ?)
+        )
+    `);
+
     const recentVariableHistory = [];
     let sumVar3m = 0;
     let countVar3m = 0;
 
     for (let k = 1; k <= 3; k++) {
       const hM = addMonths(startMonth, -k);
-      const varExp = db.prepare(`
-        SELECT COALESCE(SUM(amount), 0) as total FROM transactions
-        WHERE type = 'gasto' AND ${NON_VARIABLE_EXPENSE_FILTER} AND strftime('%Y-%m', date) = ?
-          AND COALESCE(currency, 'ARS') = ?
-      `).get(hM, currency);
-      const val = Number(varExp.total);
+      const varExp = varHistoryStmt.get(currency, hM, hM);
+      const val = Math.max(0, Number(varExp.total));
       if (val > 0) {
         countVar3m++;
         sumVar3m += val;
@@ -541,12 +596,8 @@ router.get('/projection', (req, res) => {
     let countVar6m = countVar3m;
     for (let k = 4; k <= 6; k++) {
       const hM = addMonths(startMonth, -k);
-      const varExp = db.prepare(`
-        SELECT COALESCE(SUM(amount), 0) as total FROM transactions
-        WHERE type = 'gasto' AND ${NON_VARIABLE_EXPENSE_FILTER} AND strftime('%Y-%m', date) = ?
-          AND COALESCE(currency, 'ARS') = ?
-      `).get(hM, currency);
-      const val = Number(varExp.total);
+      const varExp = varHistoryStmt.get(currency, hM, hM);
+      const val = Math.max(0, Number(varExp.total));
       if (val > 0) {
         countVar6m++;
         sumVar6m += val;
@@ -773,40 +824,71 @@ router.get('/distribution', (req, res) => {
       periodLabel = 'Histórico Completo';
     }
 
-    // 1. Fetch transactions within range for currency
-    let sql = `
-      SELECT t.*, 
-             c.id as cat_id, c.name as category_name, c.color as category_color, c.icon as category_icon,
-             s.id as sub_id, s.name as subdivision_name
-      FROM transactions t
-      LEFT JOIN categories c ON t.category_id = c.id
-      LEFT JOIN subdivisions s ON t.subdivision_id = s.id
-      WHERE t.type = ? AND COALESCE(t.currency, 'ARS') = ?
-    `;
-    const params = [type, currency];
+    // 1. Fetch transactions within range for currency (credit notes never count as income; they net expenses in effective month)
+    let sql = '';
+    const params = [];
 
-    if (startMonth && endMonth) {
-      sql += ` AND strftime('%Y-%m', t.date) >= ? AND strftime('%Y-%m', t.date) <= ?`;
-      params.push(startMonth, endMonth);
+    if (type === 'ingreso') {
+      sql = `
+        SELECT t.*,
+               t.date AS effective_date,
+               NULL AS parent_description,
+               0 AS parent_is_microexpense,
+               c.id as cat_id, c.name as category_name, c.color as category_color, c.icon as category_icon,
+               s.id as sub_id, s.name as subdivision_name
+        FROM transactions t
+        LEFT JOIN categories c ON t.category_id = c.id
+        LEFT JOIN subdivisions s ON t.subdivision_id = s.id
+        WHERE t.type = 'ingreso' AND COALESCE(t.is_credit_note, 0) = 0 AND COALESCE(t.currency, 'ARS') = ?
+      `;
+      params.push(currency);
+      if (startMonth && endMonth) {
+        sql += ` AND strftime('%Y-%m', t.date) >= ? AND strftime('%Y-%m', t.date) <= ?`;
+        params.push(startMonth, endMonth);
+      }
+      sql += ` ORDER BY t.date DESC`;
+    } else {
+      sql = `
+        SELECT t.*,
+               COALESCE(pt.date, t.date) AS effective_date,
+               pt.description AS parent_description,
+               pt.is_microexpense AS parent_is_microexpense,
+               c.id as cat_id, c.name as category_name, c.color as category_color, c.icon as category_icon,
+               s.id as sub_id, s.name as subdivision_name
+        FROM transactions t
+        LEFT JOIN transactions pt ON t.parent_transaction_id = pt.id
+        LEFT JOIN categories c ON t.category_id = c.id
+        LEFT JOIN subdivisions s ON t.subdivision_id = s.id
+        WHERE COALESCE(t.currency, 'ARS') = ?
+          AND (
+            (t.type = 'gasto' AND COALESCE(t.is_credit_note, 0) = 0)
+            OR
+            (t.is_credit_note = 1)
+          )
+      `;
+      params.push(currency);
+      if (startMonth && endMonth) {
+        sql += ` AND strftime('%Y-%m', COALESCE(pt.date, t.date)) >= ? AND strftime('%Y-%m', COALESCE(pt.date, t.date)) <= ?`;
+        params.push(startMonth, endMonth);
+      }
+      sql += ` ORDER BY effective_date DESC, t.id DESC`;
     }
-    sql += ` ORDER BY t.date DESC`;
 
     const transactions = db.prepare(sql).all(...params);
 
-    let totalPeriod = 0;
     const categoryMap = new Map();
     const subdivisionMap = new Map();
     const monthlyCategoryTrend = {};
     const monthlyTotalTrend = {};
 
     for (const tx of transactions) {
-      const amount = Number(tx.amount) || 0;
-      totalPeriod += amount;
+      const rawAmount = Number(tx.amount) || 0;
+      const signedAmount = (type === 'gasto' && tx.is_credit_note) ? -rawAmount : rawAmount;
 
-      const txMonth = tx.date.slice(0, 7);
+      const txMonth = (tx.effective_date || tx.date).slice(0, 7);
       if (!monthlyCategoryTrend[txMonth]) monthlyCategoryTrend[txMonth] = {};
       if (!monthlyTotalTrend[txMonth]) monthlyTotalTrend[txMonth] = 0;
-      monthlyTotalTrend[txMonth] += amount;
+      monthlyTotalTrend[txMonth] += signedAmount;
 
       // Category key & details
       const catId = tx.cat_id || 0;
@@ -814,7 +896,7 @@ router.get('/distribution', (req, res) => {
       const catColor = tx.category_color || '#94a3b8';
       const catIcon = tx.category_icon || 'Tag';
 
-      monthlyCategoryTrend[txMonth][catName] = (monthlyCategoryTrend[txMonth][catName] || 0) + amount;
+      monthlyCategoryTrend[txMonth][catName] = (monthlyCategoryTrend[txMonth][catName] || 0) + signedAmount;
 
       if (!categoryMap.has(catName)) {
         categoryMap.set(catName, {
@@ -827,11 +909,12 @@ router.get('/distribution', (req, res) => {
         });
       }
       const catEntry = categoryMap.get(catName);
-      catEntry.total += amount;
+      catEntry.total += signedAmount;
 
       // Subdivision key & details
       const subId = tx.sub_id || 0;
-      const subName = tx.subdivision_name || (tx.is_microexpense ? (tx.description || 'Gasto Hormiga') : 'Sin subdivisión');
+      const isMicro = Boolean(tx.is_microexpense || tx.parent_is_microexpense);
+      const subName = tx.subdivision_name || (isMicro ? (tx.parent_description || tx.description || 'Gasto Hormiga') : 'Sin subdivisión');
 
       if (!catEntry.subdivisions.has(subName)) {
         catEntry.subdivisions.set(subName, {
@@ -843,7 +926,7 @@ router.get('/distribution', (req, res) => {
         });
       }
       const subEntry = catEntry.subdivisions.get(subName);
-      subEntry.total += amount;
+      subEntry.total += signedAmount;
 
       // Global subdivision map for Top 10 Ranking
       const globalSubKey = `${catName}:::${subName}`;
@@ -856,22 +939,28 @@ router.get('/distribution', (req, res) => {
           total: 0
         });
       }
-      subdivisionMap.get(globalSubKey).total += amount;
+      subdivisionMap.get(globalSubKey).total += signedAmount;
     }
+
+    // Filter out categories whose net total is <= 0 and recompute totalPeriod cleanly
+    const positiveCategoriesRaw = Array.from(categoryMap.entries()).filter(([, catData]) => catData.total > 0);
+    const totalPeriod = positiveCategoriesRaw.reduce((acc, [, catData]) => acc + catData.total, 0);
 
     // Convert categoryMap and calculate percentages
     const categories = [];
 
-    for (const [catName, catData] of categoryMap.entries()) {
+    for (const [catName, catData] of positiveCategoriesRaw) {
       const percentageOfTotal = totalPeriod > 0 ? Number(((catData.total / totalPeriod) * 100).toFixed(2)) : 0;
       const subs = [];
 
-      const sortedSubs = Array.from(catData.subdivisions.values()).sort((a, b) => b.total - a.total);
+      const sortedSubs = Array.from(catData.subdivisions.values())
+        .filter((s) => s.total > 0)
+        .sort((a, b) => b.total - a.total);
 
       for (const s of sortedSubs) {
         const percentageOfParent = catData.total > 0 ? Number(((s.total / catData.total) * 100).toFixed(2)) : 0;
         const percentageOfGlobal = totalPeriod > 0 ? Number(((s.total / totalPeriod) * 100).toFixed(2)) : 0;
-        
+
         subs.push({
           id: s.id,
           name: s.name,
@@ -933,6 +1022,7 @@ router.get('/distribution', (req, res) => {
 
     // Global Top Subdivisions (Ranking)
     const topSubdivisions = Array.from(subdivisionMap.values())
+      .filter(s => s.total > 0)
       .map(s => ({
         id: s.id,
         name: s.name,
@@ -949,9 +1039,9 @@ router.get('/distribution', (req, res) => {
     const trend = allMonths.map(m => {
       const [y, mn] = m.split('-').map(Number);
       const label = new Date(y, mn - 1, 1).toLocaleDateString('es-ES', { month: 'short', year: '2-digit' });
-      const row = { month: m, label, total: monthlyTotalTrend[m] || 0 };
+      const row = { month: m, label, total: Math.max(0, monthlyTotalTrend[m] || 0) };
       for (const cat of categories) {
-        row[cat.name] = (monthlyCategoryTrend[m] && monthlyCategoryTrend[m][cat.name]) || 0;
+        row[cat.name] = Math.max(0, (monthlyCategoryTrend[m] && monthlyCategoryTrend[m][cat.name]) || 0);
       }
       return row;
     });

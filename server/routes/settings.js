@@ -325,17 +325,19 @@ router.post('/restore', (req, res) => {
         }
       }
 
-      // 8. Transactions
+      // 8. Transactions (insert regular transactions before credit notes so parent_transaction_id FKs are valid)
       if (transactions.length > 0) {
+        const sortedTransactions = [...transactions].sort((a, b) => (a.is_credit_note ? 1 : 0) - (b.is_credit_note ? 1 : 0));
         const stmtTx = db.prepare(`
-          INSERT INTO transactions (id, type, amount, date, time, category_id, subdivision_id, description, payment_method, is_microexpense, fixed_expense_id, receipt_url, extracted_data_json, created_at, account_id)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          INSERT INTO transactions (id, type, amount, currency, date, time, category_id, subdivision_id, description, payment_method, is_microexpense, fixed_expense_id, receipt_url, extracted_data_json, created_at, account_id, is_credit_note, parent_transaction_id)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `);
-        for (const tx of transactions) {
+        for (const tx of sortedTransactions) {
           stmtTx.run(
             tx.id,
             tx.type,
             tx.amount,
+            tx.currency ?? 'ARS',
             tx.date,
             tx.time ?? null,
             tx.category_id ?? null,
@@ -347,7 +349,9 @@ router.post('/restore', (req, res) => {
             tx.receipt_url ?? null,
             tx.extracted_data_json ?? null,
             tx.created_at ?? new Date().toISOString(),
-            tx.account_id ?? null
+            tx.account_id ?? null,
+            tx.is_credit_note ? 1 : 0,
+            tx.parent_transaction_id ?? null
           );
         }
       }

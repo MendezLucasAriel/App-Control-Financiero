@@ -1071,6 +1071,7 @@ export function buildInstallmentPromptKeyboard(tempId, totalAmount) {
 
 export const pendingInstallments = new Map();
 export const pendingCardInputs = new Map();
+export const pendingReimbursementByChat = new Map();
 
 export async function handleInstallmentFlow(instInfo, token, chatId, extraHeader = '') {
   let effectiveCard = instInfo.card_or_entity;
@@ -1504,10 +1505,15 @@ function insertTransaction(data) {
   }
 
   let invasionResult = null;
+  const isCreditNote = data.is_credit_note ? 1 : 0;
+  const effectiveType = isCreditNote ? 'ingreso' : data.type;
+  const parentTransactionId = (isCreditNote && data.parent_transaction_id)
+    ? Number(data.parent_transaction_id)
+    : null;
 
   const txId = withTransaction(() => {
     let invCheck = { invaded: false };
-    if (data.type === 'gasto' && resolved.accountId) {
+    if (effectiveType === 'gasto' && resolved.accountId) {
       invCheck = checkAndApplyReserveInvasion({
         account_id: resolved.accountId,
         currency: data.currency || 'ARS',
@@ -1520,23 +1526,26 @@ function insertTransaction(data) {
     const stmt = db.prepare(`
       INSERT INTO transactions (
         type, amount, date, time, category_id, subdivision_id,
-        description, payment_method, is_microexpense, receipt_url, account_id, currency
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        description, payment_method, is_microexpense, receipt_url, account_id, currency,
+        is_credit_note, parent_transaction_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     const info = stmt.run(
-      data.type,
+      effectiveType,
       Number(data.amount),
       date,
       time,
       data.category_id || null,
       data.subdivision_id || null,
-      data.description || (data.type === 'ingreso' ? 'Ingreso registrado' : 'Gasto registrado'),
+      data.description || (isCreditNote ? 'Reintegro / Nota de crédito' : (effectiveType === 'ingreso' ? 'Ingreso registrado' : 'Gasto registrado')),
       finalPaymentMethod,
       data.is_microexpense ? 1 : 0,
       data.receipt_url || null,
       resolved.accountId || null,
-      data.currency || 'ARS'
+      data.currency || 'ARS',
+      isCreditNote,
+      parentTransactionId
     );
 
     const insertedId = Number(info.lastInsertRowid);
@@ -1577,11 +1586,13 @@ function insertTransaction(data) {
 export function getTransactionById(txId) {
   try {
     return db.prepare(`
-      SELECT t.*, c.name as category_name, s.name as subdivision_name, a.name as account_name
+      SELECT t.*, c.name as category_name, s.name as subdivision_name, a.name as account_name,
+             pt.description as parent_description, pt.date as parent_date, pt.amount as parent_amount
       FROM transactions t
       LEFT JOIN categories c ON t.category_id = c.id
       LEFT JOIN subdivisions s ON t.subdivision_id = s.id
       LEFT JOIN accounts a ON t.account_id = a.id
+      LEFT JOIN transactions pt ON t.parent_transaction_id = pt.id
       WHERE t.id = ?
     `).get(txId);
   } catch (_) {
@@ -1648,6 +1659,257 @@ export function buildTransactionInlineKeyboard(txId) {
       ]
     ]
   };
+}
+
+// Build receipt inline keyboard (adds quick Reintegro button on expense receipts)
+export function buildReceiptKeyboard(txId, isExpense = true) {
+  const base = buildTransactionInlineKeyboard(txId);
+  if (!isExpense) return base;
+  return {
+    inline_keyboard: [
+      ...base.inline_keyboard,
+      [{ text: '↩️ Reintegro', callback_data: `rmb_${txId}` }]
+    ]
+  };
+}
+
+export function getParentReimbursementStats(parentTxId, dbInstance = db) {
+  const parent = dbInstance.prepare(`
+    SELECT t.*, c.name as category_name, s.name as subdivision_name, a.name as account_name
+    FROM transactions t
+    LEFT JOIN categories c ON t.category_id = c.id
+    LEFT JOIN subdivisions s ON t.subdivision_id = s.id
+    LEFT JOIN accounts a ON t.account_id = a.id
+    WHERE t.id = ?
+  `).get(parentTxId);
+  if (!parent) return null;
+
+  const row = dbInstance.prepare(`
+    SELECT COALESCE(SUM(amount), 0) as reimbursed
+    FROM transactions
+    WHERE parent_transaction_id = ? AND is_credit_note = 1
+  `).get(parentTxId);
+  const currency = parent.currency || 'ARS';
+  const reimbursed = roundMoney(Number(row?.reimbursed || 0), currency);
+  const remaining = Math.max(0, roundMoney(Number(parent.amount) - reimbursed, currency));
+  return { parent, reimbursed, remaining };
+}
+
+export function formatCreditNoteReceipt(tx, parentTx = null, extraNote = '', dbInstance = db) {
+  const currency = tx.currency || 'ARS';
+  const catDisplay = tx.category_name
+    ? (tx.subdivision_name ? `${tx.category_name} ➔ ${tx.subdivision_name}` : tx.category_name)
+    : 'Sin categoría';
+  const methodDisplay = tx.account_name || tx.payment_method || 'Mercado Pago';
+  const effectiveParent = parentTx || (tx.parent_transaction_id ? getParentReimbursementStats(tx.parent_transaction_id, dbInstance)?.parent : null);
+
+  let text = '';
+  if (extraNote) text += `${extraNote}\n\n`;
+  text += `↩️ *Reintegro guardado exitosamente*\n\n`;
+  if (effectiveParent) {
+    text += `🧾 *Gasto Original:* ${effectiveParent.description} (${formatMoney(effectiveParent.amount, effectiveParent.currency || currency)})\n`;
+  } else {
+    text += `📝 *Concepto:* ${tx.description}\n`;
+  }
+  text += `💵 *Reintegro acreditado:* +${formatMoney(tx.amount, currency)}\n`;
+  text += `💳 *Cuenta destino:* ${methodDisplay}\n`;
+  if (effectiveParent) {
+    const stats = getParentReimbursementStats(effectiveParent.id, dbInstance);
+    const netAmount = stats ? stats.remaining : Math.max(0, roundMoney(Number(effectiveParent.amount) - Number(tx.amount), currency));
+    text += `📉 *Nuevo Gasto Neto:* ${formatMoney(netAmount, currency)}\n`;
+  }
+  text += `📁 *Categoría:* ${catDisplay}\n`;
+  text += `📅 *Fecha:* ${tx.date}`;
+  return text;
+}
+
+const PRIMARY_CREDIT_NOTE_REGEX = /(?<![a-záéíóúñ])(?:reintegro|nota de cr[eé]dito|me devolvieron|me devolvi[oó]|me pag[oó] mi parte|me pagaron mi parte)(?![a-záéíóúñ])/i;
+const SOFT_CREDIT_NOTE_REGEX = /(?<![a-záéíóúñ])(?:me transfiri[oó]|me transfirieron)(?![a-záéíóúñ])/i;
+const CN_STOPWORDS = new Set([
+  'reintegro', 'nota', 'credito', 'devolvieron', 'devolvio', 'transfirio', 'transfieron',
+  'transfirieron', 'pago', 'pagaron', 'parte', 'por', 'para', 'del', 'con', 'una', 'uno',
+  'los', 'las', 'pesos', 'usd', 'ars', 'dolares', 'cuenta', 'tarjeta', 'banco', 'hacia', 'desde'
+]);
+
+export function extractCreditNoteInfo(text, dbInstance = db) {
+  if (!text || typeof text !== 'string') return null;
+  const clean = text.trim();
+
+  const hasPrimary = PRIMARY_CREDIT_NOTE_REGEX.test(clean);
+  const hasSoft = SOFT_CREDIT_NOTE_REGEX.test(clean);
+  if (!hasPrimary && !hasSoft) return null;
+
+  const parsedAmt = extractSpokenAmount(clean);
+  if (!parsedAmt || parsedAmt.amount <= 0) return null;
+  const { amount, matchedString } = parsedAmt;
+
+  let accounts = [];
+  try {
+    accounts = dbInstance.prepare('SELECT id, name FROM accounts WHERE is_active = 1').all();
+  } catch (_) {
+    accounts = [];
+  }
+
+  const textNoAmount = clean.replace(matchedString, ' ');
+  let targetAccount = null;
+  const prepAccountMatch = textNoAmount.match(/(?:a|en|por|hacia)\s+([^,.;]+?)$/i);
+  if (prepAccountMatch) {
+    targetAccount = resolveAccountFromSnippet(prepAccountMatch[1], accounts);
+  }
+  if (!targetAccount) {
+    targetAccount = resolveAccountFromSnippet(textNoAmount, accounts);
+  }
+
+  // Build hint words by removing trigger phrases, account name/aliases and stopwords
+  let hintRaw = normalizeDiacritics(textNoAmount)
+    .replace(/\b(reintegro|nota de credito|me devolvieron|me devolvio|me pagaron mi parte|me pago mi parte|me transfirieron|me transfirio)\b/g, ' ');
+  if (targetAccount) {
+    hintRaw = hintRaw.replace(new RegExp(escapeRegex(normalizeDiacritics(targetAccount.name)), 'g'), ' ');
+    for (const [alias] of Object.entries(ACCOUNT_ALIASES)) {
+      hintRaw = hintRaw.replace(new RegExp(`\\b${escapeRegex(alias)}\\b`, 'g'), ' ');
+    }
+  }
+  const hintWords = hintRaw
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter(w => w.length >= 3 && !CN_STOPWORDS.has(w));
+
+  let matchedParent = null;
+  if (hintWords.length > 0) {
+    try {
+      const recentExpenses = dbInstance.prepare(`
+        SELECT t.id, t.description, t.amount, t.date, t.currency, t.category_id, t.subdivision_id, t.is_microexpense,
+               t.account_id, t.payment_method, c.name as category_name, s.name as subdivision_name,
+               COALESCE((SELECT SUM(cn.amount) FROM transactions cn WHERE cn.parent_transaction_id = t.id AND cn.is_credit_note = 1), 0) as reimbursed_amount
+        FROM transactions t
+        LEFT JOIN categories c ON t.category_id = c.id
+        LEFT JOIN subdivisions s ON t.subdivision_id = s.id
+        WHERE t.type = 'gasto' AND t.is_credit_note = 0 AND t.date >= date('now', '-30 days')
+        ORDER BY t.date DESC, t.id DESC
+        LIMIT 50
+      `).all();
+
+      let bestScore = 0;
+      for (const exp of recentExpenses) {
+        const remaining = Number(exp.amount) - Number(exp.reimbursed_amount || 0);
+        if (remaining <= 0.01) continue;
+        const haystack = normalizeDiacritics(`${exp.description || ''} ${exp.category_name || ''} ${exp.subdivision_name || ''}`);
+        let score = 0;
+        for (const w of hintWords) {
+          if (haystack.includes(w)) score += 1;
+        }
+        if (score > 0 && remaining + 0.01 >= amount) {
+          score += 0.5;
+        }
+        if (score > bestScore) {
+          bestScore = score;
+          matchedParent = exp;
+        }
+      }
+    } catch (_) {
+      matchedParent = null;
+    }
+  }
+
+  let matchedCategory = null;
+  if (!matchedParent && hintWords.length > 0) {
+    try {
+      const expenseCats = dbInstance.prepare(`SELECT id, name FROM categories WHERE type = 'gasto'`).all();
+      for (const cat of expenseCats) {
+        const normCat = normalizeDiacritics(cat.name);
+        if (hintWords.some(w => normCat.includes(w) || w.includes(normCat))) {
+          matchedCategory = cat;
+          break;
+        }
+      }
+    } catch (_) {
+      matchedCategory = null;
+    }
+  }
+
+  // Soft triggers (e.g. "Juan me transfirió 25000") stay regular income unless an expense or gasto category matched
+  if (!hasPrimary && !matchedParent && !matchedCategory) {
+    return null;
+  }
+
+  const descHint = hintWords.length > 0
+    ? hintWords.map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ')
+    : null;
+
+  return {
+    amount,
+    targetAccount,
+    parentTx: matchedParent,
+    categoryId: matchedParent?.category_id ?? matchedCategory?.id ?? null,
+    subdivisionId: matchedParent?.subdivision_id ?? null,
+    isMicroexpense: matchedParent?.is_microexpense ? 1 : 0,
+    currency: matchedParent?.currency || 'ARS',
+    description: matchedParent
+      ? `Reintegro ${matchedParent.description}`
+      : (descHint ? `Reintegro ${descHint}` : 'Reintegro / Nota de crédito')
+  };
+}
+
+async function processCreditNoteFromBot({
+  amount,
+  parentTx = null,
+  targetAccount = null,
+  categoryId = null,
+  subdivisionId = null,
+  isMicroexpense = 0,
+  currency = 'ARS',
+  description = 'Reintegro / Nota de crédito',
+  dateInfo,
+  token,
+  chatId,
+  extraHeader = ''
+}) {
+  const effectiveCurrency = parentTx?.currency || currency || 'ARS';
+  const roundedAmount = roundMoney(Number(amount), effectiveCurrency);
+  if (!Number.isFinite(roundedAmount) || roundedAmount <= 0) {
+    await sendTelegramMessage(token, chatId, `${extraHeader ? `${extraHeader}\n\n` : ''}⚠️ El monto del reintegro debe ser mayor a cero.`);
+    return;
+  }
+
+  if (parentTx) {
+    const stats = getParentReimbursementStats(parentTx.id);
+    if (!stats || stats.parent.type !== 'gasto' || stats.parent.is_credit_note === 1) {
+      await sendTelegramMessage(token, chatId, `${extraHeader ? `${extraHeader}\n\n` : ''}⚠️ El gasto original no es válido para registrar un reintegro.`);
+      return;
+    }
+    if (roundedAmount > stats.remaining + 0.01) {
+      await sendTelegramMessage(
+        token,
+        chatId,
+        `${extraHeader ? `${extraHeader}\n\n` : ''}⚠️ El reintegro (*${formatMoney(roundedAmount, effectiveCurrency)}*) supera el monto restante reintegrable del gasto (*${formatMoney(stats.remaining, effectiveCurrency)}*).`
+      );
+      return;
+    }
+  }
+
+  const destAccount = targetAccount || (parentTx?.account_id ? db.prepare('SELECT id, name FROM accounts WHERE id = ?').get(parentTx.account_id) : null);
+  const paymentMethod = destAccount?.name || parentTx?.payment_method || 'Mercado Pago';
+
+  const tx = insertTransaction({
+    type: 'ingreso',
+    is_credit_note: 1,
+    parent_transaction_id: parentTx ? parentTx.id : null,
+    amount: roundedAmount,
+    date: dateInfo.date,
+    time: dateInfo.time,
+    category_id: parentTx ? (parentTx.category_id || null) : categoryId,
+    subdivision_id: parentTx ? (parentTx.subdivision_id || null) : subdivisionId,
+    description,
+    payment_method: paymentMethod,
+    account_id: destAccount?.id || null,
+    is_microexpense: parentTx ? (parentTx.is_microexpense ? 1 : 0) : (isMicroexpense ? 1 : 0),
+    currency: effectiveCurrency
+  });
+
+  const receipt = formatCreditNoteReceipt(tx, parentTx, extraHeader);
+  await sendTelegramMessage(token, chatId, receipt, {
+    reply_markup: buildReceiptKeyboard(tx.id, false)
+  });
 }
 
 // Build formatted accounts liquidity message
@@ -2353,7 +2615,7 @@ Enviame una foto de un ticket, captura de pantalla o documento PDF y lo extraigo
 
       const successMsg = formatTransactionReceipt(tx);
       await sendTelegramMessage(token, chatId, successMsg, {
-        reply_markup: buildTransactionInlineKeyboard(tx.id)
+        reply_markup: buildReceiptKeyboard(tx.id, tx.type === 'gasto' && !tx.is_credit_note)
       });
       return;
     } catch (err) {
@@ -2416,7 +2678,7 @@ Enviame una foto de un ticket, captura de pantalla o documento PDF y lo extraigo
 
         const successMsg = formatTransactionReceipt(tx);
         await sendTelegramMessage(token, chatId, successMsg, {
-          reply_markup: buildTransactionInlineKeyboard(tx.id)
+          reply_markup: buildReceiptKeyboard(tx.id, tx.type === 'gasto' && !tx.is_credit_note)
         });
         return;
       } catch (err) {
@@ -2489,6 +2751,19 @@ Enviame una foto de un ticket, captura de pantalla o documento PDF y lo extraigo
         return;
       }
 
+      // 2b. Check if the voice note is a credit note / reimbursement
+      const cnInfoAudio = extractCreditNoteInfo(rawTranscript);
+      if (cnInfoAudio) {
+        await processCreditNoteFromBot({
+          ...cnInfoAudio,
+          dateInfo: messageDateInfo,
+          token,
+          chatId,
+          extraHeader
+        });
+        return;
+      }
+
       // 3. Otherwise process as standard transaction
       const parsed = parseTextMessage(rawTranscript);
       if (!parsed) {
@@ -2508,7 +2783,7 @@ Enviame una foto de un ticket, captura de pantalla o documento PDF y lo extraigo
       const reply = formatTransactionReceipt(tx, extraHeader);
 
       await sendTelegramMessage(token, chatId, reply, {
-        reply_markup: buildTransactionInlineKeyboard(tx.id)
+        reply_markup: buildReceiptKeyboard(tx.id, tx.type === 'gasto' && !tx.is_credit_note)
       });
       return;
     } catch (err) {
@@ -2520,7 +2795,50 @@ Enviame una foto de un ticket, captura de pantalla o documento PDF y lo extraigo
 
   // Handle regular text message
   if (text) {
-    // 0. Check if user is responding to an explicit "new card" prompt for an installment
+    // 0. Check if user is responding to a pending reimbursement prompt
+    const pendingRmb = pendingReimbursementByChat.get(String(chatId));
+    if (pendingRmb) {
+      pendingReimbursementByChat.delete(String(chatId));
+      if (Date.now() <= pendingRmb.expiresAt) {
+        const stats = getParentReimbursementStats(pendingRmb.parentTxId);
+        if (!stats || stats.parent.type !== 'gasto' || stats.parent.is_credit_note === 1) {
+          await sendTelegramMessage(token, chatId, '⚠️ El gasto original ya no existe o no es válido para reintegro.');
+          return;
+        }
+        const trimmed = text.trim();
+        let amount = null;
+        if (/\b(todo|total|completo|100%)\b/i.test(trimmed)) {
+          amount = stats.remaining;
+        } else {
+          const parsedAmt = extractSpokenAmount(trimmed);
+          if (parsedAmt && parsedAmt.amount > 0) {
+            amount = parsedAmt.amount;
+          }
+        }
+        if (!amount || amount <= 0) {
+          await sendTelegramMessage(
+            token,
+            chatId,
+            '❓ No pude entender el monto del reintegro. Tocá *↩️ Reintegro* nuevamente e indicá monto y cuenta (ej. `15000 Uala`).'
+          );
+          return;
+        }
+        const accounts = db.prepare('SELECT id, name FROM accounts WHERE is_active = 1').all();
+        const destAcc = resolveAccountFromSnippet(trimmed, accounts);
+        await processCreditNoteFromBot({
+          amount,
+          parentTx: stats.parent,
+          targetAccount: destAcc,
+          description: `Reintegro ${stats.parent.description}`,
+          dateInfo: messageDateInfo,
+          token,
+          chatId
+        });
+        return;
+      }
+    }
+
+    // 0b. Check if user is responding to an explicit "new card" prompt for an installment
     const pendingCard = pendingCardInputs.get(String(chatId));
     if (pendingCard) {
       pendingCardInputs.delete(String(chatId));
@@ -2561,6 +2879,18 @@ Enviame una foto de un ticket, captura de pantalla o documento PDF y lo extraigo
       return;
     }
 
+    // 2b. Check if the text message is a credit note / reimbursement
+    const cnInfo = extractCreditNoteInfo(text);
+    if (cnInfo) {
+      await processCreditNoteFromBot({
+        ...cnInfo,
+        dateInfo: messageDateInfo,
+        token,
+        chatId
+      });
+      return;
+    }
+
     // 3. Otherwise process as standard transaction
     const parsed = parseTextMessage(text);
     if (!parsed) {
@@ -2580,7 +2910,7 @@ Enviame una foto de un ticket, captura de pantalla o documento PDF y lo extraigo
     const reply = formatTransactionReceipt(tx);
 
     await sendTelegramMessage(token, chatId, reply, {
-      reply_markup: buildTransactionInlineKeyboard(tx.id)
+      reply_markup: buildReceiptKeyboard(tx.id, tx.type === 'gasto' && !tx.is_credit_note)
     });
   }
 }
@@ -3286,7 +3616,7 @@ export async function handleTelegramCallbackQuery(callbackQuery, token, authoriz
 
     await answerTelegramCallbackQuery(token, queryId);
     if (messageId) {
-      const catKeyboard = buildCategorySelectorKeyboard(txId, tx.type || 'gasto');
+      const catKeyboard = buildCategorySelectorKeyboard(txId, tx.is_credit_note ? 'gasto' : (tx.type || 'gasto'));
       await editTelegramMessageText(token, chatId, messageId, `📁 *Selecciona la nueva categoría para:* _"${tx.description}"_`, {
         reply_markup: catKeyboard
       });
@@ -3330,9 +3660,11 @@ export async function handleTelegramCallbackQuery(callbackQuery, token, authoriz
       }
       await answerTelegramCallbackQuery(token, queryId, `Categoría: ${updatedTx?.category_name || 'Actualizada'}`);
       if (messageId && updatedTx) {
-        const receipt = formatTransactionReceipt(updatedTx);
+        const receipt = updatedTx.is_credit_note
+          ? formatCreditNoteReceipt(updatedTx)
+          : formatTransactionReceipt(updatedTx);
         await editTelegramMessageText(token, chatId, messageId, receipt, {
-          reply_markup: buildTransactionInlineKeyboard(txId)
+          reply_markup: buildReceiptKeyboard(txId, updatedTx.type === 'gasto' && !updatedTx.is_credit_note)
         });
       }
     } catch (err) {
@@ -3360,9 +3692,11 @@ export async function handleTelegramCallbackQuery(callbackQuery, token, authoriz
         : (updatedTx?.category_name || 'Actualizada');
       await answerTelegramCallbackQuery(token, queryId, `Categoría: ${displayLabel}`);
       if (messageId && updatedTx) {
-        const receipt = formatTransactionReceipt(updatedTx);
+        const receipt = updatedTx.is_credit_note
+          ? formatCreditNoteReceipt(updatedTx)
+          : formatTransactionReceipt(updatedTx);
         await editTelegramMessageText(token, chatId, messageId, receipt, {
-          reply_markup: buildTransactionInlineKeyboard(txId)
+          reply_markup: buildReceiptKeyboard(txId, updatedTx.type === 'gasto' && !updatedTx.is_credit_note)
         });
       }
     } catch (err) {
@@ -3407,9 +3741,11 @@ export async function handleTelegramCallbackQuery(callbackQuery, token, authoriz
       }
       await answerTelegramCallbackQuery(token, queryId, `Medio: ${acc?.name || 'Actualizado'}`);
       if (messageId && updatedTx) {
-        const receipt = formatTransactionReceipt(updatedTx);
+        const receipt = updatedTx.is_credit_note
+          ? formatCreditNoteReceipt(updatedTx)
+          : formatTransactionReceipt(updatedTx);
         await editTelegramMessageText(token, chatId, messageId, receipt, {
-          reply_markup: buildTransactionInlineKeyboard(txId)
+          reply_markup: buildReceiptKeyboard(txId, updatedTx.type === 'gasto' && !updatedTx.is_credit_note)
         });
       }
     } catch (err) {
@@ -3427,12 +3763,56 @@ export async function handleTelegramCallbackQuery(callbackQuery, token, authoriz
       if (!tx) {
         await editTelegramMessageText(token, chatId, messageId, 'ℹ️ _Este movimiento ya no existe._');
       } else {
-        const receipt = formatTransactionReceipt(tx);
+        const receipt = tx.is_credit_note
+          ? formatCreditNoteReceipt(tx)
+          : formatTransactionReceipt(tx);
         await editTelegramMessageText(token, chatId, messageId, receipt, {
-          reply_markup: buildTransactionInlineKeyboard(txId)
+          reply_markup: buildReceiptKeyboard(txId, tx.type === 'gasto' && !tx.is_credit_note)
         });
       }
     }
+    return;
+  }
+
+  // 8a. Cancel pending reimbursement prompt: rmb_cancel_<txId>
+  if (data.startsWith('rmb_cancel_')) {
+    pendingReimbursementByChat.delete(String(chatId));
+    await answerTelegramCallbackQuery(token, queryId, 'Reintegro cancelado');
+    if (messageId) {
+      await editTelegramMessageText(token, chatId, messageId, 'ℹ️ _Carga de reintegro cancelada._');
+    }
+    return;
+  }
+
+  // 8b. Start reimbursement flow from expense receipt: rmb_<txId>
+  if (data.startsWith('rmb_')) {
+    const txId = Number(data.slice(4));
+    const stats = getParentReimbursementStats(txId);
+    if (!stats || stats.parent.type !== 'gasto' || stats.parent.is_credit_note === 1) {
+      await answerTelegramCallbackQuery(token, queryId, 'Gasto no válido para reintegro.', true);
+      return;
+    }
+    if (stats.remaining <= 0.01) {
+      await answerTelegramCallbackQuery(token, queryId, 'Este gasto ya fue reintegrado al 100%.', true);
+      return;
+    }
+
+    pendingReimbursementByChat.set(String(chatId), {
+      parentTxId: txId,
+      expiresAt: Date.now() + 5 * 60 * 1000
+    });
+    await answerTelegramCallbackQuery(token, queryId);
+    const currency = stats.parent.currency || 'ARS';
+    await sendTelegramMessage(
+      token,
+      chatId,
+      `↩️ *Registrar reintegro para:* _"${stats.parent.description}"_\nRestante reintegrable: *${formatMoney(stats.remaining, currency)}*\n\nRespondé indicando el *monto* y la *cuenta destino* (ej. \`15000 Uala\` o \`todo Mercado Pago\`).`,
+      {
+        reply_markup: {
+          inline_keyboard: [[{ text: '❌ Cancelar', callback_data: `rmb_cancel_${txId}` }]]
+        }
+      }
+    );
     return;
   }
 

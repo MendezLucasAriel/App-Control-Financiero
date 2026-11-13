@@ -370,6 +370,9 @@ export function initDatabase() {
   db.exec('CREATE INDEX IF NOT EXISTS idx_transactions_account ON transactions(account_id, date);');
   addColumnIfMissing('transactions', 'currency', "TEXT NOT NULL DEFAULT 'ARS'");
   db.exec('CREATE INDEX IF NOT EXISTS idx_transactions_account_currency ON transactions(account_id, currency, date);');
+  addColumnIfMissing('transactions', 'is_credit_note', 'INTEGER NOT NULL DEFAULT 0');
+  addColumnIfMissing('transactions', 'parent_transaction_id', 'INTEGER REFERENCES transactions(id) ON DELETE SET NULL');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_tx_parent_id ON transactions(parent_transaction_id);');
 
   // --- Fixed expenses payment method and account versioning ---
   addColumnIfMissing('fixed_expense_versions', 'payment_method', "TEXT DEFAULT 'Mercado Pago'");

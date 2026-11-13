@@ -88,41 +88,69 @@ export function calculatePacing(dbInstance = db, options = {}) {
   const remaining = D - d;
   const progress_pct = d === 0 ? 0 : Math.min(100, roundMoney((d / D) * 100, 'ARS'));
 
-  // 4. Pure variable expenses accumulated (V_t)
+  // 4. Pure variable expenses accumulated (V_t), netting credit notes in effective month
   const startDate = `${month}-01`;
   const endDate = month === curMonth ? today : (month < curMonth ? `${month}-${String(D).padStart(2, '0')}` : startDate);
 
   let V_t = 0;
   if (d > 0) {
     const varTxRow = dbInstance.prepare(`
-      SELECT COALESCE(SUM(amount), 0) as total
-      FROM transactions
-      WHERE type = 'gasto'
-        AND currency = ?
-        AND date >= ? AND date <= ?
-        AND fixed_expense_id IS NULL
-        AND id NOT IN (SELECT transaction_id FROM installment_payments WHERE transaction_id IS NOT NULL)
-        AND id NOT IN (SELECT transaction_id FROM fixed_expense_payments WHERE transaction_id IS NOT NULL)
-    `).get(currency, startDate, endDate);
+      SELECT COALESCE(SUM(
+        CASE WHEN COALESCE(t.is_credit_note, 0) = 1 THEN -t.amount ELSE t.amount END
+      ), 0) as total
+      FROM transactions t
+      LEFT JOIN transactions pt ON t.parent_transaction_id = pt.id
+      WHERE COALESCE(t.currency, 'ARS') = ?
+        AND (
+          (t.type = 'gasto' AND COALESCE(t.is_credit_note, 0) = 0
+           AND t.date >= ? AND t.date <= ?
+           AND t.fixed_expense_id IS NULL
+           AND t.id NOT IN (SELECT transaction_id FROM installment_payments WHERE transaction_id IS NOT NULL)
+           AND t.id NOT IN (SELECT transaction_id FROM fixed_expense_payments WHERE transaction_id IS NOT NULL))
+          OR
+          (t.is_credit_note = 1
+           AND (
+             CASE
+               WHEN t.parent_transaction_id IS NOT NULL AND strftime('%Y-%m', pt.date) <> strftime('%Y-%m', t.date)
+               THEN pt.date
+               ELSE t.date
+             END
+           ) >= ?
+           AND (
+             CASE
+               WHEN t.parent_transaction_id IS NOT NULL AND strftime('%Y-%m', pt.date) <> strftime('%Y-%m', t.date)
+               THEN pt.date
+               ELSE t.date
+             END
+           ) <= ?)
+        )
+    `).get(currency, startDate, endDate, startDate, endDate);
 
-    V_t = roundMoney(varTxRow ? varTxRow.total : 0, currency);
+    V_t = Math.max(0, roundMoney(varTxRow ? varTxRow.total : 0, currency));
   }
 
-  // 5. Historical 3-month benchmark (B_3m)
+  // 5. Historical 3-month benchmark (B_3m), netting credit notes in effective month
   const prev1 = getPreviousMonth(month);
   const prev2 = getPreviousMonth(prev1);
   const prev3 = getPreviousMonth(prev2);
   const previousMonths = [prev3, prev2, prev1];
 
   const varExpStmt = dbInstance.prepare(`
-    SELECT COALESCE(SUM(amount), 0) as total
-    FROM transactions
-    WHERE type = 'gasto'
-      AND currency = ?
-      AND date >= ? AND date <= ?
-      AND fixed_expense_id IS NULL
-      AND id NOT IN (SELECT transaction_id FROM installment_payments WHERE transaction_id IS NOT NULL)
-      AND id NOT IN (SELECT transaction_id FROM fixed_expense_payments WHERE transaction_id IS NOT NULL)
+    SELECT COALESCE(SUM(
+      CASE WHEN COALESCE(t.is_credit_note, 0) = 1 THEN -t.amount ELSE t.amount END
+    ), 0) as total
+    FROM transactions t
+    LEFT JOIN transactions pt ON t.parent_transaction_id = pt.id
+    WHERE COALESCE(t.currency, 'ARS') = ?
+      AND (
+        (t.type = 'gasto' AND COALESCE(t.is_credit_note, 0) = 0
+         AND t.date >= ? AND t.date <= ?
+         AND t.fixed_expense_id IS NULL
+         AND t.id NOT IN (SELECT transaction_id FROM installment_payments WHERE transaction_id IS NOT NULL)
+         AND t.id NOT IN (SELECT transaction_id FROM fixed_expense_payments WHERE transaction_id IS NOT NULL))
+        OR
+        (t.is_credit_note = 1 AND COALESCE(pt.date, t.date) >= ? AND COALESCE(pt.date, t.date) <= ?)
+      )
   `);
 
   let sumBenchmark = 0;
@@ -132,8 +160,8 @@ export function calculatePacing(dbInstance = db, options = {}) {
     const pDays = getDaysInMonth(pm);
     const pStart = `${pm}-01`;
     const pEnd = `${pm}-${String(pDays).padStart(2, '0')}`;
-    const pRow = varExpStmt.get(currency, pStart, pEnd);
-    const mTotal = pRow ? Number(pRow.total) : 0;
+    const pRow = varExpStmt.get(currency, pStart, pEnd, pStart, pEnd);
+    const mTotal = Math.max(0, pRow ? Number(pRow.total) : 0);
     if (mTotal > 0) {
       sumBenchmark += mTotal;
       mesesConDatos++;

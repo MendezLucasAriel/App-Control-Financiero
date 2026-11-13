@@ -51,7 +51,11 @@ import {
   isReceiptDocument,
   handleTelegramMessage,
   formatObjetivosMessage,
-  deleteTransactionById
+  deleteTransactionById,
+  buildReceiptKeyboard,
+  extractCreditNoteInfo,
+  formatCreditNoteReceipt,
+  pendingReimbursementByChat
 } from './telegramBot.js';
 import { createSavingsGoal, getSavingsGoalById } from './savingsGoalsService.js';
 import { insertMovement } from '../utils/ledger.js';
@@ -1874,5 +1878,127 @@ test('TelegramBot: detects distinctive bank aliases (Supervielle, Superville typ
   } finally {
     if (card1Id) db.prepare('DELETE FROM credit_cards WHERE id = ?').run(card1Id);
     if (card2Id) db.prepare('DELETE FROM credit_cards WHERE id = ?').run(card2Id);
+  }
+});
+
+test('TelegramBot NC1: buildReceiptKeyboard includes Reintegro button only for expenses', () => {
+  const expKb = buildReceiptKeyboard(42, true);
+  assert.strictEqual(expKb.inline_keyboard.length, 2);
+  assert.deepStrictEqual(expKb.inline_keyboard[1][0], { text: '↩️ Reintegro', callback_data: 'rmb_42' });
+
+  const incKb = buildReceiptKeyboard(42, false);
+  assert.strictEqual(incKb.inline_keyboard.length, 1);
+});
+
+test('TelegramBot NC1: rmb_<txId> callback + follow-up reply creates credit note & enforces cap', async () => {
+  let parentId = null;
+  const createdIds = [];
+  const sentMessages = [];
+  const origFetch = global.fetch;
+
+  const gastoCat = db.prepare("SELECT id FROM categories WHERE type = 'gasto' LIMIT 1").get();
+  const today = new Date().toLocaleDateString('en-CA');
+  const pInfo = db.prepare(`
+    INSERT INTO transactions (type, amount, date, category_id, description, payment_method, account_id, currency, is_credit_note)
+    VALUES ('gasto', 50000, ?, ?, 'Compra Farmacity', 'Mercado Pago', 2, 'ARS', 0)
+  `).run(today, gastoCat ? gastoCat.id : null);
+  parentId = Number(pInfo.lastInsertRowid);
+
+  global.fetch = async (url, opts) => {
+    const body = opts?.body ? JSON.parse(opts.body) : {};
+    if (String(url).includes('sendMessage')) {
+      sentMessages.push(body);
+    }
+    return {
+      ok: true,
+      json: async () => ({ ok: true, result: { message_id: 901 } })
+    };
+  };
+
+  try {
+    pendingReimbursementByChat.clear();
+
+    // 1. Trigger callback rmb_<parentId>
+    await handleTelegramCallbackQuery({
+      id: 'cb-rmb-1',
+      data: `rmb_${parentId}`,
+      message: { message_id: 500, chat: { id: 12345 } }
+    }, 'fake-token', '12345');
+
+    assert.ok(pendingReimbursementByChat.has('12345'), 'Should arm pending reimbursement state');
+    assert.ok(sentMessages.some(m => m.text.includes('Restante reintegrable')));
+
+    // 2. Reply with amount + account exceeding cap -> blocked
+    await handleTelegramMessage({
+      message_id: 501,
+      chat: { id: 12345 },
+      text: '60000 Uala'
+    }, 'fake-token', '12345');
+
+    assert.ok(sentMessages.at(-1).text.includes('supera el monto restante reintegrable'));
+
+    // 3. Trigger again and reply valid partial reimbursement
+    await handleTelegramCallbackQuery({
+      id: 'cb-rmb-2',
+      data: `rmb_${parentId}`,
+      message: { message_id: 500, chat: { id: 12345 } }
+    }, 'fake-token', '12345');
+
+    await handleTelegramMessage({
+      message_id: 502,
+      chat: { id: 12345 },
+      text: '20000 Uala'
+    }, 'fake-token', '12345');
+
+    const children = db.prepare('SELECT * FROM transactions WHERE parent_transaction_id = ? AND is_credit_note = 1').all(parentId);
+    assert.strictEqual(children.length, 1);
+    createdIds.push(children[0].id);
+    assert.strictEqual(children[0].type, 'ingreso');
+    assert.strictEqual(children[0].amount, 20000);
+    assert.strictEqual(children[0].account_id, 3);
+    assert.strictEqual(children[0].category_id, gastoCat ? gastoCat.id : null);
+
+    const receiptMsg = sentMessages.at(-1);
+    assert.ok(receiptMsg.text.includes('Reintegro guardado exitosamente'));
+    assert.ok(receiptMsg.text.includes('Gasto Original'));
+    assert.ok(receiptMsg.text.includes('Nuevo Gasto Neto'));
+    assert.strictEqual(receiptMsg.reply_markup.inline_keyboard.length, 1, 'Credit note receipt should NOT show Reintegro button');
+  } finally {
+    global.fetch = origFetch;
+    pendingReimbursementByChat.clear();
+    for (const id of createdIds) db.prepare('DELETE FROM transactions WHERE id = ?').run(id);
+    if (parentId) db.prepare('DELETE FROM transactions WHERE id = ?').run(parentId);
+  }
+});
+
+test('TelegramBot NC1: extractCreditNoteInfo detects natural-language reimbursements and keeps regular transfer income', () => {
+  const today = new Date().toLocaleDateString('en-CA');
+  const gastoCat = db.prepare("SELECT id FROM categories WHERE type = 'gasto' LIMIT 1").get();
+  const pInfo = db.prepare(`
+    INSERT INTO transactions (type, amount, date, category_id, description, payment_method, account_id, currency, is_credit_note)
+    VALUES ('gasto', 40000, ?, ?, 'Cena Parrilla Palermo', 'Mercado Pago', 2, 'ARS', 0)
+  `).run(today, gastoCat ? gastoCat.id : null);
+  const parentId = Number(pInfo.lastInsertRowid);
+
+  try {
+    // 1. Linked reimbursement phrase matching recent expense
+    const cn1 = extractCreditNoteInfo('Me devolvieron 15000 de Cena Parrilla a Uala');
+    assert.ok(cn1);
+    assert.strictEqual(cn1.amount, 15000);
+    assert.strictEqual(cn1.targetAccount?.id, 3);
+    assert.strictEqual(cn1.parentTx?.id, parentId);
+
+    // 2. Explicit "Reintegro" without matching parent expense still detected as loose credit note
+    const cn2 = extractCreditNoteInfo('Reintegro promo MODO 5000 a Mercado Pago');
+    assert.ok(cn2);
+    assert.strictEqual(cn2.amount, 5000);
+    assert.strictEqual(cn2.targetAccount?.id, 2);
+    assert.strictEqual(cn2.parentTx, null);
+
+    // 3. Soft transfer phrase without expense/category match remains regular income
+    const cn3 = extractCreditNoteInfo('Juan me transfirió 25000 por mercado pago');
+    assert.strictEqual(cn3, null);
+  } finally {
+    db.prepare('DELETE FROM transactions WHERE id = ?').run(parentId);
   }
 });
