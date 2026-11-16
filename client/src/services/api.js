@@ -217,6 +217,12 @@ export async function fetchWhisperDiagnostics() {
   return res.json();
 }
 
+export async function fetchLmStudioDiagnostics(url = '') {
+  const query = url ? `?url=${encodeURIComponent(url)}` : '';
+  const res = await fetch(`${API_BASE}/settings/lmstudio/diagnostics${query}`);
+  return res.json();
+}
+
 export async function fetchCapitalProjection(params = {}) {
   const searchParams = new URLSearchParams();
   if (params.month) searchParams.append('month', params.month);

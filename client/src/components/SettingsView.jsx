@@ -29,7 +29,8 @@ import {
   restoreBackup, 
   fetchTelegramBotStatus, 
   testTelegramBotConnection, 
-  fetchWhisperDiagnostics 
+  fetchWhisperDiagnostics,
+  fetchLmStudioDiagnostics
 } from '../services/api';
 import { VIEW_PROFILES, ALL_NAV_TABS } from '../utils/viewModes';
 
@@ -80,6 +81,18 @@ export default function SettingsView({ onSettingsUpdated }) {
   const [diagMsg, setDiagMsg] = useState(null);
   const [diagErr, setDiagErr] = useState(null);
 
+  // Vision OCR (Gemini & LM Studio) state
+  const [visionProvider, setVisionProvider] = useState('gemini');
+  const [lmStudioUrl, setLmStudioUrl] = useState('http://127.0.0.1:1234/v1');
+  const [lmStudioModel, setLmStudioModel] = useState('');
+  const [visionFallbackEnabled, setVisionFallbackEnabled] = useState(true);
+  const [lmStudioAutoLoad, setLmStudioAutoLoad] = useState(true);
+  const [lmStudioTtlSeconds, setLmStudioTtlSeconds] = useState('300');
+  const [geminiModel, setGeminiModel] = useState('gemini-flash-latest');
+  const [lmDiag, setLmDiag] = useState(null);
+  const [diagnosingLm, setDiagnosingLm] = useState(false);
+  const [lmDiagErr, setLmDiagErr] = useState(null);
+
   // Restore backup state
   const fileInputRef = useRef(null);
   const [restoring, setRestoring] = useState(false);
@@ -111,6 +124,13 @@ export default function SettingsView({ onSettingsUpdated }) {
         setWhisperThreads(res.data.whisper_threads || '4');
         setWhisperEnabled(res.data.whisper_enabled !== undefined ? res.data.whisper_enabled === '1' : true);
         setWhisperCustomPrompt(res.data.whisper_custom_prompt || '');
+        setVisionProvider(res.data.vision_provider || 'gemini');
+        setLmStudioUrl(res.data.lmstudio_url || 'http://127.0.0.1:1234/v1');
+        setLmStudioModel(res.data.lmstudio_model || '');
+        setVisionFallbackEnabled(res.data.vision_fallback_enabled !== undefined ? res.data.vision_fallback_enabled !== '0' : true);
+        setLmStudioAutoLoad(res.data.lmstudio_auto_load !== undefined ? res.data.lmstudio_auto_load !== '0' : true);
+        setLmStudioTtlSeconds(res.data.lmstudio_ttl_seconds || '300');
+        setGeminiModel(res.data.gemini_model || 'gemini-flash-latest');
         if (res.data.ui_view_profile) {
           setViewProfile(res.data.ui_view_profile);
         }
@@ -130,6 +150,10 @@ export default function SettingsView({ onSettingsUpdated }) {
 
       fetchWhisperDiagnostics().then((dRes) => {
         if (dRes?.success) setWhisperDiag(dRes.data);
+      }).catch(() => {});
+
+      fetchLmStudioDiagnostics().then((lRes) => {
+        if (lRes?.success) setLmDiag(lRes.data);
       }).catch(() => {});
     } catch (err) {
       console.error(err);
@@ -185,6 +209,26 @@ export default function SettingsView({ onSettingsUpdated }) {
     }
   };
 
+  const handleDiagnoseLmStudio = async () => {
+    setDiagnosingLm(true);
+    setLmDiagErr(null);
+    try {
+      const res = await fetchLmStudioDiagnostics(lmStudioUrl.trim());
+      if (res.success && res.data) {
+        setLmDiag(res.data);
+        if (!res.data.online && res.data.error) {
+          setLmDiagErr(res.data.error);
+        }
+      } else {
+        setLmDiagErr(res.error || 'No se pudo consultar LM Studio.');
+      }
+    } catch (err) {
+      setLmDiagErr(err.message || 'Error al consultar LM Studio.');
+    } finally {
+      setDiagnosingLm(false);
+    }
+  };
+
   const handleSave = async (e) => {
     if (e) e.preventDefault();
     setSaving(true);
@@ -204,6 +248,13 @@ export default function SettingsView({ onSettingsUpdated }) {
         whisper_threads: String(whisperThreads).trim(),
         whisper_enabled: whisperEnabled ? '1' : '0',
         whisper_custom_prompt: whisperCustomPrompt.trim(),
+        vision_provider: visionProvider,
+        lmstudio_url: lmStudioUrl.trim() || 'http://127.0.0.1:1234/v1',
+        lmstudio_model: lmStudioModel.trim(),
+        vision_fallback_enabled: visionFallbackEnabled ? '1' : '0',
+        lmstudio_auto_load: lmStudioAutoLoad ? '1' : '0',
+        lmstudio_ttl_seconds: String(Math.max(60, Number(lmStudioTtlSeconds) || 300)),
+        gemini_model: geminiModel.trim() || 'gemini-flash-latest',
         currency_symbol: currencySymbol,
         currency_code: currencyCode,
         ant_expense_threshold: antThreshold,
@@ -692,40 +743,250 @@ export default function SettingsView({ onSettingsUpdated }) {
           {/* ==================== GRUPO 3: IA Y NOTAS DE VOZ ==================== */}
           {activeSection === 'ai-whisper' && (
             <div className="space-y-6">
-              {/* Sección Gemini Vision OCR */}
-              <div className="space-y-3 pb-6 border-b border-slate-800">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-base font-bold text-white flex items-center gap-2">
-                    <Key className="w-5 h-5 text-purple-400" />
-                    Google Gemini API Key
-                  </h3>
-                  {hasExistingKey && (
-                    <span className="inline-flex items-center gap-1 text-xs text-emerald-400 font-semibold bg-emerald-950/40 px-2.5 py-0.5 rounded-full border border-emerald-800/60">
-                      <ShieldCheck className="w-3.5 h-3.5" /> Clave configurada
+              {/* Sección Visión OCR (Gemini + LM Studio Local) */}
+              <div className="space-y-4 pb-6 border-b border-slate-800">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                  <div>
+                    <h3 className="text-base font-bold text-white flex items-center gap-2">
+                      <Eye className="w-5 h-5 text-purple-400" />
+                      Motor de Visión para Comprobantes (OCR)
+                    </h3>
+                    <p className="text-xs text-slate-400 mt-1">
+                      Elegí analizar tickets y capturas en la nube con Gemini o 100% local con un modelo multimodal cargado en LM Studio.
+                    </p>
+                  </div>
+                  {visionProvider === 'lmstudio' && lmDiag?.online && (
+                    <span className="inline-flex items-center gap-1 text-xs text-emerald-400 font-semibold bg-emerald-950/40 px-2.5 py-0.5 rounded-full border border-emerald-800/60 shrink-0">
+                      <ShieldCheck className="w-3.5 h-3.5" />
+                      {lmDiag.loadedVisionModels?.length > 0
+                        ? `En VRAM: ${lmDiag.loadedVisionModels[0].id}`
+                        : 'LM Studio Conectado'}
+                    </span>
+                  )}
+                  {visionProvider === 'gemini' && hasExistingKey && (
+                    <span className="inline-flex items-center gap-1 text-xs text-emerald-400 font-semibold bg-emerald-950/40 px-2.5 py-0.5 rounded-full border border-emerald-800/60 shrink-0">
+                      <ShieldCheck className="w-3.5 h-3.5" /> Gemini Configurado
                     </span>
                   )}
                 </div>
 
-                <p className="text-xs text-slate-400 leading-relaxed">
-                  Necesaria para escanear y extraer automáticamente montos, fechas y conceptos de facturas o capturas de pantalla de billeteras virtuales.
-                  Podés crear una clave gratuita en{' '}
-                  <a
-                    href="https://aistudio.google.com/app/apikey"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-purple-300 underline inline-flex items-center gap-0.5 hover:text-white"
+                {/* Selector de proveedor primario */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setVisionProvider('gemini')}
+                    className={`p-3.5 rounded-xl border text-left transition ${
+                      visionProvider === 'gemini'
+                        ? 'bg-purple-600/15 border-purple-500 text-white shadow-sm'
+                        : 'bg-slate-950/60 border-slate-800 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                    }`}
                   >
-                    Google AI Studio <ExternalLink className="w-3 h-3" />
-                  </a>.
-                </p>
+                    <div className="text-xs font-bold flex items-center justify-between">
+                      <span>Google Gemini API (Nube)</span>
+                      {visionProvider === 'gemini' && <Check className="w-4 h-4 text-purple-400" />}
+                    </div>
+                    <p className="text-[11px] text-slate-400 mt-1">
+                      Soporta imágenes y facturas PDF directamente con modelos Flash.
+                    </p>
+                  </button>
 
-                <input
-                  type="password"
-                  placeholder={hasExistingKey ? 'Dejar en blanco para mantener la clave actual' : 'AIzaSy...'}
-                  value={apiKey}
-                  onChange={(e) => setApiKey(e.target.value)}
-                  className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-white text-xs font-mono focus:outline-none focus:ring-2 focus:ring-purple-500"
-                />
+                  <button
+                    type="button"
+                    onClick={() => setVisionProvider('lmstudio')}
+                    className={`p-3.5 rounded-xl border text-left transition ${
+                      visionProvider === 'lmstudio'
+                        ? 'bg-indigo-600/15 border-indigo-500 text-white shadow-sm'
+                        : 'bg-slate-950/60 border-slate-800 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                    }`}
+                  >
+                    <div className="text-xs font-bold flex items-center justify-between">
+                      <span>LM Studio (100% Local)</span>
+                      {visionProvider === 'lmstudio' && <Check className="w-4 h-4 text-indigo-400" />}
+                    </div>
+                    <p className="text-[11px] text-slate-400 mt-1">
+                      Usa Gemma 4 / VLMs locales con guardia de VRAM y auto-descarga por TTL.
+                    </p>
+                  </button>
+                </div>
+
+                {/* Fallback automático bidireccional */}
+                <div className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-950/60 border border-slate-800">
+                  <input
+                    type="checkbox"
+                    id="vision_fallback_enabled_view"
+                    checked={visionFallbackEnabled}
+                    onChange={(e) => setVisionFallbackEnabled(e.target.checked)}
+                    className="w-4 h-4 mt-0.5 rounded text-indigo-600 focus:ring-indigo-500 bg-slate-950 border-slate-700 cursor-pointer"
+                  />
+                  <label htmlFor="vision_fallback_enabled_view" className="text-xs text-slate-300 select-none cursor-pointer leading-relaxed">
+                    <span className="font-semibold text-white block">Respaldo automático entre motores (Fallback)</span>
+                    Si LM Studio está apagado, sin VRAM libre o recibís un PDF (que LM Studio no lee directo), salta automáticamente a Gemini. Si Gemini falla o excede cuota, intenta con LM Studio en imágenes.
+                  </label>
+                </div>
+
+                {/* Configuración de LM Studio */}
+                <div className="p-4 rounded-2xl bg-slate-950/60 border border-slate-800 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h4 className="text-xs font-bold text-indigo-300 uppercase tracking-wider">
+                      Configuración LM Studio Local
+                    </h4>
+                    <button
+                      type="button"
+                      onClick={handleDiagnoseLmStudio}
+                      disabled={diagnosingLm}
+                      className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] font-semibold transition disabled:opacity-50 flex items-center gap-1.5"
+                    >
+                      {diagnosingLm && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                      <span>Detectar Modelos y VRAM</span>
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1">
+                        URL del Servidor Local
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="http://127.0.0.1:1234/v1"
+                        value={lmStudioUrl}
+                        onChange={(e) => setLmStudioUrl(e.target.value)}
+                        className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-white text-xs font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1">
+                        Modelo con Visión (VLM)
+                      </label>
+                      <select
+                        value={lmStudioModel}
+                        onChange={(e) => setLmStudioModel(e.target.value)}
+                        className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-white text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
+                      >
+                        <option value="">Automático (usar en VRAM o el mejor que quepa)</option>
+                        {(lmDiag?.visionModels || []).map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.displayName || m.id} [{m.state === 'loaded' ? 'En VRAM' : 'En disco'}]
+                          </option>
+                        ))}
+                        {lmStudioModel && !(lmDiag?.visionModels || []).some((m) => m.id === lmStudioModel) && (
+                          <option value={lmStudioModel}>{lmStudioModel} (Configurado)</option>
+                        )}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                    <div className="flex items-center gap-2.5">
+                      <input
+                        type="checkbox"
+                        id="lmstudio_auto_load_view"
+                        checked={lmStudioAutoLoad}
+                        onChange={(e) => setLmStudioAutoLoad(e.target.checked)}
+                        className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 bg-slate-950 border-slate-700 cursor-pointer"
+                      />
+                      <label htmlFor="lmstudio_auto_load_view" className="text-xs text-slate-300 select-none cursor-pointer">
+                        Auto-cargar si no está en memoria (con chequeo previo de VRAM libre)
+                      </label>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-300 mb-1">
+                        Auto-descargar tras inactividad (TTL)
+                      </label>
+                      <select
+                        value={lmStudioTtlSeconds}
+                        onChange={(e) => setLmStudioTtlSeconds(e.target.value)}
+                        className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-white text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
+                      >
+                        <option value="120">2 minutos (120 s)</option>
+                        <option value="300">5 minutos (300 s)</option>
+                        <option value="600">10 minutos (600 s)</option>
+                        <option value="1800">30 minutos (1800 s)</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {lmDiagErr && (
+                    <div className="text-xs text-amber-300 flex items-center gap-1.5">
+                      <AlertCircle className="w-4 h-4 shrink-0" />
+                      <span>{lmDiagErr}</span>
+                    </div>
+                  )}
+
+                  {lmDiag && (
+                    <div className="p-3 rounded-xl bg-slate-900/80 border border-slate-800 text-[11px] text-slate-300 space-y-1">
+                      <div className="flex justify-between">
+                        <span>Servidor LM Studio:</span>
+                        <span className={lmDiag.online ? 'text-emerald-400 font-semibold' : 'text-amber-400 font-semibold'}>
+                          {lmDiag.online ? `En línea (${lmDiag.baseUrl})` : 'Apagado o no responde'}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Modelos VLM disponibles:</span>
+                        <span className="font-semibold text-slate-200">
+                          {lmDiag.visionModels?.length > 0
+                            ? lmDiag.visionModels.map((m) => m.displayName || m.id).join(', ')
+                            : 'Ninguno detectado'}
+                        </span>
+                      </div>
+                      {lmDiag.vram?.available && (
+                        <div className="flex justify-between">
+                          <span>GPU / VRAM Libre:</span>
+                          <span className="font-semibold text-indigo-300">
+                            {lmDiag.vram.gpuName}: {(lmDiag.vram.freeMb / 1024).toFixed(2)} GiB libres de {(lmDiag.vram.totalMb / 1024).toFixed(1)} GiB
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Configuración de Google Gemini API */}
+                <div className="space-y-3 pt-1">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-xs font-bold text-purple-300 uppercase tracking-wider flex items-center gap-1.5">
+                      <Key className="w-4 h-4 text-purple-400" />
+                      Google Gemini API (Primario o Respaldo en PDFs)
+                    </h4>
+                  </div>
+
+                  <p className="text-xs text-slate-400 leading-relaxed">
+                    Podés crear una clave gratuita en{' '}
+                    <a
+                      href="https://aistudio.google.com/app/apikey"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-purple-300 underline inline-flex items-center gap-0.5 hover:text-white"
+                    >
+                      Google AI Studio <ExternalLink className="w-3 h-3" />
+                    </a>.
+                  </p>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="sm:col-span-2">
+                      <input
+                        type="password"
+                        placeholder={hasExistingKey ? 'Dejar en blanco para mantener la clave actual' : 'AIzaSy...'}
+                        value={apiKey}
+                        onChange={(e) => setApiKey(e.target.value)}
+                        className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-white text-xs font-mono focus:outline-none focus:ring-2 focus:ring-purple-500"
+                      />
+                    </div>
+                    <div>
+                      <select
+                        value={geminiModel}
+                        onChange={(e) => setGeminiModel(e.target.value)}
+                        className="w-full px-3 py-2 bg-slate-950 border border-slate-700 rounded-xl text-white text-xs focus:outline-none focus:ring-2 focus:ring-purple-500 cursor-pointer"
+                      >
+                        <option value="gemini-flash-latest">gemini-flash-latest (Recomendado)</option>
+                        <option value="gemini-2.5-flash">gemini-2.5-flash</option>
+                        <option value="gemini-3.8-flash">gemini-3.8-flash</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
               </div>
 
               {/* Sección Whisper Local Audio */}
