@@ -2283,6 +2283,89 @@ export function isReceiptDocument(doc) {
   return isPdf || isImage;
 }
 
+export async function processTelegramReceiptFile({
+  token,
+  chatId,
+  fileId,
+  ext,
+  effectiveMime,
+  messageDateInfo,
+  fallbackDescription,
+  errorLabel,
+  deps = {}
+}) {
+  const sendMsg = deps.sendTelegramMessage || sendTelegramMessage;
+  const callTg = deps.callTelegram || callTelegram;
+  const fetchFn = deps.fetchImpl || fetch;
+  const parseFn = deps.parseReceiptWithGemini || parseReceiptWithGemini;
+  const insertTxFn = deps.insertTransaction || insertTransaction;
+
+  await sendMsg(token, chatId, '🔍 _Analizando comprobante con IA, aguarda un momento..._');
+  try {
+    const fileRes = await callTg(token, 'getFile', { file_id: fileId });
+
+    if (!fileRes.ok || !fileRes.result?.file_path) {
+      throw new Error('No se pudo descargar el archivo desde Telegram.');
+    }
+
+    const fileUrl = `https://api.telegram.org/file/bot${token}/${fileRes.result.file_path}`;
+    const fileFetch = await fetchFn(fileUrl);
+    const arrayBuffer = await fileFetch.arrayBuffer();
+    const buffer = Buffer.from(arrayBuffer);
+
+    if (!fs.existsSync(uploadsDir)) {
+      fs.mkdirSync(uploadsDir, { recursive: true });
+    }
+    const filename = `comprobante-tg-${Date.now()}${ext}`;
+    const filePath = path.join(uploadsDir, filename);
+    fs.writeFileSync(filePath, buffer);
+
+    const aiResult = await parseFn({
+      imageBuffer: buffer,
+      mimeType: effectiveMime
+    });
+
+    if (!aiResult || !aiResult.success || !aiResult.extracted) {
+      throw new Error(aiResult?.message || aiResult?.error || 'No se pudo interpretar el comprobante con IA.');
+    }
+
+    const extracted = aiResult.extracted;
+    const extractedAmount = Number(extracted.amount);
+    if (!Number.isFinite(extractedAmount) || extractedAmount <= 0) {
+      throw new Error('La IA no detectó un importe válido mayor a cero en el comprobante.');
+    }
+
+    const tx = insertTxFn({
+      type: extracted.type || 'gasto',
+      amount: extractedAmount,
+      currency: extracted.currency === 'USD' ? 'USD' : 'ARS',
+      date: extracted.date || messageDateInfo.date,
+      time: extracted.time || messageDateInfo.time,
+      description: extracted.description || fallbackDescription,
+      payment_method: extracted.payment_method || 'Mercado Pago',
+      category_id: extracted.category_id || null,
+      subdivision_id: extracted.subdivision_id || null,
+      is_microexpense: extracted.is_microexpense ? 1 : 0,
+      receipt_url: `/uploads/${filename}`
+    });
+
+    let successMsg = formatTransactionReceipt(tx);
+    if (aiResult.fallback_used) {
+      const providerLabel = aiResult.provider_used === 'gemini' ? 'Gemini API' : 'LM Studio';
+      successMsg += `\n\n_ℹ️ Respaldo automático: ${providerLabel}${aiResult.model_used ? ` (${aiResult.model_used})` : ''}_`;
+    } else if (aiResult.provider_used === 'lmstudio' && aiResult.model_used) {
+      successMsg += `\n\n_🖥️ Procesado localmente con ${aiResult.model_used}_`;
+    }
+
+    await sendMsg(token, chatId, successMsg, {
+      reply_markup: buildReceiptKeyboard(tx.id, tx.type === 'gasto' && !tx.is_credit_note)
+    });
+  } catch (err) {
+    console.error(`Error procesando ${errorLabel} de Telegram:`, err);
+    await sendMsg(token, chatId, `⚠️ *No se pudo procesar ${errorLabel}:* ${err.message}`);
+  }
+}
+
 // Process a single Telegram update message
 export async function handleTelegramMessage(message, token, authorizedChatId) {
   const chatId = String(message.chat?.id || message.from?.id || '');
@@ -2564,122 +2647,42 @@ Enviame una foto de un ticket, captura de pantalla o documento PDF y lo extraigo
 
   // Handle Photos / Receipts
   if (Array.isArray(message.photo) && message.photo.length > 0) {
-    await sendTelegramMessage(token, chatId, '🔍 _Analizando comprobante con IA, aguarda un momento..._');
-    try {
-      // Pick highest resolution photo
-      const bestPhoto = message.photo[message.photo.length - 1];
-      const fileRes = await callTelegram(token, 'getFile', { file_id: bestPhoto.file_id });
-
-      if (!fileRes.ok || !fileRes.result?.file_path) {
-        throw new Error('No se pudo descargar la imagen desde Telegram.');
-      }
-
-      const fileUrl = `https://api.telegram.org/file/bot${token}/${fileRes.result.file_path}`;
-      const imgFetch = await fetch(fileUrl);
-      const arrayBuffer = await imgFetch.arrayBuffer();
-      const buffer = Buffer.from(arrayBuffer);
-
-      // Save locally in uploads/
-      if (!fs.existsSync(uploadsDir)) {
-        fs.mkdirSync(uploadsDir, { recursive: true });
-      }
-      const filename = `comprobante-tg-${Date.now()}.jpg`;
-      const filePath = path.join(uploadsDir, filename);
-      fs.writeFileSync(filePath, buffer);
-
-      // Parse with Gemini Vision
-      const aiResult = await parseReceiptWithGemini({
-        imageBuffer: buffer,
-        mimeType: 'image/jpeg'
-      });
-
-      const extracted = aiResult.extracted || {};
-      const tx = insertTransaction({
-        type: extracted.type || 'gasto',
-        amount: extracted.amount || 0,
-        date: extracted.date || messageDateInfo.date,
-        time: extracted.time || messageDateInfo.time,
-        description: extracted.description || 'Comprobante Telegram',
-        payment_method: extracted.payment_method || 'Mercado Pago',
-        category_id: extracted.category_id || null,
-        subdivision_id: extracted.subdivision_id || null,
-        is_microexpense: extracted.is_microexpense ? 1 : 0,
-        receipt_url: `/uploads/${filename}`
-      });
-
-      const successMsg = formatTransactionReceipt(tx);
-      await sendTelegramMessage(token, chatId, successMsg, {
-        reply_markup: buildReceiptKeyboard(tx.id, tx.type === 'gasto' && !tx.is_credit_note)
-      });
-      return;
-    } catch (err) {
-      console.error('Error procesando foto de Telegram:', err);
-      await sendTelegramMessage(token, chatId, `⚠️ *No se pudo procesar la imagen:* ${err.message}`);
-      return;
-    }
+    const bestPhoto = message.photo[message.photo.length - 1];
+    await processTelegramReceiptFile({
+      token,
+      chatId,
+      fileId: bestPhoto.file_id,
+      ext: '.jpg',
+      effectiveMime: 'image/jpeg',
+      messageDateInfo,
+      fallbackDescription: message.caption || 'Comprobante Telegram',
+      errorLabel: 'la imagen'
+    });
+    return;
   }
 
   // Handle Documents (PDF / Receipts sent as uncompressed files)
   if (message.document) {
     const doc = message.document;
     if (isReceiptDocument(doc)) {
-      await sendTelegramMessage(token, chatId, '🔍 _Analizando comprobante con IA, aguarda un momento..._');
-      try {
-        const fileRes = await callTelegram(token, 'getFile', { file_id: doc.file_id });
+      const docMime = (doc.mime_type || '').toLowerCase();
+      const docName = (doc.file_name || '').toLowerCase();
+      const isPdf = docMime === 'application/pdf' || docName.endsWith('.pdf');
+      const ext = isPdf ? '.pdf' : (path.extname(doc.file_name || '') || '.jpg');
+      const effectiveMime = isPdf ? 'application/pdf' : (docMime || 'image/jpeg');
+      const fallbackDesc = doc.file_name ? `Comprobante ${doc.file_name}` : 'Comprobante Telegram';
 
-        if (!fileRes.ok || !fileRes.result?.file_path) {
-          throw new Error('No se pudo descargar el archivo desde Telegram.');
-        }
-
-        const fileUrl = `https://api.telegram.org/file/bot${token}/${fileRes.result.file_path}`;
-        const docFetch = await fetch(fileUrl);
-        const arrayBuffer = await docFetch.arrayBuffer();
-        const buffer = Buffer.from(arrayBuffer);
-
-        if (!fs.existsSync(uploadsDir)) {
-          fs.mkdirSync(uploadsDir, { recursive: true });
-        }
-
-        const docMime = (doc.mime_type || '').toLowerCase();
-        const docName = (doc.file_name || '').toLowerCase();
-        const isPdf = docMime === 'application/pdf' || docName.endsWith('.pdf');
-        const ext = isPdf ? '.pdf' : (path.extname(doc.file_name || '') || '.jpg');
-        const filename = `comprobante-tg-${Date.now()}${ext}`;
-        const filePath = path.join(uploadsDir, filename);
-        fs.writeFileSync(filePath, buffer);
-
-        // Parse with Gemini
-        const effectiveMime = isPdf ? 'application/pdf' : (docMime || 'image/jpeg');
-        const aiResult = await parseReceiptWithGemini({
-          imageBuffer: buffer,
-          mimeType: effectiveMime
-        });
-
-        const extracted = aiResult.extracted || {};
-        const fallbackDesc = doc.file_name ? `Comprobante ${doc.file_name}` : 'Comprobante Telegram';
-        const tx = insertTransaction({
-          type: extracted.type || 'gasto',
-          amount: extracted.amount || 0,
-          date: extracted.date || messageDateInfo.date,
-          time: extracted.time || messageDateInfo.time,
-          description: extracted.description || message.caption || fallbackDesc,
-          payment_method: extracted.payment_method || 'Mercado Pago',
-          category_id: extracted.category_id || null,
-          subdivision_id: extracted.subdivision_id || null,
-          is_microexpense: extracted.is_microexpense ? 1 : 0,
-          receipt_url: `/uploads/${filename}`
-        });
-
-        const successMsg = formatTransactionReceipt(tx);
-        await sendTelegramMessage(token, chatId, successMsg, {
-          reply_markup: buildReceiptKeyboard(tx.id, tx.type === 'gasto' && !tx.is_credit_note)
-        });
-        return;
-      } catch (err) {
-        console.error('Error procesando documento de Telegram:', err);
-        await sendTelegramMessage(token, chatId, `⚠️ *No se pudo procesar el comprobante:* ${err.message}`);
-        return;
-      }
+      await processTelegramReceiptFile({
+        token,
+        chatId,
+        fileId: doc.file_id,
+        ext,
+        effectiveMime,
+        messageDateInfo,
+        fallbackDescription: message.caption || fallbackDesc,
+        errorLabel: 'el comprobante'
+      });
+      return;
     } else {
       await sendTelegramMessage(
         token,

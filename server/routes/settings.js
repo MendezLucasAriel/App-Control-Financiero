@@ -9,6 +9,13 @@ const PATRIMONIO_TABLES = ['accounts', 'fx_rates', 'account_transfers', 'currenc
 
 import { restartTelegramBot, getTelegramBotStatus, testTelegramToken } from '../services/telegramBot.js';
 import { diagnoseWhisper, getWhisperConfig } from '../services/whisperService.js';
+import {
+  diagnoseLmStudio,
+  normalizeLocalLmStudioUrl,
+  DEFAULT_LMSTUDIO_URL,
+  DEFAULT_LMSTUDIO_TTL_SECONDS
+} from '../services/lmStudioVision.js';
+import { DEFAULT_GEMINI_VISION_MODEL } from '../services/geminiParser.js';
 
 // Generic insert keeping the ids. Only uses columns present both in the table and in the row.
 function insertRows(table, rows) {
@@ -54,11 +61,35 @@ router.get('/', (req, res) => {
         whisper_backend: settings.whisper_backend || whisperCfg.backend,
         whisper_threads: settings.whisper_threads || whisperCfg.threads,
         whisper_enabled: settings.whisper_enabled !== undefined ? settings.whisper_enabled : (whisperCfg.enabled ? '1' : '0'),
-        whisper_custom_prompt: settings.whisper_custom_prompt || ''
+        whisper_custom_prompt: settings.whisper_custom_prompt || '',
+        vision_provider: settings.vision_provider || 'gemini',
+        lmstudio_url: settings.lmstudio_url || DEFAULT_LMSTUDIO_URL,
+        lmstudio_model: settings.lmstudio_model || '',
+        vision_fallback_enabled: settings.vision_fallback_enabled !== undefined ? settings.vision_fallback_enabled : '1',
+        lmstudio_auto_load: settings.lmstudio_auto_load !== undefined ? settings.lmstudio_auto_load : '1',
+        lmstudio_ttl_seconds: settings.lmstudio_ttl_seconds || String(DEFAULT_LMSTUDIO_TTL_SECONDS),
+        gemini_model: settings.gemini_model || DEFAULT_GEMINI_VISION_MODEL
       }
     });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// GET /api/settings/lmstudio/diagnostics
+router.get('/lmstudio/diagnostics', async (req, res) => {
+  try {
+    let targetUrl = req.query.url;
+    if (!targetUrl) {
+      const row = db.prepare("SELECT value FROM settings WHERE key = 'lmstudio_url'").get();
+      targetUrl = row?.value || DEFAULT_LMSTUDIO_URL;
+    }
+    const normalized = normalizeLocalLmStudioUrl(targetUrl);
+    const diag = await diagnoseLmStudio({ baseUrl: normalized });
+    res.json({ success: true, data: diag });
+  } catch (err) {
+    const status = err.message.includes('URL') || err.message.includes('localhost') ? 400 : 500;
+    res.status(status).json({ success: false, error: err.message });
   }
 });
 
@@ -113,6 +144,17 @@ router.post('/', (req, res) => {
     `);
 
     let telegramSettingsChanged = false;
+
+    if (updates.vision_provider !== undefined && !['gemini', 'lmstudio'].includes(String(updates.vision_provider))) {
+      return res.status(400).json({ success: false, error: 'Proveedor de visión inválido. Use gemini o lmstudio.' });
+    }
+    if (updates.lmstudio_url !== undefined && String(updates.lmstudio_url).trim() !== '') {
+      try {
+        updates.lmstudio_url = normalizeLocalLmStudioUrl(updates.lmstudio_url);
+      } catch (urlErr) {
+        return res.status(400).json({ success: false, error: urlErr.message });
+      }
+    }
 
     for (const [key, value] of Object.entries(updates)) {
       if (value !== undefined) {

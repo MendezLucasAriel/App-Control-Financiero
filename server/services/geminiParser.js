@@ -1,50 +1,28 @@
 import { GoogleGenAI } from '@google/genai';
 import { db } from '../db.js';
+import {
+  DEFAULT_LMSTUDIO_URL,
+  DEFAULT_LMSTUDIO_TTL_SECONDS,
+  ensureLmStudioVisionModelLoaded,
+  callLmStudioVision
+} from './lmStudioVision.js';
 
-export async function parseReceiptWithGemini({ imageBuffer, mimeType, customApiKey = null }) {
-  // 1. Get API key from parameter, or DB settings, or process.env
-  let apiKey = customApiKey;
-  if (!apiKey) {
-    const row = db.prepare("SELECT value FROM settings WHERE key = 'gemini_api_key'").get();
-    if (row && row.value) {
-      apiKey = row.value.trim();
+export const DEFAULT_GEMINI_VISION_MODEL = 'gemini-flash-latest';
+
+function getSettingValue(key, defaultValue = null) {
+  try {
+    const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
+    if (row && row.value !== undefined && row.value !== null && String(row.value).trim() !== '') {
+      return String(row.value).trim();
     }
+  } catch {
+    // Ignore DB read issues in isolated unit tests
   }
-  if (!apiKey) {
-    apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
-  }
+  return defaultValue;
+}
 
-  // 2. Fetch categories and subdivisions from DB to provide context to Gemini
-  const categories = db.prepare("SELECT * FROM categories").all();
-  const subdivisions = db.prepare("SELECT s.*, c.name as category_name, c.type as category_type FROM subdivisions s JOIN categories c ON s.category_id = c.id").all();
-
-  const categoriesContext = subdivisions.map(s => `[${s.category_type.toUpperCase()}] Categoría: "${s.category_name}" -> Subdivisión: "${s.name}" (subdivision_id: ${s.id}, category_id: ${s.category_id})`).join('\n');
-
-  // If no API key is provided, return a guided mock with real image preview
-  if (!apiKey) {
-    return {
-      success: false,
-      needsApiKey: true,
-      message: 'No se ha configurado una Gemini API Key. Puedes ingresarla en Configuración o en este modal para activar la extracción automática con IA.',
-      extracted: {
-        type: 'gasto',
-        amount: 0,
-        date: new Date().toISOString().split('T')[0],
-        time: new Date().toTimeString().slice(0, 5),
-        description: 'Comprobante escaneado',
-        payment_method: 'Mercado Pago',
-        category_id: null,
-        subdivision_id: null,
-        suggested_category: 'Alimentación',
-        suggested_subdivision: 'Supermercado',
-        is_microexpense: false
-      }
-    };
-  }
-
-  const base64Data = imageBuffer.toString('base64');
-
-  const systemPrompt = `Eres un asistente experto en contabilidad y análisis de comprobantes, facturas, tickets de compra, documentos PDF y capturas de pantalla de billeteras virtuales (Mercado Pago, Ualá, Lemon Cash, Modo, Naranja X, Personal Pay, Brubank, Home Banking Galicia, Santander, BBVA, etc.) de Argentina y Latinoamérica.
+function buildReceiptPrompt(categoriesContext) {
+  return `Eres un asistente experto en contabilidad y análisis de comprobantes, facturas, tickets de compra, documentos PDF y capturas de pantalla de billeteras virtuales (Mercado Pago, Ualá, Lemon Cash, Modo, Naranja X, Personal Pay, Brubank, Home Banking Galicia, Santander, BBVA, etc.) de Argentina y Latinoamérica.
 
 Tu tarea es analizar el comprobante provisto (imagen o archivo PDF) y extraer de forma exacta y estructurada la siguiente información en formato JSON:
 1. type: "gasto" si el usuario pagó, transfirió dinero a un tercero, o compró algo. "ingreso" si recibió una transferencia, cobró un sueldo o le enviaron dinero (por ejemplo, en Mercado Pago "Te transfirieron", "Cobro recibido", "Ingreso de dinero").
@@ -74,112 +52,345 @@ Devuelve ÚNICAMENTE el objeto JSON sin bloques de markdown extra si es posible,
   "is_microexpense": boolean,
   "notes": string
 }`;
+}
+
+export function normalizeExtractedReceipt(parsed = {}) {
+  return {
+    type: parsed.type === 'ingreso' ? 'ingreso' : 'gasto',
+    amount: Number(parsed.amount) || 0,
+    currency: parsed.currency || 'ARS',
+    date: parsed.date || new Date().toISOString().split('T')[0],
+    time: parsed.time || null,
+    description: parsed.description || 'Gasto registrado',
+    payment_method: parsed.payment_method || 'Mercado Pago',
+    category_id: parsed.category_id || null,
+    subdivision_id: parsed.subdivision_id || null,
+    suggested_category: parsed.suggested_category || '',
+    suggested_subdivision: parsed.suggested_subdivision || '',
+    is_microexpense: Boolean(parsed.is_microexpense),
+    notes: parsed.notes || ''
+  };
+}
+
+function buildMissingKeyMockResponse() {
+  return {
+    success: false,
+    needsApiKey: true,
+    message: 'No se ha configurado una Gemini API Key. Puedes ingresarla en Configuración o en este modal para activar la extracción automática con IA.',
+    extracted: {
+      type: 'gasto',
+      amount: 0,
+      date: new Date().toISOString().split('T')[0],
+      time: new Date().toTimeString().slice(0, 5),
+      description: 'Comprobante escaneado',
+      payment_method: 'Mercado Pago',
+      category_id: null,
+      subdivision_id: null,
+      suggested_category: 'Alimentación',
+      suggested_subdivision: 'Supermercado',
+      is_microexpense: false
+    }
+  };
+}
+
+async function runGeminiVision({ apiKey, base64Data, mimeType, systemPrompt, configuredModel }) {
+  const ai = new GoogleGenAI({ apiKey });
+  const primaryModel = configuredModel || DEFAULT_GEMINI_VISION_MODEL;
+  let rawText = '';
+  let lastError = null;
+  let modelUsed = primaryModel;
+
+  // 1. Primary: Interactions API
+  try {
+    console.log(`Analyzing receipt with Gemini Interactions API (${primaryModel})...`);
+    const isPdf = mimeType === 'application/pdf';
+    const inputContent = isPdf
+      ? { type: 'document', data: base64Data, mime_type: 'application/pdf' }
+      : { type: 'image', data: base64Data, mime_type: mimeType || 'image/jpeg' };
+
+    const response = await ai.interactions.create({
+      model: primaryModel,
+      input: [
+        { type: 'text', text: systemPrompt },
+        inputContent
+      ]
+    });
+    rawText = response.output_text || (Array.isArray(response.outputs) ? response.outputs.map((o) => o.text || '').join('\n') : '');
+  } catch (interactionErr) {
+    console.warn('ai.interactions.create failed:', interactionErr.message);
+    lastError = interactionErr;
+  }
+
+  // 2. Fallback: generateContent with current Flash models
+  if (!rawText) {
+    const fallbackModels = [primaryModel, 'gemini-flash-latest', 'gemini-2.5-flash']
+      .filter((m, idx, arr) => m && arr.indexOf(m) === idx);
+    for (const fallback of fallbackModels) {
+      try {
+        console.log(`Attempting fallback generateContent with model: ${fallback}...`);
+        const response = await ai.models.generateContent({
+          model: fallback,
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                { text: systemPrompt },
+                { inlineData: { data: base64Data, mimeType: mimeType || 'image/jpeg' } }
+              ]
+            }
+          ]
+        });
+        rawText = response.text || '';
+        if (rawText) {
+          modelUsed = fallback;
+          console.log(`Successfully generated content using model: ${fallback}`);
+          break;
+        }
+      } catch (genErr) {
+        console.warn(`generateContent failed with ${fallback}:`, genErr.message);
+        lastError = genErr;
+      }
+    }
+  }
+
+  if (!rawText) {
+    throw new Error(lastError ? lastError.message : 'No se pudo procesar el comprobante con Gemini.');
+  }
+
+  const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+  if (!jsonMatch) {
+    throw new Error('No se pudo extraer una estructura JSON válida de la respuesta del modelo: ' + rawText);
+  }
+
+  return {
+    parsed: JSON.parse(jsonMatch[0]),
+    modelUsed
+  };
+}
+
+async function runLmStudioVision({
+  base64Data,
+  mimeType,
+  systemPrompt,
+  lmConfig,
+  deps = {}
+}) {
+  if (mimeType === 'application/pdf') {
+    throw new Error('LM Studio solo analiza imágenes (JPG, PNG, WEBP) y no acepta archivos PDF directos.');
+  }
+
+  const ensureFn = deps.ensureLmStudioVisionModelLoaded || ensureLmStudioVisionModelLoaded;
+  const callFn = deps.callLmStudioVision || callLmStudioVision;
+
+  const ready = await ensureFn({
+    baseUrl: lmConfig.url,
+    preferredModel: lmConfig.model,
+    autoLoad: lmConfig.autoLoad,
+    ttlSeconds: lmConfig.ttlSeconds,
+    fetchImpl: deps.fetchImpl,
+    execRunner: deps.execRunner
+  });
+
+  if (!ready.ok) {
+    throw new Error(ready.reason || 'LM Studio no tiene un modelo de visión disponible.');
+  }
+
+  // Extend timeout on cold-start after loading the model into VRAM
+  const timeoutMs = ready.wasLoadedNow ? 90000 : 45000;
+  const parsed = await callFn({
+    baseUrl: ready.baseUrl || lmConfig.url,
+    model: ready.model,
+    systemPrompt,
+    base64Data,
+    mimeType,
+    timeoutMs,
+    fetchImpl: deps.fetchImpl
+  });
+
+  return {
+    parsed,
+    modelUsed: ready.model,
+    wasAutoLoaded: Boolean(ready.wasLoadedNow)
+  };
+}
+
+/**
+ * Analyzes a receipt image or PDF using the configured Vision provider (Gemini or LM Studio)
+ * with optional automatic fallback between providers.
+ */
+export async function parseReceiptWithGemini({ imageBuffer, mimeType, customApiKey = null, deps = {} }) {
+  const visionProvider = deps.visionProvider || getSettingValue('vision_provider', 'gemini');
+  const fallbackEnabled = deps.fallbackEnabled !== undefined
+    ? Boolean(deps.fallbackEnabled)
+    : getSettingValue('vision_fallback_enabled', '1') !== '0';
+
+  const lmConfig = {
+    url: deps.lmStudioUrl || getSettingValue('lmstudio_url', DEFAULT_LMSTUDIO_URL),
+    model: deps.lmStudioModel !== undefined ? deps.lmStudioModel : getSettingValue('lmstudio_model', ''),
+    autoLoad: deps.lmStudioAutoLoad !== undefined
+      ? Boolean(deps.lmStudioAutoLoad)
+      : getSettingValue('lmstudio_auto_load', '1') !== '0',
+    ttlSeconds: Number(deps.lmStudioTtlSeconds || getSettingValue('lmstudio_ttl_seconds', String(DEFAULT_LMSTUDIO_TTL_SECONDS))) || DEFAULT_LMSTUDIO_TTL_SECONDS
+  };
+
+  let apiKey = customApiKey;
+  if (!apiKey) {
+    apiKey = getSettingValue('gemini_api_key', null);
+  }
+  if (!apiKey) {
+    apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || null;
+  }
+
+  const configuredGeminiModel = deps.geminiModel || getSettingValue('gemini_model', DEFAULT_GEMINI_VISION_MODEL);
+
+  // Fetch categories and subdivisions from DB to provide context to the vision model
+  let categoriesContext = '';
+  try {
+    const subdivisions = db.prepare(
+      'SELECT s.*, c.name as category_name, c.type as category_type FROM subdivisions s JOIN categories c ON s.category_id = c.id'
+    ).all();
+    categoriesContext = subdivisions
+      .map((s) => `[${s.category_type.toUpperCase()}] Categoría: "${s.category_name}" -> Subdivisión: "${s.name}" (subdivision_id: ${s.id}, category_id: ${s.category_id})`)
+      .join('\n');
+  } catch {
+    categoriesContext = '';
+  }
+
+  const systemPrompt = buildReceiptPrompt(categoriesContext);
+  const base64Data = imageBuffer.toString('base64');
+  const isPdf = mimeType === 'application/pdf';
+
+  const geminiRunner = deps.runGeminiVision || runGeminiVision;
+
+  // Primary route: LM Studio local
+  if (visionProvider === 'lmstudio') {
+    let lmError = null;
+    if (!isPdf) {
+      try {
+        const res = await runLmStudioVision({ base64Data, mimeType, systemPrompt, lmConfig, deps });
+        return {
+          success: true,
+          needsApiKey: false,
+          provider_used: 'lmstudio',
+          model_used: res.modelUsed,
+          fallback_used: false,
+          auto_loaded: res.wasAutoLoaded,
+          extracted: normalizeExtractedReceipt(res.parsed)
+        };
+      } catch (err) {
+        lmError = err;
+        console.warn('LM Studio vision failed:', err.message);
+      }
+    } else {
+      lmError = new Error('LM Studio no soporta archivos PDF directos.');
+    }
+
+    // Fallback to Gemini if allowed and key exists
+    if (fallbackEnabled && apiKey) {
+      try {
+        const gemRes = await geminiRunner({
+          apiKey,
+          base64Data,
+          mimeType,
+          systemPrompt,
+          configuredModel: configuredGeminiModel
+        });
+        return {
+          success: true,
+          needsApiKey: false,
+          provider_used: 'gemini',
+          model_used: gemRes.modelUsed,
+          fallback_used: true,
+          fallback_reason: lmError.message,
+          extracted: normalizeExtractedReceipt(gemRes.parsed)
+        };
+      } catch (gemErr) {
+        return {
+          success: false,
+          error: `${lmError.message} | Respaldo Gemini también falló: ${gemErr.message}`,
+          message: `Error en LM Studio (${lmError.message}) y en respaldo Gemini (${gemErr.message}).`
+        };
+      }
+    }
+
+    return {
+      success: false,
+      error: lmError.message,
+      message: isPdf && !apiKey
+        ? 'LM Studio solo analiza imágenes (JPG, PNG, WEBP). Configurá una Gemini API Key en Configuración para habilitar respaldo automático en PDFs.'
+        : `No se pudo analizar con LM Studio: ${lmError.message}`
+    };
+  }
+
+  // Primary route: Gemini API
+  if (!apiKey) {
+    // If Gemini has no key, allow fallback to LM Studio for images when enabled
+    if (fallbackEnabled && !isPdf) {
+      try {
+        const lmRes = await runLmStudioVision({ base64Data, mimeType, systemPrompt, lmConfig, deps });
+        return {
+          success: true,
+          needsApiKey: false,
+          provider_used: 'lmstudio',
+          model_used: lmRes.modelUsed,
+          fallback_used: true,
+          fallback_reason: 'Gemini API Key no configurada',
+          auto_loaded: lmRes.wasAutoLoaded,
+          extracted: normalizeExtractedReceipt(lmRes.parsed)
+        };
+      } catch {
+        // Fall through to guided API key prompt
+      }
+    }
+    return buildMissingKeyMockResponse();
+  }
 
   try {
-    const ai = new GoogleGenAI({ apiKey });
-
-    // Model selection: default to gemini-3.6-flash (current free-tier Flash model per Google AI Studio)
-    let modelName = 'gemini-3.6-flash';
-    try {
-      const modelRow = db.prepare("SELECT value FROM settings WHERE key = 'gemini_model'").get();
-      if (modelRow && modelRow.value && modelRow.value.trim()) {
-        modelName = modelRow.value.trim();
-      }
-    } catch (_) {}
-
-    let rawText = '';
-    let lastError = null;
-
-    // 1. Primary: Use the Interactions API with gemini-3.6-flash (or configured model)
-    try {
-      console.log(`Analyzing receipt with Gemini Interactions API (${modelName})...`);
-      const isPdf = mimeType === 'application/pdf';
-      const inputContent = isPdf
-        ? { type: 'document', data: base64Data, mime_type: 'application/pdf' }
-        : { type: 'image', data: base64Data, mime_type: mimeType || 'image/jpeg' };
-
-      const response = await ai.interactions.create({
-        model: modelName,
-        input: [
-          { type: 'text', text: systemPrompt },
-          inputContent
-        ]
-      });
-      rawText = response.output_text || (Array.isArray(response.outputs) ? response.outputs.map(o => o.text || '').join('\n') : '');
-    } catch (interactionErr) {
-      console.warn('ai.interactions.create failed:', interactionErr.message);
-      lastError = interactionErr;
-    }
-
-    // 2. Fallback: If interactions API call failed, try generateContent
-    if (!rawText) {
-      const fallbackModels = [modelName, 'gemini-3.6-flash', 'gemini-2.5-flash'];
-      const tried = new Set();
-      for (const fallback of fallbackModels) {
-        if (tried.has(fallback)) continue;
-        tried.add(fallback);
-        try {
-          console.log(`Attempting fallback generateContent with model: ${fallback}...`);
-          const response = await ai.models.generateContent({
-            model: fallback,
-            contents: [
-              {
-                role: 'user',
-                parts: [
-                  { text: systemPrompt },
-                  { inlineData: { data: base64Data, mimeType: mimeType || 'image/jpeg' } }
-                ]
-              }
-            ]
-          });
-          rawText = response.text || '';
-          if (rawText) {
-            console.log(`Successfully generated content using model: ${fallback}`);
-            break;
-          }
-        } catch (genErr) {
-          console.warn(`generateContent failed with ${fallback}:`, genErr.message);
-          lastError = genErr;
-        }
-      }
-    }
-
-    if (!rawText) {
-      throw new Error(lastError ? lastError.message : 'No se pudo procesar la imagen con Gemini.');
-    }
-
-    // Clean JSON response (strip ```json if present)
-    const jsonMatch = rawText.match(/\{[\s\S]*\}/);
-    if (!jsonMatch) {
-      throw new Error('No se pudo extraer una estructura JSON válida de la respuesta del modelo: ' + rawText);
-    }
-
-    const parsed = JSON.parse(jsonMatch[0]);
+    const gemRes = await geminiRunner({
+      apiKey,
+      base64Data,
+      mimeType,
+      systemPrompt,
+      configuredModel: configuredGeminiModel
+    });
     return {
       success: true,
       needsApiKey: false,
-      extracted: {
-        type: parsed.type === 'ingreso' ? 'ingreso' : 'gasto',
-        amount: Number(parsed.amount) || 0,
-        currency: parsed.currency || 'ARS',
-        date: parsed.date || new Date().toISOString().split('T')[0],
-        time: parsed.time || null,
-        description: parsed.description || 'Gasto registrado',
-        payment_method: parsed.payment_method || 'Mercado Pago',
-        category_id: parsed.category_id || null,
-        subdivision_id: parsed.subdivision_id || null,
-        suggested_category: parsed.suggested_category || '',
-        suggested_subdivision: parsed.suggested_subdivision || '',
-        is_microexpense: Boolean(parsed.is_microexpense),
-        notes: parsed.notes || ''
-      }
+      provider_used: 'gemini',
+      model_used: gemRes.modelUsed,
+      fallback_used: false,
+      extracted: normalizeExtractedReceipt(gemRes.parsed)
     };
-  } catch (err) {
-    console.error('Error invoking Gemini API:', err);
+  } catch (gemErr) {
+    console.warn('Gemini vision failed:', gemErr.message);
+
+    // Fallback to LM Studio for images if enabled
+    if (fallbackEnabled && !isPdf) {
+      try {
+        const lmRes = await runLmStudioVision({ base64Data, mimeType, systemPrompt, lmConfig, deps });
+        return {
+          success: true,
+          needsApiKey: false,
+          provider_used: 'lmstudio',
+          model_used: lmRes.modelUsed,
+          fallback_used: true,
+          fallback_reason: gemErr.message,
+          auto_loaded: lmRes.wasAutoLoaded,
+          extracted: normalizeExtractedReceipt(lmRes.parsed)
+        };
+      } catch (lmErr) {
+        return {
+          success: false,
+          error: `Gemini falló (${gemErr.message}) y respaldo LM Studio también (${lmErr.message})`,
+          message: `Error al comunicarse con Gemini (${gemErr.message}) y respaldo LM Studio (${lmErr.message}).`
+        };
+      }
+    }
+
     return {
       success: false,
-      error: err.message,
-      message: 'Error al comunicarse con Gemini: ' + err.message
+      error: gemErr.message,
+      message: 'Error al comunicarse con Gemini: ' + gemErr.message
     };
   }
 }

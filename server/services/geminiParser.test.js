@@ -1,0 +1,376 @@
+import { describe, it, afterEach } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import {
+  normalizeLocalLmStudioUrl,
+  parseNvidiaSmiOutput,
+  parseEstimatedVramMb,
+  ensureLmStudioVisionModelLoaded
+} from './lmStudioVision.js';
+import { parseReceiptWithGemini } from './geminiParser.js';
+import { processTelegramReceiptFile } from './telegramBot.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const uploadsDir = path.resolve(__dirname, '../../uploads');
+
+describe('LM Studio Vision & VRAM Guardrails', () => {
+  it('normalizes valid localhost URLs and rejects external hosts', () => {
+    assert.equal(normalizeLocalLmStudioUrl('http://127.0.0.1:1234'), 'http://127.0.0.1:1234/v1');
+    assert.equal(
+      normalizeLocalLmStudioUrl('http://localhost:1234/v1/chat/completions'),
+      'http://localhost:1234/v1'
+    );
+    assert.throws(() => normalizeLocalLmStudioUrl('https://api.evil.com/v1'), /localhost o 127\.0\.0\.1/i);
+  });
+
+  it('parses nvidia-smi and lms estimate-only outputs accurately', () => {
+    const vram = parseNvidiaSmiOutput('NVIDIA GeForce RTX 3080, 10240, 1289, 8765\n');
+    assert.deepEqual(vram, {
+      available: true,
+      gpuName: 'NVIDIA GeForce RTX 3080',
+      totalMb: 10240,
+      freeMb: 1289,
+      usedMb: 8765,
+      source: 'nvidia-smi'
+    });
+
+    assert.equal(parseEstimatedVramMb('Estimated GPU Memory:   7.49 GiB'), 7670);
+    assert.equal(parseEstimatedVramMb('Estimated GPU Memory: 512 MiB'), 512);
+  });
+
+  it('reuses already-loaded VLM model without calling lms load', async () => {
+    let cliCalled = false;
+    const fakeFetch = async (url) => {
+      if (url.endsWith('/api/v0/models')) {
+        return {
+          ok: true,
+          json: async () => ({
+            data: [
+              { id: 'google/gemma-4-12b-qat', type: 'vlm', state: 'loaded' }
+            ]
+          })
+        };
+      }
+      throw new Error('Unexpected fetch: ' + url);
+    };
+    const fakeExec = async () => {
+      cliCalled = true;
+      return { stdout: '[]', stderr: '' };
+    };
+
+    const res = await ensureLmStudioVisionModelLoaded({
+      baseUrl: 'http://127.0.0.1:1234/v1',
+      fetchImpl: fakeFetch,
+      execRunner: fakeExec
+    });
+
+    assert.equal(res.ok, true);
+    assert.equal(res.model, 'google/gemma-4-12b-qat');
+    assert.equal(res.wasLoadedNow, false);
+    assert.equal(cliCalled, true); // Only lms ls --json, never lms load
+  });
+
+  it('blocks auto-load when free VRAM is insufficient for estimated model size', async () => {
+    const executedArgs = [];
+    const fakeFetch = async (url) => {
+      if (url.endsWith('/api/v0/models')) {
+        return {
+          ok: true,
+          json: async () => ({
+            data: [
+              { id: 'google/gemma-4-12b-qat', type: 'vlm', state: 'not-loaded' }
+            ]
+          })
+        };
+      }
+      return { ok: false };
+    };
+    const fakeExec = async (cmd, args) => {
+      executedArgs.push({ cmd, args });
+      if (cmd.includes('nvidia-smi')) {
+        return { stdout: 'NVIDIA GeForce RTX 3080, 10240, 1289, 8765\n', stderr: '' };
+      }
+      if (args.includes('ls')) {
+        return {
+          stdout: JSON.stringify([{ modelKey: 'google/gemma-4-12b-qat', vision: true, sizeBytes: 7151067268 }]),
+          stderr: ''
+        };
+      }
+      if (args.includes('--estimate-only')) {
+        return {
+          stdout: 'Estimated GPU Memory:   7.49 GiB\nEstimate: This model may be loaded.',
+          stderr: ''
+        };
+      }
+      throw new Error('Should NOT call lms load when VRAM is insufficient!');
+    };
+
+    const res = await ensureLmStudioVisionModelLoaded({
+      baseUrl: 'http://127.0.0.1:1234/v1',
+      autoLoad: true,
+      fetchImpl: fakeFetch,
+      execRunner: fakeExec
+    });
+
+    assert.equal(res.ok, false);
+    assert.match(res.reason, /VRAM insuficiente/i);
+    assert.equal(executedArgs.some((c) => c.args.includes('load') && !c.args.includes('--estimate-only')), false);
+  });
+
+  it('auto-loads model with --ttl when free VRAM is sufficient', async () => {
+    const loadCalls = [];
+    const fakeFetch = async () => ({
+      ok: true,
+      json: async () => ({
+        data: [{ id: 'google/gemma-4-12b-qat', type: 'vlm', state: 'not-loaded' }]
+      })
+    });
+    const fakeExec = async (cmd, args) => {
+      if (cmd.includes('nvidia-smi')) {
+        return { stdout: 'NVIDIA GeForce RTX 3080, 10240, 9200, 1040\n', stderr: '' };
+      }
+      if (args.includes('ls')) {
+        return {
+          stdout: JSON.stringify([{ modelKey: 'google/gemma-4-12b-qat', vision: true, sizeBytes: 7151067268 }]),
+          stderr: ''
+        };
+      }
+      if (args.includes('--estimate-only')) {
+        return { stdout: 'Estimated GPU Memory:   7.49 GiB', stderr: '' };
+      }
+      if (args[0] === 'load') {
+        loadCalls.push(args);
+        return { stdout: 'Model loaded', stderr: '' };
+      }
+      return { stdout: '', stderr: '' };
+    };
+
+    const res = await ensureLmStudioVisionModelLoaded({
+      baseUrl: 'http://127.0.0.1:1234/v1',
+      autoLoad: true,
+      ttlSeconds: 300,
+      fetchImpl: fakeFetch,
+      execRunner: fakeExec
+    });
+
+    assert.equal(res.ok, true);
+    assert.equal(res.model, 'google/gemma-4-12b-qat');
+    assert.equal(res.wasLoadedNow, true);
+    assert.equal(loadCalls.length, 1);
+    assert.ok(loadCalls[0].includes('--ttl'));
+    assert.ok(loadCalls[0].includes('300'));
+  });
+});
+
+describe('Receipt Vision Routing & Fallback (Gemini <-> LM Studio)', () => {
+  const sampleBuf = Buffer.from('fake-image-bytes');
+
+  it('uses LM Studio when configured as primary for images', async () => {
+    const res = await parseReceiptWithGemini({
+      imageBuffer: sampleBuf,
+      mimeType: 'image/png',
+      deps: {
+        visionProvider: 'lmstudio',
+        fallbackEnabled: true,
+        ensureLmStudioVisionModelLoaded: async () => ({
+          ok: true,
+          model: 'google/gemma-4-12b-qat',
+          wasLoadedNow: false,
+          baseUrl: 'http://127.0.0.1:1234/v1'
+        }),
+        callLmStudioVision: async () => ({
+          type: 'gasto',
+          amount: 14500.5,
+          currency: 'ARS',
+          date: '2026-11-15',
+          description: 'Farmacity',
+          payment_method: 'Mercado Pago'
+        }),
+        runGeminiVision: async () => {
+          throw new Error('Gemini should not be called');
+        }
+      }
+    });
+
+    assert.equal(res.success, true);
+    assert.equal(res.provider_used, 'lmstudio');
+    assert.equal(res.model_used, 'google/gemma-4-12b-qat');
+    assert.equal(res.fallback_used, false);
+    assert.equal(res.extracted.amount, 14500.5);
+  });
+
+  it('skips LM Studio and falls back to Gemini directly for PDF files', async () => {
+    let lmCalled = false;
+    const res = await parseReceiptWithGemini({
+      imageBuffer: sampleBuf,
+      mimeType: 'application/pdf',
+      customApiKey: 'AIzaTestKey123456',
+      deps: {
+        visionProvider: 'lmstudio',
+        fallbackEnabled: true,
+        ensureLmStudioVisionModelLoaded: async () => {
+          lmCalled = true;
+          return { ok: true };
+        },
+        runGeminiVision: async () => ({
+          modelUsed: 'gemini-flash-latest',
+          parsed: {
+            type: 'gasto',
+            amount: 82000,
+            currency: 'ARS',
+            description: 'Edenor'
+          }
+        })
+      }
+    });
+
+    assert.equal(lmCalled, false);
+    assert.equal(res.success, true);
+    assert.equal(res.provider_used, 'gemini');
+    assert.equal(res.fallback_used, true);
+    assert.equal(res.extracted.description, 'Edenor');
+  });
+
+  it('falls back from Gemini to LM Studio when Gemini fails on an image', async () => {
+    const res = await parseReceiptWithGemini({
+      imageBuffer: sampleBuf,
+      mimeType: 'image/jpeg',
+      customApiKey: 'AIzaTestKey123456',
+      deps: {
+        visionProvider: 'gemini',
+        fallbackEnabled: true,
+        runGeminiVision: async () => {
+          throw new Error('429 Resource Exhausted');
+        },
+        ensureLmStudioVisionModelLoaded: async () => ({
+          ok: true,
+          model: 'google/gemma-4-e4b',
+          wasLoadedNow: true,
+          baseUrl: 'http://127.0.0.1:1234/v1'
+        }),
+        callLmStudioVision: async () => ({
+          type: 'gasto',
+          amount: 3200,
+          currency: 'ARS',
+          description: 'Café Martínez',
+          is_microexpense: true
+        })
+      }
+    });
+
+    assert.equal(res.success, true);
+    assert.equal(res.provider_used, 'lmstudio');
+    assert.equal(res.fallback_used, true);
+    assert.equal(res.auto_loaded, true);
+    assert.equal(res.extracted.amount, 3200);
+  });
+});
+
+describe('Telegram Receipt Error & Currency Handling', () => {
+  const createdFiles = [];
+
+  afterEach(() => {
+    for (const f of createdFiles) {
+      try {
+        if (fs.existsSync(f)) fs.unlinkSync(f);
+      } catch {}
+    }
+    createdFiles.length = 0;
+  });
+
+  it('does not insert a $0 transaction when AI parsing fails', async () => {
+    const sentMessages = [];
+    let insertCalled = false;
+
+    await processTelegramReceiptFile({
+      token: 'fake-token',
+      chatId: '12345',
+      fileId: 'file-1',
+      ext: '.pdf',
+      effectiveMime: 'application/pdf',
+      messageDateInfo: { date: '2026-11-15', time: '21:50' },
+      fallbackDescription: 'Factura PDF',
+      errorLabel: 'el comprobante',
+      deps: {
+        sendTelegramMessage: async (_t, _c, text) => {
+          sentMessages.push(text);
+        },
+        callTelegram: async () => ({ ok: true, result: { file_path: 'docs/factura.pdf' } }),
+        fetchImpl: async () => ({ arrayBuffer: async () => Buffer.from('pdf-bytes') }),
+        parseReceiptWithGemini: async () => ({
+          success: false,
+          message: 'LM Studio no soporta PDFs y no hay Gemini API Key.'
+        }),
+        insertTransaction: (tx) => {
+          insertCalled = true;
+          return tx;
+        }
+      }
+    });
+
+    assert.equal(insertCalled, false);
+    assert.ok(sentMessages.some((m) => m.includes('No se pudo procesar el comprobante')));
+    // Cleanup uploaded test file if any was created during the run
+    if (fs.existsSync(uploadsDir)) {
+      for (const name of fs.readdirSync(uploadsDir)) {
+        if (name.startsWith('comprobante-tg-')) {
+          const full = path.join(uploadsDir, name);
+          const stat = fs.statSync(full);
+          if (Date.now() - stat.mtimeMs < 15000) createdFiles.push(full);
+        }
+      }
+    }
+  });
+
+  it('passes extracted USD currency through to insertTransaction', async () => {
+    let insertedPayload = null;
+    const sentMessages = [];
+
+    await processTelegramReceiptFile({
+      token: 'fake-token',
+      chatId: '12345',
+      fileId: 'file-2',
+      ext: '.jpg',
+      effectiveMime: 'image/jpeg',
+      messageDateInfo: { date: '2026-11-15', time: '21:55' },
+      fallbackDescription: 'Comprobante USD',
+      errorLabel: 'la imagen',
+      deps: {
+        sendTelegramMessage: async (_t, _c, text) => {
+          sentMessages.push(text);
+        },
+        callTelegram: async () => ({ ok: true, result: { file_path: 'photos/ticket.jpg' } }),
+        fetchImpl: async () => ({ arrayBuffer: async () => Buffer.from('jpg-bytes') }),
+        parseReceiptWithGemini: async () => ({
+          success: true,
+          provider_used: 'lmstudio',
+          model_used: 'google/gemma-4-12b-qat',
+          fallback_used: false,
+          extracted: {
+            type: 'gasto',
+            amount: 49.99,
+            currency: 'USD',
+            date: '2026-11-15',
+            time: '21:55',
+            description: 'AWS Hosting',
+            payment_method: 'Tarjeta USD'
+          }
+        }),
+        insertTransaction: (tx) => {
+          insertedPayload = tx;
+          createdFiles.push(path.resolve(__dirname, '../..', tx.receipt_url.replace(/^\//, '')));
+          return { id: 999, ...tx };
+        }
+      }
+    });
+
+    assert.ok(insertedPayload);
+    assert.equal(insertedPayload.currency, 'USD');
+    assert.equal(insertedPayload.amount, 49.99);
+    assert.ok(sentMessages.some((m) => m.includes('Procesado localmente con google/gemma-4-12b-qat')));
+  });
+});
