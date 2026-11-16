@@ -123,7 +123,9 @@ Control-Financiero-AntiGravity/
 │   │   │   └── llmAdapter.js       # Re-export canónico del adaptador LLM
 │   │   ├── fx.js                   # Conversiones de moneda y dólar promedio (lógica pura desacoplada)
 │   │   ├── fx.test.js              # Tests unitarios de conversiones FX y dólar promedio
-│   │   ├── geminiParser.js         # Integración y prompts con el SDK de Google Gemini
+│   │   ├── geminiParser.js         # Orquestador OCR de comprobantes (Gemini Vision API y LM Studio local con fallback bidireccional automático)
+│   │   ├── geminiParser.test.js    # Tests unitarios de LM Studio Vision, guardia de VRAM, ruteo/fallback Gemini↔LM Studio y manejo de errores/moneda en Telegram
+│   │   ├── lmStudioVision.js       # Cliente local de LM Studio Vision (/v1/chat/completions, /api/v0/models), guardia de VRAM (nvidia-smi/rocm-smi + lms --estimate-only) y auto-carga con --ttl
 │   │   ├── ibkrFlex.js             # Parser y normalizador de extractos CSV de Interactive Brokers (Activity Flex Query)
 │   │   ├── ibkrFlex.test.js        # Tests unitarios del parser de Flex Query de IBKR
 │   │   ├── marketData/             # Clientes desacoplados para proveedores externos de datos de mercado
@@ -393,8 +395,9 @@ Base de datos SQLite secundaria e independiente (`data/market_fundamentals.db`),
 - `POST /api/ai/parse-base64`: Procesa una imagen en base64 (capturas pegadas con <kbd>Ctrl</kbd> + <kbd>V</kbd>).
 
 ### G. Configuración y Copias de Seguridad (`server/routes/settings.js`)
-- `GET /api/settings`: Obtiene configuración (con API key y token de Telegram enmascarados por seguridad, y configuración de Whisper con defaults autodetectados y `whisper_custom_prompt`).
-- `POST /api/settings`: Actualiza moneda, umbral de gasto hormiga, clave de Gemini, credenciales de Telegram (`telegram_bot_token`, `telegram_chat_id`, `telegram_bot_enabled`) y parámetros de Whisper (`whisper_exe_path`, `whisper_model_path`, `whisper_device_id`, `whisper_backend`, `whisper_threads`, `whisper_enabled`, `whisper_custom_prompt`), aplicando reinicio en caliente del bot en segundo plano.
+- `GET /api/settings`: Obtiene configuración (con API key y token de Telegram enmascarados por seguridad, parámetros de Visión OCR `vision_provider`/`lmstudio_*`/`gemini_model`/`vision_fallback_enabled` y configuración de Whisper con defaults autodetectados y `whisper_custom_prompt`).
+- `POST /api/settings`: Actualiza moneda, umbral de gasto hormiga, clave y modelo de Gemini, motor OCR (`vision_provider`, `lmstudio_url`, `lmstudio_model`, `lmstudio_auto_load`, `lmstudio_ttl_seconds`, `vision_fallback_enabled`), credenciales de Telegram (`telegram_bot_token`, `telegram_chat_id`, `telegram_bot_enabled`) y parámetros de Whisper (`whisper_exe_path`, `whisper_model_path`, `whisper_device_id`, `whisper_backend`, `whisper_threads`, `whisper_enabled`, `whisper_custom_prompt`), aplicando reinicio en caliente del bot en segundo plano.
+- `GET /api/settings/lmstudio/diagnostics`: Consulta en vivo el servidor local de LM Studio (`/api/v0/models` y `lms ls --json`), lista modelos VLM disponibles/en VRAM y mide la VRAM libre de la GPU (`nvidia-smi` / `rocm-smi`).
 - `GET /api/settings/telegram/status`: Devuelve el estado en tiempo real del servicio de bot de Telegram (`isRunning`, `isEnabled`, `hasToken`, `hasChatId`, `username`, `botName`, `lastError`).
 - `POST /api/settings/telegram/test`: Valida un token contra la API oficial de Telegram (`getMe`) devolviendo el nombre y usuario del bot sin guardar cambios en la base de datos.
 - `GET /api/settings/whisper/diagnostics`: Ejecuta diagnóstico en caliente de Whisper CLI y FFmpeg. Detecta binarios, valida el modelo .bin, detecta aceleradores GPU Vulkan disponibles (AMD/NVIDIA/Intel), devuelve `activePrompt` dinámico y dispositivos utilizables o capacidades de CPU.
