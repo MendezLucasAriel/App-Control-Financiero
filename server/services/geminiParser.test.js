@@ -8,7 +8,8 @@ import {
   normalizeLocalLmStudioUrl,
   parseNvidiaSmiOutput,
   parseEstimatedVramMb,
-  ensureLmStudioVisionModelLoaded
+  ensureLmStudioVisionModelLoaded,
+  callLmStudioVision
 } from './lmStudioVision.js';
 import { parseReceiptWithGemini } from './geminiParser.js';
 import { processTelegramReceiptFile, sendTelegramMessage } from './telegramBot.js';
@@ -403,5 +404,56 @@ describe('Telegram Receipt Error & Currency Handling', () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+
+  it('callLmStudioVision disables reasoning_effort, retries without it on HTTP 400, and detects length exhaustion', async () => {
+    const sentBodies = [];
+    const parsed = await callLmStudioVision({
+      baseUrl: 'http://127.0.0.1:1234/v1',
+      model: 'google/gemma-4-12b-qat',
+      systemPrompt: 'Extract receipt',
+      base64Data: 'ZmFrZQ==',
+      fetchImpl: async (_url, init) => {
+        const body = JSON.parse(init.body);
+        sentBodies.push(body);
+        if (body.reasoning_effort !== undefined) {
+          return {
+            ok: false,
+            status: 400,
+            statusText: 'Bad Request',
+            text: async () => 'Unsupported field: reasoning_effort'
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            choices: [{ finish_reason: 'stop', message: { content: '{"amount": 1500, "description": "Café"}' } }]
+          })
+        };
+      }
+    });
+
+    assert.equal(sentBodies.length, 2);
+    assert.equal(sentBodies[0].reasoning_effort, 'none');
+    assert.equal(sentBodies[1].reasoning_effort, undefined);
+    assert.equal(parsed.amount, 1500);
+
+    await assert.rejects(
+      () => callLmStudioVision({
+        baseUrl: 'http://127.0.0.1:1234/v1',
+        model: 'google/gemma-4-12b-qat',
+        systemPrompt: 'Extract receipt',
+        base64Data: 'ZmFrZQ==',
+        fetchImpl: async () => ({
+          ok: true,
+          status: 200,
+          json: async () => ({
+            choices: [{ finish_reason: 'length', message: { content: '' } }]
+          })
+        })
+      }),
+      /agotó los tokens de contexto/i
+    );
   });
 });

@@ -7,7 +7,7 @@ import {
   callLmStudioVision
 } from './lmStudioVision.js';
 
-export const DEFAULT_GEMINI_VISION_MODEL = 'gemini-flash-latest';
+export const DEFAULT_GEMINI_VISION_MODEL = 'gemini-3.8-flash';
 
 function getSettingValue(key, defaultValue = null) {
   try {
@@ -121,10 +121,15 @@ async function runGeminiVision({ apiKey, base64Data, mimeType, systemPrompt, con
     lastError = interactionErr;
   }
 
-  // 2. Fallback: generateContent with current Flash models
+  // 2. Fallback: generateContent with active Flash models (avoid restricted 2.5 models)
   if (!rawText) {
-    const fallbackModels = [primaryModel, 'gemini-flash-latest', 'gemini-2.5-flash']
-      .filter((m, idx, arr) => m && arr.indexOf(m) === idx);
+    const fallbackModels = [
+      primaryModel,
+      'gemini-3.8-flash',
+      'gemini-3.6-flash',
+      'gemini-3.5-flash-lite',
+      'gemini-flash-latest'
+    ].filter((m, idx, arr) => m && arr.indexOf(m) === idx);
     for (const fallback of fallbackModels) {
       try {
         console.log(`Attempting fallback generateContent with model: ${fallback}...`);

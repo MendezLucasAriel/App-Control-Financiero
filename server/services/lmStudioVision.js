@@ -9,7 +9,7 @@ const execFileAsync = promisify(execFile);
 
 export const DEFAULT_LMSTUDIO_URL = 'http://127.0.0.1:1234/v1';
 export const DEFAULT_LMSTUDIO_TTL_SECONDS = 300;
-export const DEFAULT_LMSTUDIO_CONTEXT = 4096;
+export const DEFAULT_LMSTUDIO_CONTEXT = 6144;
 export const DEFAULT_VRAM_SAFETY_MARGIN_MB = 768;
 
 /**
@@ -496,31 +496,48 @@ export async function callLmStudioVision({
   const url = `${normalizedBase}/chat/completions`;
   const effectiveMime = mimeType && mimeType.startsWith('image/') ? mimeType : 'image/jpeg';
 
-  const body = {
-    model,
-    temperature: 0.1,
-    messages: [
-      {
-        role: 'user',
-        content: [
-          { type: 'text', text: systemPrompt },
-          {
-            type: 'image_url',
-            image_url: {
-              url: `data:${effectiveMime};base64,${base64Data}`
+  const buildBody = (includeReasoningEffort) => {
+    const payload = {
+      model,
+      temperature: 0.1,
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: systemPrompt },
+            {
+              type: 'image_url',
+              image_url: {
+                url: `data:${effectiveMime};base64,${base64Data}`
+              }
             }
-          }
-        ]
-      }
-    ]
+          ]
+        }
+      ]
+    };
+    // Prevent reasoning models (e.g. Gemma 4) from burning context window tokens before emitting JSON
+    if (includeReasoningEffort) {
+      payload.reasoning_effort = 'none';
+    }
+    return payload;
   };
 
-  const response = await fetchImpl(url, {
+  const postCompletion = (payload) => fetchImpl(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+    body: JSON.stringify(payload),
     signal: AbortSignal.timeout(timeoutMs)
   });
+
+  let response = await postCompletion(buildBody(true));
+  if (!response.ok && response.status === 400) {
+    const firstErrText = await response.text().catch(() => '');
+    if (/reasoning/i.test(firstErrText)) {
+      response = await postCompletion(buildBody(false));
+    } else {
+      throw new Error(`LM Studio HTTP 400: ${firstErrText || response.statusText}`);
+    }
+  }
 
   if (!response.ok) {
     const errText = await response.text().catch(() => '');
@@ -528,8 +545,13 @@ export async function callLmStudioVision({
   }
 
   const data = await response.json();
-  const rawText = data?.choices?.[0]?.message?.content || '';
+  const choice = data?.choices?.[0] || {};
+  const msg = choice.message || {};
+  const rawText = msg.content || msg.reasoning_content || msg.reasoning || '';
   if (!rawText) {
+    if (choice.finish_reason === 'length') {
+      throw new Error('LM Studio agotó los tokens de contexto antes de emitir el JSON. Aumentá Context Length a 6144+.');
+    }
     throw new Error('LM Studio devolvió una respuesta vacía.');
   }
 
