@@ -10,7 +10,7 @@ import {
   ExternalLink,
   Key
 } from 'lucide-react';
-import { uploadReceiptFile, createTransaction, saveSettings } from '../services/api';
+import { uploadReceiptFile, createTransaction, saveSettings, fetchCreditCards } from '../services/api';
 import { getTodayLocalDate, getCurrentLocalTime } from '../utils/format';
 import AccountSelect from './accounts/AccountSelect';
 
@@ -36,6 +36,8 @@ export default function SmartUploadModal({ isOpen, onClose, categories, onTransa
   const [formDescription, setFormDescription] = useState('');
   const [formPaymentMethod, setFormPaymentMethod] = useState('Mercado Pago');
   const [formAccountId, setFormAccountId] = useState('');
+  const [creditCards, setCreditCards] = useState([]);
+  const [paymentWarning, setPaymentWarning] = useState(null);
   const [formCategoryId, setFormCategoryId] = useState('');
   const [formSubdivisionId, setFormSubdivisionId] = useState('');
   const [formIsMicroexpense, setFormIsMicroexpense] = useState(false);
@@ -52,8 +54,20 @@ export default function SmartUploadModal({ isOpen, onClose, categories, onTransa
     setFormDate(extracted.date || getTodayLocalDate());
     setFormTime(extracted.time || getCurrentLocalTime());
     setFormDescription(extracted.description || '');
-    setFormPaymentMethod(extracted.payment_method || 'Mercado Pago');
-    setFormAccountId('');
+    const isPaymentIdentified = Boolean(extracted.payment_method_identified && extracted.payment_method);
+    if (isPaymentIdentified) {
+      setFormPaymentMethod(extracted.payment_method);
+      setFormAccountId(extracted.account_id ? String(extracted.account_id) : '');
+      setPaymentWarning(null);
+    } else {
+      setFormPaymentMethod('');
+      setFormAccountId('');
+      setPaymentWarning(
+        extracted.raw_payment_method
+          ? `No se pudo identificar una tarjeta o medio de pago registrado (el comprobante decía "${extracted.raw_payment_method}"). Seleccioná tu cuenta o tarjeta:`
+          : 'No se pudo identificar la tarjeta o medio de pago del comprobante. Seleccioná tu cuenta o tarjeta:'
+      );
+    }
     setFormIsMicroexpense(Boolean(extracted.is_microexpense));
 
     // Match suggested category & subdivision with available categories
@@ -167,6 +181,12 @@ export default function SmartUploadModal({ isOpen, onClose, categories, onTransa
       setFormDate(getTodayLocalDate());
       setFormTime(getCurrentLocalTime());
       setFormAccountId('');
+      setPaymentWarning(null);
+      fetchCreditCards().then((res) => {
+        if (res?.success) {
+          setCreditCards((res.data || []).filter((c) => c.is_active !== 0));
+        }
+      }).catch(() => {});
     }
   }, [isOpen]);
 
@@ -212,6 +232,10 @@ export default function SmartUploadModal({ isOpen, onClose, categories, onTransa
     e.preventDefault();
     if (!formAmount || isNaN(formAmount) || Number(formAmount) <= 0) {
       setError('Por favor ingresa un monto válido.');
+      return;
+    }
+    if (!formPaymentMethod || !formPaymentMethod.trim()) {
+      setError('No se identificó el medio de pago. Seleccioná una cuenta o tarjeta antes de guardar.');
       return;
     }
 
@@ -474,24 +498,63 @@ export default function SmartUploadModal({ isOpen, onClose, categories, onTransa
 
                     <div>
                       <label className="block text-xs font-semibold text-slate-300 mb-1">
-                        Medio / Billetera
+                        Medio / Billetera *
                       </label>
                       <input
                         type="text"
+                        required
                         value={formPaymentMethod}
-                        onChange={(e) => setFormPaymentMethod(e.target.value)}
-                        placeholder="Mercado Pago, Ualá, Santander, etc."
-                        className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                        onChange={(e) => {
+                          setFormPaymentMethod(e.target.value);
+                          if (e.target.value.trim()) setPaymentWarning(null);
+                        }}
+                        placeholder="Seleccioná cuenta o tarjeta..."
+                        className={`w-full px-3 py-2 bg-slate-800 border rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500 ${
+                          paymentWarning ? 'border-amber-500/60' : 'border-slate-700'
+                        }`}
                       />
                     </div>
                     <AccountSelect
                       value={formAccountId}
                       onChange={(id, acc) => {
                         setFormAccountId(id);
-                        if (acc) setFormPaymentMethod(acc.name);
+                        if (acc) {
+                          setFormPaymentMethod(acc.name);
+                          setPaymentWarning(null);
+                        }
                       }}
                       className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
                     />
+                    {creditCards.length > 0 && (
+                      <div className="sm:col-span-2">
+                        <label className="block text-xs font-semibold text-slate-300 mb-1">
+                          Tarjeta de Crédito registrada (opcional)
+                        </label>
+                        <select
+                          value={creditCards.some((c) => c.name === formPaymentMethod) ? formPaymentMethod : ''}
+                          onChange={(e) => {
+                            const selectedName = e.target.value;
+                            if (selectedName) {
+                              setFormAccountId('');
+                              setFormPaymentMethod(selectedName);
+                              setPaymentWarning(null);
+                            }
+                          }}
+                          className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                        >
+                          <option value="">— Elegir tarjeta de crédito —</option>
+                          {creditCards.map((c) => (
+                            <option key={c.id} value={c.name}>{c.name}</option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                    {paymentWarning && (
+                      <div className="sm:col-span-2 flex items-start gap-2 text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-xl p-2.5">
+                        <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
+                        <span>{paymentWarning}</span>
+                      </div>
+                    )}
                   </div>
 
                   {/* Fecha & Hora */}

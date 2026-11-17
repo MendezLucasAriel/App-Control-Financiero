@@ -21,7 +21,230 @@ function getSettingValue(key, defaultValue = null) {
   return defaultValue;
 }
 
-function buildReceiptPrompt(categoriesContext) {
+const KNOWN_PAYMENT_ALIASES = [
+  { pattern: /\b(?:mp|mercado\s*pago)\b/i, candidates: ['mercado pago'] },
+  { pattern: /\b(?:uala)\b/i, candidates: ['uala'] },
+  { pattern: /\b(?:efectivo|cash)\b/i, candidates: ['efectivo', 'cash'] },
+  { pattern: /\b(?:lemon|lemon\s*cash)\b/i, candidates: ['lemon', 'lemon cash'] },
+  { pattern: /\b(?:galicia|banco\s*galicia)\b/i, candidates: ['banco galicia', 'galicia'] },
+  { pattern: /\b(?:santander|banco\s*santander)\b/i, candidates: ['banco santander', 'santander'] },
+  { pattern: /\b(?:bbva|banco\s*bbva|frances)\b/i, candidates: ['banco bbva', 'bbva'] },
+  { pattern: /\b(?:supervielle|banco\s*supervielle|superville)\b/i, candidates: ['supervielle', 'banco supervielle'] },
+  { pattern: /\b(?:macro|banco\s*macro)\b/i, candidates: ['banco macro', 'macro'] },
+  { pattern: /\b(?:nacion|banco\s*nacion)\b/i, candidates: ['banco nacion', 'nacion'] },
+  { pattern: /\b(?:provincia|banco\s*provincia)\b/i, candidates: ['banco provincia', 'provincia'] },
+  { pattern: /\b(?:brubank)\b/i, candidates: ['brubank'] },
+  { pattern: /\b(?:naranja\s*x|naranja)\b/i, candidates: ['naranja x', 'naranja'] },
+  { pattern: /\b(?:cuenta\s*dni)\b/i, candidates: ['cuenta dni'] },
+  { pattern: /\b(?:modo)\b/i, candidates: ['modo'] },
+  { pattern: /\b(?:personal\s*pay)\b/i, candidates: ['personal pay'] },
+  { pattern: /\b(?:prex)\b/i, candidates: ['prex'] },
+  { pattern: /\b(?:belo)\b/i, candidates: ['belo'] }
+];
+
+const CARD_BRAND_PATTERNS = [
+  { brand: 'visa', pattern: /\bvisa\b/i },
+  { brand: 'mastercard', pattern: /\b(?:mastercard|master)\b/i },
+  { brand: 'amex', pattern: /\b(?:amex|american\s*express)\b/i },
+  { brand: 'cabal', pattern: /\bcabal\b/i },
+  { brand: 'naranja', pattern: /\bnaranja\b/i }
+];
+
+function normalizePaymentLabel(str) {
+  return String(str || '')
+    .trim()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+}
+
+function escapeRegExpStr(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function loadRegisteredPaymentCatalog(dbInstance = db) {
+  let accounts = [];
+  let creditCards = [];
+  let mappings = [];
+  if (!dbInstance) return { accounts, creditCards, mappings };
+
+  try {
+    accounts = dbInstance.prepare('SELECT id, name, type FROM accounts WHERE is_active = 1 ORDER BY id ASC').all();
+  } catch {
+    accounts = [];
+  }
+  try {
+    creditCards = dbInstance.prepare('SELECT id, name, brand FROM credit_cards WHERE is_active = 1 ORDER BY id ASC').all();
+  } catch {
+    creditCards = [];
+  }
+  try {
+    mappings = dbInstance.prepare('SELECT payment_method, account_id FROM payment_method_accounts WHERE account_id IS NOT NULL').all();
+  } catch {
+    mappings = [];
+  }
+
+  return { accounts, creditCards, mappings };
+}
+
+export function buildPaymentMethodsPromptContext(dbInstance = db) {
+  const { accounts, creditCards, mappings } = loadRegisteredPaymentCatalog(dbInstance);
+  const lines = [];
+  for (const acc of accounts) {
+    lines.push(`- [CUENTA] "${acc.name}" (${acc.type || 'cuenta'})`);
+  }
+  for (const card of creditCards) {
+    lines.push(`- [TARJETA] "${card.name}"${card.brand ? ` (marca: ${card.brand})` : ''}`);
+  }
+  for (const m of mappings) {
+    const alreadyListed = accounts.some((a) => normalizePaymentLabel(a.name) === normalizePaymentLabel(m.payment_method)) ||
+      creditCards.some((c) => normalizePaymentLabel(c.name) === normalizePaymentLabel(m.payment_method));
+    if (!alreadyListed && m.payment_method) {
+      lines.push(`- [MEDIO] "${m.payment_method}"`);
+    }
+  }
+  return lines.join('\n');
+}
+
+/**
+ * Matches an AI-extracted payment method strictly against existing accounts, credit cards,
+ * or payment_method_accounts mappings. Never invents new/generic card names.
+ */
+export function resolveKnownPaymentMethod(rawMethod, dbInstance = db) {
+  const cleanRaw = rawMethod !== undefined && rawMethod !== null ? String(rawMethod).trim() : '';
+  const normRaw = normalizePaymentLabel(cleanRaw);
+  if (!normRaw || ['null', 'undefined', 'n/a', 'ninguno', 'desconocido'].includes(normRaw)) {
+    return {
+      identified: false,
+      kind: null,
+      payment_method: null,
+      raw_payment_method: null,
+      account_id: null,
+      card_id: null
+    };
+  }
+
+  const { accounts, creditCards, mappings } = loadRegisteredPaymentCatalog(dbInstance);
+
+  // 1. Exact normalized match against accounts, credit cards, and mappings
+  for (const acc of accounts) {
+    if (normalizePaymentLabel(acc.name) === normRaw) {
+      return {
+        identified: true,
+        kind: 'account',
+        payment_method: acc.name,
+        raw_payment_method: cleanRaw,
+        account_id: acc.id,
+        card_id: null
+      };
+    }
+  }
+
+  for (const card of creditCards) {
+    if (normalizePaymentLabel(card.name) === normRaw) {
+      return {
+        identified: true,
+        kind: 'card',
+        payment_method: card.name,
+        raw_payment_method: cleanRaw,
+        account_id: null,
+        card_id: card.id
+      };
+    }
+  }
+
+  for (const m of mappings) {
+    if (normalizePaymentLabel(m.payment_method) === normRaw) {
+      return {
+        identified: true,
+        kind: 'mapped',
+        payment_method: m.payment_method,
+        raw_payment_method: cleanRaw,
+        account_id: m.account_id,
+        card_id: null
+      };
+    }
+  }
+
+  // 2. Contained full name match (preferring longest unambiguous entity name)
+  const candidates = [
+    ...accounts.map((a) => ({ kind: 'account', name: a.name, norm: normalizePaymentLabel(a.name), account_id: a.id, card_id: null })),
+    ...creditCards.map((c) => ({ kind: 'card', name: c.name, norm: normalizePaymentLabel(c.name), account_id: null, card_id: c.id })),
+    ...mappings.map((m) => ({ kind: 'mapped', name: m.payment_method, norm: normalizePaymentLabel(m.payment_method), account_id: m.account_id, card_id: null }))
+  ]
+    .filter((item) => item.norm.length >= 2)
+    .sort((a, b) => b.norm.length - a.norm.length);
+
+  for (const item of candidates) {
+    const rx = new RegExp(`(?<![a-z0-9])${escapeRegExpStr(item.norm)}(?![a-z0-9])`, 'i');
+    if (rx.test(normRaw)) {
+      return {
+        identified: true,
+        kind: item.kind,
+        payment_method: item.name,
+        raw_payment_method: cleanRaw,
+        account_id: item.account_id,
+        card_id: item.card_id
+      };
+    }
+  }
+
+  // 3. Known Argentine aliases mapped ONLY to existing accounts/cards/mappings
+  for (const alias of KNOWN_PAYMENT_ALIASES) {
+    if (alias.pattern.test(normRaw)) {
+      const matched = candidates.find((item) =>
+        alias.candidates.includes(item.norm) || alias.pattern.test(item.norm)
+      );
+      if (matched) {
+        return {
+          identified: true,
+          kind: matched.kind,
+          payment_method: matched.name,
+          raw_payment_method: cleanRaw,
+          account_id: matched.account_id,
+          card_id: matched.card_id
+        };
+      }
+    }
+  }
+
+  // 4. Unambiguous single-brand match against registered credit cards
+  for (const bp of CARD_BRAND_PATTERNS) {
+    if (bp.pattern.test(normRaw)) {
+      const brandMatches = creditCards.filter((c) => {
+        const cb = normalizePaymentLabel(c.brand);
+        const cn = normalizePaymentLabel(c.name);
+        return cb === bp.brand || (bp.brand === 'amex' && cb.includes('american')) || bp.pattern.test(cn);
+      });
+      if (brandMatches.length === 1) {
+        return {
+          identified: true,
+          kind: 'card',
+          payment_method: brandMatches[0].name,
+          raw_payment_method: cleanRaw,
+          account_id: null,
+          card_id: brandMatches[0].id
+        };
+      }
+    }
+  }
+
+  return {
+    identified: false,
+    kind: null,
+    payment_method: null,
+    raw_payment_method: cleanRaw,
+    account_id: null,
+    card_id: null
+  };
+}
+
+function buildReceiptPrompt(categoriesContext, paymentMethodsContext = '') {
+  const paymentMethodsSection = paymentMethodsContext
+    ? `Medios de pago, cuentas y tarjetas REGISTRADOS en el sistema del usuario:\n${paymentMethodsContext}`
+    : 'No hay cuentas ni tarjetas registradas todavía.';
+
   return `Eres un asistente experto en contabilidad y análisis de comprobantes, facturas, tickets de compra, documentos PDF y capturas de pantalla de billeteras virtuales (Mercado Pago, Ualá, Lemon Cash, Modo, Naranja X, Personal Pay, Brubank, Home Banking Galicia, Santander, BBVA, etc.) de Argentina y Latinoamérica.
 
 Tu tarea es analizar el comprobante provisto (imagen o archivo PDF) y extraer de forma exacta y estructurada la siguiente información en formato JSON:
@@ -31,7 +254,8 @@ Tu tarea es analizar el comprobante provisto (imagen o archivo PDF) y extraer de
 4. date: Fecha de la transacción en formato YYYY-MM-DD. Si solo ves "Hoy" o "Ayer", calcula la fecha correspondiente considerando el año 2026. Si no hay fecha legible, usa la fecha actual.
 5. time: Hora en formato HH:MM si está visible en el comprobante, o null.
 6. description: Nombre del comercio, persona a la que se transfirió, o concepto (ej: "Farmacity", "Coto", "Transferencia a Juan Pérez", "Pago de servicio Edesur").
-7. payment_method: Billetera o banco detectado (ej: "Mercado Pago", "Ualá", "Lemon", "Banco Galicia", "Efectivo", "Tarjeta de Crédito", etc.).
+7. payment_method: Elige EXCLUSIVAMENTE uno de los medios, cuentas o tarjetas REGISTRADOS abajo si logras identificarlo con certeza en el comprobante. PROHIBIDO inventar nombres nuevos o genéricos como "Tarjeta prepaga", "Tarjeta de débito", "Tarjeta de crédito", etc. que no existan en la lista registrada. Si el comprobante no permite identificar con certeza cuál de los medios registrados se usó, devuelve null.
+${paymentMethodsSection}
 8. is_microexpense: true si es un "Gasto Hormiga" (compras chicas e impulsivas como café al paso, kiosco, golosinas, taxi corto, propina, snack, cigarrillos, montos menores a ~5000 ARS en rubros menores). false si es un gasto significativo, servicio, alquiler o supermercado grande.
 9. category_id y subdivision_id: Elige la categoría y subdivisión que MEJOR coincida de la siguiente lista disponible en el sistema del usuario:
 ${categoriesContext}
@@ -44,7 +268,7 @@ Devuelve ÚNICAMENTE el objeto JSON sin bloques de markdown extra si es posible,
   "date": "YYYY-MM-DD",
   "time": "HH:MM" | null,
   "description": string,
-  "payment_method": string,
+  "payment_method": string | null,
   "category_id": number | null,
   "subdivision_id": number | null,
   "suggested_category": string,
@@ -54,7 +278,9 @@ Devuelve ÚNICAMENTE el objeto JSON sin bloques de markdown extra si es posible,
 }`;
 }
 
-export function normalizeExtractedReceipt(parsed = {}) {
+export function normalizeExtractedReceipt(parsed = {}, { dbInstance = db } = {}) {
+  const resolvedPm = resolveKnownPaymentMethod(parsed.payment_method, dbInstance);
+
   return {
     type: parsed.type === 'ingreso' ? 'ingreso' : 'gasto',
     amount: Number(parsed.amount) || 0,
@@ -62,7 +288,11 @@ export function normalizeExtractedReceipt(parsed = {}) {
     date: parsed.date || new Date().toISOString().split('T')[0],
     time: parsed.time || null,
     description: parsed.description || 'Gasto registrado',
-    payment_method: parsed.payment_method || 'Mercado Pago',
+    payment_method: resolvedPm.identified ? resolvedPm.payment_method : null,
+    payment_method_identified: resolvedPm.identified,
+    raw_payment_method: resolvedPm.raw_payment_method,
+    account_id: resolvedPm.account_id,
+    card_id: resolvedPm.card_id,
     category_id: parsed.category_id || null,
     subdivision_id: parsed.subdivision_id || null,
     suggested_category: parsed.suggested_category || '',
@@ -249,9 +479,10 @@ export async function parseReceiptWithGemini({ imageBuffer, mimeType, customApiK
   const configuredGeminiModel = deps.geminiModel || getSettingValue('gemini_model', DEFAULT_GEMINI_VISION_MODEL);
 
   // Fetch categories and subdivisions from DB to provide context to the vision model
+  const dbInstance = deps.dbInstance !== undefined ? deps.dbInstance : db;
   let categoriesContext = '';
   try {
-    const subdivisions = db.prepare(
+    const subdivisions = dbInstance.prepare(
       'SELECT s.*, c.name as category_name, c.type as category_type FROM subdivisions s JOIN categories c ON s.category_id = c.id'
     ).all();
     categoriesContext = subdivisions
@@ -261,7 +492,8 @@ export async function parseReceiptWithGemini({ imageBuffer, mimeType, customApiK
     categoriesContext = '';
   }
 
-  const systemPrompt = buildReceiptPrompt(categoriesContext);
+  const paymentMethodsContext = buildPaymentMethodsPromptContext(dbInstance);
+  const systemPrompt = buildReceiptPrompt(categoriesContext, paymentMethodsContext);
   const base64Data = imageBuffer.toString('base64');
   const isPdf = mimeType === 'application/pdf';
 
@@ -280,7 +512,7 @@ export async function parseReceiptWithGemini({ imageBuffer, mimeType, customApiK
           model_used: res.modelUsed,
           fallback_used: false,
           auto_loaded: res.wasAutoLoaded,
-          extracted: normalizeExtractedReceipt(res.parsed)
+          extracted: normalizeExtractedReceipt(res.parsed, { dbInstance })
         };
       } catch (err) {
         lmError = err;
@@ -307,7 +539,7 @@ export async function parseReceiptWithGemini({ imageBuffer, mimeType, customApiK
           model_used: gemRes.modelUsed,
           fallback_used: true,
           fallback_reason: lmError.message,
-          extracted: normalizeExtractedReceipt(gemRes.parsed)
+          extracted: normalizeExtractedReceipt(gemRes.parsed, { dbInstance })
         };
       } catch (gemErr) {
         return {
@@ -341,7 +573,7 @@ export async function parseReceiptWithGemini({ imageBuffer, mimeType, customApiK
           fallback_used: true,
           fallback_reason: 'Gemini API Key no configurada',
           auto_loaded: lmRes.wasAutoLoaded,
-          extracted: normalizeExtractedReceipt(lmRes.parsed)
+          extracted: normalizeExtractedReceipt(lmRes.parsed, { dbInstance })
         };
       } catch {
         // Fall through to guided API key prompt
@@ -364,7 +596,7 @@ export async function parseReceiptWithGemini({ imageBuffer, mimeType, customApiK
       provider_used: 'gemini',
       model_used: gemRes.modelUsed,
       fallback_used: false,
-      extracted: normalizeExtractedReceipt(gemRes.parsed)
+      extracted: normalizeExtractedReceipt(gemRes.parsed, { dbInstance })
     };
   } catch (gemErr) {
     console.warn('Gemini vision failed:', gemErr.message);
@@ -381,7 +613,7 @@ export async function parseReceiptWithGemini({ imageBuffer, mimeType, customApiK
           fallback_used: true,
           fallback_reason: gemErr.message,
           auto_loaded: lmRes.wasAutoLoaded,
-          extracted: normalizeExtractedReceipt(lmRes.parsed)
+          extracted: normalizeExtractedReceipt(lmRes.parsed, { dbInstance })
         };
       } catch (lmErr) {
         return {

@@ -11,7 +11,11 @@ import {
   ensureLmStudioVisionModelLoaded,
   callLmStudioVision
 } from './lmStudioVision.js';
-import { parseReceiptWithGemini } from './geminiParser.js';
+import {
+  parseReceiptWithGemini,
+  resolveKnownPaymentMethod,
+  normalizeExtractedReceipt
+} from './geminiParser.js';
 import { processTelegramReceiptFile, sendTelegramMessage } from './telegramBot.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -455,5 +459,118 @@ describe('Telegram Receipt Error & Currency Handling', () => {
       }),
       /agotó los tokens de contexto/i
     );
+  });
+
+  it('resolveKnownPaymentMethod matches only registered accounts/cards and rejects invented names like Tarjeta prepaga', () => {
+    const mockDb = {
+      prepare: (sql) => ({
+        all: () => {
+          if (sql.includes('FROM accounts')) {
+            return [
+              { id: 1, name: 'Efectivo', type: 'cash' },
+              { id: 2, name: 'Mercado Pago', type: 'wallet' }
+            ];
+          }
+          if (sql.includes('FROM credit_cards')) {
+            return [{ id: 10, name: 'Visa Galicia', brand: 'visa' }];
+          }
+          return [];
+        }
+      })
+    };
+
+    const mpAlias = resolveKnownPaymentMethod('MP', mockDb);
+    assert.equal(mpAlias.identified, true);
+    assert.equal(mpAlias.payment_method, 'Mercado Pago');
+    assert.equal(mpAlias.account_id, 2);
+
+    const cardBrand = resolveKnownPaymentMethod('Visa', mockDb);
+    assert.equal(cardBrand.identified, true);
+    assert.equal(cardBrand.payment_method, 'Visa Galicia');
+    assert.equal(cardBrand.account_id, null);
+    assert.equal(cardBrand.card_id, 10);
+
+    const invented = resolveKnownPaymentMethod('Tarjeta prepaga', mockDb);
+    assert.equal(invented.identified, false);
+    assert.equal(invented.payment_method, null);
+    assert.equal(invented.raw_payment_method, 'Tarjeta prepaga');
+
+    const normalized = normalizeExtractedReceipt({
+      type: 'gasto',
+      amount: 12000,
+      payment_method: 'Tarjeta prepaga'
+    }, { dbInstance: mockDb });
+    assert.equal(normalized.payment_method_identified, false);
+    assert.equal(normalized.payment_method, null);
+    assert.equal(normalized.raw_payment_method, 'Tarjeta prepaga');
+  });
+
+  it('processTelegramReceiptFile refuses invented card names and asks user to select from existing accounts/cards', async () => {
+    const sentPayloads = [];
+    let insertedPayload = null;
+    const mockDb = {
+      prepare: (sql) => ({
+        all: () => {
+          if (sql.includes('FROM accounts')) {
+            return [{ id: 2, name: 'Mercado Pago', type: 'wallet' }];
+          }
+          if (sql.includes('FROM credit_cards')) {
+            return [{ id: 5, name: 'Visa Galicia', brand: 'visa' }];
+          }
+          return [];
+        }
+      })
+    };
+
+    await processTelegramReceiptFile({
+      token: 'fake-token',
+      chatId: '999',
+      fileId: 'file-unknown-card',
+      ext: '.jpg',
+      effectiveMime: 'image/jpeg',
+      messageDateInfo: { date: '2026-11-17', time: '18:00' },
+      fallbackDescription: 'Comprobante',
+      errorLabel: 'la imagen',
+      deps: {
+        dbInstance: mockDb,
+        sendTelegramMessage: async (_t, _c, text, options = {}) => {
+          sentPayloads.push({ text, options });
+        },
+        callTelegram: async () => ({ ok: true, result: { file_path: 'photos/ticket.jpg' } }),
+        fetchImpl: async () => ({ arrayBuffer: async () => Buffer.from('jpg-bytes') }),
+        parseReceiptWithGemini: async () => ({
+          success: true,
+          provider_used: 'lmstudio',
+          model_used: 'google/gemma-4-12b-qat',
+          fallback_used: false,
+          extracted: {
+            type: 'gasto',
+            amount: 9500,
+            currency: 'ARS',
+            date: '2026-11-17',
+            time: '18:00',
+            description: 'Kiosco Central',
+            payment_method: null,
+            payment_method_identified: false,
+            raw_payment_method: 'Tarjeta prepaga'
+          }
+        }),
+        insertTransaction: (tx) => {
+          insertedPayload = tx;
+          createdFiles.push(path.resolve(__dirname, '../..', tx.receipt_url.replace(/^\//, '')));
+          return { id: 1001, ...tx };
+        }
+      }
+    });
+
+    assert.ok(insertedPayload);
+    assert.equal(insertedPayload.payment_method, 'Sin identificar');
+    assert.equal(insertedPayload.account_id, undefined);
+    const finalMsg = sentPayloads[sentPayloads.length - 1];
+    assert.match(finalMsg.text, /No pude identificar una tarjeta o medio de pago registrado/i);
+    assert.match(finalMsg.text, /Tarjeta prepaga/);
+    const flatCallbacks = finalMsg.options.reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
+    assert.ok(flatCallbacks.includes('tx_setmed:1001:acc:2'));
+    assert.ok(flatCallbacks.includes('tx_setmed:1001:card:5'));
   });
 });

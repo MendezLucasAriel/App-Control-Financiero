@@ -9,7 +9,7 @@ import { roundMoney } from '../utils/decimal.js';
 import { getOrCreateObligationsCategory } from '../utils/obligationsCategory.js';
 import { deleteTransactionWithChildren } from '../utils/creditNotes.js';
 import { getCardBillingPeriod } from '../routes/creditCards.js';
-import { parseReceiptWithGemini } from './geminiParser.js';
+import { parseReceiptWithGemini, resolveKnownPaymentMethod } from './geminiParser.js';
 import { transcribeAudio } from './whisperService.js';
 import { notifyTransactionChange } from './eventBus.js';
 import { startReminderScheduler, stopReminderScheduler } from './reminderScheduler.js';
@@ -2351,6 +2351,21 @@ export async function processTelegramReceiptFile({
       throw new Error('La IA no detectó un importe válido mayor a cero en el comprobante.');
     }
 
+    const dbForResolution = deps.dbInstance !== undefined ? deps.dbInstance : db;
+    let paymentIdentified = Boolean(extracted.payment_method_identified && extracted.payment_method);
+    let resolvedPaymentMethod = paymentIdentified ? extracted.payment_method : null;
+    let resolvedAccountId = paymentIdentified ? (extracted.account_id || null) : null;
+    const rawDetectedPayment = extracted.raw_payment_method || (extracted.payment_method ? String(extracted.payment_method).trim() : null);
+
+    if (!paymentIdentified && extracted.payment_method) {
+      const checked = resolveKnownPaymentMethod(extracted.payment_method, dbForResolution);
+      if (checked.identified && checked.payment_method) {
+        paymentIdentified = true;
+        resolvedPaymentMethod = checked.payment_method;
+        resolvedAccountId = checked.account_id;
+      }
+    }
+
     const tx = insertTxFn({
       type: extracted.type || 'gasto',
       amount: extractedAmount,
@@ -2358,14 +2373,21 @@ export async function processTelegramReceiptFile({
       date: extracted.date || messageDateInfo.date,
       time: extracted.time || messageDateInfo.time,
       description: extracted.description || fallbackDescription,
-      payment_method: extracted.payment_method || 'Mercado Pago',
+      payment_method: paymentIdentified ? resolvedPaymentMethod : 'Sin identificar',
+      account_id: paymentIdentified && resolvedAccountId ? resolvedAccountId : undefined,
       category_id: extracted.category_id || null,
       subdivision_id: extracted.subdivision_id || null,
       is_microexpense: extracted.is_microexpense ? 1 : 0,
       receipt_url: `/uploads/${filename}`
     });
 
-    let successMsg = formatTransactionReceipt(tx);
+    let extraNote = '';
+    if (!paymentIdentified) {
+      const rawHint = rawDetectedPayment ? ` (el comprobante decía "${rawDetectedPayment}")` : '';
+      extraNote = `⚠️ _No pude identificar una tarjeta o medio de pago registrado${rawHint}. Tocá el botón correcto abajo para asignarlo:_`;
+    }
+
+    let successMsg = formatTransactionReceipt(tx, extraNote);
     if (aiResult.fallback_used) {
       const providerLabel = aiResult.provider_used === 'gemini' ? 'Gemini API' : 'LM Studio';
       successMsg += `\n\n_ℹ️ Respaldo automático: ${providerLabel}${aiResult.model_used ? ` (${aiResult.model_used})` : ''}_`;
@@ -2373,8 +2395,12 @@ export async function processTelegramReceiptFile({
       successMsg += `\n\n_🖥️ Procesado localmente con ${aiResult.model_used}_`;
     }
 
+    const replyMarkup = !paymentIdentified
+      ? buildPaymentMethodSelectorKeyboard(tx.id, { showReceiptActions: true, dbInstance: dbForResolution })
+      : buildReceiptKeyboard(tx.id, tx.type === 'gasto' && !tx.is_credit_note);
+
     await sendMsg(token, chatId, successMsg, {
-      reply_markup: buildReceiptKeyboard(tx.id, tx.type === 'gasto' && !tx.is_credit_note)
+      reply_markup: replyMarkup
     });
   } catch (err) {
     console.error(`Error procesando ${errorLabel} de Telegram:`, err);
@@ -2979,21 +3005,43 @@ function buildSubdivisionSelectorKeyboard(txId, catId) {
   }
 }
 
-// Build payment method selector inline keyboard
-function buildPaymentMethodSelectorKeyboard(txId) {
+// Build payment method selector inline keyboard (active accounts + active credit cards)
+function buildPaymentMethodSelectorKeyboard(txId, { showReceiptActions = false, dbInstance = db } = {}) {
   try {
-    const accounts = db.prepare('SELECT id, name FROM accounts WHERE is_active = 1 ORDER BY id ASC LIMIT 8').all();
+    const accounts = dbInstance.prepare('SELECT id, name FROM accounts WHERE is_active = 1 ORDER BY id ASC LIMIT 8').all();
+    let cards = [];
+    try {
+      cards = dbInstance.prepare('SELECT id, name FROM credit_cards WHERE is_active = 1 ORDER BY name ASC LIMIT 6').all();
+    } catch (_) {
+      cards = [];
+    }
+
     const keyboard = [];
     let row = [];
     for (const a of accounts) {
-      row.push({ text: a.name, callback_data: `tx_setmed:${txId}:${a.id}` });
+      row.push({ text: a.name, callback_data: `tx_setmed:${txId}:acc:${a.id}` });
+      if (row.length === 2) {
+        keyboard.push(row);
+        row = [];
+      }
+    }
+    for (const c of cards) {
+      row.push({ text: `💳 ${c.name}`, callback_data: `tx_setmed:${txId}:card:${c.id}` });
       if (row.length === 2) {
         keyboard.push(row);
         row = [];
       }
     }
     if (row.length > 0) keyboard.push(row);
-    keyboard.push([{ text: '🔙 Volver', callback_data: `tx_edit:${txId}` }]);
+
+    if (showReceiptActions) {
+      keyboard.push([
+        { text: '🗑️ Deshacer', callback_data: `tx_del:${txId}` },
+        { text: '✏️ Editar', callback_data: `tx_edit:${txId}` }
+      ]);
+    } else {
+      keyboard.push([{ text: '🔙 Volver', callback_data: `tx_edit:${txId}` }]);
+    }
     return { inline_keyboard: keyboard };
   } catch (_) {
     return { inline_keyboard: [[{ text: '🔙 Volver', callback_data: `tx_edit:${txId}` }]] };
@@ -3737,22 +3785,34 @@ export async function handleTelegramCallbackQuery(callbackQuery, token, authoriz
     return;
   }
 
-  // 6. Set payment method: tx_setmed:<txId>:<accId>
+  // 6. Set payment method: tx_setmed:<txId>:acc:<accId> | tx_setmed:<txId>:card:<cardId> | legacy tx_setmed:<txId>:<accId>
   if (data.startsWith('tx_setmed:')) {
-    const [, txIdStr, accIdStr] = data.split(':');
-    const txId = Number(txIdStr);
-    const accId = Number(accIdStr);
+    const parts = data.split(':');
+    const txId = Number(parts[1]);
+    const targetKind = parts.length >= 4 ? parts[2] : 'acc';
+    const targetId = Number(parts.length >= 4 ? parts[3] : parts[2]);
 
     try {
-      const acc = db.prepare('SELECT id, name FROM accounts WHERE id = ?').get(accId);
-      if (acc) {
-        db.prepare('UPDATE transactions SET account_id = ?, payment_method = ? WHERE id = ?').run(acc.id, acc.name, txId);
+      let chosenName = null;
+      if (targetKind === 'card') {
+        const card = db.prepare('SELECT id, name FROM credit_cards WHERE id = ?').get(targetId);
+        if (card) {
+          db.prepare('UPDATE transactions SET account_id = NULL, payment_method = ? WHERE id = ?').run(card.name, txId);
+          chosenName = card.name;
+        }
+      } else {
+        const acc = db.prepare('SELECT id, name FROM accounts WHERE id = ?').get(targetId);
+        if (acc) {
+          db.prepare('UPDATE transactions SET account_id = ?, payment_method = ? WHERE id = ?').run(acc.id, acc.name, txId);
+          chosenName = acc.name;
+        }
       }
+
       const updatedTx = getTransactionById(txId);
       if (updatedTx) {
         notifyTransactionChange({ action: 'update', transaction: updatedTx });
       }
-      await answerTelegramCallbackQuery(token, queryId, `Medio: ${acc?.name || 'Actualizado'}`);
+      await answerTelegramCallbackQuery(token, queryId, `Medio: ${chosenName || 'Actualizado'}`);
       if (messageId && updatedTx) {
         const receipt = updatedTx.is_credit_note
           ? formatCreditNoteReceipt(updatedTx)
