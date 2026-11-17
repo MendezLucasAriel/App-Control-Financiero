@@ -11,7 +11,7 @@ import {
   ensureLmStudioVisionModelLoaded
 } from './lmStudioVision.js';
 import { parseReceiptWithGemini } from './geminiParser.js';
-import { processTelegramReceiptFile } from './telegramBot.js';
+import { processTelegramReceiptFile, sendTelegramMessage } from './telegramBot.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -372,5 +372,36 @@ describe('Telegram Receipt Error & Currency Handling', () => {
     assert.equal(insertedPayload.currency, 'USD');
     assert.equal(insertedPayload.amount, 49.99);
     assert.ok(sentMessages.some((m) => m.includes('Procesado localmente con google/gemma-4-12b-qat')));
+  });
+
+  it('retries sendTelegramMessage in plain text when Markdown parsing fails', async () => {
+    const originalFetch = globalThis.fetch;
+    const payloads = [];
+    globalThis.fetch = async (_url, init) => {
+      const body = JSON.parse(init.body);
+      payloads.push(body);
+      if (body.parse_mode === 'Markdown') {
+        return {
+          json: async () => ({
+            ok: false,
+            error_code: 400,
+            description: "Bad Request: can't parse entities"
+          })
+        };
+      }
+      return {
+        json: async () => ({ ok: true, result: { message_id: 42 } })
+      };
+    };
+
+    try {
+      const res = await sendTelegramMessage('fake-token', '12345', 'Concepto con _guion_bajo_sin_cerrar');
+      assert.equal(res.ok, true);
+      assert.equal(payloads.length, 2);
+      assert.equal(payloads[0].parse_mode, 'Markdown');
+      assert.equal(payloads[1].parse_mode, undefined);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });

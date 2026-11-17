@@ -94,30 +94,46 @@ async function callTelegram(token, method, body = {}, signal = null) {
   return data;
 }
 
-// Send Telegram Message
+// Send Telegram Message (falls back to plain text if Markdown entity parsing fails)
 export async function sendTelegramMessage(token, chatId, text, options = {}) {
   try {
-    return await callTelegram(token, 'sendMessage', {
+    const payload = {
       chat_id: chatId,
       text,
       parse_mode: 'Markdown',
       ...options
-    });
+    };
+    const res = await callTelegram(token, 'sendMessage', payload);
+    if (res && res.ok === false && payload.parse_mode) {
+      console.warn('Telegram sendMessage rechazó Markdown, reintentando en texto plano:', res.description || res.error_code);
+      const plainPayload = { ...payload };
+      delete plainPayload.parse_mode;
+      return await callTelegram(token, 'sendMessage', plainPayload);
+    }
+    return res;
   } catch (err) {
     console.error('Error enviando mensaje de Telegram:', err.message);
   }
 }
 
-// Edit Telegram Message Text
+// Edit Telegram Message Text (falls back to plain text if Markdown entity parsing fails)
 export async function editTelegramMessageText(token, chatId, messageId, text, options = {}) {
   try {
-    return await callTelegram(token, 'editMessageText', {
+    const payload = {
       chat_id: chatId,
       message_id: messageId,
       text,
       parse_mode: 'Markdown',
       ...options
-    });
+    };
+    const res = await callTelegram(token, 'editMessageText', payload);
+    if (res && res.ok === false && payload.parse_mode) {
+      console.warn('Telegram editMessageText rechazó Markdown, reintentando en texto plano:', res.description || res.error_code);
+      const plainPayload = { ...payload };
+      delete plainPayload.parse_mode;
+      return await callTelegram(token, 'editMessageText', plainPayload);
+    }
+    return res;
   } catch (err) {
     console.error('Error editando mensaje de Telegram:', err.message);
   }
