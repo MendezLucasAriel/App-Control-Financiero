@@ -51,3 +51,8 @@ benchmark_runs/
 docs/orquestador/
 PROMPT_RELEVO.md
 
+# Modelos locales LLM / GGUF
+models/
+*.gguf
+*.gguf.part
+

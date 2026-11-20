@@ -47,6 +47,7 @@ Control-Financiero-AntiGravity/
 ├── instalar_dependencias.bat       # Script batch de instalación y actualización de dependencias con compilación de frontend
 ├── iniciar_app.bat                 # Script batch de Windows para arranque rápido con compilación previa automática del frontend (npm run build) y apertura en navegador
 ├── detener_app.bat                 # Script batch de Windows 1-clic para detener y liberar los servidores en puertos 3001 y 5173
+├── descargar_modelo_vision_llamacpp.bat # Script batch 1-clic para descargar Gemma 4 12B QAT (Q4_0 GGUF + mmproj BF16) listo para llama.cpp
 ├── package.json                    # Dependencias globales (concurrently para dev)
 ├── data/                           # Almacenamiento local de base de datos SQLite
 │   ├── finanzas.db                 # Archivo de base de datos SQLite activa (ignorado en Git)
