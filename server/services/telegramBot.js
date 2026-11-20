@@ -36,9 +36,26 @@ let isRunning = false;
 let isStarting = false;
 let activeAbortController = null;
 let activeLoopPromise = null;
+let reconnectTimer = null;
 let botUsername = null;
 let lastError = null;
 let currentOffset = 0;
+
+function clearTelegramReconnectTimer() {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+}
+
+function scheduleTelegramReconnect(delayMs = 30000) {
+  clearTelegramReconnectTimer();
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    startTelegramBot().catch(() => {});
+  }, delayMs);
+  reconnectTimer.unref?.();
+}
 
 const processedUpdateIds = new Set();
 const processedMessageIds = new Set();
@@ -82,16 +99,28 @@ export function getTelegramSettings() {
 // Call Telegram Bot API
 async function callTelegram(token, method, body = {}, signal = null) {
   const url = `https://api.telegram.org/bot${token}/${method}`;
+  const effectiveSignal = signal || AbortSignal.timeout(15000);
   const options = {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body)
+    body: JSON.stringify(body),
+    signal: effectiveSignal
   };
-  if (signal) options.signal = signal;
 
   const res = await fetch(url, options);
-  const data = await res.json();
-  return data;
+  if (typeof res.text === 'function') {
+    const raw = await res.text();
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return {
+        ok: false,
+        error_code: res.status || 502,
+        description: res.statusText || raw.slice(0, 120) || 'Respuesta inválida de Telegram'
+      };
+    }
+  }
+  return await res.json();
 }
 
 // Send Telegram Message (falls back to plain text if Markdown entity parsing fails)
@@ -4630,9 +4659,13 @@ export async function startTelegramBot() {
       lastError = test.error;
       isRunning = false;
       console.error('[TelegramBot] Error verificando token:', test.error);
+      if (!/unauthorized|401/i.test(String(test.error || ''))) {
+        scheduleTelegramReconnect(30000);
+      }
       return { running: false, error: test.error };
     }
 
+    clearTelegramReconnectTimer();
     botUsername = test.bot?.username || 'bot';
     lastError = null;
     isRunning = true;
@@ -4662,6 +4695,7 @@ export async function startTelegramBot() {
 
 // Stop Telegram Bot Service
 export async function stopTelegramBot() {
+  clearTelegramReconnectTimer();
   stopReminderScheduler();
 
   if (activeAbortController) {
