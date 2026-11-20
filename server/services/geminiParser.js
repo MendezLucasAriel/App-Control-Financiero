@@ -259,6 +259,7 @@ ${paymentMethodsSection}
 8. is_microexpense: true si es un "Gasto Hormiga" (compras chicas e impulsivas como café al paso, kiosco, golosinas, taxi corto, propina, snack, cigarrillos, montos menores a ~5000 ARS en rubros menores). false si es un gasto significativo, servicio, alquiler o supermercado grande.
 9. category_id y subdivision_id: Elige la categoría y subdivisión que MEJOR coincida de la siguiente lista disponible en el sistema del usuario:
 ${categoriesContext}
+10. source_account y target_account: ÚNICAMENTE si el comprobante corresponde claramente a una transferencia entre cuentas registradas del usuario (listadas arriba como [CUENTA]), indica los nombres exactos de la cuenta origen y cuenta destino. Si es un pago a comercio/tercero o no puedes identificar ambas cuentas registradas con certeza, devuelve null en esos campos.
 
 Devuelve ÚNICAMENTE el objeto JSON sin bloques de markdown extra si es posible, cumpliendo este esquema:
 {
@@ -269,6 +270,8 @@ Devuelve ÚNICAMENTE el objeto JSON sin bloques de markdown extra si es posible,
   "time": "HH:MM" | null,
   "description": string,
   "payment_method": string | null,
+  "source_account": string | null,
+  "target_account": string | null,
   "category_id": number | null,
   "subdivision_id": number | null,
   "suggested_category": string,
@@ -280,6 +283,12 @@ Devuelve ÚNICAMENTE el objeto JSON sin bloques de markdown extra si es posible,
 
 export function normalizeExtractedReceipt(parsed = {}, { dbInstance = db } = {}) {
   const resolvedPm = resolveKnownPaymentMethod(parsed.payment_method, dbInstance);
+  const resolvedSource = parsed.source_account ? resolveKnownPaymentMethod(parsed.source_account, dbInstance) : null;
+  const resolvedTarget = parsed.target_account ? resolveKnownPaymentMethod(parsed.target_account, dbInstance) : null;
+
+  const sourceAccountId = resolvedSource?.identified && resolvedSource?.account_id ? resolvedSource.account_id : null;
+  const targetAccountId = resolvedTarget?.identified && resolvedTarget?.account_id ? resolvedTarget.account_id : null;
+  const isInternalTransfer = Boolean(sourceAccountId && targetAccountId && sourceAccountId !== targetAccountId);
 
   return {
     type: parsed.type === 'ingreso' ? 'ingreso' : 'gasto',
@@ -293,6 +302,11 @@ export function normalizeExtractedReceipt(parsed = {}, { dbInstance = db } = {})
     raw_payment_method: resolvedPm.raw_payment_method,
     account_id: resolvedPm.account_id,
     card_id: resolvedPm.card_id,
+    is_internal_transfer: isInternalTransfer,
+    source_account_id: sourceAccountId,
+    source_account_name: sourceAccountId ? resolvedSource.payment_method : null,
+    target_account_id: targetAccountId,
+    target_account_name: targetAccountId ? resolvedTarget.payment_method : null,
     category_id: parsed.category_id || null,
     subdivision_id: parsed.subdivision_id || null,
     suggested_category: parsed.suggested_category || '',

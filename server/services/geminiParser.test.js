@@ -16,7 +16,12 @@ import {
   resolveKnownPaymentMethod,
   normalizeExtractedReceipt
 } from './geminiParser.js';
-import { processTelegramReceiptFile, sendTelegramMessage } from './telegramBot.js';
+import {
+  processTelegramReceiptFile,
+  sendTelegramMessage,
+  pendingImageReimbursements,
+  pendingTransfers
+} from './telegramBot.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -572,5 +577,325 @@ describe('Telegram Receipt Error & Currency Handling', () => {
     const flatCallbacks = finalMsg.options.reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
     assert.ok(flatCallbacks.includes('tx_setmed:1001:acc:2'));
     assert.ok(flatCallbacks.includes('tx_setmed:1001:card:5'));
+  });
+
+  it('normalizeExtractedReceipt resolves two distinct accounts as internal transfer and rejects partial/same-account', () => {
+    const mockDb = {
+      prepare: (sql) => ({
+        all: () => {
+          if (sql.includes('FROM accounts')) {
+            return [
+              { id: 3, name: 'Ualá', type: 'wallet' },
+              { id: 4, name: 'Supervielle', type: 'bank' }
+            ];
+          }
+          return [];
+        }
+      })
+    };
+
+    const tf = normalizeExtractedReceipt({
+      type: 'gasto',
+      amount: 200000,
+      source_account: 'Uala',
+      target_account: 'Supervielle'
+    }, { dbInstance: mockDb });
+    assert.equal(tf.is_internal_transfer, true);
+    assert.equal(tf.source_account_id, 3);
+    assert.equal(tf.target_account_id, 4);
+
+    const same = normalizeExtractedReceipt({
+      type: 'gasto',
+      amount: 5000,
+      source_account: 'Ualá',
+      target_account: 'Uala'
+    }, { dbInstance: mockDb });
+    assert.equal(same.is_internal_transfer, false);
+  });
+
+  it('processTelegramReceiptFile handles pending reimbursement photo reply, caption reimbursement picker, and image transfers', async () => {
+    const existingUploads = new Set(fs.existsSync(uploadsDir) ? fs.readdirSync(uploadsDir) : []);
+    const cleanupNewUploads = () => {
+      if (!fs.existsSync(uploadsDir)) return;
+      for (const f of fs.readdirSync(uploadsDir)) {
+        if (!existingUploads.has(f)) {
+          try { fs.unlinkSync(path.join(uploadsDir, f)); } catch {}
+        }
+      }
+    };
+
+    const mockDb = {
+      prepare: (sql) => ({
+        all: () => {
+          if (sql.includes('FROM accounts')) {
+            return [
+              { id: 1, name: 'Efectivo', type: 'cash' },
+              { id: 3, name: 'Ualá', type: 'wallet' },
+              { id: 4, name: 'Supervielle', type: 'bank' }
+            ];
+          }
+          if (sql.includes('FROM transactions t')) {
+            return [
+              {
+                id: 701,
+                description: 'Vacunas gato',
+                amount: 85000,
+                date: '2026-11-19',
+                currency: 'ARS',
+                category_id: 1,
+                subdivision_id: 2,
+                is_microexpense: 0,
+                account_id: 3,
+                payment_method: 'Ualá',
+                reimbursed_amount: 0
+              },
+              {
+                id: 702,
+                description: 'Compra Supermercado',
+                amount: 50000,
+                date: '2026-11-19',
+                currency: 'ARS',
+                category_id: 1,
+                subdivision_id: 3,
+                is_microexpense: 0,
+                account_id: 4,
+                payment_method: 'Supervielle',
+                reimbursed_amount: 0
+              }
+            ];
+          }
+          return [];
+        },
+        get: (...args) => {
+          if (sql.includes('FROM transactions t') && Number(args[0]) === 701) {
+            return {
+              id: 701,
+              type: 'gasto',
+              is_credit_note: 0,
+              description: 'Vacunas gato',
+              amount: 85000,
+              currency: 'ARS',
+              category_id: 1,
+              subdivision_id: 2,
+              is_microexpense: 0,
+              account_id: 3,
+              account_name: 'Ualá',
+              payment_method: 'Ualá'
+            };
+          }
+          if (sql.includes('SUM(amount) as reimbursed')) {
+            return { reimbursed: 0 };
+          }
+          if (sql.includes('FROM accounts WHERE id = ?')) {
+            const id = Number(args[0]);
+            if (id === 1) return { id: 1, name: 'Efectivo' };
+            if (id === 3) return { id: 3, name: 'Ualá' };
+            if (id === 4) return { id: 4, name: 'Supervielle' };
+          }
+          return null;
+        }
+      })
+    };
+
+    try {
+      // 1. Path A: Active pendingReimbursement + photo
+      const sentPendingMsgs = [];
+      let pendingInserted = null;
+      await processTelegramReceiptFile({
+        token: 't',
+        chatId: '1',
+        fileId: 'f1',
+        ext: '.jpg',
+        effectiveMime: 'image/jpeg',
+        messageDateInfo: { date: '2026-11-19', time: '18:34' },
+        fallbackDescription: 'Comprobante',
+        caption: 'en efectivo',
+        errorLabel: 'la imagen',
+        deps: {
+          dbInstance: mockDb,
+          pendingReimbursement: { parentTxId: 701, expiresAt: Date.now() + 60000 },
+          sendTelegramMessage: async (_t, _c, text, options = {}) => sentPendingMsgs.push({ text, options }),
+          callTelegram: async () => ({ ok: true, result: { file_path: 'photos/r1.jpg' } }),
+          fetchImpl: async () => ({ arrayBuffer: async () => Buffer.from('jpg') }),
+          parseReceiptWithGemini: async () => ({
+            success: true,
+            provider_used: 'lmstudio',
+            model_used: 'google/gemma-4-12b-qat',
+            extracted: { type: 'ingreso', amount: 45000, currency: 'ARS', description: 'Transferencia recibida' }
+          }),
+          insertTransaction: (tx) => {
+            pendingInserted = tx;
+            return { id: 801, ...tx };
+          }
+        }
+      });
+      assert.ok(pendingInserted);
+      assert.equal(pendingInserted.is_credit_note, 1);
+      assert.equal(pendingInserted.parent_transaction_id, 701);
+      assert.equal(pendingInserted.account_id, 1);
+      assert.match(sentPendingMsgs[sentPendingMsgs.length - 1].text, /Reintegro guardado exitosamente/i);
+
+      // 2. Path C: Caption reimbursement with no clear match -> picker + loose option
+      const sentPickerMsgs = [];
+      let pickerInserted = null;
+      const beforePickerKeys = new Set(pendingImageReimbursements.keys());
+      await processTelegramReceiptFile({
+        token: 't',
+        chatId: '2',
+        fileId: 'f2',
+        ext: '.jpg',
+        effectiveMime: 'image/jpeg',
+        messageDateInfo: { date: '2026-11-19', time: '20:58' },
+        fallbackDescription: 'Comprobante',
+        caption: 'reintegro amigo',
+        errorLabel: 'la imagen',
+        deps: {
+          dbInstance: mockDb,
+          pendingReimbursement: null,
+          sendTelegramMessage: async (_t, _c, text, options = {}) => sentPickerMsgs.push({ text, options }),
+          callTelegram: async () => ({ ok: true, result: { file_path: 'photos/r2.jpg' } }),
+          fetchImpl: async () => ({ arrayBuffer: async () => Buffer.from('jpg') }),
+          parseReceiptWithGemini: async () => ({
+            success: true,
+            provider_used: 'gemini',
+            model_used: 'gemini-3.8-flash',
+            extracted: { type: 'ingreso', amount: 15000, currency: 'ARS', description: 'Transferencia recibida', payment_method: 'Ualá', payment_method_identified: true, account_id: 3 }
+          }),
+          insertTransaction: (tx) => {
+            pickerInserted = tx;
+            return { id: 802, ...tx };
+          }
+        }
+      });
+      assert.equal(pickerInserted, null);
+      const pickerMsg = sentPickerMsgs[sentPickerMsgs.length - 1];
+      const pickerCallbacks = pickerMsg.options.reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
+      assert.ok(pickerCallbacks.some((c) => c.startsWith('rmb_pick:') && c.endsWith(':701')));
+      assert.ok(pickerCallbacks.some((c) => c.startsWith('rmb_pick:') && c.endsWith(':0')));
+      for (const k of pendingImageReimbursements.keys()) {
+        if (!beforePickerKeys.has(k)) pendingImageReimbursements.delete(k);
+      }
+
+      // 3. Path B: Complete 2-account internal transfer detected from image
+      const sentTfMsgs = [];
+      let insertedTf = null;
+      await processTelegramReceiptFile({
+        token: 't',
+        chatId: '3',
+        fileId: 'f3',
+        ext: '.jpg',
+        effectiveMime: 'image/jpeg',
+        messageDateInfo: { date: '2026-11-19', time: '21:00' },
+        fallbackDescription: 'Comprobante',
+        caption: '',
+        errorLabel: 'la imagen',
+        deps: {
+          dbInstance: mockDb,
+          pendingReimbursement: null,
+          sendTelegramMessage: async (_t, _c, text, options = {}) => sentTfMsgs.push({ text, options }),
+          callTelegram: async () => ({ ok: true, result: { file_path: 'photos/tf1.jpg' } }),
+          fetchImpl: async () => ({ arrayBuffer: async () => Buffer.from('jpg') }),
+          parseReceiptWithGemini: async () => ({
+            success: true,
+            provider_used: 'lmstudio',
+            model_used: 'google/gemma-4-12b-qat',
+            extracted: {
+              type: 'gasto',
+              amount: 200000,
+              currency: 'ARS',
+              description: 'Transferencia a cuenta propia',
+              is_internal_transfer: true,
+              source_account_id: 3,
+              source_account_name: 'Ualá',
+              target_account_id: 4,
+              target_account_name: 'Supervielle'
+            }
+          }),
+          insertTransfer: (tf) => {
+            insertedTf = tf;
+            return { id: 901, ...tf, source_account_name: 'Ualá', target_account_name: 'Supervielle', amount_debited: tf.amount, amount_credited: tf.amount };
+          }
+        }
+      });
+      assert.ok(insertedTf);
+      assert.equal(insertedTf.source_account_id, 3);
+      assert.equal(insertedTf.target_account_id, 4);
+      assert.equal(insertedTf.amount, 200000);
+      assert.match(sentTfMsgs[sentTfMsgs.length - 1].text, /Transferencia interna registrada/i);
+
+      // 4. Path B: Transfer caption with only 1 known account -> prompts for missing target
+      const sentAskMsgs = [];
+      const beforeTfKeys = new Set(pendingTransfers.keys());
+      let shouldNotInsertTf = false;
+      await processTelegramReceiptFile({
+        token: 't',
+        chatId: '4',
+        fileId: 'f4',
+        ext: '.jpg',
+        effectiveMime: 'image/jpeg',
+        messageDateInfo: { date: '2026-11-19', time: '21:05' },
+        fallbackDescription: 'Comprobante',
+        caption: 'transferencia desde Ualá',
+        errorLabel: 'la imagen',
+        deps: {
+          dbInstance: mockDb,
+          pendingReimbursement: null,
+          sendTelegramMessage: async (_t, _c, text, options = {}) => sentAskMsgs.push({ text, options }),
+          callTelegram: async () => ({ ok: true, result: { file_path: 'photos/tf2.jpg' } }),
+          fetchImpl: async () => ({ arrayBuffer: async () => Buffer.from('jpg') }),
+          parseReceiptWithGemini: async () => ({
+            success: true,
+            provider_used: 'gemini',
+            model_used: 'gemini-3.8-flash',
+            extracted: { type: 'gasto', amount: 50000, currency: 'ARS', description: 'Transferencia' }
+          }),
+          insertTransfer: () => {
+            shouldNotInsertTf = true;
+            return {};
+          }
+        }
+      });
+      assert.equal(shouldNotInsertTf, false);
+      const askMsg = sentAskMsgs[sentAskMsgs.length - 1];
+      assert.match(askMsg.text, /Hacia qu[eé] cuenta transferiste/i);
+      const askCbs = askMsg.options.reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
+      assert.ok(askCbs.some((c) => c.startsWith('tf_dst:') && c.endsWith(':4')));
+      for (const k of pendingTransfers.keys()) {
+        if (!beforeTfKeys.has(k)) pendingTransfers.delete(k);
+      }
+
+      // 5. Path D: Standard income photo receipt exposes conversion buttons
+      const sentIncMsgs = [];
+      await processTelegramReceiptFile({
+        token: 't',
+        chatId: '5',
+        fileId: 'f5',
+        ext: '.jpg',
+        effectiveMime: 'image/jpeg',
+        messageDateInfo: { date: '2026-11-19', time: '21:10' },
+        fallbackDescription: 'Comprobante',
+        caption: '',
+        errorLabel: 'la imagen',
+        deps: {
+          dbInstance: mockDb,
+          pendingReimbursement: null,
+          sendTelegramMessage: async (_t, _c, text, options = {}) => sentIncMsgs.push({ text, options }),
+          callTelegram: async () => ({ ok: true, result: { file_path: 'photos/inc1.jpg' } }),
+          fetchImpl: async () => ({ arrayBuffer: async () => Buffer.from('jpg') }),
+          parseReceiptWithGemini: async () => ({
+            success: true,
+            provider_used: 'gemini',
+            model_used: 'gemini-3.8-flash',
+            extracted: { type: 'ingreso', amount: 12000, currency: 'ARS', description: 'Transferencia recibida', payment_method: 'Supervielle', payment_method_identified: true, account_id: 4 }
+          }),
+          insertTransaction: (tx) => ({ id: 803, ...tx })
+        }
+      });
+      const incCbs = sentIncMsgs[sentIncMsgs.length - 1].options.reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
+      assert.ok(incCbs.includes('tx_to_rmb:803'));
+      assert.ok(incCbs.includes('tx_to_tf:803'));
+    } finally {
+      cleanupNewUploads();
+    }
   });
 });
