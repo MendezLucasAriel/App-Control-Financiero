@@ -3,7 +3,7 @@
 > **⚠️ PROTOCOLO OBLIGATORIO DE MANTENIMIENTO PARA LA IA (Antigravity):**
 > Este documento es la fuente de verdad arquitectónica del proyecto. Cada vez que desarrollemos o modifiquemos una funcionalidad, agreguemos endpoints, creemos componentes o alteremos el esquema de base de datos, **la IA DEBE actualizar este archivo** para mantener sincronizado el mapa de navegación rápido y evitar inspecciones de carpetas innecesarias o pérdida de contexto entre sesiones.
 >
-> *Última actualización: 2026-11-13 (Borrado en cascada de reintegros al eliminar gasto origen, exportación CSV completa con BOM UTF-8, corrección de fecha local, e importación CSV multimoneda ARS/USD con notas de crédito y vínculo a gasto origen)*
+> *Última actualización: 2026-11-21 (Fase O4: blindaje contable sin doble deducción de reservas en cuentas, reversión de reservas/cuotas en eliminaciones, invasión de reservas y SSE en transferencias/cuotas por Telegram, y reordenamiento interactivo de Objetivos de Ahorro)*
 
 ---
 
@@ -37,7 +37,7 @@ Control-Financiero-AntiGravity/
 │   │   └── tasks_v2/               # Tareas atómicas históricas v2 (T1..T6)
 │   ├── plan-cartera/               # Plan de implementación modular del nuevo módulo Cartera de Inversiones
 │   ├── plan-inversiones/           # Planes y especificaciones del módulo previo
-│   ├── plan-objetivos/             # Plan modular de Objetivos de Ahorro (00_FLUJO_DE_TRABAJO y fases O1..O3)
+│   ├── plan-objetivos/             # Plan modular de Objetivos de Ahorro (00_FLUJO_DE_TRABAJO y fases O1..O4)
 │   ├── plan-pacing/                # Plan de Pacing de Gastos y Predicción Mensual
 │   └── plan-runway/                # Plan de implementación del módulo de Runway de Emergencia y desendeudamiento
 ├── SECURITY_AUDIT.md               # Informe de auditoría de seguridad, vulnerabilidades y plan de mitigación
@@ -99,8 +99,8 @@ Control-Financiero-AntiGravity/
 │   │   ├── runway.test.js          # Tests unitarios y de integración de Runway de Emergencia
 │   │   ├── pacing.js               # Endpoints REST de ritmo de gasto mensual y proyección (pacing) consumiendo el servicio modular pacingService
 │   │   ├── pacing.test.js          # Tests unitarios y de integración de Pacing y proyección de gasto
-│   │   ├── savingsGoals.js         # Endpoints REST de Objetivos de Ahorro (/api/savings-goals: listado con pacing y resumen, detalle, aportes directos/FX, retiros, gastos y cancelación)
-│   │   ├── savingsGoals.test.js    # Tests de integración HTTP de endpoints de objetivos de ahorro y blindaje de cuentas/transacciones ante invasión de reservas
+│   │   ├── savingsGoals.js         # Endpoints REST de Objetivos de Ahorro (/api/savings-goals: listado con pacing y resumen, detalle, reordenamiento masivo PUT /reorder, aportes directos/FX, retiros, gastos y cancelación)
+│   │   ├── savingsGoals.test.js    # Tests de integración HTTP de endpoints de objetivos de ahorro, reordenamiento y blindaje de cuentas/transacciones ante invasión de reservas sin doble deducción y con reversión en borrados
 │   │   └── cartera.test.js         # Tests de integración HTTP de catálogo, enriquecimiento externo, categorías y watchlists
 │   ├── services/
 │   │   ├── accountQueries.js       # Consultas de cuentas, cotizaciones y settings (desacopladas de cartera)
@@ -209,9 +209,9 @@ Control-Financiero-AntiGravity/
         │   │       ├── FxRateModal.jsx # Carga y consulta de cotizaciones de referencia
         │   │       ├── PaymentMethodMappingModal.jsx # Vinculación de medios de pago con cuentas (crear, vincular o ignorar)
         │   │       └── TransferModal.jsx # Transferencias entre cuentas con comisiones y confirmación interactiva de invasión de reservas (409)
-        │   ├── savingsGoals/       # Módulo de Objetivos de Ahorro (O1–O3)
-        │   │   ├── SavingsGoalsView.jsx # Vista principal de la pestaña Objetivos con KPIs consolidados por moneda, selector de estado y grilla reactiva
-        │   │   ├── SavingsGoalCard.jsx  # Tarjeta individual con barra dual (reservado vs gastado), marcador vertical a hoy, termómetro de ritmo/pacing y cuentas respaldatorias
+        │   ├── savingsGoals/       # Módulo de Objetivos de Ahorro (O1–O4)
+        │   │   ├── SavingsGoalsView.jsx # Vista principal de la pestaña Objetivos con KPIs consolidados por moneda, selector de estado, modo "Organizar Objetivos" (drag-and-drop / flechas con actualización optimista) y grilla reactiva
+        │   │   ├── SavingsGoalCard.jsx  # Tarjeta individual con barra dual (reservado vs gastado), marcador vertical a hoy, termómetro de ritmo/pacing, cuentas respaldatorias y controles de reordenamiento en modo organizar
         │   │   └── modals/         # Modales de operaciones de objetivos
         │   │       ├── GoalFormModal.jsx       # Alta y edición de objetivos con aporte inicial opcional y paleta de colores
         │   │       ├── GoalContributeModal.jsx # Aporte directo o con conversión FX automática en vivo (CCL/MEP/Cripto/Manual)
