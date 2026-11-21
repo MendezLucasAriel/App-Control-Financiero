@@ -59,6 +59,7 @@ import {
 } from './telegramBot.js';
 import { createSavingsGoal, getSavingsGoalById } from './savingsGoalsService.js';
 import { insertMovement } from '../utils/ledger.js';
+import { subscribeTransactionChanges, unsubscribeTransactionChanges } from './eventBus.js';
 
 test('TelegramBot: getTelegramBotStatus returns expected shape', () => {
   const status = getTelegramBotStatus();
@@ -2026,5 +2027,119 @@ test('TelegramBot NC1: deleteTransactionById cascades deletion to child credit n
   } finally {
     db.prepare('DELETE FROM transactions WHERE id = ?').run(childId);
     db.prepare('DELETE FROM transactions WHERE id = ?').run(parentId);
+  }
+});
+
+test('TelegramBot O4: insertTransfer applies reserve invasion notice, emits SSE and deleteTransferById reverts reserves + emits SSE', () => {
+  const ts = Date.now();
+  const srcInfo = db.prepare(`
+    INSERT INTO accounts (name, type, is_active, color)
+    VALUES (?, 'bank', 1, '#6366f1')
+  `).run(`TG_O4_SRC_${ts}`);
+  const dstInfo = db.prepare(`
+    INSERT INTO accounts (name, type, is_active, color)
+    VALUES (?, 'wallet', 1, '#10b981')
+  `).run(`TG_O4_DST_${ts}`);
+  const srcId = Number(srcInfo.lastInsertRowid);
+  const dstId = Number(dstInfo.lastInsertRowid);
+  const today = new Date().toISOString().slice(0, 10);
+
+  let goalId = null;
+  let transferId = null;
+  const events = [];
+  const onEvent = (evt) => events.push(evt);
+  subscribeTransactionChanges(onEvent);
+
+  try {
+    insertMovement({
+      account_id: srcId,
+      currency: 'ARS',
+      amount: 100000,
+      kind: 'opening',
+      date: '2026-01-01',
+      notes: 'O4 TG test opening'
+    });
+
+    const createdGoal = createSavingsGoal({
+      name: `TG_O4_GOAL_${ts}`,
+      currency: 'ARS',
+      target_amount: 100000,
+      start_date: '2026-01-01',
+      initial_contribution: { account_id: srcId, amount: 75000, date: '2026-01-01' }
+    });
+    goalId = createdGoal.goal.id;
+
+    // Available is 25000. Transfer 40000 -> invades 15000.
+    const transfer = insertTransfer({
+      source_account_id: srcId,
+      target_account_id: dstId,
+      currency: 'ARS',
+      amount: 40000,
+      date: today,
+      notes: 'Transferencia O4'
+    });
+    assert.ok(transfer);
+    transferId = transfer.id;
+
+    // Verify invasion notice attached and rendered in receipt
+    assert.ok(transfer.invasion_notice && transfer.invasion_notice.includes('Aviso de Ahorros'));
+    const receipt = formatTransferReceipt(transfer);
+    assert.ok(receipt.includes('Aviso de Ahorros'));
+
+    // Verify exact single deduction (75000 - 15000 = 60000)
+    const goalAfter = getSavingsGoalById(goalId);
+    assert.strictEqual(goalAfter.reserved_current, 60000);
+
+    // Verify SSE create event
+    assert.ok(events.some((e) => e.action === 'create' && e.transaction?.id === transferId));
+
+    // Delete transfer -> reverts reserve to 75000 and emits SSE delete event
+    const deleted = deleteTransferById(transferId);
+    assert.ok(deleted);
+    transferId = null;
+
+    const goalReverted = getSavingsGoalById(goalId);
+    assert.strictEqual(goalReverted.reserved_current, 75000);
+    assert.ok(events.some((e) => e.action === 'delete' && e.transaction?.id === deleted.id));
+  } finally {
+    unsubscribeTransactionChanges(onEvent);
+    if (transferId) deleteTransferById(transferId);
+    if (goalId) {
+      db.prepare('DELETE FROM savings_goal_movements WHERE goal_id = ?').run(goalId);
+      db.prepare('DELETE FROM savings_goals WHERE id = ?').run(goalId);
+    }
+    db.prepare('DELETE FROM account_movements WHERE account_id IN (?, ?)').run(srcId, dstId);
+    db.prepare('DELETE FROM accounts WHERE id IN (?, ?)').run(srcId, dstId);
+  }
+});
+
+test('TelegramBot O4: insertInstallment and deleteInstallmentById emit SSE transaction_change events', () => {
+  const events = [];
+  const onEvent = (evt) => events.push(evt);
+  subscribeTransactionChanges(onEvent);
+
+  let instId = null;
+  try {
+    const inst = insertInstallment({
+      description: 'Auriculares O4 SSE',
+      total_amount: 60000,
+      installment_amount: 20000,
+      total_installments: 3,
+      start_month: '2026-11',
+      end_month: '2027-01',
+      due_day: 10,
+      card_or_entity: 'Visa'
+    });
+    assert.ok(inst);
+    instId = inst.id;
+    assert.ok(events.some((e) => e.action === 'create' && e.transaction?.id === instId));
+
+    const deleted = deleteInstallmentById(instId);
+    assert.ok(deleted);
+    instId = null;
+    assert.ok(events.some((e) => e.action === 'delete' && e.transaction?.id === deleted.id));
+  } finally {
+    unsubscribeTransactionChanges(onEvent);
+    if (instId) db.prepare('DELETE FROM installments WHERE id = ?').run(instId);
   }
 });

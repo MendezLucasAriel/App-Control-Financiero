@@ -4,6 +4,7 @@ import {
   getSavingsGoalById,
   createSavingsGoal,
   updateSavingsGoal,
+  reorderSavingsGoals,
   deleteSavingsGoal,
   contributeToGoal,
   withdrawFromGoal,
@@ -49,6 +50,17 @@ router.post('/', (req, res) => {
       initial_contribution: result.initial_contribution,
       warnings
     });
+  } catch (err) {
+    res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+// PUT /api/savings-goals/reorder
+router.put('/reorder', (req, res) => {
+  try {
+    const { ordered_ids } = req.body;
+    reorderSavingsGoals(ordered_ids);
+    res.json({ success: true, message: 'Orden de objetivos actualizado.' });
   } catch (err) {
     res.status(400).json({ success: false, error: err.message });
   }

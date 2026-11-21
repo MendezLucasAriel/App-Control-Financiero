@@ -485,7 +485,14 @@ router.delete('/:id', (req, res) => {
   try {
     const { id } = req.params;
 
-    const result = withTransaction(() => deleteTransactionWithChildren(id));
+    const result = withTransaction(() => {
+      db.prepare(`
+        UPDATE installment_payments
+        SET status = 'pending', paid_at = NULL, transaction_id = NULL
+        WHERE transaction_id = ?
+      `).run(Number(id));
+      return deleteTransactionWithChildren(id);
+    });
 
     res.json({
       success: true,

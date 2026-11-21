@@ -461,6 +461,11 @@ export function createSavingsGoal(data) {
     throw new Error('Fecha objetivo inválida (YYYY-MM-DD).');
   }
 
+  const parsedDisplayOrder = Number(display_order);
+  const effectiveDisplayOrder = parsedDisplayOrder > 0
+    ? parsedDisplayOrder
+    : Number(db.prepare('SELECT COALESCE(MAX(display_order), 0) AS max_order FROM savings_goals').get()?.max_order || 0) + 1;
+
   const info = db.prepare(`
     INSERT INTO savings_goals (name, currency, target_amount, start_date, target_date, color, icon, notes, display_order)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -473,7 +478,7 @@ export function createSavingsGoal(data) {
     color || '#6366f1',
     icon || 'target',
     cleanText(notes),
-    Number(display_order) || 0
+    effectiveDisplayOrder
   );
   const createdId = Number(info.lastInsertRowid);
   let contribResult = null;
@@ -1177,4 +1182,27 @@ export function checkAndApplyReserveInvasion({
     deductions,
     warnings
   };
+}
+
+/**
+ * Persists custom display_order for savings goals (1..N) in a single transaction.
+ */
+export function reorderSavingsGoals(orderedIds) {
+  if (!Array.isArray(orderedIds) || orderedIds.length === 0) {
+    throw new Error('ordered_ids debe ser un array no vacío.');
+  }
+
+  const ids = orderedIds.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0);
+  if (ids.length !== orderedIds.length) {
+    throw new Error('Todos los IDs deben ser números enteros válidos.');
+  }
+
+  withTransaction(() => {
+    const updateStmt = db.prepare('UPDATE savings_goals SET display_order = ? WHERE id = ?');
+    ids.forEach((id, index) => {
+      updateStmt.run(index + 1, id);
+    });
+  });
+
+  return true;
 }

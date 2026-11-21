@@ -224,12 +224,12 @@ router.post('/transfers', (req, res) => {
       account_id: source.id,
       currency,
       amount_needed: amountDebited,
-      allow_goal_deduction: Boolean(allow_goal_deduction),
+      allow_goal_deduction: false,
       goal_deductions,
       date
     });
 
-    if (invasionCheck.requires_confirmation) {
+    if (invasionCheck.requires_confirmation && !allow_goal_deduction) {
       return res.status(409).json({
         success: false,
         code: 'GOAL_RESERVE_INVASION',
@@ -238,6 +238,7 @@ router.post('/transfers', (req, res) => {
       });
     }
     const cleanNotes = cleanText(notes);
+    let invasionResult = null;
 
     const transferId = withTransaction(() => {
       const info = db.prepare(`
@@ -252,7 +253,7 @@ router.post('/transfers', (req, res) => {
       }
       insertMovement({ account_id: target.id, currency, amount: amountCredited, kind: 'transfer_in', ref_type: 'transfer', ref_id: id, date, notes: `Transferencia desde ${source.name}` });
       if (allow_goal_deduction && invasionCheck.invaded) {
-        checkAndApplyReserveInvasion({
+        invasionResult = checkAndApplyReserveInvasion({
           account_id: source.id,
           currency,
           amount_needed: amountDebited,
@@ -278,8 +279,8 @@ router.post('/transfers', (req, res) => {
     res.json({
       success: true,
       data: created,
-      warnings: [...negativeBalanceWarnings(source, [currency]), ...(invasionCheck.warnings || [])],
-      goal_deductions: invasionCheck.deductions || null
+      warnings: [...negativeBalanceWarnings(source, [currency]), ...(invasionResult?.warnings || [])],
+      goal_deductions: invasionResult?.deductions || null
     });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
@@ -296,6 +297,7 @@ router.delete('/transfers/:id', (req, res) => {
     }
     withTransaction(() => {
       deleteMovementsFor('transfer', id);
+      db.prepare('DELETE FROM savings_goal_movements WHERE transfer_id = ?').run(id);
       db.prepare('DELETE FROM account_transfers WHERE id = ?').run(id);
     });
     res.json({ success: true, message: 'Transferencia eliminada.' });
@@ -386,12 +388,12 @@ router.post('/conversions', (req, res) => {
       account_id: account.id,
       currency: from_currency,
       amount_needed: fromAmtTotalNeeded,
-      allow_goal_deduction: Boolean(allow_goal_deduction),
+      allow_goal_deduction: false,
       goal_deductions,
       date
     });
 
-    if (invasionCheck.requires_confirmation) {
+    if (invasionCheck.requires_confirmation && !allow_goal_deduction) {
       return res.status(409).json({
         success: false,
         code: 'GOAL_RESERVE_INVASION',
@@ -401,6 +403,7 @@ router.post('/conversions', (req, res) => {
     }
     const toAmtRounded = roundMoney(toAmt, to_currency);
     const cleanNotes = cleanText(notes);
+    let invasionResult = null;
 
     const conversionId = withTransaction(() => {
       const info = db.prepare(`
@@ -445,7 +448,7 @@ router.post('/conversions', (req, res) => {
       }
 
       if (allow_goal_deduction && invasionCheck.invaded) {
-        checkAndApplyReserveInvasion({
+        invasionResult = checkAndApplyReserveInvasion({
           account_id: account.id,
           currency: from_currency,
           amount_needed: fromAmtTotalNeeded,
@@ -475,8 +478,8 @@ router.post('/conversions', (req, res) => {
     res.json({
       success: true,
       data,
-      warnings: [...negativeBalanceWarnings(account, [from_currency, feeCurr]), ...(invasionCheck.warnings || [])],
-      goal_deductions: invasionCheck.deductions || null
+      warnings: [...negativeBalanceWarnings(account, [from_currency, feeCurr]), ...(invasionResult?.warnings || [])],
+      goal_deductions: invasionResult?.deductions || null
     });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
@@ -493,6 +496,7 @@ router.delete('/conversions/:id', (req, res) => {
     }
     withTransaction(() => {
       deleteMovementsFor('conversion', id);
+      db.prepare('DELETE FROM savings_goal_movements WHERE conversion_id = ?').run(id);
       db.prepare('DELETE FROM currency_conversions WHERE id = ?').run(id);
     });
     res.json({ success: true, message: 'Conversión eliminada.' });
@@ -1072,12 +1076,12 @@ router.post('/:id/adjustments', (req, res) => {
         account_id: account.id,
         currency,
         amount_needed: Math.abs(parsedAmount),
-        allow_goal_deduction: Boolean(allow_goal_deduction),
+        allow_goal_deduction: false,
         goal_deductions,
         date: adjDate
       });
 
-      if (invasionCheck.requires_confirmation) {
+      if (invasionCheck.requires_confirmation && !allow_goal_deduction) {
         return res.status(409).json({
           success: false,
           code: "GOAL_RESERVE_INVASION",
@@ -1087,36 +1091,39 @@ router.post('/:id/adjustments', (req, res) => {
       }
     }
 
-    insertMovement({
-      account_id: account.id,
-      currency,
-      amount: parsedAmount,
-      kind: adjKind,
-      ref_type: null,
-      ref_id: null,
-      date: adjDate,
-      notes: cleanText(notes)
-    });
-
-    if (parsedAmount < 0 && allow_goal_deduction && invasionCheck.invaded) {
-      checkAndApplyReserveInvasion({
+    let invasionResult = null;
+    withTransaction(() => {
+      insertMovement({
         account_id: account.id,
         currency,
-        amount_needed: Math.abs(parsedAmount),
-        allow_goal_deduction: true,
-        goal_deductions,
+        amount: parsedAmount,
+        kind: adjKind,
+        ref_type: null,
+        ref_id: null,
         date: adjDate,
-        invasion_amount: invasionCheck.invasion_amount,
-        ref_info: { notes: "Invasión por ajuste negativo de saldo" }
+        notes: cleanText(notes)
       });
-    }
+
+      if (parsedAmount < 0 && allow_goal_deduction && invasionCheck.invaded) {
+        invasionResult = checkAndApplyReserveInvasion({
+          account_id: account.id,
+          currency,
+          amount_needed: Math.abs(parsedAmount),
+          allow_goal_deduction: true,
+          goal_deductions,
+          date: adjDate,
+          invasion_amount: invasionCheck.invasion_amount,
+          ref_info: { notes: "Invasión por ajuste negativo de saldo" }
+        });
+      }
+    });
 
     const balances = getBalances(account.id);
     res.json({
       success: true,
       data: accountWithBalances(account, { [account.id]: balances }, getAccountReservedMap()),
-      warnings: [...negativeBalanceWarnings(account, [currency]), ...(invasionCheck.warnings || [])],
-      goal_deductions: invasionCheck.deductions || null
+      warnings: [...negativeBalanceWarnings(account, [currency]), ...(invasionResult?.warnings || [])],
+      goal_deductions: invasionResult?.deductions || null
     });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });

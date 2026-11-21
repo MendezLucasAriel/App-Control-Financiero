@@ -997,7 +997,11 @@ export function insertInstallment(data) {
     data.notes || null
   );
 
-  return getInstallmentById(info.lastInsertRowid);
+  const item = getInstallmentById(Number(info.lastInsertRowid));
+  if (item) {
+    notifyTransactionChange({ action: 'create', transaction: item });
+  }
+  return item;
 }
 
 export function getInstallmentById(id) {
@@ -1020,6 +1024,7 @@ export function deleteInstallmentById(id) {
     const item = getInstallmentById(id);
     if (!item) return null;
     db.prepare('DELETE FROM installments WHERE id = ?').run(id);
+    notifyTransactionChange({ action: 'delete', transaction: item });
     return item;
   } catch (err) {
     console.error(`Error eliminando plan de cuotas #${id}:`, err);
@@ -1305,7 +1310,16 @@ export function insertTransfer(data) {
   const date = data.date || new Date().toISOString().slice(0, 10);
   const notes = data.notes ? String(data.notes).trim() : null;
 
+  let invasionResult = null;
   const transferId = withTransaction(() => {
+    const invCheck = checkAndApplyReserveInvasion({
+      account_id: source.id,
+      currency,
+      amount_needed: amount,
+      allow_goal_deduction: false,
+      date
+    });
+
     const info = db.prepare(`
       INSERT INTO account_transfers (source_account_id, target_account_id, currency, amount_debited, amount_credited, date, notes)
       VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -1334,10 +1348,35 @@ export function insertTransfer(data) {
       notes: `Transferencia desde ${source.name}`
     });
 
+    if (invCheck.invaded) {
+      invasionResult = checkAndApplyReserveInvasion({
+        account_id: source.id,
+        currency,
+        amount_needed: amount,
+        allow_goal_deduction: true,
+        date,
+        invasion_amount: invCheck.invasion_amount,
+        ref_info: {
+          transfer_id: id,
+          notes: `Deducción por transferencia Telegram a ${target.name}`
+        }
+      });
+    }
+
     return id;
   });
 
-  return getTransferById(transferId);
+  const transfer = getTransferById(transferId);
+  if (transfer) {
+    if (invasionResult && invasionResult.invaded && invasionResult.deductions?.length > 0) {
+      const deductionsStr = invasionResult.deductions
+        .map((d) => `${formatMoney(d.amount, currency)} de tu objetivo "${d.goal_name}"`)
+        .join(', ');
+      transfer.invasion_notice = `⚠️ *Aviso de Ahorros:* Tu saldo libre no alcanzaba y se descontaron ${deductionsStr}.`;
+    }
+    notifyTransactionChange({ action: 'create', transaction: transfer });
+  }
+  return transfer;
 }
 
 export function getTransferById(id) {
@@ -1364,6 +1403,7 @@ export function deleteTransferById(id) {
       db.prepare('DELETE FROM savings_goal_movements WHERE transfer_id = ?').run(id);
       db.prepare('DELETE FROM account_transfers WHERE id = ?').run(id);
     });
+    notifyTransactionChange({ action: 'delete', transaction: transfer });
     return transfer;
   } catch (err) {
     console.error(`Error eliminando transferencia #${id}:`, err);
@@ -1386,6 +1426,9 @@ export function formatTransferReceipt(transfer, extraNote = '') {
   text += `📅 *Fecha:* ${transfer.date}`;
   if (transfer.notes) {
     text += `\n📝 *Nota:* _${transfer.notes}_`;
+  }
+  if (transfer.invasion_notice) {
+    text += `\n\n${transfer.invasion_notice}`;
   }
   return text;
 }

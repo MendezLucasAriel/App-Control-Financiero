@@ -293,7 +293,7 @@ test('Installments Express API: CRUD, monthly status calculation, summary, and p
   assert.equal(planPast.is_overdue, true);
   assert.equal(planPast.status_for_month, 'overdue');
 
-  // 7. GET / with future month (2026-11) unpaid -> pending (uses card due_day 5)
+  // 7. GET / with month 2026-11 unpaid (uses card due_day 5; date-aware overdue assertion)
   const futureRes = await fetch(`${baseUrl}?month=2026-11`);
   const futureData = await futureRes.json();
   const planFuture = futureData.data.find(p => p.id === planId);
@@ -302,7 +302,9 @@ test('Installments Express API: CRUD, monthly status calculation, summary, and p
   assert.equal(planFuture.due_day, 5);
   assert.equal(planFuture.current_installment_number, 6);
   assert.equal(planFuture.is_paid, false);
-  const isOverdueNow = parseInt(new Date().toISOString().slice(8, 10), 10) > planFuture.due_day;
+  const todayMonthForCheck = new Date().toISOString().slice(0, 7);
+  const isOverdueNow = '2026-11' < todayMonthForCheck ||
+    ('2026-11' === todayMonthForCheck && parseInt(new Date().toISOString().slice(8, 10), 10) > planFuture.due_day);
   assert.equal(planFuture.is_overdue, isOverdueNow);
   assert.equal(planFuture.status_for_month, isOverdueNow ? 'overdue' : 'pending');
 

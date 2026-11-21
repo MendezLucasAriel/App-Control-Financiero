@@ -584,4 +584,228 @@ describe('Accounts & Transactions Shielding Against Reserve Invasions', () => {
     assert.ok(txOkBody.goal_deductions && txOkBody.goal_deductions.length > 0);
     assert.equal(txOkBody.goal_deductions[0].amount, 15000);
   });
+
+  it('O4: transfer, conversion and adjustment deduct exact invasion amount once (no double deduction) and DELETE reverts reserves', async () => {
+    // 1. Transfer: testAcc1 has 100000 ARS, reserve 70000 -> available 30000. Transfer 50000 -> invades 20000.
+    const gTrfRes = await fetch(`${baseUrl}/savings-goals`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'TEST_GOAL_O4_TRF',
+        currency: 'ARS',
+        target_amount: 100000,
+        start_date: '2026-01-01',
+        initial_contribution: { account_id: testAcc1, amount: 70000 }
+      })
+    });
+    const goalTrfId = (await gTrfRes.json()).data.id;
+
+    const trfRes = await fetch(`${baseUrl}/accounts/transfers`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        source_account_id: testAcc1,
+        target_account_id: testAcc2,
+        currency: 'ARS',
+        amount: 50000,
+        date: '2026-02-01',
+        allow_goal_deduction: true
+      })
+    });
+    assert.equal(trfRes.status, 200);
+    const trfBody = await trfRes.json();
+    assert.equal(trfBody.goal_deductions.length, 1);
+    assert.equal(trfBody.goal_deductions[0].amount, 20000);
+
+    // Must have deducted 20000 ONCE -> reserved_current = 50000 (not 30000!)
+    const gAfterTrf = (await (await fetch(`${baseUrl}/savings-goals/${goalTrfId}`)).json()).data;
+    assert.equal(gAfterTrf.reserved_current, 50000);
+
+    // DELETE transfer reverts reserve back to 70000
+    const delTrfRes = await fetch(`${baseUrl}/accounts/transfers/${trfBody.data.id}`, { method: 'DELETE' });
+    assert.equal(delTrfRes.status, 200);
+    const gAfterDelTrf = (await (await fetch(`${baseUrl}/savings-goals/${goalTrfId}`)).json()).data;
+    assert.equal(gAfterDelTrf.reserved_current, 70000);
+
+    // 2. Conversion: testAcc1 still has 100000 ARS, reserved 70000 -> available 30000. Convert 45000 ARS -> invades 15000.
+    const convInvRes = await fetch(`${baseUrl}/accounts/conversions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        account_id: testAcc1,
+        from_currency: 'ARS',
+        from_amount: 45000,
+        to_currency: 'USD',
+        to_amount: 45,
+        date: '2026-02-02'
+      })
+    });
+    assert.equal(convInvRes.status, 409);
+
+    const convOkRes = await fetch(`${baseUrl}/accounts/conversions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        account_id: testAcc1,
+        from_currency: 'ARS',
+        from_amount: 45000,
+        to_currency: 'USD',
+        to_amount: 45,
+        date: '2026-02-02',
+        allow_goal_deduction: true
+      })
+    });
+    assert.equal(convOkRes.status, 200);
+    const convOkBody = await convOkRes.json();
+    assert.equal(convOkBody.goal_deductions[0].amount, 15000);
+
+    // Must have deducted 15000 ONCE -> reserved_current = 55000 (not 40000!)
+    const gAfterConv = (await (await fetch(`${baseUrl}/savings-goals/${goalTrfId}`)).json()).data;
+    assert.equal(gAfterConv.reserved_current, 55000);
+
+    // DELETE conversion reverts reserve back to 70000
+    const delConvRes = await fetch(`${baseUrl}/accounts/conversions/${convOkBody.data.id}`, { method: 'DELETE' });
+    assert.equal(delConvRes.status, 200);
+    const gAfterDelConv = (await (await fetch(`${baseUrl}/savings-goals/${goalTrfId}`)).json()).data;
+    assert.equal(gAfterDelConv.reserved_current, 70000);
+
+    // 3. Negative adjustment: available 30000, adjust -40000 -> invades 10000 ONCE -> reserved_current = 60000
+    const adjInvRes = await fetch(`${baseUrl}/accounts/${testAcc1}/adjustments`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ currency: 'ARS', amount: -40000, date: '2026-02-03' })
+    });
+    assert.equal(adjInvRes.status, 409);
+
+    const adjOkRes = await fetch(`${baseUrl}/accounts/${testAcc1}/adjustments`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ currency: 'ARS', amount: -40000, date: '2026-02-03', allow_goal_deduction: true })
+    });
+    assert.equal(adjOkRes.status, 200);
+    const adjOkBody = await adjOkRes.json();
+    assert.equal(adjOkBody.goal_deductions[0].amount, 10000);
+
+    const gAfterAdj = (await (await fetch(`${baseUrl}/savings-goals/${goalTrfId}`)).json()).data;
+    assert.equal(gAfterAdj.reserved_current, 60000);
+  });
+
+  it('O4: DELETE /api/transactions/:id reverts installment_payments and auto_deduct reserve movements', async () => {
+    const gRes = await fetch(`${baseUrl}/savings-goals`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'TEST_GOAL_O4_TXDEL',
+        currency: 'ARS',
+        target_amount: 100000,
+        start_date: '2026-01-01',
+        initial_contribution: { account_id: testAcc1, amount: 80000 }
+      })
+    });
+    const goalId = (await gRes.json()).data.id;
+
+    // Create expense invading 10000 of reserves
+    const txRes = await fetch(`${baseUrl}/transactions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        type: 'gasto',
+        amount: 30000,
+        currency: 'ARS',
+        date: '2026-02-05',
+        account_id: testAcc1,
+        description: 'TEST_GOAL_TX Cuota vinculada',
+        allow_goal_deduction: true
+      })
+    });
+    const txId = (await txRes.json()).data.id;
+
+    // Link a paid installment_payment to this transaction
+    const instInfo = db.prepare(`
+      INSERT INTO installments (description, total_amount, installment_amount, total_installments, start_month, end_month, due_day, card_or_entity)
+      VALUES ('TEST_GOAL_INST', 30000, 30000, 1, '2026-02', '2026-02', 10, 'Visa')
+    `).run();
+    const instId = Number(instInfo.lastInsertRowid);
+    const payInfo = db.prepare(`
+      INSERT INTO installment_payments (installment_id, month, installment_number, status, paid_at, transaction_id)
+      VALUES (?, '2026-02', 1, 'paid', '2026-02-05', ?)
+    `).run(instId, txId);
+    const payId = Number(payInfo.lastInsertRowid);
+
+    try {
+      const gBeforeDel = (await (await fetch(`${baseUrl}/savings-goals/${goalId}`)).json()).data;
+      assert.equal(gBeforeDel.reserved_current, 70000);
+
+      // Delete transaction
+      const delRes = await fetch(`${baseUrl}/transactions/${txId}`, { method: 'DELETE' });
+      assert.equal(delRes.status, 200);
+
+      // Reserve restored to 80000 and installment_payment reverted to pending
+      const gAfterDel = (await (await fetch(`${baseUrl}/savings-goals/${goalId}`)).json()).data;
+      assert.equal(gAfterDel.reserved_current, 80000);
+      const payRow = db.prepare('SELECT status, paid_at, transaction_id FROM installment_payments WHERE id = ?').get(payId);
+      assert.equal(payRow.status, 'pending');
+      assert.equal(payRow.paid_at, null);
+      assert.equal(payRow.transaction_id, null);
+    } finally {
+      db.prepare('DELETE FROM installment_payments WHERE installment_id = ?').run(instId);
+      db.prepare('DELETE FROM installments WHERE id = ?').run(instId);
+    }
+  });
+
+  it('O4: createSavingsGoal assigns incremental display_order and PUT /api/savings-goals/reorder persists custom order', async () => {
+    const r1 = await fetch(`${baseUrl}/savings-goals`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'TEST_GOAL_ORD_A', currency: 'ARS', target_amount: 10000, start_date: '2026-01-01' })
+    });
+    const g1 = (await r1.json()).data;
+
+    const r2 = await fetch(`${baseUrl}/savings-goals`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'TEST_GOAL_ORD_B', currency: 'ARS', target_amount: 10000, start_date: '2026-01-01' })
+    });
+    const g2 = (await r2.json()).data;
+
+    const r3 = await fetch(`${baseUrl}/savings-goals`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'TEST_GOAL_ORD_C', currency: 'ARS', target_amount: 10000, start_date: '2026-01-01' })
+    });
+    const g3 = (await r3.json()).data;
+
+    assert.ok(g2.display_order > g1.display_order);
+    assert.ok(g3.display_order > g2.display_order);
+
+    // Reorder: C, A, B
+    const reorderRes = await fetch(`${baseUrl}/savings-goals/reorder`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ordered_ids: [g3.id, g1.id, g2.id] })
+    });
+    assert.equal(reorderRes.status, 200);
+    const reorderBody = await reorderRes.json();
+    assert.equal(reorderBody.success, true);
+
+    const listBody = await (await fetch(`${baseUrl}/savings-goals?status=active`)).json();
+    const filtered = listBody.data.filter((g) => [g1.id, g2.id, g3.id].includes(g.id));
+    assert.deepEqual(filtered.map((g) => g.id), [g3.id, g1.id, g2.id]);
+    assert.deepEqual(filtered.map((g) => g.display_order), [1, 2, 3]);
+
+    // Validation errors
+    const bad1 = await fetch(`${baseUrl}/savings-goals/reorder`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ordered_ids: [] })
+    });
+    assert.equal(bad1.status, 400);
+
+    const bad2 = await fetch(`${baseUrl}/savings-goals/reorder`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ordered_ids: ['abc', -2] })
+    });
+    assert.equal(bad2.status, 400);
+  });
 });
