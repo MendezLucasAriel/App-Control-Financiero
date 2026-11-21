@@ -9,6 +9,7 @@ import {
   Trash2, 
   AlertTriangle, 
   Check, 
+  ChevronRight,
   Landmark,
   TrendingUp,
   TrendingDown,
@@ -24,7 +25,17 @@ export default function SavingsGoalCard({
   onHistory,
   onEdit,
   onCancel,
-  onDelete
+  onDelete,
+  isOrganizing = false,
+  canMoveLeft = false,
+  canMoveRight = false,
+  onMoveLeft,
+  onMoveRight,
+  onDragStart,
+  onDragOver,
+  onDragEnd,
+  onDrop,
+  isDragging = false
 }) {
   const currency = goal.currency || 'ARS';
   const targetAmount = goal.target_amount || 0;
@@ -123,7 +134,20 @@ export default function SavingsGoalCard({
   const backingAccounts = (goal.by_account || []).filter((acc) => acc.reserved_amount > 0);
 
   return (
-    <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-lg flex flex-col justify-between hover:border-slate-700 transition">
+    <div
+      className={`bg-slate-900 border rounded-2xl p-5 shadow-lg flex flex-col justify-between transition-all duration-200 ${
+        isDragging
+          ? 'opacity-40 scale-95 border-dashed border-indigo-400'
+          : isOrganizing
+            ? 'border-indigo-500/40 hover:border-indigo-400 shadow-indigo-950/20'
+            : 'border-slate-800 hover:border-slate-700'
+      }`}
+      draggable={Boolean(isOrganizing)}
+      onDragStart={(e) => onDragStart && onDragStart(e, goal.id)}
+      onDragOver={(e) => onDragOver && onDragOver(e, goal.id)}
+      onDragEnd={onDragEnd}
+      onDrop={(e) => onDrop && onDrop(e, goal.id)}
+    >
       <div>
         {/* Top Header: Name, Badges */}
         <div className="flex items-start justify-between gap-3 mb-3">
@@ -302,87 +326,132 @@ export default function SavingsGoalCard({
 
       {/* Action Buttons */}
       <div className="pt-3 border-t border-slate-800 flex flex-col gap-2">
-        {/* Primary Operations Row: Aportar, Gastar, Retirar */}
-        <div className="grid grid-cols-3 gap-2">
-          <button
-            type="button"
-            onClick={() => onContribute(goal)}
-            disabled={goal.status === 'cancelled'}
-            className="inline-flex items-center justify-center gap-1 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:hover:bg-emerald-600 text-white rounded-xl py-2 px-2 text-xs font-semibold transition shadow-sm"
-            title="Aportar dinero a este objetivo"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Aportar</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onSpend(goal)}
-            disabled={goal.status === 'cancelled' || reservedCurrent <= 0}
-            className="inline-flex items-center justify-center gap-1 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 disabled:hover:bg-indigo-600 text-white rounded-xl py-2 px-2 text-xs font-semibold transition shadow-sm"
-            title={reservedCurrent <= 0 ? 'No hay dinero reservado para gastar' : 'Registrar compra real usando los fondos de este objetivo'}
-          >
-            <ArrowDownLeft className="w-3.5 h-3.5" />
-            <span>Gastar</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => onWithdraw(goal)}
-            disabled={goal.status === 'cancelled' || reservedCurrent <= 0}
-            className="inline-flex items-center justify-center gap-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 disabled:hover:bg-slate-800 text-slate-200 border border-slate-700 rounded-xl py-2 px-2 text-xs font-medium transition"
-            title={reservedCurrent <= 0 ? 'No hay fondos disponibles para retirar' : 'Liberar dinero reservado hacia la cuenta de origen'}
-          >
-            <ArrowUpRight className="w-3.5 h-3.5" />
-            <span>Retirar</span>
-          </button>
-        </div>
-
-        {/* Secondary Operations: Historial, Editar, Cancelar / Eliminar */}
-        <div className="flex items-center justify-between text-xs pt-1 text-slate-400">
-          <button
-            type="button"
-            onClick={() => onHistory(goal)}
-            className="inline-flex items-center gap-1 hover:text-white transition px-2 py-1 rounded-lg hover:bg-slate-800"
-            title="Ver auditoría y movimientos"
-          >
-            <History className="w-3.5 h-3.5" />
-            <span>Historial</span>
-          </button>
-
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => onEdit(goal)}
-              className="inline-flex items-center gap-1 hover:text-white transition p-1.5 rounded-lg hover:bg-slate-800"
-              title="Editar meta y datos"
-            >
-              <Edit3 className="w-3.5 h-3.5" />
-            </button>
-
-            {goal.status === 'active' && (
+        {isOrganizing ? (
+          <div className="flex items-center justify-between text-xs py-1">
+            <span className="text-slate-400">Arrastrá o mové con las flechas</span>
+            <div className="flex items-center gap-1">
               <button
                 type="button"
-                onClick={() => onCancel(goal)}
-                className="inline-flex items-center gap-1 text-amber-400/80 hover:text-amber-300 transition p-1.5 rounded-lg hover:bg-amber-500/10"
-                title="Cancelar objetivo (liberar reservas y reembolsar)"
+                disabled={!canMoveLeft}
+                onClick={onMoveLeft}
+                className={`p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition ${
+                  !canMoveLeft ? 'opacity-25 cursor-not-allowed' : 'cursor-pointer'
+                }`}
+                title="Mover a la izquierda / antes"
               >
-                <AlertTriangle className="w-3.5 h-3.5" />
+                <ChevronRight className="w-4 h-4 rotate-180" />
               </button>
-            )}
-
-            {(goal.status === 'cancelled' || (reservedCurrent === 0 && spentTotal === 0)) && (
               <button
                 type="button"
-                onClick={() => onDelete(goal)}
-                className="inline-flex items-center gap-1 text-rose-400/80 hover:text-rose-300 transition p-1.5 rounded-lg hover:bg-rose-500/10"
-                title="Eliminar objetivo permanentemente"
+                disabled={!canMoveRight}
+                onClick={onMoveRight}
+                className={`p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition ${
+                  !canMoveRight ? 'opacity-25 cursor-not-allowed' : 'cursor-pointer'
+                }`}
+                title="Mover a la derecha / después"
               >
-                <Trash2 className="w-3.5 h-3.5" />
+                <ChevronRight className="w-4 h-4" />
               </button>
-            )}
+              <div
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-grab active:cursor-grabbing transition"
+                title="Arrastrar para ordenar"
+              >
+                <svg className="w-4 h-4 text-slate-400" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <circle cx="9" cy="6" r="1.5" />
+                  <circle cx="15" cy="6" r="1.5" />
+                  <circle cx="9" cy="12" r="1.5" />
+                  <circle cx="15" cy="12" r="1.5" />
+                  <circle cx="9" cy="18" r="1.5" />
+                  <circle cx="15" cy="18" r="1.5" />
+                </svg>
+              </div>
+            </div>
           </div>
-        </div>
+        ) : (
+          <>
+            {/* Primary Operations Row: Aportar, Gastar, Retirar */}
+            <div className="grid grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() => onContribute(goal)}
+                disabled={goal.status === 'cancelled'}
+                className="inline-flex items-center justify-center gap-1 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:hover:bg-emerald-600 text-white rounded-xl py-2 px-2 text-xs font-semibold transition shadow-sm"
+                title="Aportar dinero a este objetivo"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Aportar</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onSpend(goal)}
+                disabled={goal.status === 'cancelled' || reservedCurrent <= 0}
+                className="inline-flex items-center justify-center gap-1 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 disabled:hover:bg-indigo-600 text-white rounded-xl py-2 px-2 text-xs font-semibold transition shadow-sm"
+                title={reservedCurrent <= 0 ? 'No hay dinero reservado para gastar' : 'Registrar compra real usando los fondos de este objetivo'}
+              >
+                <ArrowDownLeft className="w-3.5 h-3.5" />
+                <span>Gastar</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onWithdraw(goal)}
+                disabled={goal.status === 'cancelled' || reservedCurrent <= 0}
+                className="inline-flex items-center justify-center gap-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 disabled:hover:bg-slate-800 text-slate-200 border border-slate-700 rounded-xl py-2 px-2 text-xs font-medium transition"
+                title={reservedCurrent <= 0 ? 'No hay fondos disponibles para retirar' : 'Liberar dinero reservado hacia la cuenta de origen'}
+              >
+                <ArrowUpRight className="w-3.5 h-3.5" />
+                <span>Retirar</span>
+              </button>
+            </div>
+
+            {/* Secondary Operations: Historial, Editar, Cancelar / Eliminar */}
+            <div className="flex items-center justify-between text-xs pt-1 text-slate-400">
+              <button
+                type="button"
+                onClick={() => onHistory(goal)}
+                className="inline-flex items-center gap-1 hover:text-white transition px-2 py-1 rounded-lg hover:bg-slate-800"
+                title="Ver auditoría y movimientos"
+              >
+                <History className="w-3.5 h-3.5" />
+                <span>Historial</span>
+              </button>
+
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => onEdit(goal)}
+                  className="inline-flex items-center gap-1 hover:text-white transition p-1.5 rounded-lg hover:bg-slate-800"
+                  title="Editar meta y datos"
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                </button>
+
+                {goal.status === 'active' && (
+                  <button
+                    type="button"
+                    onClick={() => onCancel(goal)}
+                    className="inline-flex items-center gap-1 text-amber-400/80 hover:text-amber-300 transition p-1.5 rounded-lg hover:bg-amber-500/10"
+                    title="Cancelar objetivo (liberar reservas y reembolsar)"
+                  >
+                    <AlertTriangle className="w-3.5 h-3.5" />
+                  </button>
+                )}
+
+                {(goal.status === 'cancelled' || (reservedCurrent === 0 && spentTotal === 0)) && (
+                  <button
+                    type="button"
+                    onClick={() => onDelete(goal)}
+                    className="inline-flex items-center gap-1 text-rose-400/80 hover:text-rose-300 transition p-1.5 rounded-lg hover:bg-rose-500/10"
+                    title="Eliminar objetivo permanentemente"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

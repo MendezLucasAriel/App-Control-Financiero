@@ -5,11 +5,14 @@ import {
   RotateCcw, 
   Loader2, 
   Wallet,
-  Landmark
+  Landmark,
+  Layers,
+  Check,
+  Info
 } from 'lucide-react';
-import { fetchSavingsGoals, deleteSavingsGoal } from '../../services/api';
+import { fetchSavingsGoals, deleteSavingsGoal, reorderSavingsGoals } from '../../services/api';
 import { formatMoney } from '../../utils/format';
-import { SegmentedControl, ErrorBox, primaryButtonClass } from '../common/ui';
+import { SegmentedControl, ErrorBox, primaryButtonClass, secondaryButtonClass } from '../common/ui';
 import SavingsGoalCard from './SavingsGoalCard';
 import GoalFormModal from './modals/GoalFormModal';
 import GoalContributeModal from './modals/GoalContributeModal';
@@ -28,6 +31,9 @@ export default function SavingsGoalsView({
   const [statusFilter, setStatusFilter] = useState('active');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [isOrganizing, setIsOrganizing] = useState(false);
+  const [draggedId, setDraggedId] = useState(null);
+  const [reorderError, setReorderError] = useState(null);
 
   // Modal states
   const [formModal, setFormModal] = useState({ isOpen: false, goal: null });
@@ -80,6 +86,68 @@ export default function SavingsGoalsView({
     }
   };
 
+  const handleMoveGoal = (fromIdx, toIdx) => {
+    if (
+      fromIdx < 0 ||
+      fromIdx >= goals.length ||
+      toIdx < 0 ||
+      toIdx >= goals.length ||
+      fromIdx === toIdx
+    ) {
+      return;
+    }
+
+    const previousGoals = goals;
+    const nextGoals = [...goals];
+    const [moved] = nextGoals.splice(fromIdx, 1);
+    nextGoals.splice(toIdx, 0, moved);
+
+    setGoals(nextGoals);
+    setReorderError(null);
+
+    const orderedIds = nextGoals.map((g) => g.id);
+    reorderSavingsGoals(orderedIds)
+      .then((res) => {
+        if (!res?.success) {
+          throw new Error(res?.error || 'No se pudo guardar el orden.');
+        }
+        if (onRefreshNeeded) onRefreshNeeded();
+      })
+      .catch((err) => {
+        console.error('Error guardando reordenamiento de objetivos:', err);
+        setReorderError('No se pudo guardar el nuevo orden. Se restauró el orden anterior.');
+        setGoals(previousGoals);
+      });
+  };
+
+  const handleDragStart = (e, goalId) => {
+    setDraggedId(goalId);
+    e.dataTransfer.setData('text/plain', String(goalId));
+    e.dataTransfer.effectAllowed = 'move';
+  };
+
+  const handleDragOver = (e) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+  };
+
+  const handleDrop = (e, targetGoalId) => {
+    e.preventDefault();
+    const sourceId = Number(e.dataTransfer.getData('text/plain') || draggedId);
+    setDraggedId(null);
+    if (!sourceId || !targetGoalId || sourceId === targetGoalId) return;
+
+    const fromIdx = goals.findIndex((g) => g.id === sourceId);
+    const toIdx = goals.findIndex((g) => g.id === targetGoalId);
+    if (fromIdx !== -1 && toIdx !== -1) {
+      handleMoveGoal(fromIdx, toIdx);
+    }
+  };
+
+  const handleDragEnd = () => {
+    setDraggedId(null);
+  };
+
   // Currencies to show in KPI summary
   const totalsByCurrency = summary?.totals_by_currency || {};
   const hasArs = (totalsByCurrency.ARS?.target || 0) > 0 || (totalsByCurrency.ARS?.saved || 0) > 0;
@@ -100,7 +168,7 @@ export default function SavingsGoalsView({
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={loadGoals}
@@ -109,6 +177,34 @@ export default function SavingsGoalsView({
           >
             <RotateCcw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
           </button>
+
+          {goals.length > 1 && (
+            <button
+              type="button"
+              onClick={() => {
+                setIsOrganizing((prev) => !prev);
+                setReorderError(null);
+              }}
+              className={
+                isOrganizing
+                  ? 'px-4 py-2 rounded-xl text-sm font-medium transition flex items-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white shadow-lg shadow-emerald-500/20'
+                  : secondaryButtonClass
+              }
+              title={isOrganizing ? 'Finalizar reordenamiento' : 'Organizar orden de objetivos'}
+            >
+              {isOrganizing ? (
+                <>
+                  <Check className="w-4 h-4" />
+                  <span>Listo</span>
+                </>
+              ) : (
+                <>
+                  <Layers className="w-4 h-4 text-indigo-400" />
+                  <span>Organizar Objetivos</span>
+                </>
+              )}
+            </button>
+          )}
 
           <button
             type="button"
@@ -190,7 +286,11 @@ export default function SavingsGoalsView({
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pt-2">
         <SegmentedControl
           value={statusFilter}
-          onChange={setStatusFilter}
+          onChange={(nextStatus) => {
+            setStatusFilter(nextStatus);
+            setIsOrganizing(false);
+            setReorderError(null);
+          }}
           options={[
             { value: 'active', label: 'Activos' },
             { value: 'completed', label: 'Completados' },
@@ -202,6 +302,32 @@ export default function SavingsGoalsView({
           Mostrando {goals.length} {goals.length === 1 ? 'objetivo' : 'objetivos'}
         </span>
       </div>
+
+      {/* Organizing Mode Banner */}
+      {isOrganizing && (
+        <div className="flex items-center justify-between p-3.5 px-4 bg-indigo-950/40 border border-indigo-500/30 rounded-2xl text-xs text-indigo-200">
+          <div className="flex items-center gap-2">
+            <Info className="w-4 h-4 text-indigo-400 shrink-0" />
+            <span>
+              Arrastrá las tarjetas o usá las flechas para colocarlas en tu orden preferido. El orden se guarda automáticamente.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setIsOrganizing(false)}
+            className="text-xs font-semibold text-indigo-300 hover:text-white underline cursor-pointer ml-3 shrink-0"
+          >
+            Terminar
+          </button>
+        </div>
+      )}
+
+      {/* Reorder error display */}
+      {reorderError && (
+        <div className="p-3 px-4 bg-rose-950/40 border border-rose-500/30 rounded-2xl text-xs text-rose-300">
+          {reorderError}
+        </div>
+      )}
 
       {/* Error display */}
       {error && <ErrorBox message={error} />}
@@ -236,7 +362,7 @@ export default function SavingsGoalsView({
       ) : (
         /* Goals Grid */
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-          {goals.map((goal) => (
+          {goals.map((goal, idx) => (
             <SavingsGoalCard
               key={goal.id}
               goal={goal}
@@ -247,6 +373,16 @@ export default function SavingsGoalsView({
               onEdit={(g) => setFormModal({ isOpen: true, goal: g })}
               onCancel={(g) => setCancelModal({ isOpen: true, goal: g })}
               onDelete={handleDeleteGoal}
+              isOrganizing={isOrganizing}
+              canMoveLeft={idx > 0}
+              canMoveRight={idx < goals.length - 1}
+              onMoveLeft={() => handleMoveGoal(idx, idx - 1)}
+              onMoveRight={() => handleMoveGoal(idx, idx + 1)}
+              onDragStart={handleDragStart}
+              onDragOver={handleDragOver}
+              onDragEnd={handleDragEnd}
+              onDrop={handleDrop}
+              isDragging={draggedId === goal.id}
             />
           ))}
         </div>

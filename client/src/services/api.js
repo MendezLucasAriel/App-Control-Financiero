@@ -542,6 +542,7 @@ export async function fetchSavingsGoal(id) {
 }
 export const createSavingsGoal = (data) => sendJson('POST', `${API_BASE}/savings-goals`, data);
 export const updateSavingsGoal = (id, data) => sendJson('PUT', `${API_BASE}/savings-goals/${id}`, data);
+export const reorderSavingsGoals = (orderedIds) => sendJson('PUT', `${API_BASE}/savings-goals/reorder`, { ordered_ids: orderedIds });
 export const contributeToSavingsGoal = (id, data) => sendJson('POST', `${API_BASE}/savings-goals/${id}/contribute`, data);
 export const withdrawFromSavingsGoal = (id, data) => sendJson('POST', `${API_BASE}/savings-goals/${id}/withdraw`, data);
 export const spendFromSavingsGoal = (id, data) => sendJson('POST', `${API_BASE}/savings-goals/${id}/spend`, data);
