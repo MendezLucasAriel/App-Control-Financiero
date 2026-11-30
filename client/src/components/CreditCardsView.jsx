@@ -22,8 +22,9 @@ import {
 } from '../services/api';
 import { formatCurrency, formatDate, formatMonthName, getTodayLocalDate, getCurrentLocalTime } from '../utils/format';
 import CreditCardModal from './CreditCardModal';
+import ImportModal from './ImportModal';
 
-export default function CreditCardsView({ currentMonth, refreshKey, onRefreshNeeded }) {
+export default function CreditCardsView({ currentMonth, categories = [], refreshKey, onRefreshNeeded }) {
   const [cards, setCards] = useState([]);
   const [selectedCardId, setSelectedCardId] = useState(null);
   const [statement, setStatement] = useState(null);
@@ -37,6 +38,7 @@ export default function CreditCardsView({ currentMonth, refreshKey, onRefreshNee
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [cardToEdit, setCardToEdit] = useState(null);
   const [payingStatement, setPayingStatement] = useState(false);
+  const [isImportModalOpen, setIsImportModalOpen] = useState(false);
 
   // Load cards list
   const loadCards = useCallback(async () => {
@@ -196,13 +198,22 @@ export default function CreditCardsView({ currentMonth, refreshKey, onRefreshNee
             Seguimiento de cierres, vencimientos y resúmenes para {formatMonthName(currentMonth)}
           </p>
         </div>
-        <button
-          onClick={handleCreateCard}
-          className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-md shadow-indigo-600/25 active:scale-95 transition"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Nueva Tarjeta</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => setIsImportModalOpen(true)}
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-semibold active:scale-95 transition"
+          >
+            <Receipt className="w-4 h-4 text-indigo-400" />
+            <span>Importar Resumen PDF</span>
+          </button>
+          <button
+            onClick={handleCreateCard}
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-md shadow-indigo-600/25 active:scale-95 transition"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Nueva Tarjeta</span>
+          </button>
+        </div>
       </div>
 
       {error && (
@@ -737,6 +748,21 @@ export default function CreditCardsView({ currentMonth, refreshKey, onRefreshNee
         onClose={() => setIsModalOpen(false)}
         cardToEdit={cardToEdit}
         onCardSaved={handleCardSaved}
+      />
+
+      {/* PDF / CSV Statement Importer Modal */}
+      <ImportModal
+        key={isImportModalOpen ? `cc-import-${selectedCardId || 'none'}` : 'cc-import-closed'}
+        isOpen={isImportModalOpen}
+        onClose={() => setIsImportModalOpen(false)}
+        categories={categories}
+        initialMode="pdf"
+        initialPaymentMethod={cards.find(c => c.id === selectedCardId)?.name || 'Mercado Pago'}
+        onImportSuccess={() => {
+          loadCards();
+          if (selectedCardId) loadStatement(selectedCardId);
+          if (onRefreshNeeded) onRefreshNeeded();
+        }}
       />
     </div>
   );

@@ -402,7 +402,12 @@ export async function fetchCardStatement(id, month) {
 }
 export const payCardStatement = (id, data) => sendJson('POST', `${API_BASE}/credit-cards/${id}/pay-statement`, data);
 
-// ---------- CSV Bulk Import ----------
+// ---------- CSV & PDF Bulk Import ----------
+export async function fetchImportFormats() {
+  const res = await fetch(`${API_BASE}/import/formats`);
+  return res.json();
+}
+
 export async function previewCsvImport(data) {
   if (data instanceof FormData) {
     const res = await fetch(`${API_BASE}/import/preview`, {
@@ -412,6 +417,14 @@ export async function previewCsvImport(data) {
     return res.json();
   }
   return sendJson('POST', `${API_BASE}/import/preview`, data);
+}
+
+export async function previewPdfImport(formData) {
+  const res = await fetch(`${API_BASE}/import/preview-pdf`, {
+    method: 'POST',
+    body: formData
+  });
+  return res.json();
 }
 
 export const classifyImportRowsWithAi = (items) => sendJson('POST', `${API_BASE}/import/classify-ai`, { items });

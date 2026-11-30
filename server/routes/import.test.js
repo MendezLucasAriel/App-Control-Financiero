@@ -1,8 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { db, initDatabase } from '../db.js';
 import importRouter from './import.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const samplePdfPath = path.resolve(__dirname, '../../temp/resumen-tarjeta-mercado-pago-2026-10.pdf');
 
 initDatabase();
 
@@ -578,4 +585,44 @@ test('Import API: POST /api/import/confirm valida reintegros y hace rollback ato
     db.prepare('DELETE FROM transactions WHERE description = ?').run(validDesc);
     db.prepare('DELETE FROM transactions WHERE id = ?').run(parentId || -1);
   }
+});
+
+test('Import API: GET /api/import/formats and POST /api/import/preview-pdf', async (t) => {
+  const fmtRes = await fetch(`${baseUrl}/formats`);
+  assert.equal(fmtRes.status, 200);
+  const fmtJson = await fmtRes.json();
+  assert.equal(fmtJson.success, true);
+  assert.ok(fmtJson.data.some((f) => f.id === 'mercadopago_card'));
+
+  // Missing file -> 400
+  const missingRes = await fetch(`${baseUrl}/preview-pdf`, { method: 'POST' });
+  assert.equal(missingRes.status, 400);
+
+  // Non-PDF file -> 400
+  const badForm = new FormData();
+  badForm.append('file', new Blob(['hello'], { type: 'text/plain' }), 'notes.txt');
+  const badRes = await fetch(`${baseUrl}/preview-pdf`, { method: 'POST', body: badForm });
+  assert.equal(badRes.status, 400);
+
+  if (!fs.existsSync(samplePdfPath)) {
+    t.skip('Sample PDF not present in temp/');
+    return;
+  }
+
+  const pdfBuffer = fs.readFileSync(samplePdfPath);
+  const form = new FormData();
+  form.append('file', new Blob([pdfBuffer], { type: 'application/pdf' }), 'resumen-tarjeta-mercado-pago-2026-10.pdf');
+  form.append('formatId', 'auto');
+  form.append('defaultPaymentMethod', 'Mastercard Mercado Pago');
+
+  const pdfRes = await fetch(`${baseUrl}/preview-pdf`, { method: 'POST', body: form });
+  assert.equal(pdfRes.status, 200);
+  const pdfJson = await pdfRes.json();
+  assert.equal(pdfJson.success, true);
+  assert.equal(pdfJson.data.formatId, 'mercadopago_card');
+  assert.equal(pdfJson.data.statementMetadata.reconciled, true);
+  assert.ok(pdfJson.data.transactions.length >= 15);
+  assert.ok(pdfJson.data.transactions.every((tx) => tx.payment_method === 'Mastercard Mercado Pago'));
+  assert.ok(pdfJson.data.transactions.some((tx) => tx.currency === 'USD' && tx.selected === true));
+  assert.ok(pdfJson.data.transactions.some((tx) => tx.section === 'previous_balance' && tx.selected === false));
 });

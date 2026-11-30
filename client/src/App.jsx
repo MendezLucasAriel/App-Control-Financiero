@@ -214,6 +214,7 @@ export default function App() {
         {activeTab === 'credit-cards' && (
           <CreditCardsView
             currentMonth={currentMonth}
+            categories={categories}
             refreshKey={refreshKey}
             onRefreshNeeded={handleRefreshNeeded}
           />
