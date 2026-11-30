@@ -80,9 +80,13 @@ export default function CategoriesManager({ categories, onRefreshCategories }) {
   };
 
   const handleDeleteCategory = async (id, name) => {
-    if (!window.confirm(`¿Eliminar la categoría "${name}" y todas sus subdivisiones?`)) return;
+    if (!window.confirm(`¿Eliminar la categoría "${name}" y todas sus subdivisiones? Los movimientos asociados quedarán sin categoría.`)) return;
     try {
-      await deleteCategory(id);
+      const res = await deleteCategory(id);
+      if (res && res.success === false) {
+        alert('Error al eliminar categoría: ' + (res.error || res.message || 'Error desconocido'));
+        return;
+      }
       await onRefreshCategories();
     } catch (err) {
       alert('Error al eliminar categoría: ' + err.message);
@@ -162,15 +166,13 @@ export default function CategoriesManager({ categories, onRefreshCategories }) {
                   </span>
                 </div>
 
-                {!cat.is_default && (
-                  <button
-                    onClick={() => handleDeleteCategory(cat.id, cat.name)}
-                    title="Eliminar categoría"
-                    className="p-1 text-slate-500 hover:text-red-400 transition"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                )}
+                <button
+                  onClick={() => handleDeleteCategory(cat.id, cat.name)}
+                  title="Eliminar categoría"
+                  className="p-1 text-slate-500 hover:text-red-400 transition"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
               </div>
 
               {/* Subdivisions Pills */}
