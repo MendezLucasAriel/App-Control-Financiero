@@ -22,9 +22,12 @@ const HISTORY_TABS = [
 
 export default function AccountsHistory({ reloadToken, onChanged, rateType = 'ccl' }) {
   const [activeTab, setActiveTab] = useState('fx');
+  const [renderedTab, setRenderedTab] = useState('fx');
   const [selectedAccountId, setSelectedAccountId] = useState('');
+  const [includeTransactions, setIncludeTransactions] = useState(true);
   const [accounts, setAccounts] = useState([]);
   const [items, setItems] = useState([]);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   const [deleteError, setDeleteError] = useState(null);
@@ -41,8 +44,6 @@ export default function AccountsHistory({ reloadToken, onChanged, rateType = 'cc
   const handleTabChange = (newTab) => {
     if (newTab === activeTab) return;
     setActiveTab(newTab);
-    setItems([]);
-    setLoading(true);
     setLoadError(null);
     setDeleteError(null);
   };
@@ -50,8 +51,12 @@ export default function AccountsHistory({ reloadToken, onChanged, rateType = 'cc
   const handleAccountChange = (newAccountId) => {
     if (newAccountId === selectedAccountId) return;
     setSelectedAccountId(newAccountId);
-    setItems([]);
-    setLoading(true);
+    setLoadError(null);
+    setDeleteError(null);
+  };
+
+  const handleToggleTransactions = (checked) => {
+    setIncludeTransactions(checked);
     setLoadError(null);
     setDeleteError(null);
   };
@@ -72,7 +77,11 @@ export default function AccountsHistory({ reloadToken, onChanged, rateType = 'cc
     } else if (activeTab === 'fx') {
       fetchPromise = fetchConversions(filters);
     } else if (activeTab === 'movements') {
-      fetchPromise = fetchAccountMovements({ ...filters, limit: 300 });
+      fetchPromise = fetchAccountMovements({
+        ...filters,
+        limit: 300,
+        ...(includeTransactions ? { include_transactions: 1 } : {})
+      });
     }
 
     fetchPromise
@@ -80,6 +89,8 @@ export default function AccountsHistory({ reloadToken, onChanged, rateType = 'cc
         if (!ignore) {
           if (res?.success) {
             setItems(res.data || []);
+            setRenderedTab(activeTab);
+            setHasLoaded(true);
           } else {
             setLoadError(res?.error || 'Error al cargar las operaciones.');
           }
@@ -100,7 +111,7 @@ export default function AccountsHistory({ reloadToken, onChanged, rateType = 'cc
     return () => {
       ignore = true;
     };
-  }, [activeTab, selectedAccountId, reloadToken]);
+  }, [activeTab, selectedAccountId, includeTransactions, reloadToken]);
 
   const handleDeleteTransfer = async (id) => {
     if (!window.confirm('¿Eliminar esta transferencia? Se revertirán sus movimientos.')) return;
@@ -148,7 +159,7 @@ export default function AccountsHistory({ reloadToken, onChanged, rateType = 'cc
   };
 
   const renderTableContent = () => {
-    if (loading) {
+    if (!hasLoaded && loading) {
       return (
         <div className="flex items-center justify-center p-12 text-slate-400">
           <Loader2 className="w-8 h-8 animate-spin text-indigo-500" />
@@ -166,7 +177,7 @@ export default function AccountsHistory({ reloadToken, onChanged, rateType = 'cc
       );
     }
 
-    if (activeTab === 'transfers') {
+    if (renderedTab === 'transfers') {
       return (
         <div className="overflow-x-auto">
           <table className="w-full text-sm text-left">
@@ -218,7 +229,7 @@ export default function AccountsHistory({ reloadToken, onChanged, rateType = 'cc
       );
     }
 
-    if (activeTab === 'fx') {
+    if (renderedTab === 'fx') {
       return (
         <div className="overflow-x-auto">
           <table className="w-full text-sm text-left">
@@ -274,7 +285,7 @@ export default function AccountsHistory({ reloadToken, onChanged, rateType = 'cc
       );
     }
 
-    if (activeTab === 'movements') {
+    if (renderedTab === 'movements') {
       return (
         <div className="overflow-x-auto">
           <table className="w-full text-sm text-left">
@@ -346,6 +357,18 @@ export default function AccountsHistory({ reloadToken, onChanged, rateType = 'cc
             onChange={handleTabChange}
           />
 
+          {activeTab === 'movements' && (
+            <label className="flex items-center gap-2 px-2.5 py-1 rounded-xl bg-slate-900 border border-slate-800 text-xs text-slate-300 cursor-pointer select-none hover:border-slate-700 transition">
+              <input
+                type="checkbox"
+                checked={includeTransactions}
+                onChange={(e) => handleToggleTransactions(e.target.checked)}
+                className="rounded accent-emerald-500 cursor-pointer"
+              />
+              <span>Incluir transacciones</span>
+            </label>
+          )}
+
           <div className="flex items-center gap-2">
             <label htmlFor="accounts-history-filter" className="text-xs text-slate-400 font-medium">
               Cuenta:
@@ -370,7 +393,7 @@ export default function AccountsHistory({ reloadToken, onChanged, rateType = 'cc
       <ErrorBox message={loadError} />
       <ErrorBox message={deleteError} />
 
-      {activeTab === 'fx' ? (
+      {renderedTab === 'fx' ? (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
           <div className="lg:col-span-2 bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
             {renderTableContent()}

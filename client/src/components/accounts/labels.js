@@ -33,7 +33,9 @@ export const MOVEMENT_KIND_LABELS = {
   fx_fee: 'Comisión conversión',
   trade_buy: 'Compra de activo',
   trade_sell: 'Venta de activo',
-  yield: 'Renta cobrada'
+  yield: 'Renta cobrada',
+  income: 'Ingreso',
+  expense: 'Gasto'
 };
 
 export const todayISO = () => new Date().toISOString().slice(0, 10);
