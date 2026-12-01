@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { evaluateStatus, computeStrategyOverview } from './carteraStrategy.js';
+import {
+  evaluateStatus,
+  computeStrategyOverview,
+  buildVirtualTemplateState,
+  listStrategyTemplates
+} from './carteraStrategy.js';
 
 test('evaluateStatus handles all states and symmetric band margin ±m', () => {
   // Band 40..45 with m = 0.5 -> [40-0.5, 40+0.5] = [39.5, 40.5] EN_PISO; [44.5, 45.5] EN_TECHO
@@ -217,4 +222,59 @@ test('computeStrategyOverview rolls up 2-level blocks, base-100% sub-blocks, tac
   const coreNoTact = ovNoTact.blocks.find((b) => b.id === 1);
   assert.equal(coreNoTact.actual_pct, 50);
   assert.equal(coreNoTact.status, 'EN_TECHO');
+});
+
+test('buildVirtualTemplateState builds pure in-memory templates and custom roles drive role_summary and tactical exclusion', () => {
+  const templates = listStrategyTemplates();
+  assert.equal(templates.length, 5);
+
+  const virtual = buildVirtualTemplateState('core_satellite');
+  assert.equal(virtual.profile.name, 'Mi Plan');
+  assert.ok(virtual.profile.id < 0);
+  const sat = virtual.categories.find((c) => c.name === 'Satélite');
+  const satChildren = virtual.categories.filter((c) => c.parent_id === sat.id);
+  assert.equal(satChildren.length, 5);
+  assert.equal(satChildren[0].name, 'Calidad / Compounders');
+  assert.equal(satChildren[4].name, 'Crecimiento Asimétrico / Emergentes');
+
+  const customRoles = [
+    { id: 1, slug: 'flujo', name: 'Flujo / Renta', color: '#06b6d4', behavior: 'structural', sort_order: 1 },
+    { id: 2, slug: 'oportunidad', name: 'Oportunidad', color: '#f59e0b', behavior: 'tactical', sort_order: 2 }
+  ];
+  const cats = [
+    { id: 10, name: 'Bonos', color: '#06b6d4', parent_id: null, role_group: 'flujo', sort_order: 1 },
+    { id: 20, name: 'Trading', color: '#f59e0b', parent_id: null, role_group: 'oportunidad', sort_order: 2 }
+  ];
+  const portfolio = {
+    summary: { total_value: 1000, cash_base: 0 },
+    cash_by_account: [],
+    rows: [
+      { asset_id: 1, ticker: 'BND', name: 'Bond ETF', asset_class: 'etf', category: { id: 10 }, value_base: 800 },
+      { asset_id: 2, ticker: 'TRD', name: 'Trade', asset_class: 'stock', category: { id: 20 }, value_base: 200 }
+    ],
+    warnings: []
+  };
+
+  const full = computeStrategyOverview({
+    portfolio,
+    categories: cats,
+    roles: customRoles,
+    targets: [{ category_id: 10, min_pct: 70, target_pct: 80, max_pct: 90 }],
+    base: 'USD'
+  });
+  assert.equal(full.blocks.find((b) => b.id === 10).role_name, 'Flujo / Renta');
+  assert.equal(full.blocks.find((b) => b.id === 20).status, 'TEMPORAL');
+  assert.equal(full.role_summary.find((r) => r.slug === 'flujo').actual_pct, 80);
+
+  const noTac = computeStrategyOverview({
+    portfolio,
+    categories: cats,
+    roles: customRoles,
+    targets: [{ category_id: 10, min_pct: 70, target_pct: 80, max_pct: 90 }],
+    base: 'USD',
+    excludeTactical: true
+  });
+  assert.equal(noTac.totals.tactical_excluded_base, 200);
+  assert.equal(noTac.blocks.length, 1);
+  assert.equal(noTac.blocks[0].actual_pct, 100);
 });

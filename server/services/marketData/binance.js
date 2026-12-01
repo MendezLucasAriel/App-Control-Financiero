@@ -34,10 +34,19 @@ export function normalizeBinanceQuote(priceData, statsData = null) {
   const price = Number(priceData.price);
   if (!Number.isFinite(price)) return null;
 
+  const rawPrevClose = statsData && statsData.prevClosePrice != null ? Number(statsData.prevClosePrice) : NaN;
+  const prev_close = Number.isFinite(rawPrevClose) && rawPrevClose > 0 ? rawPrevClose : null;
+  const rawChangePct = statsData && statsData.priceChangePercent != null ? Number(statsData.priceChangePercent) : NaN;
+  const change_pct = Number.isFinite(rawChangePct)
+    ? rawChangePct
+    : (prev_close ? ((price - prev_close) / prev_close) * 100 : null);
+
   return {
     price,
+    prev_close,
     change: statsData && statsData.priceChange != null ? Number(statsData.priceChange) : null,
-    change_percent: statsData && statsData.priceChangePercent != null ? Number(statsData.priceChangePercent) : null,
+    change_pct,
+    change_percent: change_pct,
     high: statsData && statsData.highPrice != null ? Number(statsData.highPrice) : null,
     low: statsData && statsData.lowPrice != null ? Number(statsData.lowPrice) : null,
     volume: statsData && statsData.volume != null ? Number(statsData.volume) : null,

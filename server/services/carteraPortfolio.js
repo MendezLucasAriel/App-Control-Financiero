@@ -36,10 +36,14 @@ export function aggregatePortfolio({
   const assetsById = new Map((assets || []).map((a) => [a.id, a]));
   const ownGroups = new Map();
   const thirdPartyGroups = new Map();
+  const realizedPnlParts = [];
 
   for (const p of positions || []) {
-    if (p.is_closed) continue;
     const exclusion = exclusionsMap ? exclusionsMap.get(`${p.listing_id}:${p.account_id}`) : null;
+    if (!exclusion && p.realized_pnl != null && Number.isFinite(Number(p.realized_pnl)) && Number(p.realized_pnl) !== 0) {
+      realizedPnlParts.push(conv(Number(p.realized_pnl), p.currency));
+    }
+    if (p.is_closed) continue;
     if (exclusion) {
       if (!thirdPartyGroups.has(exclusion.custody_group_id)) {
         thirdPartyGroups.set(exclusion.custody_group_id, {
@@ -69,6 +73,25 @@ export function aggregatePortfolio({
       if (valueBase === null || costBase === null) missingRate = true;
       const pnlBase = valueBase === null || costBase === null ? null : valueBase - costBase;
       const qtyBig = dec(p.quantity);
+      const effPrice = p.price || asset.price || null;
+      let dayChangeBase = null;
+      let dayChangePct = null;
+      if (!p.price_missing && effPrice && valueBase !== null) {
+        const prevClose = effPrice.prev_close != null ? Number(effPrice.prev_close) : NaN;
+        const currPrice = effPrice.price != null ? Number(effPrice.price) : NaN;
+        const rawChangePct = effPrice.change_pct != null ? Number(effPrice.change_pct) : NaN;
+        if (Number.isFinite(prevClose) && prevClose > 0 && Number.isFinite(currPrice) && currPrice > 0) {
+          const dayChangeNative = toNumber(qtyBig.times(dec(currPrice).minus(dec(prevClose))));
+          dayChangeBase = conv(dayChangeNative, effPrice.currency || p.currency);
+          dayChangePct = Number.isFinite(rawChangePct) ? rawChangePct : ((currPrice - prevClose) / prevClose) * 100;
+        } else if (Number.isFinite(rawChangePct)) {
+          dayChangePct = rawChangePct;
+          const factor = 1 + rawChangePct / 100;
+          if (factor > 0) {
+            dayChangeBase = valueBase - (valueBase / factor);
+          }
+        }
+      }
 
       accountNames.set(p.account_id, p.account_name);
       if (!positionsBaseByAccount.has(p.account_id)) positionsBaseByAccount.set(p.account_id, []);
@@ -89,6 +112,8 @@ export function aggregatePortfolio({
         value_base: valueBase,
         unrealized_pnl: p.unrealized_pnl,
         unrealized_pnl_base: pnlBase,
+        day_change_base: dayChangeBase,
+        day_change_pct: dayChangePct,
         price_missing: p.price_missing,
         weight_total: null,
         weight_account: null,
@@ -104,6 +129,14 @@ export function aggregatePortfolio({
     const costBase = sumOrNull(subPositions.map((sp) => sp.cost_base));
     const pnl = valueBase === null || costBase === null ? null : valueBase - costBase;
     const totalQtyBig = list.reduce((acc, p) => acc.plus(dec(p.quantity)), dec(0));
+    const validDayChanges = subPositions.map((sp) => sp.day_change_base).filter((v) => v !== null);
+    const rowDayChangeBase = validDayChanges.length > 0 ? validDayChanges.reduce((a, b) => a + b, 0) : null;
+    let rowDayChangePct = null;
+    if (rowDayChangeBase !== null && valueBase !== null && (valueBase - rowDayChangeBase) > 0) {
+      rowDayChangePct = (rowDayChangeBase / (valueBase - rowDayChangeBase)) * 100;
+    } else if (asset.price?.change_pct != null && Number.isFinite(Number(asset.price.change_pct))) {
+      rowDayChangePct = Number(asset.price.change_pct);
+    }
 
     rows.push({
       asset_id: assetId,
@@ -126,6 +159,8 @@ export function aggregatePortfolio({
       cost_base: costBase,
       unrealized_pnl_base: pnl,
       unrealized_return: pnl !== null && costBase > 0 ? pnl / costBase : null,
+      day_change_base: rowDayChangeBase,
+      day_change_pct: rowDayChangePct,
       price_missing: list.some((p) => p.price_missing),
       weight: null,
       positions: subPositions
@@ -261,6 +296,16 @@ export function aggregatePortfolio({
   tpGroupsList.sort((a, b) => a.name.localeCompare(b.name, 'es'));
   const tpTotalValueBase = tpGroupsList.length === 0 ? 0 : sumOrNull(tpGroupsList.map((g) => g.total_value_base));
 
+  const realizedPnlTotal = realizedPnlParts.length === 0 ? 0 : sumOrNull(realizedPnlParts);
+  const validSummaryDayChanges = rows.map((r) => r.day_change_base).filter((v) => v !== null);
+  const summaryDayChangeBase = validSummaryDayChanges.length > 0
+    ? validSummaryDayChanges.reduce((a, b) => a + b, 0)
+    : null;
+  const dayDenomBase = total !== null ? total : positionsValue;
+  const summaryDayChangePct = summaryDayChangeBase !== null && dayDenomBase !== null && (dayDenomBase - summaryDayChangeBase) > 0
+    ? (summaryDayChangeBase / (dayDenomBase - summaryDayChangeBase)) * 100
+    : null;
+
   const priceMissingCount = rows.filter((r) => r.price_missing).length;
   const warnings = [];
   if (missingRate) warnings.push('Falta la cotización de referencia para convertir algunos montos: los totales no se pueden calcular.');
@@ -274,6 +319,9 @@ export function aggregatePortfolio({
       cost,
       unrealized_pnl: pnl,
       unrealized_return: pnl !== null && cost > 0 ? pnl / cost : null,
+      realized_pnl_total: realizedPnlTotal,
+      day_change_base: summaryDayChangeBase,
+      day_change_pct: summaryDayChangePct,
       cash: { ARS: effectiveCash.ARS, USD: effectiveCash.USD, USDT: effectiveCash.USDT },
       cash_base: cashBase,
       cash_weight: total && cashBase !== null ? cashBase / total : null,

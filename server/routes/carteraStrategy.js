@@ -6,7 +6,15 @@ import { getAllBalances } from '../utils/ledger.js';
 import { resolveRateType, getLatestRate, getUsdtUsdRate } from '../services/accountQueries.js';
 import { loadCarteraPositions, listCarteraAssets, loadCustodyExclusionsMap } from '../services/carteraQueries.js';
 import { aggregatePortfolio } from '../services/carteraPortfolio.js';
-import { computeStrategyOverview } from '../services/carteraStrategy.js';
+import { isValidHexColor } from '../services/carteraCatalog.js';
+import {
+  computeStrategyOverview,
+  DEFAULT_ROLE_GROUPS,
+  ROLE_BEHAVIORS,
+  listStrategyTemplates,
+  getStrategyTemplate,
+  buildVirtualTemplateState
+} from '../services/carteraStrategy.js';
 
 const router = Router();
 
@@ -109,6 +117,59 @@ function loadCategoriesAll() {
   `).all();
 }
 
+function loadEffectiveRoles() {
+  const counts = db.prepare(`
+    SELECT LOWER(role_group) AS slug_lower, COUNT(*) AS cnt
+    FROM cartera_categories
+    WHERE parent_id IS NULL
+    GROUP BY LOWER(role_group)
+  `).all();
+  const countMap = new Map(counts.map((r) => [r.slug_lower, Number(r.cnt)]));
+
+  const persisted = db.prepare(`
+    SELECT id, slug, name, color, behavior, sort_order, created_at
+    FROM cartera_role_groups
+    ORDER BY sort_order ASC, name COLLATE NOCASE ASC
+  `).all();
+
+  if (persisted.length > 0) {
+    return persisted.map((r) => ({
+      ...r,
+      is_virtual: false,
+      category_count: countMap.get(String(r.slug).toLowerCase()) || 0
+    }));
+  }
+
+  return DEFAULT_ROLE_GROUPS.map((r) => ({
+    ...r,
+    is_virtual: true,
+    category_count: countMap.get(String(r.slug).toLowerCase()) || 0
+  }));
+}
+
+function materializeDefaultRolesIfEmpty(rolesToInsert = DEFAULT_ROLE_GROUPS) {
+  const existing = db.prepare('SELECT COUNT(*) AS c FROM cartera_role_groups').get().c;
+  if (existing > 0) return;
+  const ins = db.prepare(`
+    INSERT OR IGNORE INTO cartera_role_groups (slug, name, color, behavior, sort_order)
+    VALUES (?, ?, ?, ?, ?)
+  `);
+  for (const r of rolesToInsert) {
+    ins.run(r.slug, r.name, r.color, r.behavior, r.sort_order ?? 0);
+  }
+}
+
+function normalizeRoleSlug(raw, fallbackName = '') {
+  const base = (typeof raw === 'string' && raw.trim() ? raw.trim() : fallbackName)
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 32);
+  return base;
+}
+
 function loadReservationsAll() {
   return db.prepare(`
     SELECT r.*,
@@ -156,7 +217,7 @@ function buildPortfolioForStrategy(base, rateType) {
   const arsPerUsd = rate ? rate.ars_per_usd : null;
 
   const portfolio = aggregatePortfolio({
-    positions: loadCarteraPositions({ includeClosed: false }),
+    positions: loadCarteraPositions({ includeClosed: true }),
     assets: listCarteraAssets({ includeInactive: true }),
     cash,
     cashByAccount,
@@ -188,6 +249,201 @@ function parsePctField(val, label, { min = 0, max = 100, defaultValue = 0 } = {}
 }
 
 // -------------------------------------------------------------
+// GET /api/cartera/strategy/templates
+// -------------------------------------------------------------
+router.get('/templates', (req, res) => {
+  try {
+    return res.json({ success: true, data: listStrategyTemplates() });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// -------------------------------------------------------------
+// Custom Role Groups CRUD (/api/cartera/strategy/roles)
+// -------------------------------------------------------------
+router.get('/roles', (req, res) => {
+  try {
+    return res.json({ success: true, data: loadEffectiveRoles() });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.post('/roles', (req, res) => {
+  try {
+    const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+    if (!name || name.length > 40) {
+      return res.status(400).json({ success: false, error: 'El nombre del rol es obligatorio (máximo 40 caracteres).' });
+    }
+    const slug = normalizeRoleSlug(req.body?.slug, name);
+    if (!slug) {
+      return res.status(400).json({ success: false, error: 'El identificador (slug) del rol es inválido.' });
+    }
+    const color = req.body?.color !== undefined ? String(req.body.color).trim() : '#3b82f6';
+    if (!isValidHexColor(color)) {
+      return res.status(400).json({ success: false, error: 'Color inválido. Usá formato hexadecimal #RRGGBB.' });
+    }
+    const behavior = req.body?.behavior !== undefined ? String(req.body.behavior).trim() : 'structural';
+    if (!ROLE_BEHAVIORS.includes(behavior)) {
+      return res.status(400).json({ success: false, error: 'Comportamiento inválido (usá structural, tactical o discarded).' });
+    }
+    let sortOrder = 10;
+    if (req.body?.sort_order !== undefined && req.body.sort_order !== null && req.body.sort_order !== '') {
+      const parsed = Number(req.body.sort_order);
+      if (!Number.isInteger(parsed) || parsed < 0) {
+        return res.status(400).json({ success: false, error: 'El orden debe ser un entero mayor o igual a 0.' });
+      }
+      sortOrder = parsed;
+    }
+
+    let createdId;
+    try {
+      withTransaction(() => {
+        materializeDefaultRolesIfEmpty();
+        const clash = db.prepare('SELECT id FROM cartera_role_groups WHERE slug = ? COLLATE NOCASE').get(slug);
+        if (clash) {
+          const e = new Error('Ya existe un rol con ese identificador.');
+          e.status = 409;
+          throw e;
+        }
+        const info = db.prepare(`
+          INSERT INTO cartera_role_groups (slug, name, color, behavior, sort_order)
+          VALUES (?, ?, ?, ?, ?)
+        `).run(slug, name, color, behavior, sortOrder);
+        createdId = Number(info.lastInsertRowid);
+      });
+    } catch (err) {
+      if (err.status === 409) {
+        return res.status(409).json({ success: false, error: err.message });
+      }
+      throw err;
+    }
+
+    const created = loadEffectiveRoles().find((r) => r.id === createdId);
+    return res.status(201).json({ success: true, data: created });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.put('/roles/:id', (req, res) => {
+  try {
+    const rawId = Number(req.params.id);
+    let current = db.prepare('SELECT * FROM cartera_role_groups WHERE id = ?').get(rawId);
+
+    // If user edits a virtual default role before any role was persisted, materialize defaults first
+    if (!current && rawId < 0) {
+      const virtualDef = DEFAULT_ROLE_GROUPS.find((r) => r.id === rawId);
+      if (virtualDef) {
+        withTransaction(() => {
+          materializeDefaultRolesIfEmpty();
+        });
+        current = db.prepare('SELECT * FROM cartera_role_groups WHERE slug = ? COLLATE NOCASE').get(virtualDef.slug);
+      }
+    }
+
+    if (!current) {
+      return res.status(404).json({ success: false, error: 'Rol estratégico no encontrado.' });
+    }
+
+    let name = current.name;
+    if (req.body?.name !== undefined) {
+      const raw = typeof req.body.name === 'string' ? req.body.name.trim() : '';
+      if (!raw || raw.length > 40) {
+        return res.status(400).json({ success: false, error: 'El nombre del rol es obligatorio (máximo 40 caracteres).' });
+      }
+      name = raw;
+    }
+
+    let color = current.color;
+    if (req.body?.color !== undefined) {
+      const raw = String(req.body.color).trim();
+      if (!isValidHexColor(raw)) {
+        return res.status(400).json({ success: false, error: 'Color inválido. Usá formato hexadecimal #RRGGBB.' });
+      }
+      color = raw;
+    }
+
+    let behavior = current.behavior;
+    if (req.body?.behavior !== undefined) {
+      const raw = String(req.body.behavior).trim();
+      if (!ROLE_BEHAVIORS.includes(raw)) {
+        return res.status(400).json({ success: false, error: 'Comportamiento inválido (usá structural, tactical o discarded).' });
+      }
+      behavior = raw;
+    }
+
+    let sortOrder = current.sort_order ?? 0;
+    if (req.body?.sort_order !== undefined && req.body.sort_order !== null && req.body.sort_order !== '') {
+      const parsed = Number(req.body.sort_order);
+      if (!Number.isInteger(parsed) || parsed < 0) {
+        return res.status(400).json({ success: false, error: 'El orden debe ser un entero mayor o igual a 0.' });
+      }
+      sortOrder = parsed;
+    }
+
+    db.prepare(`
+      UPDATE cartera_role_groups
+      SET name = ?, color = ?, behavior = ?, sort_order = ?
+      WHERE id = ?
+    `).run(name, color, behavior, sortOrder, current.id);
+
+    const updated = loadEffectiveRoles().find((r) => r.id === current.id);
+    return res.json({ success: true, data: updated });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.delete('/roles/:id', (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    const current = db.prepare('SELECT * FROM cartera_role_groups WHERE id = ?').get(id);
+    if (!current) {
+      return res.status(404).json({ success: false, error: 'Rol estratégico no encontrado.' });
+    }
+
+    const inUseCount = Number(
+      db.prepare('SELECT COUNT(*) AS c FROM cartera_categories WHERE LOWER(role_group) = LOWER(?)').get(current.slug)?.c || 0
+    );
+    const reassignTo = typeof (req.query?.reassign_to ?? req.body?.reassign_to) === 'string'
+      ? String(req.query?.reassign_to ?? req.body?.reassign_to).trim()
+      : '';
+
+    if (inUseCount > 0 && !reassignTo) {
+      return res.status(409).json({
+        success: false,
+        error: `Hay ${inUseCount} bloque(s) usando este rol. Reasignálos o indicá reassign_to para borrarlo.`
+      });
+    }
+
+    if (reassignTo) {
+      if (reassignTo.toLowerCase() === current.slug.toLowerCase()) {
+        return res.status(400).json({ success: false, error: 'El rol destino de reasignación debe ser distinto.' });
+      }
+      const targetExists = db.prepare('SELECT slug FROM cartera_role_groups WHERE slug = ? COLLATE NOCASE').get(reassignTo);
+      const isDefault = DEFAULT_ROLE_GROUPS.some((r) => r.slug === reassignTo.toLowerCase());
+      if (!targetExists && !isDefault) {
+        return res.status(400).json({ success: false, error: 'El rol destino de reasignación no existe.' });
+      }
+    }
+
+    withTransaction(() => {
+      if (inUseCount > 0 && reassignTo) {
+        db.prepare('UPDATE cartera_categories SET role_group = ? WHERE LOWER(role_group) = LOWER(?)')
+          .run(reassignTo, current.slug);
+      }
+      db.prepare('DELETE FROM cartera_role_groups WHERE id = ?').run(id);
+    });
+
+    return res.json({ success: true, data: { id, slug: current.slug, reassigned_count: inUseCount } });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// -------------------------------------------------------------
 // GET /api/cartera/strategy/overview
 // -------------------------------------------------------------
 router.get('/overview', (req, res) => {
@@ -198,6 +454,56 @@ router.get('/overview', (req, res) => {
     const includeDiscarded = parseBoolInt(req.query.include_discarded, 0) === 1;
 
     const profiles = loadProfilesWithTargets();
+    const reservations = loadReservationsAll();
+    const { portfolio, rate, arsPerUsd, usdtRate } = buildPortfolioForStrategy(base, rateType);
+
+    // Virtual template mode when no profiles exist in DB (zero DB writes)
+    if (profiles.length === 0) {
+      const requestedTpl = typeof req.query.template_id === 'string' && req.query.template_id.trim()
+        ? req.query.template_id.trim()
+        : 'core_satellite';
+      const tplDef = getStrategyTemplate(requestedTpl) || getStrategyTemplate('core_satellite');
+      const virtualState = buildVirtualTemplateState(tplDef.id);
+
+      let selectedProfile = virtualState.profile;
+      if (req.query.profile_id !== undefined && req.query.profile_id !== '') {
+        const pid = Number(req.query.profile_id);
+        const found = virtualState.profiles.find((p) => p.id === pid);
+        if (found) selectedProfile = found;
+      }
+
+      const overview = computeStrategyOverview({
+        portfolio,
+        categories: virtualState.categories,
+        roles: virtualState.roles,
+        profile: selectedProfile,
+        targets: selectedProfile?.targets || [],
+        reservations,
+        arsPerUsd,
+        usdtRate,
+        base,
+        excludeTactical,
+        includeDiscarded
+      });
+
+      return res.json({
+        success: true,
+        data: {
+          is_virtual_template: true,
+          template_id: tplDef.id,
+          templates: listStrategyTemplates(),
+          roles: virtualState.roles,
+          profile: selectedProfile,
+          profiles: virtualState.profiles,
+          rate_type: rateType,
+          rate: rate ? { date: rate.date, ars_per_usd: rate.ars_per_usd } : null,
+          overview,
+          playbook: loadStrategyPlaybook()
+        },
+        warnings: overview.warnings
+      });
+    }
+
     let selectedProfile = null;
     if (req.query.profile_id !== undefined && req.query.profile_id !== '') {
       const pid = Number(req.query.profile_id);
@@ -210,12 +516,12 @@ router.get('/overview', (req, res) => {
     }
 
     const categories = loadCategoriesAll();
-    const reservations = loadReservationsAll();
-    const { portfolio, rate, arsPerUsd, usdtRate } = buildPortfolioForStrategy(base, rateType);
+    const roles = loadEffectiveRoles();
 
     const overview = computeStrategyOverview({
       portfolio,
       categories,
+      roles,
       profile: selectedProfile,
       targets: selectedProfile?.targets || [],
       reservations,
@@ -229,6 +535,10 @@ router.get('/overview', (req, res) => {
     return res.json({
       success: true,
       data: {
+        is_virtual_template: false,
+        template_id: null,
+        templates: listStrategyTemplates(),
+        roles,
         profile: selectedProfile,
         profiles,
         rate_type: rateType,
@@ -494,107 +804,33 @@ router.put('/profiles/:id/targets', (req, res) => {
 // -------------------------------------------------------------
 router.post('/init-template', (req, res) => {
   try {
-    const topDefs = [
-      { name: 'Core', color: '#3b82f6', role_group: 'risk', sort_order: 1 },
-      { name: 'Satélite', color: '#8b5cf6', role_group: 'risk', sort_order: 2 },
-      { name: 'Asimétrico', color: '#f59e0b', role_group: 'risk', sort_order: 3 },
-      { name: 'Cobertura Real (Oro)', color: '#eab308', role_group: 'defense', sort_order: 4 },
-      { name: 'Estabilizador', color: '#10b981', role_group: 'defense', sort_order: 5 },
-      { name: 'Táctico', color: '#64748b', role_group: 'tactical', sort_order: 6 }
-    ];
-
-    const satChildrenDefs = [
-      { name: 'Compounders', color: '#a855f7', sort_order: 1, min: 25, target: 30, max: 35 },
-      { name: 'Calidad / Moat', color: '#8b5cf6', sort_order: 2, min: 20, target: 25, max: 30 },
-      { name: 'Crecimiento', color: '#6366f1', sort_order: 3, min: 15, target: 20, max: 25 },
-      { name: 'Value / Cíclicas', color: '#ec4899', sort_order: 4, min: 10, target: 15, max: 20 },
-      { name: 'Dividendos / Defensivas', color: '#14b8a6', sort_order: 5, min: 5, target: 10, max: 15 }
-    ];
-
-    const profileDefs = [
-      {
-        name: 'Mi Plan',
-        is_active: 1,
-        band_margin_pct: 0.5,
-        max_single_asset_block_pct: 40,
-        max_single_asset_portfolio_pct: 15,
-        cash_min_pct: 0,
-        cash_max_pct: 0,
-        notes: 'Plantilla Core-Satellite personal editable.',
-        targets: {
-          Core: [40, 42.5, 45],
-          'Satélite': [20, 22.5, 25],
-          'Asimétrico': [5, 10, 15],
-          'Cobertura Real (Oro)': [7.5, 8.75, 10],
-          Estabilizador: [5, 7.5, 10],
-          'Táctico': [0, 0, 0]
-        }
-      },
-      {
-        name: 'Balanceado',
-        is_active: 0,
-        band_margin_pct: 1.0,
-        max_single_asset_block_pct: 35,
-        max_single_asset_portfolio_pct: 10,
-        cash_min_pct: 5,
-        cash_max_pct: 15,
-        notes: 'Referencia conservadora/balanceada (60/40 global con cobertura real).',
-        targets: {
-          Core: [45, 50, 55],
-          'Satélite': [10, 15, 20],
-          'Asimétrico': [0, 2.5, 5],
-          'Cobertura Real (Oro)': [7.5, 10, 12.5],
-          Estabilizador: [15, 20, 25],
-          'Táctico': [0, 0, 0]
-        }
-      },
-      {
-        name: 'Agresivo',
-        is_active: 0,
-        band_margin_pct: 1.0,
-        max_single_asset_block_pct: 45,
-        max_single_asset_portfolio_pct: 20,
-        cash_min_pct: 0,
-        cash_max_pct: 5,
-        notes: 'Referencia orientada a crecimiento y alta convicción en acciones/cripto.',
-        targets: {
-          Core: [35, 40, 45],
-          'Satélite': [30, 35, 40],
-          'Asimétrico': [10, 15, 20],
-          'Cobertura Real (Oro)': [0, 5, 10],
-          Estabilizador: [0, 2.5, 5],
-          'Táctico': [0, 0, 0]
-        }
-      },
-      {
-        name: 'All-Weather',
-        is_active: 0,
-        band_margin_pct: 1.0,
-        max_single_asset_block_pct: 35,
-        max_single_asset_portfolio_pct: 10,
-        cash_min_pct: 5,
-        cash_max_pct: 10,
-        notes: 'Referencia diversificada para distintos regímenes de inflación y tasas.',
-        targets: {
-          Core: [30, 35, 40],
-          'Satélite': [10, 12.5, 15],
-          'Asimétrico': [0, 2.5, 5],
-          'Cobertura Real (Oro)': [12.5, 15, 17.5],
-          Estabilizador: [25, 30, 35],
-          'Táctico': [0, 0, 0]
-        }
-      }
-    ];
+    const requestedTpl = typeof req.body?.template_id === 'string' && req.body.template_id.trim()
+      ? req.body.template_id.trim()
+      : 'core_satellite';
+    const tpl = getStrategyTemplate(requestedTpl);
+    if (!tpl) {
+      return res.status(400).json({ success: false, error: 'Plantilla de estrategia no encontrada.' });
+    }
 
     withTransaction(() => {
+      // Persist roles from template (idempotent via slug)
+      const insRole = db.prepare(`
+        INSERT OR IGNORE INTO cartera_role_groups (slug, name, color, behavior, sort_order)
+        VALUES (?, ?, ?, ?, ?)
+      `);
+      for (const r of tpl.roles || DEFAULT_ROLE_GROUPS) {
+        insRole.run(r.slug, r.name, r.color, r.behavior, r.sort_order ?? 0);
+      }
+
       const catIds = {};
+      const childTargets = [];
       const findCat = db.prepare('SELECT id FROM cartera_categories WHERE name = ? COLLATE NOCASE');
       const insCat = db.prepare(`
         INSERT INTO cartera_categories (name, color, parent_id, role_group, sort_order)
         VALUES (?, ?, ?, ?, ?)
       `);
 
-      for (const d of topDefs) {
+      for (const d of tpl.categories) {
         const existing = findCat.get(d.name);
         if (existing) {
           catIds[d.name] = existing.id;
@@ -604,16 +840,19 @@ router.post('/init-template', (req, res) => {
           const info = insCat.run(d.name, d.color, null, d.role_group, d.sort_order);
           catIds[d.name] = Number(info.lastInsertRowid);
         }
-      }
 
-      const satId = catIds['Satélite'];
-      for (const ch of satChildrenDefs) {
-        const existing = findCat.get(ch.name);
-        if (existing) {
-          catIds[ch.name] = existing.id;
-        } else {
-          const info = insCat.run(ch.name, ch.color, satId, 'risk', ch.sort_order);
-          catIds[ch.name] = Number(info.lastInsertRowid);
+        if (Array.isArray(d.children)) {
+          const parentId = catIds[d.name];
+          for (const ch of d.children) {
+            const existingCh = findCat.get(ch.name);
+            if (existingCh) {
+              catIds[ch.name] = existingCh.id;
+            } else {
+              const info = insCat.run(ch.name, ch.color, parentId, d.role_group, ch.sort_order);
+              catIds[ch.name] = Number(info.lastInsertRowid);
+            }
+            childTargets.push({ name: ch.name, min: ch.min, target: ch.target, max: ch.max });
+          }
         }
       }
 
@@ -630,7 +869,7 @@ router.post('/init-template', (req, res) => {
         VALUES (?, ?, ?, ?, ?)
       `);
 
-      for (const p of profileDefs) {
+      for (const p of tpl.profiles) {
         let profId;
         const existing = findProf.get(p.name);
         if (existing) {
@@ -650,12 +889,12 @@ router.post('/init-template', (req, res) => {
           profId = Number(info.lastInsertRowid);
         }
 
-        for (const [blockName, [minP, tgtP, maxP]] of Object.entries(p.targets)) {
+        for (const [blockName, [minP, tgtP, maxP]] of Object.entries(p.targets || {})) {
           if (catIds[blockName]) {
             upsertTarget.run(profId, catIds[blockName], minP, tgtP, maxP);
           }
         }
-        for (const ch of satChildrenDefs) {
+        for (const ch of childTargets) {
           if (catIds[ch.name]) {
             upsertTarget.run(profId, catIds[ch.name], ch.min, ch.target, ch.max);
           }
@@ -666,6 +905,8 @@ router.post('/init-template', (req, res) => {
     return res.status(201).json({
       success: true,
       data: {
+        template_id: tpl.id,
+        roles: loadEffectiveRoles(),
         categories: loadCategoriesAll(),
         profiles: loadProfilesWithTargets()
       }

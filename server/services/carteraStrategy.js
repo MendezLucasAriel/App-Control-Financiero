@@ -4,6 +4,356 @@ import { toBase } from './fx.js';
 // All percentages in inputs/outputs are in percentage points (0..100), e.g. 42.5 means 42.5%.
 
 export const ROLE_GROUPS = ['risk', 'defense', 'tactical', 'discarded'];
+export const ROLE_BEHAVIORS = ['structural', 'tactical', 'discarded'];
+
+export const DEFAULT_ROLE_GROUPS = [
+  { id: -1, slug: 'risk', name: 'Riesgo / Crecimiento', color: '#3b82f6', behavior: 'structural', sort_order: 1 },
+  { id: -2, slug: 'defense', name: 'Defensa / Estabilidad', color: '#10b981', behavior: 'structural', sort_order: 2 },
+  { id: -3, slug: 'tactical', name: 'Táctico / Oportunista', color: '#64748b', behavior: 'tactical', sort_order: 3 },
+  { id: -4, slug: 'discarded', name: 'Descartado / Archivo', color: '#475569', behavior: 'discarded', sort_order: 4 }
+];
+
+export const STRATEGY_TEMPLATES = [
+  {
+    id: 'core_satellite',
+    name: 'Core-Satellite 80/20',
+    description: 'Núcleo indexado global + Satélite de convicción con 5 sub-factores, asimétrico, oro y estabilizador.',
+    roles: DEFAULT_ROLE_GROUPS.map(({ slug, name, color, behavior, sort_order }) => ({ slug, name, color, behavior, sort_order })),
+    categories: [
+      { name: 'Core', color: '#3b82f6', role_group: 'risk', sort_order: 1 },
+      {
+        name: 'Satélite',
+        color: '#8b5cf6',
+        role_group: 'risk',
+        sort_order: 2,
+        children: [
+          { name: 'Calidad / Compounders', color: '#a855f7', sort_order: 1, min: 25, target: 30, max: 35 },
+          { name: 'Tecnología y Plataformas', color: '#6366f1', sort_order: 2, min: 20, target: 25, max: 30 },
+          { name: 'Defensivas / Anticíclicas', color: '#14b8a6', sort_order: 3, min: 15, target: 20, max: 25 },
+          { name: 'Cíclicas / Reales', color: '#f97316', sort_order: 4, min: 10, target: 15, max: 20 },
+          { name: 'Crecimiento Asimétrico / Emergentes', color: '#ec4899', sort_order: 5, min: 5, target: 10, max: 15 }
+        ]
+      },
+      { name: 'Asimétrico', color: '#f59e0b', role_group: 'risk', sort_order: 3 },
+      { name: 'Cobertura Real (Oro)', color: '#eab308', role_group: 'defense', sort_order: 4 },
+      { name: 'Estabilizador', color: '#10b981', role_group: 'defense', sort_order: 5 },
+      { name: 'Táctico', color: '#64748b', role_group: 'tactical', sort_order: 6 }
+    ],
+    profiles: [
+      {
+        name: 'Mi Plan',
+        is_active: 1,
+        band_margin_pct: 0.5,
+        max_single_asset_block_pct: 40,
+        max_single_asset_portfolio_pct: 15,
+        cash_min_pct: 0,
+        cash_max_pct: 0,
+        notes: 'Plantilla Core-Satellite personal editable.',
+        targets: {
+          Core: [40, 42.5, 45],
+          'Satélite': [20, 22.5, 25],
+          'Asimétrico': [5, 10, 15],
+          'Cobertura Real (Oro)': [7.5, 8.75, 10],
+          Estabilizador: [5, 7.5, 10],
+          'Táctico': [0, 0, 0]
+        }
+      },
+      {
+        name: 'Balanceado',
+        is_active: 0,
+        band_margin_pct: 1.0,
+        max_single_asset_block_pct: 35,
+        max_single_asset_portfolio_pct: 10,
+        cash_min_pct: 5,
+        cash_max_pct: 15,
+        notes: 'Referencia conservadora/balanceada (60/40 global con cobertura real).',
+        targets: {
+          Core: [45, 50, 55],
+          'Satélite': [10, 15, 20],
+          'Asimétrico': [0, 2.5, 5],
+          'Cobertura Real (Oro)': [7.5, 10, 12.5],
+          Estabilizador: [15, 20, 25],
+          'Táctico': [0, 0, 0]
+        }
+      },
+      {
+        name: 'Agresivo',
+        is_active: 0,
+        band_margin_pct: 1.0,
+        max_single_asset_block_pct: 45,
+        max_single_asset_portfolio_pct: 20,
+        cash_min_pct: 0,
+        cash_max_pct: 5,
+        notes: 'Referencia orientada a crecimiento y alta convicción en acciones/cripto.',
+        targets: {
+          Core: [35, 40, 45],
+          'Satélite': [30, 35, 40],
+          'Asimétrico': [10, 15, 20],
+          'Cobertura Real (Oro)': [0, 5, 10],
+          Estabilizador: [0, 2.5, 5],
+          'Táctico': [0, 0, 0]
+        }
+      },
+      {
+        name: 'All-Weather',
+        is_active: 0,
+        band_margin_pct: 1.0,
+        max_single_asset_block_pct: 35,
+        max_single_asset_portfolio_pct: 10,
+        cash_min_pct: 5,
+        cash_max_pct: 10,
+        notes: 'Referencia diversificada para distintos regímenes de inflación y tasas.',
+        targets: {
+          Core: [30, 35, 40],
+          'Satélite': [10, 12.5, 15],
+          'Asimétrico': [0, 2.5, 5],
+          'Cobertura Real (Oro)': [12.5, 15, 17.5],
+          Estabilizador: [25, 30, 35],
+          'Táctico': [0, 0, 0]
+        }
+      }
+    ]
+  },
+  {
+    id: 'balanced_60_40',
+    name: 'Balanceado 60/40',
+    description: 'Clásico equilibrado: 60% renta variable global/calidad y 40% renta fija, cobertura real y liquidez.',
+    roles: DEFAULT_ROLE_GROUPS.map(({ slug, name, color, behavior, sort_order }) => ({ slug, name, color, behavior, sort_order })),
+    categories: [
+      { name: 'Renta Variable Global', color: '#3b82f6', role_group: 'risk', sort_order: 1 },
+      { name: 'Acciones Calidad', color: '#8b5cf6', role_group: 'risk', sort_order: 2 },
+      { name: 'Renta Fija / Bonos', color: '#10b981', role_group: 'defense', sort_order: 3 },
+      { name: 'Cobertura Real (Oro)', color: '#eab308', role_group: 'defense', sort_order: 4 },
+      { name: 'Táctico', color: '#64748b', role_group: 'tactical', sort_order: 5 }
+    ],
+    profiles: [
+      {
+        name: 'Balanceado 60/40',
+        is_active: 1,
+        band_margin_pct: 1.0,
+        max_single_asset_block_pct: 35,
+        max_single_asset_portfolio_pct: 10,
+        cash_min_pct: 5,
+        cash_max_pct: 10,
+        notes: 'Equilibrio entre crecimiento compuesto y estabilidad patrimonial.',
+        targets: {
+          'Renta Variable Global': [40, 45, 50],
+          'Acciones Calidad': [10, 15, 20],
+          'Renta Fija / Bonos': [25, 30, 35],
+          'Cobertura Real (Oro)': [5, 10, 12.5],
+          'Táctico': [0, 0, 0]
+        }
+      }
+    ]
+  },
+  {
+    id: 'aggressive_90_10',
+    name: 'Agresivo 90/10',
+    description: 'Horizonte largo (+10 años) enfocado en maximizar crecimiento con 90% activos de riesgo y 10% defensa.',
+    roles: DEFAULT_ROLE_GROUPS.map(({ slug, name, color, behavior, sort_order }) => ({ slug, name, color, behavior, sort_order })),
+    categories: [
+      { name: 'Core Global', color: '#3b82f6', role_group: 'risk', sort_order: 1 },
+      { name: 'Acciones Alta Convicción', color: '#8b5cf6', role_group: 'risk', sort_order: 2 },
+      { name: 'Asimétrico / Cripto', color: '#f59e0b', role_group: 'risk', sort_order: 3 },
+      { name: 'Defensa / Liquidez Táctica', color: '#10b981', role_group: 'defense', sort_order: 4 },
+      { name: 'Táctico', color: '#64748b', role_group: 'tactical', sort_order: 5 }
+    ],
+    profiles: [
+      {
+        name: 'Agresivo 90/10',
+        is_active: 1,
+        band_margin_pct: 1.0,
+        max_single_asset_block_pct: 45,
+        max_single_asset_portfolio_pct: 20,
+        cash_min_pct: 0,
+        cash_max_pct: 5,
+        notes: 'Orientado a crecimiento de largo plazo con tolerancia a volatilidad.',
+        targets: {
+          'Core Global': [40, 45, 50],
+          'Acciones Alta Convicción': [25, 30, 35],
+          'Asimétrico / Cripto': [10, 15, 20],
+          'Defensa / Liquidez Táctica': [5, 10, 15],
+          'Táctico': [0, 0, 0]
+        }
+      }
+    ]
+  },
+  {
+    id: 'all_weather',
+    name: 'All-Weather',
+    description: 'Inspirada en Ray Dalio: balancea crecimiento, inflación, deflación y tasas con baja volatilidad.',
+    roles: DEFAULT_ROLE_GROUPS.map(({ slug, name, color, behavior, sort_order }) => ({ slug, name, color, behavior, sort_order })),
+    categories: [
+      { name: 'Acciones Globales', color: '#3b82f6', role_group: 'risk', sort_order: 1 },
+      { name: 'Bonos Largo Plazo', color: '#10b981', role_group: 'defense', sort_order: 2 },
+      { name: 'Bonos Mediano Plazo', color: '#14b8a6', role_group: 'defense', sort_order: 3 },
+      { name: 'Oro', color: '#eab308', role_group: 'defense', sort_order: 4 },
+      { name: 'Commodities / Reales', color: '#f97316', role_group: 'defense', sort_order: 5 }
+    ],
+    profiles: [
+      {
+        name: 'All-Weather',
+        is_active: 1,
+        band_margin_pct: 1.0,
+        max_single_asset_block_pct: 40,
+        max_single_asset_portfolio_pct: 15,
+        cash_min_pct: 0,
+        cash_max_pct: 5,
+        notes: 'Cartera todoterreno para distintos ciclos macroeconómicos.',
+        targets: {
+          'Acciones Globales': [25, 30, 35],
+          'Bonos Largo Plazo': [35, 40, 45],
+          'Bonos Mediano Plazo': [12, 15, 18],
+          Oro: [5, 7.5, 10],
+          'Commodities / Reales': [5, 7.5, 10]
+        }
+      }
+    ]
+  },
+  {
+    id: 'bogleheads',
+    name: 'Bogleheads (3 Fondos)',
+    description: 'Simplicidad máxima indexada: acciones globales, mercados internacionales/emergentes y bonos de grado de inversión.',
+    roles: DEFAULT_ROLE_GROUPS.map(({ slug, name, color, behavior, sort_order }) => ({ slug, name, color, behavior, sort_order })),
+    categories: [
+      { name: 'Acciones Desarrollados / US', color: '#3b82f6', role_group: 'risk', sort_order: 1 },
+      { name: 'Acciones Internacionales / EM', color: '#6366f1', role_group: 'risk', sort_order: 2 },
+      { name: 'Bonos Investment Grade', color: '#10b981', role_group: 'defense', sort_order: 3 }
+    ],
+    profiles: [
+      {
+        name: 'Bogleheads 3-Fund',
+        is_active: 1,
+        band_margin_pct: 1.0,
+        max_single_asset_block_pct: 50,
+        max_single_asset_portfolio_pct: 20,
+        cash_min_pct: 0,
+        cash_max_pct: 5,
+        notes: 'Indexación pasiva de bajo costo con rebalanceo anual por bandas.',
+        targets: {
+          'Acciones Desarrollados / US': [45, 50, 55],
+          'Acciones Internacionales / EM': [25, 30, 35],
+          'Bonos Investment Grade': [15, 20, 25]
+        }
+      }
+    ]
+  }
+];
+
+export function getStrategyTemplate(templateId = 'core_satellite') {
+  return STRATEGY_TEMPLATES.find((t) => t.id === templateId) || null;
+}
+
+export function listStrategyTemplates() {
+  return STRATEGY_TEMPLATES.map((t) => ({
+    id: t.id,
+    name: t.name,
+    description: t.description,
+    blocks_count: t.categories.length,
+    profiles_count: t.profiles.length,
+    roles: t.roles,
+    categories: t.categories,
+    profiles: t.profiles.map((p) => ({
+      name: p.name,
+      band_margin_pct: p.band_margin_pct,
+      cash_min_pct: p.cash_min_pct,
+      cash_max_pct: p.cash_max_pct,
+      notes: p.notes
+    }))
+  }));
+}
+
+// Builds an in-memory virtual strategy state (negative synthetic IDs, zero DB writes).
+export function buildVirtualTemplateState(templateId = 'core_satellite') {
+  const tpl = getStrategyTemplate(templateId) || STRATEGY_TEMPLATES[0];
+  let nextCatId = -100;
+  const catIdByName = new Map();
+  const categories = [];
+  const childTargets = [];
+
+  for (const top of tpl.categories) {
+    const id = nextCatId--;
+    catIdByName.set(top.name, id);
+    categories.push({
+      id,
+      name: top.name,
+      color: top.color,
+      parent_id: null,
+      role_group: top.role_group,
+      sort_order: top.sort_order,
+      exit_rule: null
+    });
+    if (Array.isArray(top.children)) {
+      for (const ch of top.children) {
+        const chId = nextCatId--;
+        catIdByName.set(ch.name, chId);
+        categories.push({
+          id: chId,
+          name: ch.name,
+          color: ch.color,
+          parent_id: id,
+          role_group: top.role_group,
+          sort_order: ch.sort_order,
+          exit_rule: null
+        });
+        childTargets.push({
+          category_id: chId,
+          min_pct: ch.min,
+          target_pct: ch.target,
+          max_pct: ch.max
+        });
+      }
+    }
+  }
+
+  let nextProfId = -10;
+  const profiles = tpl.profiles.map((p) => {
+    const pid = nextProfId--;
+    const targets = [];
+    for (const [blockName, [minP, tgtP, maxP]] of Object.entries(p.targets || {})) {
+      const cid = catIdByName.get(blockName);
+      if (cid !== undefined) {
+        targets.push({ profile_id: pid, category_id: cid, min_pct: minP, target_pct: tgtP, max_pct: maxP });
+      }
+    }
+    for (const ct of childTargets) {
+      targets.push({ profile_id: pid, ...ct });
+    }
+    return {
+      id: pid,
+      name: p.name,
+      is_active: Boolean(p.is_active),
+      band_margin_pct: p.band_margin_pct,
+      max_single_asset_block_pct: p.max_single_asset_block_pct,
+      max_single_asset_portfolio_pct: p.max_single_asset_portfolio_pct,
+      cash_min_pct: p.cash_min_pct,
+      cash_max_pct: p.cash_max_pct,
+      notes: p.notes,
+      targets
+    };
+  });
+
+  const activeProfile = profiles.find((p) => p.is_active) || profiles[0];
+  const roles = tpl.roles.map((r, idx) => ({ id: -(idx + 1), ...r, is_virtual: true }));
+
+  return {
+    template: tpl,
+    roles,
+    categories,
+    profiles,
+    profile: activeProfile,
+    targets: activeProfile?.targets || []
+  };
+}
+
+export function resolveRoleBehavior(roleSlug, roleMap) {
+  if (!roleSlug) return 'structural';
+  const entry = roleMap?.get(roleSlug) || roleMap?.get(String(roleSlug).toLowerCase());
+  if (entry && ROLE_BEHAVIORS.includes(entry.behavior)) return entry.behavior;
+  if (roleSlug === 'tactical') return 'tactical';
+  if (roleSlug === 'discarded') return 'discarded';
+  return 'structural';
+}
 
 const SINGLE_ASSET_CAP_CLASSES = new Set(['stock', 'cedear']);
 
@@ -41,6 +391,7 @@ export function evaluateStatus(actualPct, minPct, maxPct, roleGroup = 'risk', ba
 export function computeStrategyOverview({
   portfolio,
   categories = [],
+  roles = [],
   profile = null,
   targets = [],
   reservations = [],
@@ -52,6 +403,20 @@ export function computeStrategyOverview({
 }) {
   const warnings = [...(portfolio?.warnings || [])];
   const conv = (amount, currency) => toBase(amount, currency, base, arsPerUsd, usdtRate);
+
+  const effectiveRoles = Array.isArray(roles) && roles.length > 0 ? roles : DEFAULT_ROLE_GROUPS;
+  const roleBySlug = new Map();
+  for (const r of DEFAULT_ROLE_GROUPS) roleBySlug.set(r.slug.toLowerCase(), r);
+  for (const r of effectiveRoles) {
+    if (r && r.slug) roleBySlug.set(String(r.slug).toLowerCase(), r);
+  }
+  const getBehavior = (slug) => resolveRoleBehavior(slug, roleBySlug);
+  const getRoleMeta = (slug) => {
+    const key = String(slug || 'risk').toLowerCase();
+    const found = roleBySlug.get(key);
+    if (found) return found;
+    return { slug: key, name: slug || 'Sin rol', color: '#64748b', behavior: getBehavior(key), sort_order: 99 };
+  };
 
   const bandMarginPct = profile?.band_margin_pct ?? 0.5;
   const maxBlockCapPct = profile?.max_single_asset_block_pct ?? null;
@@ -197,7 +562,7 @@ export function computeStrategyOverview({
   let tacticalExcludedBase = 0;
   if (excludeTactical && rawTotalValue !== null) {
     for (const top of topCategories) {
-      if (top.role_group === 'tactical') {
+      if (getBehavior(top.role_group) === 'tactical') {
         const bRows = rowsByTopBlock.get(top.id) || [];
         for (const r of bRows) {
           if (r.value_base !== null) tacticalExcludedBase += r.value_base;
@@ -227,25 +592,27 @@ export function computeStrategyOverview({
     const blockValue = bRows.some((r) => r.value_base === null)
       ? null
       : bRows.reduce((acc, r) => acc + (r.value_base || 0), 0);
+    const roleBehavior = getBehavior(top.role_group);
+    const roleMeta = getRoleMeta(top.role_group);
 
-    if (excludeTactical && top.role_group === 'tactical') {
+    if (excludeTactical && roleBehavior === 'tactical') {
       continue;
     }
 
-    if (!includeDiscarded && top.role_group === 'discarded' && (blockValue === null || blockValue <= 0.0001)) {
+    if (!includeDiscarded && roleBehavior === 'discarded' && (blockValue === null || blockValue <= 0.0001)) {
       discardedHiddenCount += 1;
       continue;
     }
 
     const target = targetByCatId.get(top.id) || { min_pct: 0, target_pct: 0, max_pct: 0 };
-    if (top.role_group !== 'discarded' && top.role_group !== 'tactical') {
+    if (roleBehavior === 'structural') {
       sumMinPct += target.min_pct;
       sumTargetPct += target.target_pct;
       sumMaxPct += target.max_pct;
     }
 
     const actualPct = pctOfDenom(blockValue);
-    const status = evaluateStatus(actualPct ?? 0, target.min_pct, target.max_pct, top.role_group, bandMarginPct);
+    const status = evaluateStatus(actualPct ?? 0, target.min_pct, target.max_pct, roleBehavior, bandMarginPct);
 
     const deltaToTargetBase = denominatorBase !== null && blockValue !== null
       ? round2((target.target_pct / 100) * denominatorBase - blockValue)
@@ -304,7 +671,7 @@ export function computeStrategyOverview({
           : chRows.reduce((acc, r) => acc + (r.value_base || 0), 0);
         const internalPct = blockValue && chVal !== null ? (chVal / blockValue) * 100 : 0;
         const chTarget = targetByCatId.get(ch.id) || { min_pct: 0, target_pct: 0, max_pct: 0 };
-        const chStatus = evaluateStatus(internalPct, chTarget.min_pct, chTarget.max_pct, top.role_group, bandMarginPct);
+        const chStatus = evaluateStatus(internalPct, chTarget.min_pct, chTarget.max_pct, roleBehavior, bandMarginPct);
         subBlocks.push({
           id: ch.id,
           name: ch.name,
@@ -352,6 +719,9 @@ export function computeStrategyOverview({
       name: top.name,
       color: top.color,
       role_group: top.role_group,
+      role_behavior: roleBehavior,
+      role_name: roleMeta.name,
+      role_color: roleMeta.color,
       sort_order: top.sort_order,
       exit_rule: top.exit_rule,
       value_base: round2(blockValue),
@@ -476,7 +846,7 @@ export function computeStrategyOverview({
   for (const r of ownRows) {
     const topId = resolveTopBlockId(r.category?.id ?? null);
     const topCat = topId ? catById.get(topId) : null;
-    if (excludeTactical && topCat?.role_group === 'tactical') continue;
+    if (excludeTactical && topCat && getBehavior(topCat.role_group) === 'tactical') continue;
 
     const wPct = pctOfDenom(r.value_base);
     if (wPct === null || wPct <= 0) continue;
@@ -512,6 +882,63 @@ export function computeStrategyOverview({
     }))
     .sort((a, b) => (b.estimated_total_pct ?? 0) - (a.estimated_total_pct ?? 0));
 
+  // Dynamic role summary (aggregates visible blocks by their role slug)
+  const roleSummaryMap = new Map();
+  for (const r of effectiveRoles) {
+    if (r.behavior === 'discarded' && !includeDiscarded) continue;
+    if (r.behavior === 'tactical' && excludeTactical) continue;
+    roleSummaryMap.set(String(r.slug).toLowerCase(), {
+      slug: r.slug,
+      name: r.name,
+      color: r.color || '#3b82f6',
+      behavior: r.behavior || 'structural',
+      sort_order: r.sort_order ?? 0,
+      actual_pct: 0,
+      target_pct: 0,
+      min_pct: 0,
+      max_pct: 0,
+      value_base: 0,
+      blocks_count: 0
+    });
+  }
+  for (const b of blocks) {
+    const key = String(b.role_group || 'risk').toLowerCase();
+    if (!roleSummaryMap.has(key)) {
+      const meta = getRoleMeta(key);
+      roleSummaryMap.set(key, {
+        slug: meta.slug,
+        name: meta.name,
+        color: meta.color || '#64748b',
+        behavior: meta.behavior || 'structural',
+        sort_order: meta.sort_order ?? 99,
+        actual_pct: 0,
+        target_pct: 0,
+        min_pct: 0,
+        max_pct: 0,
+        value_base: 0,
+        blocks_count: 0
+      });
+    }
+    const entry = roleSummaryMap.get(key);
+    entry.actual_pct += b.actual_pct || 0;
+    entry.target_pct += b.target_pct || 0;
+    entry.min_pct += b.min_pct || 0;
+    entry.max_pct += b.max_pct || 0;
+    entry.value_base += b.value_base || 0;
+    entry.blocks_count += 1;
+  }
+  const roleSummary = [...roleSummaryMap.values()]
+    .filter((r) => r.blocks_count > 0 || r.behavior === 'structural')
+    .map((r) => ({
+      ...r,
+      actual_pct: round2(r.actual_pct),
+      target_pct: round2(r.target_pct),
+      min_pct: round2(r.min_pct),
+      max_pct: round2(r.max_pct),
+      value_base: round2(r.value_base)
+    }))
+    .sort((a, b) => (a.sort_order - b.sort_order) || a.name.localeCompare(b.name, 'es'));
+
   return {
     totals: {
       base,
@@ -526,6 +953,7 @@ export function computeStrategyOverview({
       sum_max_pct: round2(sumMaxPct),
       band_margin_pct: bandMarginPct
     },
+    role_summary: roleSummary,
     blocks,
     unclassified,
     cash_row: cashRow,

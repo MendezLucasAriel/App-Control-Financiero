@@ -46,7 +46,7 @@ function buildPortfolioContext(base, rateType) {
   const assets = listCarteraAssets({ includeInactive: true });
 
   const result = aggregatePortfolio({
-    positions: loadCarteraPositions({ includeClosed: false }),
+    positions: loadCarteraPositions({ includeClosed: true }),
     assets,
     cash,
     cashByAccount,

@@ -35,10 +35,25 @@ function pricesByListing(listingIds) {
   const result = {};
   if (listingIds.length === 0) return result;
   const rows = db.prepare(`
-    SELECT listing_id, source, price, currency, as_of, fetched_at
+    SELECT listing_id, source, price, currency, as_of, prev_close, change_pct, fetched_at
     FROM cartera_prices WHERE listing_id IN (${listingIds.map(() => '?').join(', ')})
   `).all(...listingIds);
   for (const r of rows) (result[r.listing_id] ||= []).push(r);
+  return result;
+}
+
+// Total trade count per asset id (across all its listings).
+function tradeCountsByAsset(assetIds) {
+  const result = {};
+  if (assetIds.length === 0) return result;
+  const rows = db.prepare(`
+    SELECT l.asset_id, COUNT(t.id) AS trade_count
+    FROM cartera_trades t
+    JOIN cartera_listings l ON l.id = t.listing_id
+    WHERE l.asset_id IN (${assetIds.map(() => '?').join(', ')})
+    GROUP BY l.asset_id
+  `).all(...assetIds);
+  for (const r of rows) result[r.asset_id] = r.trade_count;
   return result;
 }
 
@@ -101,6 +116,7 @@ function withRelations(rows) {
   const prices = pricesByListing(listingIds);
   const fundamentals = latestFundamentalsByAsset(ids);
   const llmSuggestions = latestLlmSuggestionsByAsset(ids);
+  const tradeCounts = tradeCountsByAsset(ids);
   return rows.map(({
     category_name,
     category_color,
@@ -146,7 +162,8 @@ function withRelations(rows) {
       price,
       manual_price: (prices[primary?.id] || []).find((p) => p.source === 'manual') || null,
       fundamentals: buildFundamentals(f.overview || null, f.statements || null, price, assetMetadata),
-      llm_suggestion: llmSuggestions[a.id] || null
+      llm_suggestion: llmSuggestions[a.id] || null,
+      trade_count: tradeCounts[a.id] || 0
     };
   });
 }

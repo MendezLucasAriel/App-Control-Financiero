@@ -195,11 +195,20 @@ export async function getYahooQuote(symbol) {
       as_of = new Date().toISOString();
     }
 
+    const rawPrevClose = rawQuote.regularMarketPreviousClose != null ? Number(rawQuote.regularMarketPreviousClose) : NaN;
+    const prev_close = Number.isFinite(rawPrevClose) && rawPrevClose > 0 ? rawPrevClose : null;
+    const rawChangePct = rawQuote.regularMarketChangePercent != null ? Number(rawQuote.regularMarketChangePercent) : NaN;
+    const change_pct = Number.isFinite(rawChangePct)
+      ? rawChangePct
+      : (prev_close ? ((rawQuote.regularMarketPrice - prev_close) / prev_close) * 100 : null);
+
     return {
       price: rawQuote.regularMarketPrice,
       currency: rawQuote.currency || 'USD',
+      prev_close,
       change: rawQuote.regularMarketChange ?? null,
-      change_percent: rawQuote.regularMarketChangePercent ?? null,
+      change_pct,
+      change_percent: change_pct,
       high: rawQuote.regularMarketDayHigh ?? null,
       low: rawQuote.regularMarketDayLow ?? null,
       volume: rawQuote.regularMarketVolume ?? null,

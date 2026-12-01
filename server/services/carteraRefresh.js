@@ -61,12 +61,26 @@ async function avCall(endpoint, symbol, fn) {
 function upsertPrice(listing, source, quote) {
   const currency = quote?.currency || listing.currency;
   const asOf = quote?.as_of || new Date().toISOString().slice(0, 10);
+  const rawPrevClose = quote?.prev_close != null ? Number(quote.prev_close) : NaN;
+  const prevClose = Number.isFinite(rawPrevClose) && rawPrevClose > 0 ? rawPrevClose : null;
+  const rawChangePct = quote?.change_pct != null
+    ? Number(quote.change_pct)
+    : (quote?.change_percent != null ? Number(quote.change_percent) : NaN);
+  const changePct = Number.isFinite(rawChangePct)
+    ? rawChangePct
+    : (prevClose && quote?.price != null ? ((Number(quote.price) - prevClose) / prevClose) * 100 : null);
+
   db.prepare(`
-    INSERT INTO cartera_prices (listing_id, source, price, currency, as_of, fetched_at)
-    VALUES (?, ?, ?, ?, ?, datetime('now'))
+    INSERT INTO cartera_prices (listing_id, source, price, currency, as_of, prev_close, change_pct, fetched_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
     ON CONFLICT(listing_id, source) DO UPDATE SET
-      price = excluded.price, currency = excluded.currency, as_of = excluded.as_of, fetched_at = excluded.fetched_at
-  `).run(listing.id, source, quote.price, currency, asOf);
+      price = excluded.price,
+      currency = excluded.currency,
+      as_of = excluded.as_of,
+      prev_close = COALESCE(excluded.prev_close, cartera_prices.prev_close),
+      change_pct = COALESCE(excluded.change_pct, cartera_prices.change_pct),
+      fetched_at = excluded.fetched_at
+  `).run(listing.id, source, quote.price, currency, asOf, prevClose, changePct);
 }
 
 const KNOWN_CRYPTOS = new Set([

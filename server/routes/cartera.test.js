@@ -640,3 +640,97 @@ test('Asset Cascade Delete: deleting an asset unlinks it from watchlists and dec
     if (wlId) db.prepare('DELETE FROM cartera_watchlists WHERE id = ?').run(wlId);
   }
 });
+
+// 10. E4: Bulk update & bulk delete protecting assets with trades
+test('E4: bulk-update updates category/conviction/is_active and bulk-delete skips assets with trade history', async () => {
+  let catId;
+  let accId;
+  let assetFreeId;
+  let assetTradedId;
+  let tradeId;
+  try {
+    const catRes = await fetch(`${baseUrl}/categories`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Bulk Test Cat E4', color: '#10b981' })
+    });
+    assert.equal(catRes.status, 201);
+    catId = (await catRes.json()).data.id;
+
+    const a1Res = await fetch(`${baseUrl}/assets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ticker: 'ZZBLK1', asset_class: 'stock', name: 'Bulk Free Asset', enrich: false })
+    });
+    assert.equal(a1Res.status, 201);
+    assetFreeId = (await a1Res.json()).data.id;
+
+    const a2Res = await fetch(`${baseUrl}/assets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ticker: 'ZZBLK2', asset_class: 'stock', name: 'Bulk Traded Asset', enrich: false })
+    });
+    assert.equal(a2Res.status, 201);
+    const a2Data = (await a2Res.json()).data;
+    assetTradedId = a2Data.id;
+    const a2ListingId = a2Data.listings[0].id;
+
+    // Insert a broker account and a trade for assetTradedId
+    const accInfo = db.prepare("INSERT INTO accounts (name, type, is_active) VALUES (?, 'broker', 1)").run(`Bulk Broker ${Date.now()}`);
+    accId = Number(accInfo.lastInsertRowid);
+    const tradeInfo = db.prepare(`
+      INSERT INTO cartera_trades (listing_id, account_id, trade_type, quantity, price, fee, date)
+      VALUES (?, ?, 'buy', '1', 100, 0, '2026-01-10')
+    `).run(a2ListingId, accId);
+    tradeId = Number(tradeInfo.lastInsertRowid);
+
+    // Bulk update both assets
+    const updRes = await fetch(`${baseUrl}/assets/bulk-update`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        asset_ids: [assetFreeId, assetTradedId],
+        category_id: catId,
+        conviction_tier: 'tier_1'
+      })
+    });
+    assert.equal(updRes.status, 200);
+    const updData = await updRes.json();
+    assert.equal(updData.data.updated_count, 2);
+
+    const checkA2 = await (await fetch(`${baseUrl}/assets/${assetTradedId}`)).json();
+    assert.equal(checkA2.data.category_id, catId);
+    assert.equal(checkA2.data.conviction_tier, 'tier_1');
+    assert.equal(checkA2.data.trade_count, 1);
+
+    // Bulk delete both -> assetFreeId deleted, assetTradedId skipped with trade_count=1
+    const delRes = await fetch(`${baseUrl}/assets/bulk-delete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ asset_ids: [assetFreeId, assetTradedId] })
+    });
+    assert.equal(delRes.status, 200);
+    const delData = await delRes.json();
+    assert.deepEqual(delData.data.deleted_ids, [assetFreeId]);
+    assert.equal(delData.data.skipped_with_trades.length, 1);
+    assert.equal(delData.data.skipped_with_trades[0].id, assetTradedId);
+    assert.equal(delData.data.skipped_with_trades[0].trade_count, 1);
+    assetFreeId = null;
+
+    // Deactivate protected asset via bulk-update
+    const deactRes = await fetch(`${baseUrl}/assets/bulk-update`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ asset_ids: [assetTradedId], is_active: 0 })
+    });
+    assert.equal(deactRes.status, 200);
+    const afterDeact = db.prepare('SELECT is_active FROM cartera_assets WHERE id = ?').get(assetTradedId);
+    assert.equal(afterDeact.is_active, 0);
+  } finally {
+    if (tradeId) db.prepare('DELETE FROM cartera_trades WHERE id = ?').run(tradeId);
+    if (assetFreeId) db.prepare('DELETE FROM cartera_assets WHERE id = ?').run(assetFreeId);
+    if (assetTradedId) db.prepare('DELETE FROM cartera_assets WHERE id = ?').run(assetTradedId);
+    if (accId) db.prepare('DELETE FROM accounts WHERE id = ?').run(accId);
+    if (catId) db.prepare('DELETE FROM cartera_categories WHERE id = ?').run(catId);
+  }
+});

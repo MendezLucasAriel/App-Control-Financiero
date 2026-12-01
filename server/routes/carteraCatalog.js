@@ -26,8 +26,15 @@ import { handleAnalyzeAsset } from './carteraLlm.js';
 
 const router = Router();
 
-const ROLE_GROUPS = ['risk', 'defense', 'tactical', 'discarded'];
+const DEFAULT_ROLE_SLUGS = ['risk', 'defense', 'tactical', 'discarded'];
 const CONVICTION_TIERS = ['tier_1', 'tier_2', 'tier_3'];
+
+function isValidRoleSlug(slug) {
+  if (!slug || typeof slug !== 'string') return false;
+  if (DEFAULT_ROLE_SLUGS.includes(slug)) return true;
+  const row = db.prepare('SELECT 1 FROM cartera_role_groups WHERE slug = ? COLLATE NOCASE').get(slug);
+  return Boolean(row);
+}
 
 // Validates and normalizes sector_weights_json (map of { SectorName: pct })
 function parseSectorWeightsInput(raw) {
@@ -115,8 +122,8 @@ router.post('/categories', (req, res) => {
       }
       parentId = parent.id;
       roleGroup = parent.role_group || 'risk';
-    } else if (!ROLE_GROUPS.includes(roleGroup)) {
-      return res.status(400).json({ success: false, error: 'Rol de bloque inválido (usá risk, defense, tactical o discarded).' });
+    } else if (!isValidRoleSlug(roleGroup)) {
+      return res.status(400).json({ success: false, error: 'Rol de bloque inválido.' });
     }
 
     let sortOrder = 0;
@@ -216,8 +223,8 @@ router.put('/categories/:id', (req, res) => {
       newRoleGroup = parent?.role_group || 'risk';
     } else if (req.body?.role_group !== undefined) {
       const rg = String(req.body.role_group).trim();
-      if (!ROLE_GROUPS.includes(rg)) {
-        return res.status(400).json({ success: false, error: 'Rol de bloque inválido (usá risk, defense, tactical o discarded).' });
+      if (!isValidRoleSlug(rg)) {
+        return res.status(400).json({ success: false, error: 'Rol de bloque inválido.' });
       }
       newRoleGroup = rg;
     }
@@ -679,6 +686,147 @@ router.put('/listings/:id', (req, res) => {
     const updated = db.prepare('SELECT * FROM cartera_listings WHERE id = ?').get(id);
 
     return res.json({ success: true, data: updated });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// POST /assets/bulk-update - Actualización en lote (bloque, convicción, call, activo/inactivo)
+router.post('/assets/bulk-update', (req, res) => {
+  try {
+    const rawIds = req.body?.asset_ids;
+    if (!Array.isArray(rawIds) || rawIds.length === 0) {
+      return res.status(400).json({ success: false, error: 'Seleccioná al menos un activo.' });
+    }
+    const assetIds = [...new Set(rawIds.map((v) => Number(v)))];
+    if (assetIds.some((id) => !Number.isInteger(id) || id <= 0)) {
+      return res.status(400).json({ success: false, error: 'Lista de IDs de activos inválida.' });
+    }
+
+    const updates = [];
+    const params = [];
+
+    if (req.body?.category_id !== undefined) {
+      let catId = null;
+      if (req.body.category_id !== null && req.body.category_id !== '') {
+        const cat = getCarteraCategory(req.body.category_id);
+        if (!cat) {
+          return res.status(400).json({ success: false, error: 'La categoría no existe.' });
+        }
+        catId = cat.id;
+      }
+      updates.push('category_id = ?');
+      params.push(catId);
+    }
+
+    if (req.body?.conviction_tier !== undefined) {
+      let tierVal = null;
+      if (req.body.conviction_tier !== null && req.body.conviction_tier !== '') {
+        if (!CONVICTION_TIERS.includes(req.body.conviction_tier)) {
+          return res.status(400).json({ success: false, error: 'Nivel de convicción inválido (usá tier_1, tier_2 o tier_3).' });
+        }
+        tierVal = req.body.conviction_tier;
+      }
+      updates.push('conviction_tier = ?');
+      params.push(tierVal);
+    }
+
+    if (req.body?.my_call !== undefined) {
+      let callVal = null;
+      if (req.body.my_call !== null && req.body.my_call !== '') {
+        if (!CALLS.includes(req.body.my_call)) {
+          return res.status(400).json({ success: false, error: 'Call inválido.' });
+        }
+        callVal = req.body.my_call;
+      }
+      updates.push('my_call = ?');
+      params.push(callVal);
+      updates.push("my_call_updated_at = datetime('now')");
+    }
+
+    if (req.body?.is_active !== undefined) {
+      updates.push('is_active = ?');
+      params.push(parseBoolInt(req.body.is_active, 1));
+    }
+
+    if (updates.length === 0) {
+      return res.status(400).json({ success: false, error: 'Indicá al menos un campo para actualizar en lote.' });
+    }
+
+    updates.push("updated_at = datetime('now')");
+
+    let updatedCount = 0;
+    const placeholders = assetIds.map(() => '?').join(', ');
+    withTransaction(() => {
+      const info = db.prepare(`UPDATE cartera_assets SET ${updates.join(', ')} WHERE id IN (${placeholders})`)
+        .run(...params, ...assetIds);
+      updatedCount = Number(info.changes);
+    });
+
+    return res.json({
+      success: true,
+      data: { updated_count: updatedCount, asset_ids: assetIds }
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// POST /assets/bulk-delete - Borrado en lote protegiendo activos con historial en cartera_trades
+router.post('/assets/bulk-delete', (req, res) => {
+  try {
+    const rawIds = req.body?.asset_ids;
+    if (!Array.isArray(rawIds) || rawIds.length === 0) {
+      return res.status(400).json({ success: false, error: 'Seleccioná al menos un activo.' });
+    }
+    const assetIds = [...new Set(rawIds.map((v) => Number(v)))];
+    if (assetIds.some((id) => !Number.isInteger(id) || id <= 0)) {
+      return res.status(400).json({ success: false, error: 'Lista de IDs de activos inválida.' });
+    }
+
+    const deletedIds = [];
+    const skippedWithTrades = [];
+
+    withTransaction(() => {
+      const findAsset = db.prepare(`
+        SELECT a.id, a.name,
+               (SELECT l.ticker FROM cartera_listings l WHERE l.asset_id = a.id ORDER BY l.is_primary DESC, l.id ASC LIMIT 1) AS ticker
+        FROM cartera_assets a
+        WHERE a.id = ?
+      `);
+      const countTrades = db.prepare(`
+        SELECT COUNT(*) AS c
+        FROM cartera_trades t
+        JOIN cartera_listings l ON l.id = t.listing_id
+        WHERE l.asset_id = ?
+      `);
+      const deleteAsset = db.prepare('DELETE FROM cartera_assets WHERE id = ?');
+
+      for (const id of assetIds) {
+        const asset = findAsset.get(id);
+        if (!asset) continue;
+        const tradeCount = Number(countTrades.get(id)?.c || 0);
+        if (tradeCount > 0) {
+          skippedWithTrades.push({
+            id: asset.id,
+            ticker: asset.ticker || null,
+            name: asset.name,
+            trade_count: tradeCount
+          });
+        } else {
+          deleteAsset.run(id);
+          deletedIds.push(asset.id);
+        }
+      }
+    });
+
+    return res.json({
+      success: true,
+      data: {
+        deleted_ids: deletedIds,
+        skipped_with_trades: skippedWithTrades
+      }
+    });
   } catch (err) {
     return res.status(500).json({ success: false, error: err.message });
   }

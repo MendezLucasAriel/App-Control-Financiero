@@ -128,3 +128,28 @@ test('computes cash_by_account, weight_account, avg_price_base, DCA fields and s
   assert.equal(r.third_party.groups[0].positions.length, 1);
   assert.equal(r.third_party.groups[0].positions[0].custody_notes, 'Ahorro Juli');
 });
+
+test('computes daily variation (day_change_base, day_change_pct) and realized_pnl_total across open and closed positions', () => {
+  const r = aggregatePortfolio({
+    positions: [
+      pos(1, 7, 'USD', '10', 1000, 1100, {
+        realized_pnl: 50,
+        price: { price: 110, prev_close: 100, change_pct: 10, currency: 'USD' }
+      }),
+      pos(2, 7, 'USD', '0', 0, 0, {
+        is_closed: true,
+        realized_pnl: 250
+      })
+    ],
+    assets,
+    cash: { ARS: 0, USD: 0, USDT: 0 },
+    base: 'USD'
+  });
+
+  assert.equal(r.rows.length, 1);
+  close(r.rows[0].day_change_base, 100);
+  close(r.rows[0].day_change_pct, 10);
+  close(r.summary.day_change_base, 100);
+  close(r.summary.day_change_pct, 10);
+  close(r.summary.realized_pnl_total, 300);
+});

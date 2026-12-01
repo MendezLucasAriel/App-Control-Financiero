@@ -426,6 +426,16 @@ export function initDatabase() {
   }
 
   db.exec(`
+    CREATE TABLE IF NOT EXISTS cartera_role_groups (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      slug TEXT NOT NULL COLLATE NOCASE UNIQUE,
+      name TEXT NOT NULL,
+      color TEXT NOT NULL DEFAULT '#3b82f6',
+      behavior TEXT NOT NULL DEFAULT 'structural' CHECK(behavior IN ('structural', 'tactical', 'discarded')),
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT DEFAULT (datetime('now'))
+    );
+
     CREATE TABLE IF NOT EXISTS cartera_categories (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       name TEXT NOT NULL COLLATE NOCASE UNIQUE,
@@ -820,6 +830,10 @@ export function initDatabase() {
   // Cartera: Conviction tier & exit rule per asset (C6-E3)
   addColumnIfMissing('cartera_assets', 'conviction_tier', 'TEXT');
   addColumnIfMissing('cartera_assets', 'exit_rule', 'TEXT');
+
+  // Cartera: Daily price variation (C6-E4)
+  addColumnIfMissing('cartera_prices', 'prev_close', 'REAL');
+  addColumnIfMissing('cartera_prices', 'change_pct', 'REAL');
 
   seedInitialData();
 }

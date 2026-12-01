@@ -103,7 +103,7 @@ test('2-level categories validation, init-template, profiles, targets, reservati
   const miPlan = tpl1.data.data.profiles.find((p) => p.name === 'Mi Plan');
   const agresivo = tpl1.data.data.profiles.find((p) => p.name === 'Agresivo');
   const coreCat = tpl1.data.data.categories.find((c) => c.name === 'Core');
-  const compoundersCat = tpl1.data.data.categories.find((c) => c.name === 'Compounders');
+  const compoundersCat = tpl1.data.data.categories.find((c) => c.name === 'Calidad / Compounders');
   const oroCat = tpl1.data.data.categories.find((c) => c.name === 'Cobertura Real (Oro)');
 
   // 3. Create broker account, ETF with sector_weights, stock in Compounders, trades and reservation
@@ -255,4 +255,88 @@ test('2-level categories validation, init-template, profiles, targets, reservati
   if (!hadTodayCcl) {
     db.prepare("DELETE FROM fx_rates WHERE date = ? AND rate_type = 'ccl'").run(hoy);
   }
+});
+
+test('E4: virtual template preview (zero DB writes), 5 exact Satélite sub-factors, templates endpoint & custom roles CRUD', async () => {
+  // Verify GET /templates returns all 5 templates including core_satellite with exact 5 Satélite sub-factors
+  const tplsRes = await req('GET', '/cartera/strategy/templates');
+  assert.equal(tplsRes.status, 200);
+  const tpls = tplsRes.data.data;
+  assert.ok(tpls.length >= 5);
+  const cs = tpls.find((t) => t.id === 'core_satellite');
+  assert.ok(cs);
+  const satDef = cs.categories.find((c) => c.name === 'Satélite');
+  assert.deepEqual(
+    satDef.children.map((ch) => ch.name),
+    [
+      'Calidad / Compounders',
+      'Tecnología y Plataformas',
+      'Defensivas / Anticíclicas',
+      'Cíclicas / Reales',
+      'Crecimiento Asimétrico / Emergentes'
+    ]
+  );
+
+  // Temporarily clear profiles to verify virtual template preview writes ZERO rows to DB
+  const savedProfiles = db.prepare('SELECT * FROM cartera_strategy_profiles').all();
+  const savedTargets = db.prepare('SELECT * FROM cartera_strategy_targets').all();
+  db.prepare('DELETE FROM cartera_strategy_profiles').run();
+
+  try {
+    const virtRes = await req('GET', '/cartera/strategy/overview?base=USD&template_id=balanced_60_40');
+    assert.equal(virtRes.status, 200, JSON.stringify(virtRes.data));
+    assert.equal(virtRes.data.data.is_virtual_template, true);
+    assert.equal(virtRes.data.data.template_id, 'balanced_60_40');
+    assert.equal(virtRes.data.data.profile.name, 'Balanceado 60/40');
+    // Confirm ZERO profiles were written to DB
+    const countProfiles = db.prepare('SELECT COUNT(*) AS c FROM cartera_strategy_profiles').get().c;
+    assert.equal(countProfiles, 0);
+  } finally {
+    // Restore profiles & targets
+    const insP = db.prepare(`
+      INSERT INTO cartera_strategy_profiles (id, name, is_active, band_margin_pct, max_single_asset_block_pct, max_single_asset_portfolio_pct, cash_min_pct, cash_max_pct, notes)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const p of savedProfiles) {
+      insP.run(p.id, p.name, p.is_active, p.band_margin_pct, p.max_single_asset_block_pct, p.max_single_asset_portfolio_pct, p.cash_min_pct, p.cash_max_pct, p.notes);
+    }
+    const insT = db.prepare('INSERT OR IGNORE INTO cartera_strategy_targets (profile_id, category_id, min_pct, target_pct, max_pct) VALUES (?, ?, ?, ?, ?)');
+    for (const t of savedTargets) {
+      insT.run(t.profile_id, t.category_id, t.min_pct, t.target_pct, t.max_pct);
+    }
+  }
+
+  // Custom Roles CRUD
+  const createRole = await req('POST', '/cartera/strategy/roles', {
+    name: 'Flujo / Renta',
+    color: '#06b6d4',
+    behavior: 'structural',
+    sort_order: 5
+  });
+  assert.equal(createRole.status, 201, JSON.stringify(createRole.data));
+  const roleId = createRole.data.data.id;
+  const roleSlug = createRole.data.data.slug;
+  assert.equal(roleSlug, 'flujo_renta');
+
+  // Create category using the custom role
+  const catWithCustomRole = await req('POST', '/cartera/categories', {
+    name: 'Dividendos Test E4',
+    color: '#06b6d4',
+    role_group: roleSlug
+  });
+  assert.equal(catWithCustomRole.status, 201, JSON.stringify(catWithCustomRole.data));
+  const customCatId = catWithCustomRole.data.data.id;
+
+  // Deleting role in use without reassign_to -> 409
+  const delBlocked = await req('DELETE', `/cartera/strategy/roles/${roleId}`);
+  assert.equal(delBlocked.status, 409);
+
+  // Deleting role with reassign_to=risk -> 200 and category reassigned
+  const delReassign = await req('DELETE', `/cartera/strategy/roles/${roleId}?reassign_to=risk`);
+  assert.equal(delReassign.status, 200, JSON.stringify(delReassign.data));
+  const updatedCat = db.prepare('SELECT role_group FROM cartera_categories WHERE id = ?').get(customCatId);
+  assert.equal(updatedCat.role_group, 'risk');
+
+  // Clean up test category
+  await req('DELETE', `/cartera/categories/${customCatId}`);
 });
