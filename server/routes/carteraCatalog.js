@@ -26,19 +26,57 @@ import { handleAnalyzeAsset } from './carteraLlm.js';
 
 const router = Router();
 
+const ROLE_GROUPS = ['risk', 'defense', 'tactical', 'discarded'];
+
+// Validates and normalizes sector_weights_json (map of { SectorName: pct })
+function parseSectorWeightsInput(raw) {
+  if (raw === null || raw === '') return { ok: true, value: null };
+  let obj = raw;
+  if (typeof raw === 'string') {
+    try {
+      obj = JSON.parse(raw);
+    } catch {
+      return { ok: false, error: 'El JSON de pesos sectoriales no es válido.' };
+    }
+  }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+    return { ok: false, error: 'Los pesos sectoriales deben ser un objeto { sector: porcentaje }.' };
+  }
+  const normalized = {};
+  let sum = 0;
+  for (const [k, v] of Object.entries(obj)) {
+    const key = typeof k === 'string' ? k.trim().slice(0, 80) : '';
+    if (!key) continue;
+    const num = Number(v);
+    if (!Number.isFinite(num) || num < 0 || num > 100) {
+      return { ok: false, error: `Porcentaje sectorial inválido para "${key}" (debe estar entre 0 y 100).` };
+    }
+    if (num > 0) {
+      normalized[key] = Math.round(num * 100) / 100;
+      sum += normalized[key];
+    }
+  }
+  if (sum > 100.01) {
+    return { ok: false, error: `La suma de pesos sectoriales (${sum.toFixed(2)}%) no puede superar 100%.` };
+  }
+  const keys = Object.keys(normalized);
+  return { ok: true, value: keys.length > 0 ? JSON.stringify(normalized) : null };
+}
+
 // -------------------------------------------------------------
 // Categorías (literales antes que parametrizadas)
 // -------------------------------------------------------------
 
-// GET /categories - Listado de categorías con conteo de activos
+// GET /categories - Listado de categorías (2 niveles) con conteo de activos
 router.get('/categories', (req, res) => {
   try {
     const rows = db.prepare(`
-      SELECT c.id, c.name, c.color, COUNT(a.id) AS asset_count
+      SELECT c.id, c.name, c.color, c.parent_id, c.role_group, c.sort_order, c.exit_rule,
+             COUNT(a.id) AS asset_count
       FROM cartera_categories c
       LEFT JOIN cartera_assets a ON a.category_id = c.id
-      GROUP BY c.id, c.name, c.color
-      ORDER BY c.name COLLATE NOCASE ASC
+      GROUP BY c.id, c.name, c.color, c.parent_id, c.role_group, c.sort_order, c.exit_rule
+      ORDER BY c.sort_order ASC, c.name COLLATE NOCASE ASC
     `).all();
 
     return res.json({ success: true, data: rows });
@@ -47,7 +85,7 @@ router.get('/categories', (req, res) => {
   }
 });
 
-// POST /categories - Crear categoría
+// POST /categories - Crear categoría o sub-bloque (máximo 2 niveles)
 router.post('/categories', (req, res) => {
   try {
     const rawName = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
@@ -60,21 +98,58 @@ router.post('/categories', (req, res) => {
       return res.status(400).json({ success: false, error: 'Color inválido. Usá formato hexadecimal #RRGGBB.' });
     }
 
+    let parentId = null;
+    let roleGroup = req.body?.role_group !== undefined ? String(req.body.role_group).trim() : 'risk';
+    if (req.body?.parent_id !== undefined && req.body.parent_id !== null && req.body.parent_id !== '') {
+      const parsedParent = Number(req.body.parent_id);
+      if (!Number.isInteger(parsedParent)) {
+        return res.status(400).json({ success: false, error: 'ID de bloque padre inválido.' });
+      }
+      const parent = getCarteraCategory(parsedParent);
+      if (!parent) {
+        return res.status(400).json({ success: false, error: 'El bloque padre no existe.' });
+      }
+      if (parent.parent_id !== null && parent.parent_id !== undefined) {
+        return res.status(400).json({ success: false, error: 'Un sub-bloque no puede tener hijos (máximo 2 niveles).' });
+      }
+      parentId = parent.id;
+      roleGroup = parent.role_group || 'risk';
+    } else if (!ROLE_GROUPS.includes(roleGroup)) {
+      return res.status(400).json({ success: false, error: 'Rol de bloque inválido (usá risk, defense, tactical o discarded).' });
+    }
+
+    let sortOrder = 0;
+    if (req.body?.sort_order !== undefined && req.body.sort_order !== null && req.body.sort_order !== '') {
+      const parsedSort = Number(req.body.sort_order);
+      if (!Number.isInteger(parsedSort) || parsedSort < 0) {
+        return res.status(400).json({ success: false, error: 'El orden debe ser un número entero mayor o igual a 0.' });
+      }
+      sortOrder = parsedSort;
+    }
+
+    const exitRule = cleanText(req.body?.exit_rule, 500);
+
     const existing = db.prepare('SELECT id FROM cartera_categories WHERE name = ? COLLATE NOCASE').get(rawName);
     if (existing) {
       return res.status(409).json({ success: false, error: 'Ya existe una categoría con ese nombre.' });
     }
 
-    const info = db.prepare('INSERT INTO cartera_categories (name, color) VALUES (?, ?)').run(rawName, color);
+    const info = db.prepare(`
+      INSERT INTO cartera_categories (name, color, parent_id, role_group, sort_order, exit_rule)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(rawName, color, parentId, roleGroup, sortOrder, exitRule);
     const id = Number(info.lastInsertRowid);
 
-    return res.status(201).json({ success: true, data: { id, name: rawName, color } });
+    return res.status(201).json({
+      success: true,
+      data: { id, name: rawName, color, parent_id: parentId, role_group: roleGroup, sort_order: sortOrder, exit_rule: exitRule }
+    });
   } catch (err) {
     return res.status(500).json({ success: false, error: err.message });
   }
 });
 
-// PUT /categories/:id - Editar categoría
+// PUT /categories/:id - Editar categoría o sub-bloque
 router.put('/categories/:id', (req, res) => {
   try {
     const id = Number(req.params.id);
@@ -105,9 +180,83 @@ router.put('/categories/:id', (req, res) => {
       newColor = rawColor;
     }
 
-    db.prepare('UPDATE cartera_categories SET name = ?, color = ? WHERE id = ?').run(newName, newColor, id);
+    let newParentId = cat.parent_id ?? null;
+    let newRoleGroup = cat.role_group || 'risk';
 
-    return res.json({ success: true, data: { id, name: newName, color: newColor } });
+    if (req.body?.parent_id !== undefined) {
+      if (req.body.parent_id === null || req.body.parent_id === '') {
+        newParentId = null;
+      } else {
+        const parsedParent = Number(req.body.parent_id);
+        if (!Number.isInteger(parsedParent)) {
+          return res.status(400).json({ success: false, error: 'ID de bloque padre inválido.' });
+        }
+        if (parsedParent === id) {
+          return res.status(400).json({ success: false, error: 'Un bloque no puede ser padre de sí mismo.' });
+        }
+        const parent = getCarteraCategory(parsedParent);
+        if (!parent) {
+          return res.status(400).json({ success: false, error: 'El bloque padre no existe.' });
+        }
+        if (parent.parent_id !== null && parent.parent_id !== undefined) {
+          return res.status(400).json({ success: false, error: 'Un sub-bloque no puede tener hijos (máximo 2 niveles).' });
+        }
+        const hasChildren = db.prepare('SELECT 1 FROM cartera_categories WHERE parent_id = ? LIMIT 1').get(id);
+        if (hasChildren) {
+          return res.status(400).json({ success: false, error: 'Este bloque tiene sub-bloques hijos y no puede convertirse en sub-bloque.' });
+        }
+        newParentId = parent.id;
+        newRoleGroup = parent.role_group || 'risk';
+      }
+    }
+
+    if (newParentId !== null) {
+      const parent = getCarteraCategory(newParentId);
+      newRoleGroup = parent?.role_group || 'risk';
+    } else if (req.body?.role_group !== undefined) {
+      const rg = String(req.body.role_group).trim();
+      if (!ROLE_GROUPS.includes(rg)) {
+        return res.status(400).json({ success: false, error: 'Rol de bloque inválido (usá risk, defense, tactical o discarded).' });
+      }
+      newRoleGroup = rg;
+    }
+
+    let newSortOrder = cat.sort_order ?? 0;
+    if (req.body?.sort_order !== undefined && req.body.sort_order !== null && req.body.sort_order !== '') {
+      const parsedSort = Number(req.body.sort_order);
+      if (!Number.isInteger(parsedSort) || parsedSort < 0) {
+        return res.status(400).json({ success: false, error: 'El orden debe ser un número entero mayor o igual a 0.' });
+      }
+      newSortOrder = parsedSort;
+    }
+
+    const newExitRule = req.body?.exit_rule !== undefined ? cleanText(req.body.exit_rule, 500) : (cat.exit_rule ?? null);
+
+    withTransaction(() => {
+      db.prepare(`
+        UPDATE cartera_categories
+        SET name = ?, color = ?, parent_id = ?, role_group = ?, sort_order = ?, exit_rule = ?
+        WHERE id = ?
+      `).run(newName, newColor, newParentId, newRoleGroup, newSortOrder, newExitRule, id);
+
+      // Propagate role_group to direct children when editing a top-level block
+      if (newParentId === null) {
+        db.prepare('UPDATE cartera_categories SET role_group = ? WHERE parent_id = ?').run(newRoleGroup, id);
+      }
+    });
+
+    return res.json({
+      success: true,
+      data: {
+        id,
+        name: newName,
+        color: newColor,
+        parent_id: newParentId,
+        role_group: newRoleGroup,
+        sort_order: newSortOrder,
+        exit_rule: newExitRule
+      }
+    });
   } catch (err) {
     return res.status(500).json({ success: false, error: err.message });
   }
@@ -663,6 +812,16 @@ router.put('/assets/:id', (req, res) => {
     if (req.body?.notes !== undefined) {
       updates.push('notes = ?');
       params.push(cleanText(req.body.notes, 500));
+    }
+
+    if (req.body?.sector_weights !== undefined || req.body?.sector_weights_json !== undefined) {
+      const rawSw = req.body.sector_weights !== undefined ? req.body.sector_weights : req.body.sector_weights_json;
+      const parsedSw = parseSectorWeightsInput(rawSw);
+      if (!parsedSw.ok) {
+        return res.status(400).json({ success: false, error: parsedSw.error });
+      }
+      updates.push('sector_weights_json = ?');
+      params.push(parsedSw.value);
     }
 
     if (req.body?.is_active !== undefined) {

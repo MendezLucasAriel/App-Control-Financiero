@@ -83,6 +83,16 @@ function latestLlmSuggestionsByAsset(assetIds) {
   return result;
 }
 
+function safeParseJsonObj(raw) {
+  if (!raw || typeof raw !== 'string') return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 function withRelations(rows) {
   const ids = rows.map((r) => r.id);
   const listings = listingsByAsset(ids);
@@ -91,7 +101,17 @@ function withRelations(rows) {
   const prices = pricesByListing(listingIds);
   const fundamentals = latestFundamentalsByAsset(ids);
   const llmSuggestions = latestLlmSuggestionsByAsset(ids);
-  return rows.map(({ category_name, category_color, ...a }) => {
+  return rows.map(({
+    category_name,
+    category_color,
+    category_parent_id,
+    category_role_group,
+    category_sort_order,
+    parent_category_name,
+    parent_category_color,
+    parent_category_role_group,
+    ...a
+  }) => {
     const assetListings = (listings[a.id] || []).map((l) => ({ ...l, price: pickBestPrice(prices[l.id]) }));
     const primary = assetListings.find((l) => l.is_primary === 1) || assetListings[0] || null;
     const price = primary?.price || null;
@@ -106,7 +126,21 @@ function withRelations(rows) {
     };
     return {
       ...a,
-      category: a.category_id ? { id: a.category_id, name: category_name, color: category_color } : null,
+      sector_weights: safeParseJsonObj(a.sector_weights_json),
+      category: a.category_id ? {
+        id: a.category_id,
+        name: category_name,
+        color: category_color,
+        parent_id: category_parent_id ?? null,
+        role_group: category_role_group || 'risk',
+        sort_order: category_sort_order ?? 0,
+        parent: category_parent_id ? {
+          id: category_parent_id,
+          name: parent_category_name,
+          color: parent_category_color,
+          role_group: parent_category_role_group || category_role_group || 'risk'
+        } : null
+      } : null,
       listings: assetListings,
       watchlists: watchlists[a.id] || [],
       price,
@@ -118,8 +152,18 @@ function withRelations(rows) {
 }
 
 const ASSET_SELECT = `
-  SELECT a.*, c.name AS category_name, c.color AS category_color
-  FROM cartera_assets a LEFT JOIN cartera_categories c ON c.id = a.category_id
+  SELECT a.*,
+         c.name AS category_name,
+         c.color AS category_color,
+         c.parent_id AS category_parent_id,
+         c.role_group AS category_role_group,
+         c.sort_order AS category_sort_order,
+         pc.name AS parent_category_name,
+         pc.color AS parent_category_color,
+         pc.role_group AS parent_category_role_group
+  FROM cartera_assets a
+  LEFT JOIN cartera_categories c ON c.id = a.category_id
+  LEFT JOIN cartera_categories pc ON pc.id = c.parent_id
 `;
 
 // filters: { q, categoryId (number | 'none'), assetClass, includeInactive, watchlistId }

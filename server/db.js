@@ -651,6 +651,46 @@ export function initDatabase() {
       FOREIGN KEY (custody_group_id) REFERENCES cartera_custody_groups(id) ON DELETE CASCADE
     );
 
+    CREATE TABLE IF NOT EXISTS cartera_strategy_profiles (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+      is_active INTEGER NOT NULL DEFAULT 0,
+      band_margin_pct REAL NOT NULL DEFAULT 0.5 CHECK(band_margin_pct >= 0 AND band_margin_pct <= 10),
+      max_single_asset_block_pct REAL CHECK(max_single_asset_block_pct IS NULL OR (max_single_asset_block_pct > 0 AND max_single_asset_block_pct <= 100)),
+      max_single_asset_portfolio_pct REAL CHECK(max_single_asset_portfolio_pct IS NULL OR (max_single_asset_portfolio_pct > 0 AND max_single_asset_portfolio_pct <= 100)),
+      cash_min_pct REAL NOT NULL DEFAULT 0 CHECK(cash_min_pct >= 0 AND cash_min_pct <= 100),
+      cash_max_pct REAL NOT NULL DEFAULT 0 CHECK(cash_max_pct >= 0 AND cash_max_pct <= 100),
+      notes TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS cartera_strategy_targets (
+      profile_id INTEGER NOT NULL,
+      category_id INTEGER NOT NULL,
+      min_pct REAL NOT NULL DEFAULT 0 CHECK(min_pct >= 0 AND min_pct <= 100),
+      target_pct REAL NOT NULL DEFAULT 0 CHECK(target_pct >= 0 AND target_pct <= 100),
+      max_pct REAL NOT NULL DEFAULT 0 CHECK(max_pct >= 0 AND max_pct <= 100),
+      PRIMARY KEY (profile_id, category_id),
+      FOREIGN KEY (profile_id) REFERENCES cartera_strategy_profiles(id) ON DELETE CASCADE,
+      FOREIGN KEY (category_id) REFERENCES cartera_categories(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS cartera_cash_reservations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      account_id INTEGER NOT NULL,
+      currency TEXT NOT NULL,
+      amount REAL NOT NULL CHECK(amount > 0),
+      target_asset_id INTEGER,
+      target_category_id INTEGER,
+      note TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE,
+      FOREIGN KEY (target_asset_id) REFERENCES cartera_assets(id) ON DELETE SET NULL,
+      FOREIGN KEY (target_category_id) REFERENCES cartera_categories(id) ON DELETE SET NULL
+    );
+
     CREATE TABLE IF NOT EXISTS savings_goals (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       name TEXT NOT NULL COLLATE NOCASE,
@@ -769,6 +809,13 @@ export function initDatabase() {
   addColumnIfMissing('cartera_llm_suggestions', 'reasoning_audit', 'TEXT');
   addColumnIfMissing('cartera_llm_suggestions', 'status', "TEXT DEFAULT 'pending'");
   addColumnIfMissing('cartera_llm_suggestions', 'decided_at', 'TEXT');
+
+  // Cartera: Core-Satellite 2-level categories & ETF sector look-through (C6-E2)
+  addColumnIfMissing('cartera_categories', 'parent_id', 'INTEGER REFERENCES cartera_categories(id) ON DELETE SET NULL');
+  addColumnIfMissing('cartera_categories', 'role_group', "TEXT NOT NULL DEFAULT 'risk'");
+  addColumnIfMissing('cartera_categories', 'sort_order', 'INTEGER NOT NULL DEFAULT 0');
+  addColumnIfMissing('cartera_categories', 'exit_rule', 'TEXT');
+  addColumnIfMissing('cartera_assets', 'sector_weights_json', 'TEXT');
 
   seedInitialData();
 }

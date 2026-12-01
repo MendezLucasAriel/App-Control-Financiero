@@ -110,6 +110,8 @@ export function aggregatePortfolio({
       ticker: primaryTicker(asset) || list[0].ticker,
       name: asset.name || list[0].asset_name,
       asset_class: asset.asset_class || list[0].asset_class,
+      sector: asset.sector || null,
+      sector_weights: asset.sector_weights || null,
       category: asset.category || null,
       my_call: asset.my_call || null,
       my_thesis: asset.my_thesis || null,
