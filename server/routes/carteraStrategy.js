@@ -11,6 +11,77 @@ import { computeStrategyOverview } from '../services/carteraStrategy.js';
 const router = Router();
 
 const RESERVATION_CURRENCIES = ['ARS', 'USD', 'USDT'];
+const PLAYBOOK_SETTING_KEY = 'cartera_strategy_playbook';
+const ROADMAP_STATUSES = ['pending', 'in_progress', 'done'];
+
+export function loadStrategyPlaybook() {
+  const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(PLAYBOOK_SETTING_KEY);
+  if (!row || !row.value) {
+    return { principles: '', rules: [], roadmap: [], updated_at: null };
+  }
+  try {
+    const parsed = JSON.parse(row.value);
+    return {
+      principles: typeof parsed?.principles === 'string' ? parsed.principles : '',
+      rules: Array.isArray(parsed?.rules) ? parsed.rules : [],
+      roadmap: Array.isArray(parsed?.roadmap) ? parsed.roadmap : [],
+      updated_at: typeof parsed?.updated_at === 'string' ? parsed.updated_at : null
+    };
+  } catch {
+    return { principles: '', rules: [], roadmap: [], updated_at: null };
+  }
+}
+
+function sanitizePlaybookPayload(body) {
+  const principles = typeof body?.principles === 'string' ? body.principles.trim().slice(0, 4000) : '';
+
+  const rawRules = Array.isArray(body?.rules) ? body.rules : [];
+  if (rawRules.length > 40) {
+    return { ok: false, error: 'Se admiten hasta 40 reglas operativas.' };
+  }
+  const rules = [];
+  for (let i = 0; i < rawRules.length; i += 1) {
+    const item = rawRules[i];
+    const title = typeof item?.title === 'string' ? item.title.trim().slice(0, 120) : '';
+    const detail = typeof item?.detail === 'string' ? item.detail.trim().slice(0, 600) : '';
+    if (!title && !detail) continue;
+    if (!title) {
+      return { ok: false, error: `La regla #${i + 1} debe tener un título.` };
+    }
+    const id = typeof item?.id === 'string' && item.id.trim() ? item.id.trim().slice(0, 40) : `rule_${i + 1}`;
+    rules.push({ id, title, detail });
+  }
+
+  const rawRoadmap = Array.isArray(body?.roadmap) ? body.roadmap : [];
+  if (rawRoadmap.length > 40) {
+    return { ok: false, error: 'Se admiten hasta 40 hitos en la hoja de ruta.' };
+  }
+  const roadmap = [];
+  for (let i = 0; i < rawRoadmap.length; i += 1) {
+    const item = rawRoadmap[i];
+    const title = typeof item?.title === 'string' ? item.title.trim().slice(0, 140) : '';
+    if (!title) continue;
+    const status = ROADMAP_STATUSES.includes(item?.status) ? item.status : 'pending';
+    const targetDate = typeof item?.target_date === 'string' && item.target_date.trim()
+      ? item.target_date.trim().slice(0, 30)
+      : null;
+    const notes = typeof item?.notes === 'string' && item.notes.trim()
+      ? item.notes.trim().slice(0, 500)
+      : null;
+    const id = typeof item?.id === 'string' && item.id.trim() ? item.id.trim().slice(0, 40) : `rm_${i + 1}`;
+    roadmap.push({ id, title, status, target_date: targetDate, notes });
+  }
+
+  return {
+    ok: true,
+    value: {
+      principles,
+      rules,
+      roadmap,
+      updated_at: new Date().toISOString()
+    }
+  };
+}
 
 function loadProfilesWithTargets() {
   const profiles = db.prepare(`
@@ -162,7 +233,8 @@ router.get('/overview', (req, res) => {
         profiles,
         rate_type: rateType,
         rate: rate ? { date: rate.date, ars_per_usd: rate.ars_per_usd } : null,
-        overview
+        overview,
+        playbook: loadStrategyPlaybook()
       },
       warnings: overview.warnings
     });
@@ -752,6 +824,31 @@ router.delete('/reservations/:id', (req, res) => {
     }
     db.prepare('DELETE FROM cartera_cash_reservations WHERE id = ?').run(id);
     return res.json({ success: true, data: { id } });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// -------------------------------------------------------------
+// Playbook & Roadmap (stored in settings: cartera_strategy_playbook)
+// -------------------------------------------------------------
+router.get('/playbook', (req, res) => {
+  try {
+    return res.json({ success: true, data: loadStrategyPlaybook() });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+router.put('/playbook', (req, res) => {
+  try {
+    const parsed = sanitizePlaybookPayload(req.body || {});
+    if (!parsed.ok) {
+      return res.status(400).json({ success: false, error: parsed.error });
+    }
+    db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)')
+      .run(PLAYBOOK_SETTING_KEY, JSON.stringify(parsed.value));
+    return res.json({ success: true, data: parsed.value });
   } catch (err) {
     return res.status(500).json({ success: false, error: err.message });
   }

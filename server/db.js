@@ -817,6 +817,10 @@ export function initDatabase() {
   addColumnIfMissing('cartera_categories', 'exit_rule', 'TEXT');
   addColumnIfMissing('cartera_assets', 'sector_weights_json', 'TEXT');
 
+  // Cartera: Conviction tier & exit rule per asset (C6-E3)
+  addColumnIfMissing('cartera_assets', 'conviction_tier', 'TEXT');
+  addColumnIfMissing('cartera_assets', 'exit_rule', 'TEXT');
+
   seedInitialData();
 }
 

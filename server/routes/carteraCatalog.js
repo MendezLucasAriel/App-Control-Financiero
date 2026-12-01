@@ -27,6 +27,7 @@ import { handleAnalyzeAsset } from './carteraLlm.js';
 const router = Router();
 
 const ROLE_GROUPS = ['risk', 'defense', 'tactical', 'discarded'];
+const CONVICTION_TIERS = ['tier_1', 'tier_2', 'tier_3'];
 
 // Validates and normalizes sector_weights_json (map of { SectorName: pct })
 function parseSectorWeightsInput(raw) {
@@ -807,6 +808,23 @@ router.put('/assets/:id', (req, res) => {
     if (req.body?.my_thesis !== undefined) {
       updates.push('my_thesis = ?');
       params.push(cleanText(req.body.my_thesis, 4000));
+    }
+
+    if (req.body?.conviction_tier !== undefined) {
+      let tierVal = null;
+      if (req.body.conviction_tier !== null && req.body.conviction_tier !== '') {
+        if (!CONVICTION_TIERS.includes(req.body.conviction_tier)) {
+          return res.status(400).json({ success: false, error: 'Nivel de convicción inválido (usá tier_1, tier_2 o tier_3).' });
+        }
+        tierVal = req.body.conviction_tier;
+      }
+      updates.push('conviction_tier = ?');
+      params.push(tierVal);
+    }
+
+    if (req.body?.exit_rule !== undefined) {
+      updates.push('exit_rule = ?');
+      params.push(cleanText(req.body.exit_rule, 1000));
     }
 
     if (req.body?.notes !== undefined) {

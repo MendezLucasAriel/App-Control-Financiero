@@ -115,6 +115,8 @@ export function aggregatePortfolio({
       category: asset.category || null,
       my_call: asset.my_call || null,
       my_thesis: asset.my_thesis || null,
+      conviction_tier: asset.conviction_tier || null,
+      exit_rule: asset.exit_rule || null,
       llm_suggestion: asset.llm_suggestion || null,
       price: asset.price || null,
       fundamentals: asset.fundamentals || null,
