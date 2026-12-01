@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { Trash2, Save, Plus, Loader2 } from 'lucide-react';
-import { ModalShell, inputClass, primaryButtonClass, secondaryButtonClass, ErrorBox } from '../../common/ui';
+import { ModalShell, primaryButtonClass, secondaryButtonClass, ErrorBox } from '../../common/ui';
 import { DEFAULT_CATEGORY_COLOR } from '../labels';
 import {
   fetchCarteraCategories,
@@ -8,6 +8,9 @@ import {
   updateCarteraCategory,
   deleteCarteraCategory
 } from '../../../services/api';
+
+const compactFieldClass =
+  'bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/40';
 
 const ROLE_OPTIONS = [
   { value: 'risk', label: 'Riesgo' },
@@ -100,7 +103,7 @@ function CategoryRow({ category, topBlocks, isChild, onUpdated, onDeleted, onErr
         type="text"
         value={name}
         onChange={(e) => setName(e.target.value)}
-        className={`${inputClass} text-xs py-1.5 flex-1 min-w-[120px]`}
+        className={`${compactFieldClass} flex-1 min-w-0`}
         placeholder="Nombre"
         maxLength={40}
       />
@@ -108,7 +111,7 @@ function CategoryRow({ category, topBlocks, isChild, onUpdated, onDeleted, onErr
         <select
           value={roleGroup}
           onChange={(e) => setRoleGroup(e.target.value)}
-          className={`${inputClass} text-xs py-1.5 w-28 shrink-0`}
+          className={`${compactFieldClass} w-28 shrink-0`}
           title="Rol estratégico"
         >
           {ROLE_OPTIONS.map((r) => (
@@ -119,7 +122,7 @@ function CategoryRow({ category, topBlocks, isChild, onUpdated, onDeleted, onErr
         <select
           value={parentId}
           onChange={(e) => setParentId(e.target.value)}
-          className={`${inputClass} text-xs py-1.5 w-32 shrink-0`}
+          className={`${compactFieldClass} w-36 shrink-0`}
           title="Bloque padre"
         >
           <option value="">Nivel 1 (raíz)</option>
@@ -302,14 +305,14 @@ export default function CategoriesModal({ onClose, onSaved }) {
               type="text"
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
-              className={`${inputClass} text-xs py-1.5 flex-1 min-w-[140px]`}
+              className={`${compactFieldClass} flex-1 min-w-[140px]`}
               placeholder="Nombre (ej. Core, Compounders...)"
               maxLength={40}
             />
             <select
               value={newParentId}
               onChange={(e) => setNewParentId(e.target.value)}
-              className={`${inputClass} text-xs py-1.5 w-40`}
+              className={`${compactFieldClass} w-44 shrink-0`}
               title="Nivel jerárquico"
             >
               <option value="">Bloque Nivel 1</option>
@@ -321,7 +324,7 @@ export default function CategoriesModal({ onClose, onSaved }) {
               <select
                 value={newRoleGroup}
                 onChange={(e) => setNewRoleGroup(e.target.value)}
-                className={`${inputClass} text-xs py-1.5 w-28`}
+                className={`${compactFieldClass} w-28 shrink-0`}
                 title="Rol"
               >
                 {ROLE_OPTIONS.map((r) => (

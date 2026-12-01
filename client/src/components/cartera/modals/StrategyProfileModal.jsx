@@ -14,6 +14,9 @@ const toNum = (v) => {
   return Number.isFinite(n) ? n : 0;
 };
 
+const compactNumInputClass =
+  'w-16 bg-slate-950 border border-slate-700 rounded-xl px-2 py-1 text-right font-mono text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/40';
+
 export default function StrategyProfileModal({ profile = null, categories = [], onClose, onSaved }) {
   const isEdit = Boolean(profile?.id);
 
@@ -285,7 +288,7 @@ export default function StrategyProfileModal({ profile = null, categories = [], 
                           inputMode="decimal"
                           value={bt.min_pct}
                           onChange={(e) => setTargetField(b.id, 'min_pct', e.target.value)}
-                          className={`${inputClass} w-16 py-1 text-right font-mono text-xs`}
+                          className={compactNumInputClass}
                           placeholder="Mín"
                           title="Mínimo %"
                         />
@@ -294,7 +297,7 @@ export default function StrategyProfileModal({ profile = null, categories = [], 
                           inputMode="decimal"
                           value={bt.target_pct}
                           onChange={(e) => setTargetField(b.id, 'target_pct', e.target.value)}
-                          className={`${inputClass} w-16 py-1 text-right font-mono text-xs`}
+                          className={compactNumInputClass}
                           placeholder="Obj"
                           title="Objetivo %"
                         />
@@ -303,7 +306,7 @@ export default function StrategyProfileModal({ profile = null, categories = [], 
                           inputMode="decimal"
                           value={bt.max_pct}
                           onChange={(e) => setTargetField(b.id, 'max_pct', e.target.value)}
-                          className={`${inputClass} w-16 py-1 text-right font-mono text-xs`}
+                          className={compactNumInputClass}
                           placeholder="Máx"
                           title="Máximo %"
                         />
@@ -327,7 +330,7 @@ export default function StrategyProfileModal({ profile = null, categories = [], 
                               inputMode="decimal"
                               value={ct.min_pct}
                               onChange={(e) => setTargetField(ch.id, 'min_pct', e.target.value)}
-                              className={`${inputClass} w-16 py-1 text-right font-mono text-xs`}
+                              className={compactNumInputClass}
                               placeholder="Mín"
                             />
                             <input
@@ -335,7 +338,7 @@ export default function StrategyProfileModal({ profile = null, categories = [], 
                               inputMode="decimal"
                               value={ct.target_pct}
                               onChange={(e) => setTargetField(ch.id, 'target_pct', e.target.value)}
-                              className={`${inputClass} w-16 py-1 text-right font-mono text-xs`}
+                              className={compactNumInputClass}
                               placeholder="Obj"
                             />
                             <input
@@ -343,7 +346,7 @@ export default function StrategyProfileModal({ profile = null, categories = [], 
                               inputMode="decimal"
                               value={ct.max_pct}
                               onChange={(e) => setTargetField(ch.id, 'max_pct', e.target.value)}
-                              className={`${inputClass} w-16 py-1 text-right font-mono text-xs`}
+                              className={compactNumInputClass}
                               placeholder="Máx"
                             />
                           </div>
