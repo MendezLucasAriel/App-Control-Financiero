@@ -1,8 +1,8 @@
-# Plan Maestro · Cartera C6 Core-Satellite (3 Etapas · `E1` a `E3` en Branch Única)
+# Plan Maestro · Cartera C6 Core-Satellite (7 Etapas · `E1` a `E7` en Branch Única)
 
-> **Estado:** `LISTO PARA EJECUTAR (A1..A12 CERRADAS · OPCIÓN 2 RESCATE QUIRÚRGICO)`
-> **Branch única de todo C6:** `feat/cartera-c6-core-satellite` (creada limpia desde `feat/cartera_de_inversiones_v2` HEAD `41ef2b0`, sin mergear la vieja `feat/cartera-c6-vistas`). Las 3 etapas (`E1`, `E2`, `E3`) se implementan con commits secuenciales sobre **esta misma branch** (1 chat limpio por etapa para cuidar contexto y *Prompt Cache*).
-> **Rescate preparado en local (`temp/rescate_c6/`):** 5 archivos sólidos y puros de `feat/cartera-c6-vistas` (no tocados por `Impeccable`) listos para copiar dentro de `E1-B1` y `E1-B2`.
+> **Estado:** `EN_PROGRESO (E1..E3 COMPLETADAS · E4..E7 LISTAS PARA EJECUTAR)`
+> **Branch única de todo C6:** `feat/cartera-c6-core-satellite` (creada limpia desde `feat/cartera_de_inversiones_v2` HEAD `41ef2b0`, sin mergear la vieja `feat/cartera-c6-vistas`). Todas las etapas (`E1` a `E7`) se implementan con commits secuenciales sobre **esta misma branch** (1 chat limpio por etapa para cuidar contexto y *Prompt Cache*).
+> **Rescate aplicado en E1 (`temp/rescate_c6/`):** 5 archivos sólidos y puros de `feat/cartera-c6-vistas` ya integrados en `E1-B1` y `E1-B2`.
 > **Metodología:** `/atomic` v6 Lean (Bloques Cohesivos `B1..B3` por etapa, 1 ejecutor continuo por etapa con validación determinista por consola).
 > **Reglas obligatorias:** `AGENTS.md`, `.MEMORY/architecture.md`, `docs/plan-cartera/00_FLUJO_DE_TRABAJO.md`.
 
@@ -240,31 +240,214 @@ Subir `version` de `'1.10'` → `'1.11'` (Etapa 1 agrega custodia; Etapa 2 agreg
 
 ---
 
-## 6. Prompts de Handoff (`/atomic` v6 — Template U1 · Branch Única `feat/cartera-c6-core-satellite`)
+## 6. Ampliación Post-E3 (`M1..M6` + `E7`) · Decisiones Cerradas y Esquema Incremental
 
-> Todas las etapas corren sobre la **misma branch** `feat/cartera-c6-core-satellite` (haciendo backup previo de `data/finanzas.db` si probás manualmente: `Copy-Item data\finanzas.db data\finanzas.pre-c6.db`). Abrí 1 chat limpio por etapa (Claude Sonnet o Gemini Pro en exigencia Media) para mantener el *Prompt Cache* eficiente.
+Tras completar `E1..E3`, se cerraron las mejoras de `Catálogo`, `Watchlists`, `Operaciones`, la 6ª pestaña `Rendimiento` estilo IBKR y un mini-fix de cierre para ETFs de Irlanda antes de pasar al repaso general de consultas API e IA post-C6:
 
-### 🚀 Handoff · Chat Etapa 1 (`E1`: bloques `E1-B1..E1-B3`)
+| ID | Decisión cerrada |
+| :---: | :--- |
+| **M1** | **Catálogo en lote + UX:** checkboxes por fila + barra flotante con **Asignar Bloque/Sub-bloque en lote**, **Asignar Convicción en lote** y **Eliminar en lote** (los activos con operaciones en `cartera_trades`, incluso con tenencia actual `0`, quedan protegidos y se ofrece **Desactivar** `is_active = 0`). Suma badges `En Cartera / Watchlist / Sin seguimiento`, botón `+ Operar`, toggle de densidad **Compacta / Cómoda** (`≡`) y selector *Vista Operativa vs. Análisis DCF/IA*. |
+| **M2** | **Roles customizables + Plantilla Default Virtual:** nueva tabla `cartera_role_groups (id, slug, name, color, behavior, sort_order)` donde `behavior ∈ 'structural' \| 'tactical' \| 'discarded'`, permitiendo crear/renombrar roles libres (ej. *Crecimiento*, *Estabilidad*, *Flujo / Renta*) sin romper el switch *Simular sin tácticos*. Si `cartera_strategy_profiles` está vacía al arrancar (**0 seeds en `db.js`**), `GET /api/cartera/strategy/overview` devuelve una **plantilla de referencia virtual en memoria** con 4 plantillas completas seleccionables (Core-Satellite 80/20 con los 5 sub-factores exactos de Satélite, Balanceado 60/40, Agresivo 90/10, All-Weather / Bogleheads) y botón 1-clic **"Adoptar y Personalizar"**. |
+| **M3** | **Watchlists Radar Accionable:** `target_buy_price` en `cartera_watchlist_items`, barra/badge de proximidad al precio objetivo (*En zona* en verde), **Bloque Estratégico destino** (marcando si cubre un hueco `Sin implementar` / `En construcción`), variación diaria `%`, Señal DCF y botón directo **`+ Operar`**. |
+| **M4** | **Operaciones · Rangos IBKR + KPIs Reales + Capital Propio vs. Ganancias:** rangos **`1s \| 2s \| MTD \| 1m \| 3m \| 6m \| YTD \| 1a \| Todo`** + selector de agrupación **`Plana \| Semanal \| Mensual \| Trimestral`** (default inteligente según rango) + borrado en lote de trades. Se descartan "Total Compras / Total Ventas" brutos y se muestran **4 KPIs reales**: (1) **Aporte Neto Propio**, (2) **PyG Realizada Neta**, (3) **Origen del Capital (Propio vs. Ganancias)** con fórmula `propio = min(V, max(0, aporteNeto))`, `ganancias = max(0, V - propio)` (en pérdida siempre 100% propio), y (4) **Comisiones & Actividad**. La micro-barra Propio/Ganancias se muestra también en `Estrategia` y `Rendimiento`. |
+| **M5** | **6ª Pestaña `Rendimiento` estilo IBKR:** tabla `market_price_history` en `data/market_fundamentals.db` (100% aislada de `finanzas.db`), sync incremental vía `yahoo-finance2` (solo símbolos públicos), cálculo diario interno de **Valor** y **TWR encadenado** + Benchmarks (`^GSPC`, `^IXIC`, `^RUT`, `VWRA.L`, `BTC-USD`, `^GDAXI`, `^N225`, `^HSI`), **9 rangos** (`1s..Todo`) + selector de **Granularidad customizable** (`Auto \| Diario \| Semanal \| Mensual`), rail lateral compacto y tarjeta **Posiciones Principales** (barra lateral verde, último y cambio del día). |
+| **M6** | **Alcance:** `E4`, `E5`, `E6` y `E7` corren sobre la misma branch `feat/cartera-c6-core-satellite` antes de cerrar C6. |
+| **E7** | **Mini-fix API ETFs Irlanda UCITS + Verificación integral C6:** corregir resolución de tickers/exchanges/divisas de ETFs UCITS domiciliados en Irlanda (`VWRA`, `IMID`, `CSPX`, `SGLN`, `VWCE`, `LSEETF`/`SMART`, `GBp`/`GBX`) para cotización diaria e histórico TWR antes de cerrar C6 (dejando el rediseño profundo de consultas API e IA para la fase post-C6). |
+
+### Esquema Incremental (`E4..E6`)
+- **`server/db.js` (`finanzas.db`) + `PATRIMONIO_TABLES` (subir backup `version` a `'1.12'` en E4):**
+  - Nueva tabla **`cartera_role_groups`** (en `PATRIMONIO_TABLES` antes de `cartera_categories`):
+    ```sql
+    CREATE TABLE IF NOT EXISTS cartera_role_groups (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      slug TEXT NOT NULL COLLATE NOCASE UNIQUE,
+      name TEXT NOT NULL,
+      color TEXT NOT NULL DEFAULT '#3b82f6',
+      behavior TEXT NOT NULL DEFAULT 'structural' CHECK(behavior IN ('structural', 'tactical', 'discarded')),
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT DEFAULT (datetime('now'))
+    );
+    ```
+    *(Compatibilidad retroactiva: `cartera_categories.role_group` sigue almacenando el `slug` del rol —ej. `'risk'`, `'defense'`, `'tactical'`, `'discarded'` o slugs custom creados por el usuario— con resolución por defecto si `cartera_role_groups` está vacía).*
+  - **`cartera_prices` (`addColumnIfMissing` en E4):** `prev_close REAL`, `change_pct REAL`.
+  - **`cartera_watchlist_items` (`addColumnIfMissing` en E5):** `target_buy_price REAL`.
+- **`server/marketDb.js` (`data/market_fundamentals.db`, en E6 — fuera de `finanzas.db` y de `PATRIMONIO_TABLES`):**
+  ```sql
+  CREATE TABLE IF NOT EXISTS market_price_history (
+    symbol TEXT NOT NULL,
+    date TEXT NOT NULL,
+    close REAL NOT NULL CHECK(close >= 0),
+    currency TEXT NOT NULL DEFAULT 'USD',
+    source TEXT NOT NULL DEFAULT 'yahoo',
+    fetched_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (symbol, date)
+  );
+  CREATE INDEX IF NOT EXISTS idx_market_price_history_lookup ON market_price_history(symbol, date DESC);
+  ```
+
+---
+
+## 7. Etapa 4 (`E4`) · Catálogo en Lote, Roles Customizables, Plantilla Virtual y Variación Diaria
+
+**Branch:** `feat/cartera-c6-core-satellite` (commits `E4-B1`, `E4-B2`, `E4-B3`).
+**Objetivo:** Agilizar mantenimiento masivo en Catálogo, habilitar roles editables + plantilla virtual sin seeds en `db.js`, alinear los 5 sub-factores exactos de Satélite, y capturar variación diaria (`prev_close`, `change_pct`) sin llamadas API adicionales.
+
+### Contratos Técnicos de Etapa 4
+1. **Acciones en lote en `server/routes/carteraCatalog.js`:**
+   - `POST /api/cartera/assets/bulk-update`: `{ asset_ids: number[], category_id?, conviction_tier?, my_call?, is_active? }` ejecutado en `withTransaction`. Valida existencia de `category_id` y enums permitidos.
+   - `POST /api/cartera/assets/bulk-delete`: `{ asset_ids: number[] }` en `withTransaction`. Verifica por cada ID si existe en `cartera_trades`: borra los que NO tienen trades y retorna `{ deleted_ids, skipped_with_trades: [{ id, ticker, name, trade_count }] }` sin abortar el lote.
+2. **Roles customizables y Plantillas (`server/routes/carteraStrategy.js` + `server/services/carteraStrategy.js`):**
+   - CRUD `/api/cartera/strategy/roles` (`GET`, `POST`, `PUT /:id`, `DELETE /:id` bloqueando borrar si hay categorías usándolo o reasignando a `'risk'`).
+   - Catálogo de plantillas puras (`STRATEGY_TEMPLATES` en `server/services/carteraStrategy.js`):
+     - `core_satellite` (default, con los 5 hijos exactos de Satélite: `Calidad / Compounders` 30% [25–35], `Tecnología y Plataformas` 25% [20–30], `Defensivas / Anticíclicas` 20% [15–25], `Cíclicas / Reales` 15% [10–20], `Crecimiento Asimétrico / Emergentes` 10% [5–15]), `balanced_60_40`, `aggressive_90_10`, `all_weather`, `bogleheads`.
+   - `GET /api/cartera/strategy/templates`: lista las plantillas disponibles con sus roles, bloques y bandas.
+   - `GET /api/cartera/strategy/overview`: cuando `cartera_strategy_profiles` está vacía, evalúa en memoria contra la plantilla seleccionada (`?template_id=core_satellite`) devolviendo `is_virtual_template: true` (cero escrituras en DB).
+   - `POST /api/cartera/strategy/init-template`: acepta `{ template_id }` para persistir roles + categorías + perfiles de la plantilla elegida (solo acción explícita del usuario).
+3. **Variación Diaria y PyG Realizada (`carteraRefresh.js`, `finnhub.js`, `yahooFinance.js`, `binance.js`, `carteraPortfolio.js`):**
+   - Guardar `prev_close` y `change_pct` en `cartera_prices` durante el refresco existente (`finnhub`: `pc`/`dp`, `yahoo`: `regularMarketPreviousClose`/`regularMarketChangePercent`, `binance`: `priceChangePercent` + `prevClosePrice`).
+   - En `carteraPortfolio.js`: calcular `day_change_base` y `day_change_pct` por posición y en `summary`, más `realized_pnl_total` (suma de `realized_pnl` de posiciones abiertas y cerradas).
+4. **UI Etapa 4 (`E4-B2`):**
+   - `CatalogView.jsx`: checkboxes + barra flotante (*Asignar Bloque*, *Asignar Convicción*, *Eliminar / Desactivar protegidos*), badge de estado (`En Cartera (N)` / `En Watchlist` / `Sin seguimiento`), filtro por estado, cambio diario `%`, botón `+ Operar`, toggle **Densidad Compacta/Cómoda (`≡`)** y toggle *Vista Operativa vs. Análisis DCF/IA*.
+   - `StrategyView.jsx` + `CategoriesModal.jsx` + `StrategyProfileModal.jsx`: banner *"Plantilla de referencia (no guardada)"* con selector de plantilla + botón **"Adoptar y Personalizar"** cuando `is_virtual_template === true`; pestaña/sección de gestión de **Roles Customizables** (`cartera_role_groups`) y resumen dinámico por rol (no hardcodeado solo a `risk`/`defense`).
+   - `PositionsView.jsx`: mostrar cambio diario `%` junto al precio de mercado y toggle de densidad `Compacta / Cómoda`.
+
+### Bloques Cohesivos · Etapa 4 (`E4`)
+| Bloque | Alcance | Archivos a Crear / Modificar | Validación Determinista | Commit Previsto |
+| :---: | :--- | :--- | :--- | :--- |
+| **E4-B1** | `cartera_role_groups`, `bulk-update`/`bulk-delete`, plantillas virtuales + 5 sub-factores exactos, `prev_close`/`change_pct` + tests | `server/db.js`, `server/routes/settings.js`, `server/routes/carteraCatalog.js`, `server/routes/carteraStrategy.js`, `server/services/carteraStrategy.js`, `server/services/carteraStrategy.test.js`, `server/services/carteraPortfolio.js`, `server/services/carteraPortfolio.test.js`, `server/services/carteraQueries.js`, `server/services/carteraRefresh.js`, `server/services/marketData/finnhub.js`, `server/services/marketData/yahooFinance.js`, `server/services/marketData/binance.js`, `server/routes/carteraStrategy.test.js`, `server/routes/cartera.test.js` | `npm test` | `feat(cartera-c6): E4-B1 acciones en lote catalogo, roles customizables, plantilla virtual y cambio diario` |
+| **E4-B2** | UI Catálogo lote + densidad, gestor de Roles + selector plantillas en `Estrategia`, cambio diario en `Posiciones` | `client/src/services/api.js`, `client/src/components/cartera/CatalogView.jsx`, `client/src/components/cartera/StrategyView.jsx`, `client/src/components/cartera/PositionsView.jsx`, `client/src/components/cartera/MetricCells.jsx`, `client/src/components/cartera/modals/CategoriesModal.jsx`, `client/src/components/cartera/modals/StrategyProfileModal.jsx` | `npm run build ; npm --prefix client run lint` | `feat(cartera-c6): E4-B2 catalogo en lote, roles editables, plantilla virtual y densidad` |
+| **E4-B3** | Cierre E4 y documentación | `PROJECT_INDEX.md`, `.MEMORY/active_tasks.md` | `npm test ; npm run build ; npm --prefix client run lint` | `docs(cartera-c6): E4-B3 actualizar PROJECT_INDEX` |
+
+---
+
+## 8. Etapa 5 (`E5`) · Watchlists Radar Accionable y Operaciones con Flujo Real + Capital Propio vs. Ganancias
+
+**Branch:** `feat/cartera-c6-core-satellite` (commits `E5-B1`, `E5-B2`, `E5-B3`).
+**Objetivo:** Convertir Watchlists en un radar conectado a tu Estrategia (Buy Target + bloque destino + `+ Operar`) y transformar Operaciones en un panel de auditoría real con 9 rangos, agrupación customizable, borrado en lote y desglose **Capital Propio vs. Ganancias**.
+
+### Contratos Técnicos de Etapa 5
+1. **Watchlists Radar (`carteraWatchlists.js` + `WatchlistsView.jsx`):**
+   - `addColumnIfMissing('cartera_watchlist_items', 'target_buy_price', 'REAL')`.
+   - `PUT /api/cartera/watchlists/:id/items/:assetId` acepta `target_buy_price` (`number > 0 | null`) junto con `note`.
+   - En `WatchlistsView.jsx`: columna **Buy Target & Proximidad** (edición inline; badge verde *En zona* si `price <= target_buy_price`, o `% arriba`), **Bloque Estratégico destino** (cruzando con el estado actual del bloque en `overview`, destacando si está `Sin implementar` / `En construcción`), variación diaria `%`, filtros rápidos (*En zona de compra*, *Cubre hueco estrategia*, *Call IA BUY*) y botón **`+ Operar`** (`TradeModal` preseleccionado).
+2. **Motor de Aporte Neto Propio & Origen del Capital (`server/services/carteraCapital.js`):**
+   - Calcula **Aporte Neto Propio** (`net_contributions_base`) a partir de flujos externos reales sobre cuentas activas `broker`/`exchange`: `opening` + `adjustment` + `transfer_in` (desde cuenta no-broker) − `transfer_out` (hacia cuenta no-broker), excluyendo el costo de posiciones de terceros si existieran.
+   - Si no existen movimientos de depósito/apertura registrados (ej. cuentas creadas sin fondeo previo), usa fallback transparente `max(0, cost_basis_total - realized_pnl_total)` con flag `is_estimated: true`.
+   - Aplica la fórmula exacta de **Origen del Capital Invertido**:
+     - `own_capital_base = total_value <= 0 ? 0 : Math.min(total_value, Math.max(0, net_contributions_base))`
+     - `gain_capital_base = Math.max(0, total_value - own_capital_base)`
+     - `own_capital_pct`, `gain_capital_pct` (en pérdida total: `own_capital_pct = 100%`, `gain_capital_pct = 0%`).
+   - Se expone en `GET /api/cartera/portfolio` (`summary.capital_origin`) y en `GET /api/cartera/trades/summary`.
+3. **Operaciones con 9 Rangos, Granularidad y Borrado en Lote (`carteraTrades.js` + `OperationsView.jsx`):**
+   - `POST /api/cartera/trades/bulk-delete`: `{ trade_ids: number[] }` en `withTransaction` — elimina los trades seleccionados, revierte sus `account_movements` con `deleteMovementsFor('trade', id)` y re-ejecuta `replayPositions()` en las posiciones afectadas (rollback completo con `400` si algún borrado parcial dejara una venta posterior sin tenencia suficiente).
+   - `OperationsView.jsx`:
+     - Selector de **Rango**: `1s | 2s | MTD | 1m | 3m | 6m | YTD | 1a | Todo`.
+     - Selector de **Agrupación**: `Plana | Semanal | Mensual | Trimestral` (default automático: *Semanal* en `1s/2s/MTD/1m`, *Mensual* en `3m/6m/YTD/1a/Todo`).
+     - **4 KPIs Reales** (sin Compras/Ventas brutas): (1) *Aporte Neto Propio*, (2) *PyG Realizada Neta (rango)*, (3) *Origen del Capital (barra Propio % / Ganancias %)*, (4) *Comisiones Pagadas & Actividad (N compras · M ventas · % ganadoras)*.
+     - Filtros por tipo (`Compra/Venta`), origen (`IBKR/Manual`), búsqueda por ticker/nombre y checkboxes para **Eliminar seleccionados en lote**.
+   - Replicar micro-barra compacta **Capital Propio vs. Ganancias** en el Hero de `StrategyView.jsx`.
+
+### Bloques Cohesivos · Etapa 5 (`E5`)
+| Bloque | Alcance | Archivos a Crear / Modificar | Validación Determinista | Commit Previsto |
+| :---: | :--- | :--- | :--- | :--- |
+| **E5-B1** | `target_buy_price` en Watchlists, `carteraCapital.js` (Aporte Neto + Propio/Ganancias), `trades/bulk-delete` + tests | `server/db.js`, `server/routes/carteraWatchlists.js`, `server/services/carteraQueries.js`, `server/services/carteraCapital.js`, `server/services/carteraCapital.test.js`, `server/services/carteraPortfolio.js`, `server/routes/carteraPortfolio.js`, `server/routes/carteraTrades.js`, `server/routes/carteraTrades.test.js`, `server/routes/cartera.test.js` | `npm test` | `feat(cartera-c6): E5-B1 buy target watchlists, motor capital propio vs ganancias y bulk-delete trades` |
+| **E5-B2** | UI Watchlists Radar (`+ Operar`, proximidad, bloque destino), `OperationsView` (9 rangos, agrupación, 4 KPIs reales, lote) y micro-barra en `Estrategia` | `client/src/services/api.js`, `client/src/components/cartera/WatchlistsView.jsx`, `client/src/components/cartera/OperationsView.jsx`, `client/src/components/cartera/StrategyView.jsx` | `npm run build ; npm --prefix client run lint` | `feat(cartera-c6): E5-B2 watchlists radar accionable y operaciones con KPIs reales y rangos` |
+| **E5-B3** | Cierre E5 y documentación | `PROJECT_INDEX.md`, `.MEMORY/active_tasks.md` | `npm test ; npm run build ; npm --prefix client run lint` | `docs(cartera-c6): E5-B3 actualizar PROJECT_INDEX` |
+
+---
+
+## 9. Etapa 6 (`E6`) · Nueva 6ª Pestaña `Rendimiento` estilo IBKR (`Valor` + `TWR vs. Benchmark`)
+
+**Branch:** `feat/cartera-c6-core-satellite` (commits `E6-B1`, `E6-B2`, `E6-B3`).
+**Objetivo:** Incorporar seguimiento histórico real con gráfico dual **Valor** / **Rendimiento TWR vs. Benchmark**, 9 rangos (`1s..Todo`), granularidad customizable (`Auto | Diario | Semanal | Mensual`), rail lateral compacto y tarjeta **Posiciones Principales**.
+
+### Contratos Técnicos de Etapa 6
+1. **Caché histórico incremental en `data/market_fundamentals.db` (`server/marketDb.js` + `yahooFinance.js`):**
+   - Tabla `market_price_history (symbol, date, close, currency, source, fetched_at, PRIMARY KEY(symbol, date))`.
+   - `getHistoricalCloses(symbol, period1, period2)` en `server/services/marketData/yahooFinance.js` usando `yahooFinance.chart(symbol, { period1, period2, interval: '1d' })`.
+   - Sync incremental: para cada símbolo público (listings con trades + benchmark elegido), consulta `MAX(date)` en `market_price_history`; si ya cubre hasta el último día hábil (TTL diario), **0 llamadas de red**; si no, pide solo el delta desde `lastDate` (o backfill desde `minTradeDate - 7d`). **Jamás se envían montos, cantidades ni fechas privadas.**
+   - Benchmarks soportados: `NONE`, `SP500` (`^GSPC`), `NASDAQ` (`^IXIC`), `RUSSELL` (`^RUT`), `VWRA` (`VWRA.L`), `BTC` (`BTC-USD`), `DAX` (`^GDAXI`), `N225` (`^N225`), `HSI` (`^HSI`).
+2. **Motor puro `server/services/carteraPerformance.js`:**
+   - **Cálculo siempre en resolución DIARIA interna:** reconstruye tenencias propias diarias (excluyendo `cartera_position_exclusions`), saldo líquido diario de brokers (`account_movements`), y flujos externos diarios `CF_t` (depósitos/retiros netos del día `t`).
+   - **TWR diario encadenado (Modified Dietz / True TWR):**
+     - Para cada día `t`: $r_t = \frac{V_t - CF_t}{V_{t-1}} - 1$ (si $V_{t-1} > 0$), encadenando $TWR_t = \prod_{i=1}^{t}(1 + r_i) - 1$. Así un depósito nuevo NO infla ni distorsiona el `%` de rentabilidad.
+   - **Downsampling de visualización (`granularity`):** `'auto' | 'daily' | 'weekly' | 'monthly'` aplicado sobre la serie diaria ya calculada (en `'auto'`: diario para `1s..1a`, semanal para `Todo` si supera 400 puntos; siempre respetando el último punto real de hoy).
+   - **Cobertura transparente:** forward-fill para días no hábiles o activos sin serie Yahoo (ej. precios manuales) devolviendo `coverage_pct` y `fallback_tickers`.
+3. **Endpoints (`server/routes/carteraPortfolio.js`):**
+   - `GET /api/cartera/portfolio/performance?base=USD|ARS&range=1s|2s|MTD|1m|3m|6m|YTD|1a|Todo&granularity=auto|daily|weekly|monthly&benchmark=SP500`
+   - `POST /api/cartera/portfolio/performance/sync` (sincroniza delta de cierres diarios de tus activos + benchmark elegido).
+4. **UI Etapa 6 (`E6-B2`):**
+   - `CarteraView.jsx`: 6 pestañas definitivas: **`Estrategia | Rendimiento | Posiciones | Catálogo | Watchlists | Operaciones`**.
+   - `PerformanceView.jsx` (layout estilo IBKR con Recharts):
+     - **Rail izquierdo compacto:** Valor Consolidado, Variación Hoy (`$` y `%`), micro-barra **Propio vs. Ganancias**, Efectivo Libre / Reservado, PyG No Realizada, PyG Realizada, Custodia Terceros y atajos (`+ Operación`, `Importar IBKR`, `Exportar .md`).
+     - **Gráfico principal Recharts:** toggle **`Valor` | `Rendimiento (TWR)`**, selector de **Benchmark**, pills de **Rango** (`1s | 2s | MTD | 1m | 3m | 6m | YTD | 1a | Todo`), selector de **Granularidad** (`Auto | Diario | Semanal | Mensual`), botón *"Sincronizar histórico"*, y curva TWR con split de color **verde sobre `0%` / rojo debajo de `0%`** + línea violeta de Benchmark + tooltip oscuro completo.
+     - **Tarjeta Posiciones Principales** (Top 5 con barra vertical verde, valor de mercado, último precio y `% cambio diario`) + aviso discreto de cobertura histórica si hay activos manuales.
+
+### Bloques Cohesivos · Etapa 6 (`E6`)
+| Bloque | Alcance | Archivos a Crear / Modificar | Validación Determinista | Commit Previsto |
+| :---: | :--- | :--- | :--- | :--- |
+| **E6-B1** | `market_price_history` (`marketDb.js`), `getHistoricalCloses` (`yahooFinance.js`), motor puro `carteraPerformance.js` + endpoints + tests TWR/granularidad | `server/marketDb.js`, `server/services/marketData/yahooFinance.js`, `server/services/carteraPerformance.js`, `server/services/carteraPerformance.test.js`, `server/routes/carteraPortfolio.js`, `server/routes/carteraPortfolio.test.js` | `npm test` | `feat(cartera-c6): E6-B1 serie historica incremental, motor TWR diario vs benchmark y granularidad` |
+| **E6-B2** | 6ª pestaña `Rendimiento` (`PerformanceView.jsx`) con gráfico Valor/TWR Recharts, rail IBKR y Top Holdings | `client/src/services/api.js`, `client/src/components/cartera/CarteraView.jsx`, `client/src/components/cartera/PerformanceView.jsx` | `npm run build ; npm --prefix client run lint` | `feat(cartera-c6): E6-B2 pestana Rendimiento estilo IBKR con Valor, TWR vs benchmark y Top Holdings` |
+| **E6-B3** | Cierre E6 y documentación | `PROJECT_INDEX.md`, `.MEMORY/active_tasks.md` | `npm test ; npm run build ; npm --prefix client run lint` | `docs(cartera-c6): E6-B3 actualizar PROJECT_INDEX` |
+
+---
+
+## 10. Etapa 7 (`E7`) · Mini-Fix Consultas API ETFs Irlanda UCITS y Verificación Integral C6
+
+**Branch:** `feat/cartera-c6-core-satellite` (commits `E7-B1`, `E7-B2`).
+**Objetivo:** Parche focalizado para que los ETFs UCITS domiciliados en Irlanda (`VWRA`, `IMID`, `CSPX`, `SGLN`, `VWCE`, `VUAA`, `IWDA`, `EIMI`, etc.) resuelvan correctamente precio actual, variación diaria e histórico TWR sin fallar ni quemar cupo de Finnhub/AlphaVantage, y validar end-to-end todo C6 antes de mergear. *(El rediseño profundo de proveedores API e IA queda para la fase siguiente post-C6).*
+
+### Contratos Técnicos de Etapa 7
+1. **Resolución y normalización de ETFs UCITS Irlanda (`yahooFinance.js` + `carteraRefresh.js` + `carteraPerformance.js`):**
+   - Auditar `resolveYahooSymbol()` y `carteraRefresh.js`:
+     - Ruteo directo a Yahoo Finance para ETFs no-US (`asset_class === 'etf'` con exchange europeo `LSE`, `LSEETF`, `EBS`, `IBIS`, `IBIS2`, `XETRA`, `AEB`, `BVME`, `SBF`, o `isin` iniciando en `'IE'`, `'LU'`) evitando intentos fallidos contra Finnhub `/quote`.
+     - Fallback inteligente cuando un ETF con `isin` `'IE...'` viene importado de IBKR con `exchange = 'SMART'` o `'OTHER'` sin sufijo: intentar sufijo según divisa (`USD` → `.L`, `EUR` → `.DE` / `.AS`, `GBP` → `.L`) o `yahooFinance.search(isin)` guardando `provider_symbol` resuelto para próximas consultas.
+     - **Guardia `GBp` / `GBX` (peniques de Londres):** si Yahoo devuelve `currency === 'GBp'` o `'GBX'`, dividir precio y `prev_close` por `100` y normalizar moneda a `'GBP'` (o priorizar el listing en `USD` si el `listing.currency === 'USD'`), evitando precios multiplicados ×100.
+   - Reutilizar exactamente el mismo resolvedor en `getHistoricalCloses()` de E6 para que los ETFs Irlanda entren al 100% en el gráfico `Valor / TWR`.
+2. **Verificación integral de cierre C6 (`E7-B2`):**
+   - Tests unitarios y de integración específicos para ETFs Irlanda (`VWRA`, `IMID`, `CSPX`, `SGLN`, `VWCE`, `LSEETF`, `SMART`, `GBp`).
+   - Suite completa (`npm test ; npm run build ; npm --prefix client run lint`), prueba de export/restore de backup `v1.12` y actualización final de `PROJECT_INDEX.md` + `.MEMORY/active_tasks.md` (`COMPLETADO · E1..E7`).
+
+### Bloques Cohesivos · Etapa 7 (`E7`)
+| Bloque | Alcance | Archivos a Crear / Modificar | Validación Determinista | Commit Previsto |
+| :---: | :--- | :--- | :--- | :--- |
+| **E7-B1** | Mini-fix resolución, moneda `GBp`, ruteo y serie histórica de ETFs UCITS Irlanda + tests | `server/services/marketData/yahooFinance.js`, `server/services/marketData/marketData.test.js`, `server/services/carteraRefresh.js`, `server/services/carteraPerformance.js`, `server/routes/carteraMarket.test.js` | `npm test` | `fix(cartera-c6): E7-B1 corregir resolucion API y cierres historicos de ETFs UCITS Irlanda` |
+| **E7-B2** | Verificación integral C6 (`E1..E7`), backup/restore `v1.12` y cierre de documentación | `PROJECT_INDEX.md`, `.MEMORY/active_tasks.md` | `npm test ; npm run build ; npm --prefix client run lint` | `docs(cartera-c6): E7-B2 cierre integral C6 Core-Satellite (E1..E7)` |
+
+---
+
+## 11. Prompts de Handoff (`/atomic` v6 — Template U1 · Branch Única `feat/cartera-c6-core-satellite`)
+
+> `E1`, `E2` y `E3` ya están completadas en `feat/cartera-c6-core-satellite`. Todas las etapas siguientes (`E4` a `E7`) corren secuencialmente sobre **esta misma branch** (1 chat limpio por etapa con Claude Sonnet o Gemini Pro en exigencia Media).
+
+### 🚀 Handoff · Chat Etapa 4 (`E4`: bloques `E4-B1..E4-B3`)
 ```text
 /atomic continue docs/plan-cartera/C6_CORE_SATELLITE_PLAN.md
-Vas a ejecutar ÚNICAMENTE la **Etapa 1 (bloques E1-B1, E1-B2 y E1-B3)** del plan en `docs/plan-cartera/C6_CORE_SATELLITE_PLAN.md` sobre la branch actual `feat/cartera-c6-core-satellite`.
-
-Reglas clave para este arranque limpio (Opción 2):
-- En E1-B1 rescatá los 4 archivos base desde `temp/rescate_c6/server/` (`carteraPortfolio.js`, `carteraPortfolio.test.js`, `routes/carteraPortfolio.js`, `routes/carteraPortfolio.test.js`) y extendelos según la sección 3 del plan. NUNCA pises `server/index.js` desde otra branch: agregá manualmente el registro de `/api/cartera/portfolio` y `/api/cartera/custody`.
-- En E1-B2 rescatá `temp/rescate_c6/client/src/components/cartera/MetricCells.jsx` y agregá manualmente las funciones nuevas en `client/src/services/api.js`.
-- Ejecutá E1-B1, E1-B2 y E1-B3 en secuencia en esta misma sesión, validando cada bloque por consola (`npm test`, `npm run build`, `npm --prefix client run lint`), haciendo 1 commit por bloque con `git add` explícito y sin push ni merge. Al finalizar actualizá el Bloque Actual en `.MEMORY/active_tasks.md` a `E2-B1` y emití el Reporte Final (Template U2).
+Vas a ejecutar ÚNICAMENTE la **Etapa 4 (bloques E4-B1, E4-B2 y E4-B3)** del plan en `docs/plan-cartera/C6_CORE_SATELLITE_PLAN.md` sobre la branch actual `feat/cartera-c6-core-satellite`.
+Recordá respetar AGENTS.md §5 (cero seeds en db.js: la plantilla default de Estrategia es virtual en memoria hasta que el usuario haga clic en Adoptar), alinear los 5 sub-factores exactos de Satélite, y proteger en bulk-delete cualquier activo con historial en cartera_trades ofreciendo desactivarlo.
+Ejecutá E4-B1, E4-B2 y E4-B3 en secuencia, validando cada bloque por consola (`npm test`, `npm run build`, `npm --prefix client run lint`), haciendo 1 commit por bloque con `git add` explícito y sin push ni merge. Al finalizar actualizá el Bloque Actual en `.MEMORY/active_tasks.md` a `E5-B1` y emití el Reporte Final (Template U2).
 ```
 
-### 🚀 Handoff · Chat Etapa 2 (`E2`: bloques `E2-B1..E2-B3`, en la misma branch `feat/cartera-c6-core-satellite`)
+### 🚀 Handoff · Chat Etapa 5 (`E5`: bloques `E5-B1..E5-B3`)
 ```text
 /atomic continue docs/plan-cartera/C6_CORE_SATELLITE_PLAN.md
-Vas a ejecutar ÚNICAMENTE la **Etapa 2 (bloques E2-B1, E2-B2 y E2-B3)** del plan en `docs/plan-cartera/C6_CORE_SATELLITE_PLAN.md` continuando sobre la branch actual `feat/cartera-c6-core-satellite`.
-Ejecutá E2-B1, E2-B2 y E2-B3 en secuencia, validando cada bloque por consola (`npm test`, `npm run build`, `npm --prefix client run lint`), haciendo 1 commit por bloque con `git add` explícito y sin push ni merge. Al finalizar actualizá el Bloque Actual en `.MEMORY/active_tasks.md` a `E3-B1` y emití el Reporte Final (Template U2).
+Vas a ejecutar ÚNICAMENTE la **Etapa 5 (bloques E5-B1, E5-B2 y E5-B3)** del plan en `docs/plan-cartera/C6_CORE_SATELLITE_PLAN.md` sobre la branch actual `feat/cartera-c6-core-satellite`.
+Recordá implementar los 9 rangos (`1s | 2s | MTD | 1m | 3m | 6m | YTD | 1a | Todo`), selector de agrupación (`Plana | Semanal | Mensual | Trimestral`), los 4 KPIs reales sin compras/ventas brutas y la fórmula exacta de Capital Propio vs. Ganancias (100% propio si hay pérdida).
+Ejecutá E5-B1, E5-B2 y E5-B3 en secuencia, validando cada bloque por consola (`npm test`, `npm run build`, `npm --prefix client run lint`), haciendo 1 commit por bloque con `git add` explícito y sin push ni merge. Al finalizar actualizá el Bloque Actual en `.MEMORY/active_tasks.md` a `E6-B1` y emití el Reporte Final (Template U2).
 ```
 
-### 🚀 Handoff · Chat Etapa 3 (`E3`: bloques `E3-B1..E3-B3`, en la misma branch `feat/cartera-c6-core-satellite`)
+### 🚀 Handoff · Chat Etapa 6 (`E6`: bloques `E6-B1..E6-B3`)
 ```text
 /atomic continue docs/plan-cartera/C6_CORE_SATELLITE_PLAN.md
-Vas a ejecutar ÚNICAMENTE la **Etapa 3 (bloques E3-B1, E3-B2 y E3-B3)** del plan en `docs/plan-cartera/C6_CORE_SATELLITE_PLAN.md` continuando sobre la branch actual `feat/cartera-c6-core-satellite`.
-Ejecutá E3-B1, E3-B2 y E3-B3 en secuencia, validando cada bloque por consola (`npm test`, `npm run build`, `npm --prefix client run lint`), haciendo 1 commit por bloque con `git add` explícito y sin push ni merge. Al finalizar marcá `cartera_c6_core_satellite` como `COMPLETADO` en `.MEMORY/active_tasks.md` y emití el Reporte Final (Template U2).
+Vas a ejecutar ÚNICAMENTE la **Etapa 6 (bloques E6-B1, E6-B2 y E6-B3)** del plan en `docs/plan-cartera/C6_CORE_SATELLITE_PLAN.md` sobre la branch actual `feat/cartera-c6-core-satellite`.
+Recordá guardar `market_price_history` en `data/market_fundamentals.db` (`server/marketDb.js`, aislado de `finanzas.db`), hacer sync incremental solo con símbolos públicos, calcular TWR siempre en resolución diaria interna y ofrecer selector de granularidad (`Auto | Diario | Semanal | Mensual`) sobre los 9 rangos (`1s..Todo`).
+Ejecutá E6-B1, E6-B2 y E6-B3 en secuencia, validando cada bloque por consola (`npm test`, `npm run build`, `npm --prefix client run lint`), haciendo 1 commit por bloque con `git add` explícito y sin push ni merge. Al finalizar actualizá el Bloque Actual en `.MEMORY/active_tasks.md` a `E7-B1` y emití el Reporte Final (Template U2).
+```
+
+### 🚀 Handoff · Chat Etapa 7 (`E7`: bloques `E7-B1..E7-B2`)
+```text
+/atomic continue docs/plan-cartera/C6_CORE_SATELLITE_PLAN.md
+Vas a ejecutar ÚNICAMENTE la **Etapa 7 (bloques E7-B1 y E7-B2)** del plan en `docs/plan-cartera/C6_CORE_SATELLITE_PLAN.md` sobre la branch actual `feat/cartera-c6-core-satellite`.
+Foco estricto en mini-fix de resolución/precios/histórico de ETFs UCITS de Irlanda (`IE...`, `LSEETF`, `SMART`, `GBp/GBX`) y smoke-check integral de todo C6 (`E1..E7`) sin abrir todavía el rediseño grande de APIs e IA (fase post-C6).
+Ejecutá E7-B1 y E7-B2 en secuencia, validando por consola (`npm test ; npm run build ; npm --prefix client run lint`), haciendo 1 commit por bloque con `git add` explícito y sin push ni merge. Al finalizar marcá `cartera_c6_core_satellite` como `COMPLETADO (E1..E7)` en `.MEMORY/active_tasks.md` y emití el Reporte Final (Template U2).
 ```

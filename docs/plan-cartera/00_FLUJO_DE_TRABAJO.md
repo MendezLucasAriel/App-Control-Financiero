@@ -58,15 +58,15 @@ Una branch por fase. **Secuenciales**: se crean desde la branch de integración 
 | 4b | `archivo/C3B_mercados_adicionales_crypto_etf_cedear.md` | `feat/cartera-c3b-mercados` | C3 | M | Implementado (archivado) |
 | 5 | `archivo/C4_importador_ibkr.md` + `archivo/C4B_autoregistro_activos_ibkr.md` | `feat/cartera-c4-ibkr` | C3B | M | Implementado (archivado) |
 | 6 | `archivo/C5_apis_dcf_llm.md` | `feat/cartera-c5-apis-dcf-llm` | C4 | XL | Implementado (archivado) |
-| 7 | `C6_CORE_SATELLITE_PLAN.md` | `feat/cartera-c6-core-satellite` | C5 | XL (E1–E3) | **Activo · Listo para ejecutar** |
-| 7.2 | `C6_comite_estrategias_llm.md` | *(pendiente)* | C6 | M | Especificación |
+| 7 | `C6_CORE_SATELLITE_PLAN.md` | `feat/cartera-c6-core-satellite` | C5 | XL (E1–E7) | **Activo · E1–E3 hechas, siguen E4–E7** |
+| 7.2 | `C6_comite_estrategias_llm.md` | *(pendiente)* | C6 | M | Especificación (+ repaso APIs/IA post-C6) |
 | 7.3 | `C6_radar_oportunidades.md` | *(pendiente)* | C6 | L | Borrador de diseño |
 | 8 | `C7_calendario.md` | `feat/cartera-c7-calendario` | C6 | M | Escrito |
 | 9 | `C8_limpieza.md` | `feat/cartera-c8-limpieza` | C7 | M | Escrito |
 
-> **Nota sobre la secuencia de trabajo de C6 (Core-Satellite, Comité IA y Radar):**
-> 1. **C6 Core-Satellite (`C6_CORE_SATELLITE_PLAN.md` · branch única `feat/cartera-c6-core-satellite`):** Reemplaza al plan inicial archivado en `archivo/C6_vistas.md`. Se ejecuta en 3 etapas secuenciales mediante commits en la misma branch (`E1` Auditoría/Terceros/DCA/Posiciones/Layout ancho → `E2` Motor Core-Satellite/Bandas ±m/Cash Reservado/Perfiles/Estrategia → `E3` Convicción/Playbook/Snapshot `.md` Privado).
-> 2. **C6.2 Comité Macro IA (`C6_comite_estrategias_llm.md`):** Consume directamente el `publicPortfolioSnapshot` generado en C6-E3 para recomendaciones macro (`MANTENER`, `ACUMULAR`, `REBALANCEAR`, `ROTAR`).
+> **Nota sobre la secuencia de trabajo de C6 (Core-Satellite, Rendimiento IBKR, APIs/IA y Radar):**
+> 1. **C6 Core-Satellite (`C6_CORE_SATELLITE_PLAN.md` · branch única `feat/cartera-c6-core-satellite`):** Reemplaza al plan inicial archivado en `archivo/C6_vistas.md`. Se ejecuta en 7 etapas secuenciales mediante commits en la misma branch: `E1` Auditoría/Terceros/DCA/Posiciones/Layout ancho ✅ → `E2` Motor Core-Satellite/Bandas ±m/Cash Reservado/Perfiles/Estrategia ✅ → `E3` Convicción/Playbook/Snapshot `.md` Privado ✅ → `E4` Catálogo en lote/Roles customizables/Plantilla virtual/Variación diaria → `E5` Watchlists Radar/Operaciones reales/Capital Propio vs. Ganancias → `E6` 6ª pestaña `Rendimiento` estilo IBKR (`Valor` + `TWR vs. Benchmark` con granularidad customizable) → `E7` Mini-fix API ETFs UCITS Irlanda + verificación integral C6.
+> 2. **Post-C6 · Repaso de Consultas API e IA + C6.2 Comité Macro IA (`C6_comite_estrategias_llm.md`):** Revisión integral de proveedores de mercado/fundamentales + Comité Macro consumiendo el `publicPortfolioSnapshot` generado en C6-E3 (`MANTENER`, `ACUMULAR`, `REBALANCEAR`, `ROTAR`).
 > 3. **C6.3 Radar de Oportunidades (`C6_radar_oportunidades.md`):** Screener quantamental masivo con SEC EDGAR + Yahoo Finance sobre ~500 empresas del mercado con auditoría LLM on-demand.
 
 **Archivos "calientes":** `App.jsx`, `Header.jsx`, `api.js`, `db.js`, `settings.js`, `index.js`, `package.json` y `PROJECT_INDEX.md` se tocan en varias fases. Si uno de ustedes trabaja en otra feature en paralelo, coordinen para no editarlos a la vez, o mergeen `feat/cartera_de_inversiones_v2` en la branch antes de abrir el PR.
