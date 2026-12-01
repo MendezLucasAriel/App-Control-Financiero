@@ -3,7 +3,7 @@
 > **⚠️ PROTOCOLO OBLIGATORIO DE MANTENIMIENTO PARA LA IA (Antigravity):**
 > Este documento es la fuente de verdad arquitectónica del proyecto. Cada vez que desarrollemos o modifiquemos una funcionalidad, agreguemos endpoints, creemos componentes o alteremos el esquema de base de datos, **la IA DEBE actualizar este archivo** para mantener sincronizado el mapa de navegación rápido y evitar inspecciones de carpetas innecesarias o pérdida de contexto entre sesiones.
 >
-> *Última actualización: 2026-11-29 (Importador extensible de resúmenes PDF de tarjeta Mercado Pago, eliminación de categorías por defecto en CategoriesManager, OCR con LM Studio Vision + fallback Gemini, Telegram con reintegros/transferencias por imagen y resiliencia de red, y Fase O4 de Objetivos de Ahorro)*
+> *Última actualización: 2026-12-01 (Cartera C6 Etapa 1: `carteraPortfolio` por broker con Cash al pie, custodia de terceros por persona `cartera_custody_groups`/`cartera_position_exclusions`, doble línea en `NetWorthStrip`, métricas DCA del ciclo actual en `positions.js`, pestaña `Posiciones`, `PositionDrawer`, `CustodyGroupsModal`, `MetricCells` en Posiciones/Watchlists y layout ancho `max-w-[1600px]` en Cartera)*
 
 ---
 
@@ -91,6 +91,10 @@ Control-Financiero-AntiGravity/
 │   │   ├── carteraMarket.test.js   # Tests de integración HTTP de refresco de mercado, cotizaciones manuales, cola persistente y deep-dive
 │   │   ├── carteraTrades.js        # Endpoints REST de operaciones (trades) y posiciones valuadas de Cartera
 │   │   ├── carteraTrades.test.js   # Tests de integración HTTP de operaciones y posiciones (10 escenarios C3)
+│   │   ├── carteraPortfolio.js     # Endpoint REST consolidado de cartera valuada por broker/clase (`GET /api/cartera/portfolio`), cash por cuenta y separación de custodia de terceros (C6-E1)
+│   │   ├── carteraPortfolio.test.js # Tests de integración HTTP de `/api/cartera/portfolio`, cash_by_account, DCA y cotizaciones
+│   │   ├── carteraCustody.js       # Endpoints REST CRUD de grupos de custodia de terceros y exclusiones por posición (`/api/cartera/custody`) (C6-E1)
+│   │   ├── carteraCustody.test.js  # Tests de integración HTTP de custodia de terceros, exclusiones y doble línea en `/api/accounts/net-worth`
 │   │   ├── carteraImport.js        # Endpoints REST de importación de extractos (preview, confirmación atómica con auto-registro de activos y plataforma preferida, lotes y deshecho de IBKR Flex Query)
 │   │   ├── carteraImport.test.js   # Tests de integración HTTP de importación de operaciones IBKR y auto-registro en catálogo
 │   │   ├── carteraLlm.js           # Endpoints REST de auditoría IA de 3 pasadas (/analyze, /suggestions, /decision, /framework)
@@ -111,6 +115,8 @@ Control-Financiero-AntiGravity/
 │   │   ├── carteraCatalog.test.js  # Tests unitarios de validación y lógica pura del catálogo
 │   │   ├── carteraFundamentals.js  # Lógica pura de fundamentales y valuación: snapshots, estados contables, WACC, DCF y múltiplos
 │   │   ├── carteraFundamentals.test.js # Tests unitarios de cálculo de fundamentales, valuación DCF y múltiplos
+│   │   ├── carteraPortfolio.js     # Lógica pura de agregación de cartera: consolidación propia vs custodia de terceros, `cash_by_account`, `avg_price_base`, pesos por broker y consolidados y métricas DCA (C6-E1)
+│   │   ├── carteraPortfolio.test.js # Tests unitarios de agregación de cartera, `cash_by_account`, pesos por broker y custodia de terceros
 │   │   ├── carteraImport.js        # Orquestador del importador de cartera: deduplicación, auto-registro automático de activos y cotizaciones desde IBKR Flex Query con vinculación de plataforma preferida (default_account_id), resolución de cuentas/listings y confirmación/deshecho transaccional de lotes
 │   │   ├── carteraQueue.js         # Cola persistente de consultas a Alpha Vantage (budget diario, reintentos y procesamiento asíncrono)
 │   │   ├── carteraQueries.js       # Consultas SQL optimizadas y lecturas de activos, listings, categorías y watchlists
@@ -224,16 +230,20 @@ Control-Financiero-AntiGravity/
         │   │       ├── GoalSpendModal.jsx      # Final Feliz: gasto real en transacciones imputado al objetivo liberando reservas sin reducir ahorro acumulado
         │   │       ├── GoalCancelModal.jsx     # Cancelación de objetivo con devolución automática de reservas y resolución de gastos (pérdida total / reembolso 100% / reembolso parcial)
         │   │       └── GoalHistoryModal.jsx    # Historial auditable de movimientos del objetivo con badges semánticos
-        │   ├── cartera/            # Nuevo módulo integral de Cartera (C1–C5)
+        │   ├── cartera/            # Nuevo módulo integral de Cartera (C1–C6)
         │   │   ├── labels.js       # Constantes y etiquetas de clases de activos, monedas, calls, colores, proveedores, regímenes de DCF, lentes primarias, recomendaciones de IA y disclaimers
-        │   │   ├── CarteraView.jsx # Vista contenedora con sub-pestañas (Catálogo, Watchlists y Operaciones), refresco con TTL 15m y barra de estado de rotación
+        │   │   ├── CarteraView.jsx # Vista contenedora con sub-pestañas (Posiciones, Catálogo, Watchlists y Operaciones), refresco con TTL 15m y barra de estado de rotación
+        │   │   ├── MetricCells.jsx # Celdas compartidas de precio, call, barra de consenso y métricas fundamentales (`MarketMetricsHeader` / `MarketMetricsCells`) usadas en Posiciones y Watchlists (C6-E1)
+        │   │   ├── PositionsView.jsx # Vista de Posiciones (C6-E1): agrupación por Cuenta/Broker (con fila fija Cash al pie) o Clase, lente Financiera vs Fundamental, PPP unitario + Costo, subtítulo DCA y sección auditable de custodia de terceros
+        │   │   ├── PositionDrawer.jsx # Panel lateral de detalle de posición consolidada: KPIs, desglose por broker, ciclo DCA actual, asignación de custodia e historial reciente de trades (C6-E1)
         │   │   ├── CatalogView.jsx # Catálogo de activos con buscador, filtros, calls, columna Call IA (recomendación y estrés), Señal DCF (lente primaria y gap de expectativas), disclaimer legal y botón Marco IA
-        │   │   ├── WatchlistsView.jsx # Gestor interactivo de listas de seguimiento con notas por activo y accesos rápidos
+        │   │   ├── WatchlistsView.jsx # Gestor interactivo de listas de seguimiento con métricas de mercado (`MetricCells`), notas inline por activo y accesos rápidos
         │   │   ├── OperationsView.jsx # Vista de operaciones (trades) con filtros por activo/cuenta y acciones de carga, edición y borrado
         │   │   └── modals/         # Modales de operaciones de cartera
         │   │       ├── AssetSearchModal.jsx # Buscador en vivo de activos con autocompletado externo o alta manual, selector de plataforma preferida en Paso 2 y nombre limpio de plataforma (acc.name)
         │   │       ├── AssetModal.jsx       # Alta y edición integral: tesis, calls, categoría, notas, pestaña Mercado con insignias de régimen y lente primaria, pestaña IA con DCF Base vs Estresado, Reverse DCF expectativas, tesis Bull/Bear, 3 riesgos de ruina, acordeón <think> y botones Adoptar/Descartar
         │   │       ├── CategoriesModal.jsx  # Gestión completa de categorías de cartera (nombre y color HEX)
+        │   │       ├── CustodyGroupsModal.jsx # Gestión CRUD de personas/grupos de custodia de terceros (ej. Juli, Luna) (C6-E1)
         │   │       ├── AddToWatchlistModal.jsx # Vinculación de activos a listas de seguimiento con notas
         │   │       ├── TradeModal.jsx       # Alta y edición de operaciones (compra/venta) con tenencia en tiempo real, preselección de plataforma y nombre limpio de plataforma (acc.name)
         │   │       ├── IbkrImportModal.jsx  # Modal guiado de importación de extractos de Interactive Brokers (upload CSV, preview clasificado con banner de auto-registro de activos, mapeo de cuentas/listings, botón dinámico de importación y confirmación/historial de lotes)
@@ -305,6 +315,8 @@ Motor: **`node:sqlite` nativo (`DatabaseSync`)**. Llaves foráneas activadas con
 | `cartera_api_calls` | `id`, `provider` ('finnhub'\|'alphavantage'), `endpoint`, `symbol`, `status`, `called_at` | Registro de auditoría y presupuesto de llamadas a APIs externas. **Queda fuera del backup**. (`INDEX: provider, called_at`). |
 | `cartera_cedear_ratios` | `ticker` (PRIMARY KEY), `underlying_ticker`, `ratio_cedear`, `ratio_underlying`, `updated_at` | Tabla de ratios de conversión CEDEAR ↔ activo subyacente para cálculo de paridad, precio teórico en ARS, dólar implícito y spread vs CCL (sembrada con los tickers más representativos de BYMA). |
 | `cartera_llm_suggestions` | `id`, `asset_id` (FK -> cartera_assets.id ON DELETE CASCADE), `provider`, `model`, `verdict` ('BUY'|'HOLD'|'WAIT'|'SELL'), `target_horizon`, `confidence`, `suggested_target_price`, `suggested_action`, `thesis_summary`, `bull_points_json`, `bear_points_json`, `raw_response_json`, `final_recommendation`, `bull_case`, `bear_case`, `riesgos_ruina_json`, `delta_g5y_bps`, `delta_wacc_bps`, `cap_years`, `adjustment_rationale`, `base_intrinsic_value`, `stressed_intrinsic_value`, `reasoning_audit`, `status` ('pending'|'accepted'|'edited'|'dismissed'), `decided_at`, `created_at` | Registro auditable de sugerencias y auditorías de 3 pasadas generadas por LLMs con gobernanza estricta, horizonte CAP estresado y tracking de adopción/descarte humano (`INDEX: idx_cartera_llm_suggestions_asset` sobre `asset_id, created_at DESC`). |
+| `cartera_custody_groups` | `id`, `name` (UNIQUE NOCASE), `color`, `notes`, `created_at` | Personas o grupos de custodia de terceros (ej. Juli, Luna) para separar posiciones custodiadas sin borrar trades (C6-E1). |
+| `cartera_position_exclusions` | `listing_id` (FK -> cartera_listings.id ON DELETE CASCADE), `account_id` (FK -> accounts.id ON DELETE CASCADE), `custody_group_id` (FK -> cartera_custody_groups.id ON DELETE CASCADE), `notes`, `created_at` | Asignación de posiciones `(listing_id, account_id)` a un grupo de custodia de terceros (`PRIMARY KEY(listing_id, account_id)`) (C6-E1). |
 
 | `savings_goals` | `id`, `name`, `currency` ('ARS'|'USD'|'USDT'), `target_amount` (>0), `start_date` (YYYY-MM-DD), `target_date` (YYYY-MM-DD|NULL), `color`, `icon`, `status` ('active'|'completed'|'cancelled'), `notes`, `cancelled_at`, `cancel_resolution` ('total_loss'|'full_refund'|'partial_refund'|'no_spent'|NULL), `completed_at`, `display_order`, `created_at`, `updated_at` | Registro maestro de objetivos de ahorro y metas financieras. (`INDEX: idx_savings_goals_status` sobre `status`). |
 | `savings_goal_movements` | `id`, `goal_id` (FK -> savings_goals.id ON DELETE CASCADE), `account_id` (FK -> accounts.id ON DELETE RESTRICT), `currency` ('ARS'|'USD'|'USDT'), `amount` (>0), `kind` ('contribute'|'withdraw'|'spend'|'auto_deduct'|'cancel_release'|'refund'), `is_initial` (0|1), `transaction_id` (FK -> transactions.id ON DELETE SET NULL), `conversion_id` (FK -> currency_conversions.id ON DELETE SET NULL), `transfer_id` (FK -> account_transfers.id ON DELETE SET NULL), `date` (YYYY-MM-DD), `notes`, `created_at` | Libro diario contable de reservas, liberaciones, gastos y deducciones automáticas por objetivo y cuenta. (`INDEX: idx_sg_movements_goal` sobre `goal_id`, `idx_sg_movements_account` sobre `account_id`). |

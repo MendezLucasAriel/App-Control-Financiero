@@ -8,7 +8,7 @@
 
 | Plan / Fase | Ruta del Plan | Estado | Bloque Actual | Responsable |
 | :--- | :--- | :---: | :---: | :---: |
-| `cartera_c6_core_satellite` | `docs/plan-cartera/C6_CORE_SATELLITE_PLAN.md` | `EN_PROGRESO` | `E1-B1` | — |
+| `cartera_c6_core_satellite` | `docs/plan-cartera/C6_CORE_SATELLITE_PLAN.md` | `EN_PROGRESO` | `E2-B1` | — |
 | `notas_credito_nc1` | `docs/plan-notas-credito/NC1_notas_de_credito_y_reintegros.md` | `COMPLETADO` | Todos (B1..B3) | — |
 | `objetivos_o4` | `docs/plan-objetivos/O4_blindaje_contable_telegram_y_reordenamiento.md` | `COMPLETADO` | Todos (B1..B3) | — |
 | `objetivos_o1` | `docs/plan-objetivos/O1_motor_contable_y_api.md` | `COMPLETADO` | Todos (B1..B3) | — |
