@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { Trash2, Save, Plus, Loader2 } from 'lucide-react';
 import { ModalShell, inputClass, primaryButtonClass, secondaryButtonClass, ErrorBox } from '../../common/ui';
 import { DEFAULT_CATEGORY_COLOR } from '../labels';
@@ -9,32 +9,48 @@ import {
   deleteCarteraCategory
 } from '../../../services/api';
 
-function CategoryRow({ category, onUpdated, onDeleted, onError }) {
+const ROLE_OPTIONS = [
+  { value: 'risk', label: 'Riesgo' },
+  { value: 'defense', label: 'Defensa' },
+  { value: 'tactical', label: 'Táctico' },
+  { value: 'discarded', label: 'Descartado' }
+];
+
+function CategoryRow({ category, topBlocks, isChild, onUpdated, onDeleted, onError }) {
   const [name, setName] = useState(category.name);
   const [color, setColor] = useState(category.color || DEFAULT_CATEGORY_COLOR);
+  const [roleGroup, setRoleGroup] = useState(category.role_group || 'risk');
+  const [parentId, setParentId] = useState(category.parent_id ? String(category.parent_id) : '');
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
-
-
-  const hasChanges = name.trim() !== category.name || color !== category.color;
+  const hasChanges =
+    name.trim() !== category.name ||
+    color !== (category.color || DEFAULT_CATEGORY_COLOR) ||
+    (!isChild && roleGroup !== (category.role_group || 'risk')) ||
+    (parentId || '') !== (category.parent_id ? String(category.parent_id) : '');
 
   const handleSave = async () => {
     if (!name.trim()) {
-      onError('El nombre de la categoría no puede estar vacío.');
+      onError('El nombre del bloque no puede estar vacío.');
       return;
     }
     setSaving(true);
     onError(null);
     try {
-      const res = await updateCarteraCategory(category.id, {
+      const payload = {
         name: name.trim(),
-        color
-      });
+        color,
+        parent_id: parentId ? Number(parentId) : null
+      };
+      if (!parentId) {
+        payload.role_group = roleGroup;
+      }
+      const res = await updateCarteraCategory(category.id, payload);
       if (res.success) {
         onUpdated();
       } else {
-        onError(res.error || 'Error al actualizar la categoría.');
+        onError(res.error || 'Error al actualizar el bloque.');
       }
     } catch (err) {
       onError(err.message || 'Error de conexión.');
@@ -44,7 +60,7 @@ function CategoryRow({ category, onUpdated, onDeleted, onError }) {
   };
 
   const handleDelete = async () => {
-    if (!window.confirm('¿Eliminar la categoría? Los activos asociados quedarán sin categoría.')) {
+    if (!window.confirm('¿Eliminar este bloque? Los activos asociados quedarán sin clasificar.')) {
       return;
     }
     setDeleting(true);
@@ -54,7 +70,7 @@ function CategoryRow({ category, onUpdated, onDeleted, onError }) {
       if (res.success) {
         onDeleted();
       } else {
-        onError(res.error || 'Error al eliminar la categoría.');
+        onError(res.error || 'Error al eliminar el bloque.');
       }
     } catch (err) {
       onError(err.message || 'Error de conexión.');
@@ -63,24 +79,56 @@ function CategoryRow({ category, onUpdated, onDeleted, onError }) {
     }
   };
 
+  const availableParents = topBlocks.filter((b) => b.id !== category.id);
+
   return (
-    <div className="flex items-center gap-2 p-2 bg-slate-800/40 rounded-xl border border-slate-700/50">
+    <div
+      className={`flex flex-wrap sm:flex-nowrap items-center gap-2 p-2 rounded-xl border ${
+        isChild
+          ? 'ml-6 bg-slate-900/70 border-slate-800'
+          : 'bg-slate-800/40 border-slate-700/60'
+      }`}
+    >
       <input
         type="color"
         value={color}
         onChange={(e) => setColor(e.target.value)}
-        className="w-8 h-8 rounded-lg cursor-pointer bg-transparent border-0 p-0 shrink-0"
-        title="Color de categoría"
+        className="w-7 h-7 rounded-lg cursor-pointer bg-transparent border-0 p-0 shrink-0"
+        title="Color del bloque"
       />
       <input
         type="text"
         value={name}
         onChange={(e) => setName(e.target.value)}
-        className={`${inputClass} text-xs py-1.5 flex-1`}
+        className={`${inputClass} text-xs py-1.5 flex-1 min-w-[120px]`}
         placeholder="Nombre"
         maxLength={40}
       />
-      <span className="text-xs text-slate-400 whitespace-nowrap px-1">
+      {!parentId ? (
+        <select
+          value={roleGroup}
+          onChange={(e) => setRoleGroup(e.target.value)}
+          className={`${inputClass} text-xs py-1.5 w-28 shrink-0`}
+          title="Rol estratégico"
+        >
+          {ROLE_OPTIONS.map((r) => (
+            <option key={r.value} value={r.value}>{r.label}</option>
+          ))}
+        </select>
+      ) : (
+        <select
+          value={parentId}
+          onChange={(e) => setParentId(e.target.value)}
+          className={`${inputClass} text-xs py-1.5 w-32 shrink-0`}
+          title="Bloque padre"
+        >
+          <option value="">Nivel 1 (raíz)</option>
+          {availableParents.map((p) => (
+            <option key={p.id} value={p.id}>↳ {p.name}</option>
+          ))}
+        </select>
+      )}
+      <span className="text-[11px] text-slate-400 whitespace-nowrap px-1">
         {category.asset_count ?? 0} {category.asset_count === 1 ? 'activo' : 'activos'}
       </span>
       <button
@@ -97,7 +145,7 @@ function CategoryRow({ category, onUpdated, onDeleted, onError }) {
         onClick={handleDelete}
         disabled={deleting}
         className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-slate-700/60 transition disabled:opacity-30"
-        title="Eliminar categoría"
+        title="Eliminar bloque"
       >
         {deleting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
       </button>
@@ -110,9 +158,10 @@ export default function CategoriesModal({ onClose, onSaved }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
-  // Nueva categoría
   const [newName, setNewName] = useState('');
   const [newColor, setNewColor] = useState(DEFAULT_CATEGORY_COLOR);
+  const [newParentId, setNewParentId] = useState('');
+  const [newRoleGroup, setNewRoleGroup] = useState('risk');
   const [creating, setCreating] = useState(false);
 
   const loadCategories = useCallback(async () => {
@@ -123,7 +172,7 @@ export default function CategoriesModal({ onClose, onSaved }) {
       if (res.success) {
         setCategories(res.data || []);
       } else {
-        setError(res.error || 'Error al cargar las categorías.');
+        setError(res.error || 'Error al cargar los bloques.');
       }
     } catch (err) {
       setError(err.message || 'Error de conexión.');
@@ -136,25 +185,45 @@ export default function CategoriesModal({ onClose, onSaved }) {
     loadCategories();
   }, [loadCategories]);
 
+  const { topBlocks, childrenByParent } = useMemo(() => {
+    const tops = [];
+    const byParent = new Map();
+    for (const c of categories) {
+      if (c.parent_id) {
+        if (!byParent.has(c.parent_id)) byParent.set(c.parent_id, []);
+        byParent.get(c.parent_id).push(c);
+      } else {
+        tops.push(c);
+      }
+    }
+    return { topBlocks: tops, childrenByParent: byParent };
+  }, [categories]);
+
   const handleCreate = async (e) => {
     e.preventDefault();
     if (!newName.trim()) {
-      setError('El nombre de la categoría es obligatorio.');
+      setError('El nombre es obligatorio.');
       return;
     }
     setCreating(true);
     setError(null);
     try {
-      const res = await createCarteraCategory({
+      const payload = {
         name: newName.trim(),
-        color: newColor
-      });
+        color: newColor,
+        parent_id: newParentId ? Number(newParentId) : null
+      };
+      if (!newParentId) {
+        payload.role_group = newRoleGroup;
+      }
+      const res = await createCarteraCategory(payload);
       if (res.success) {
         setNewName('');
         setNewColor(DEFAULT_CATEGORY_COLOR);
+        setNewParentId('');
         await loadCategories();
       } else {
-        setError(res.error || 'Error al crear la categoría.');
+        setError(res.error || 'Error al crear el bloque.');
       }
     } catch (err) {
       setError(err.message || 'Error de conexión.');
@@ -169,8 +238,12 @@ export default function CategoriesModal({ onClose, onSaved }) {
   };
 
   return (
-    <ModalShell title="Categorías" onClose={handleClose}>
+    <ModalShell title="Bloques y sub-bloques (2 niveles)" onClose={handleClose} maxWidth="max-w-2xl">
       <div className="space-y-4">
+        <p className="text-xs text-slate-400">
+          Organizá tu estrategia en bloques Nivel 1 (ej. Core, Satélite, Asimétrico) y sub-bloques opcionales Nivel 2 (ej. Compounders dentro de Satélite). Los activos asignados a un sub-bloque suben automáticamente al bloque padre.
+        </p>
+
         {error && <ErrorBox message={error} />}
 
         {loading && categories.length === 0 ? (
@@ -178,54 +251,90 @@ export default function CategoriesModal({ onClose, onSaved }) {
             <Loader2 className="w-6 h-6 text-emerald-500 animate-spin" />
           </div>
         ) : (
-          <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
-            {categories.length === 0 ? (
+          <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
+            {topBlocks.length === 0 ? (
               <p className="text-xs text-slate-400 text-center py-4">
-                No hay categorías creadas.
+                No hay bloques creados todavía.
               </p>
             ) : (
-              categories.map((cat) => (
-                <CategoryRow
-                  key={`${cat.id}-${cat.name}-${cat.color}`}
-                  category={cat}
-                  onUpdated={loadCategories}
-                  onDeleted={loadCategories}
-                  onError={setError}
-                />
-              ))
+              topBlocks.map((cat) => {
+                const kids = childrenByParent.get(cat.id) || [];
+                return (
+                  <div key={cat.id} className="space-y-1.5">
+                    <CategoryRow
+                      key={`${cat.id}-${cat.name}-${cat.color}-${cat.role_group}`}
+                      category={cat}
+                      topBlocks={topBlocks}
+                      isChild={false}
+                      onUpdated={loadCategories}
+                      onDeleted={loadCategories}
+                      onError={setError}
+                    />
+                    {kids.map((ch) => (
+                      <CategoryRow
+                        key={`${ch.id}-${ch.name}-${ch.color}-${ch.parent_id}`}
+                        category={ch}
+                        topBlocks={topBlocks}
+                        isChild
+                        onUpdated={loadCategories}
+                        onDeleted={loadCategories}
+                        onError={setError}
+                      />
+                    ))}
+                  </div>
+                );
+              })
             )}
           </div>
         )}
 
-        {/* Fila inferior para agregar nueva categoría */}
-        <form onSubmit={handleCreate} className="pt-3 border-t border-slate-800 space-y-2">
-          <p className="text-xs font-semibold text-slate-300">Nueva categoría</p>
-          <div className="flex items-center gap-2">
+        <form onSubmit={handleCreate} className="pt-3 border-t border-slate-800 space-y-2.5">
+          <p className="text-xs font-semibold text-slate-300">Nuevo bloque o sub-bloque</p>
+          <div className="flex flex-wrap items-center gap-2">
             <input
               type="color"
               value={newColor}
               onChange={(e) => setNewColor(e.target.value)}
               className="w-8 h-8 rounded-lg cursor-pointer bg-transparent border-0 p-0 shrink-0"
-              title="Color de categoría"
+              title="Color"
             />
             <input
               type="text"
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
-              className={`${inputClass} text-xs py-1.5 flex-1`}
-              placeholder="Nombre de la categoría..."
+              className={`${inputClass} text-xs py-1.5 flex-1 min-w-[140px]`}
+              placeholder="Nombre (ej. Core, Compounders...)"
               maxLength={40}
             />
+            <select
+              value={newParentId}
+              onChange={(e) => setNewParentId(e.target.value)}
+              className={`${inputClass} text-xs py-1.5 w-40`}
+              title="Nivel jerárquico"
+            >
+              <option value="">Bloque Nivel 1</option>
+              {topBlocks.map((p) => (
+                <option key={p.id} value={p.id}>Sub-bloque de {p.name}</option>
+              ))}
+            </select>
+            {!newParentId && (
+              <select
+                value={newRoleGroup}
+                onChange={(e) => setNewRoleGroup(e.target.value)}
+                className={`${inputClass} text-xs py-1.5 w-28`}
+                title="Rol"
+              >
+                {ROLE_OPTIONS.map((r) => (
+                  <option key={r.value} value={r.value}>{r.label}</option>
+                ))}
+              </select>
+            )}
             <button
               type="submit"
               disabled={creating || !newName.trim()}
               className={primaryButtonClass}
             >
-              {creating ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Plus className="w-3.5 h-3.5" />
-              )}
+              {creating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
               Agregar
             </button>
           </div>

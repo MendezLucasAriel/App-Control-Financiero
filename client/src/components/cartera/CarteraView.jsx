@@ -7,6 +7,7 @@ import {
   fetchCarteraQueueStatus,
   retryCarteraQueue
 } from '../../services/api';
+import StrategyView from './StrategyView';
 import PositionsView from './PositionsView';
 import CatalogView from './CatalogView';
 import WatchlistsView from './WatchlistsView';
@@ -17,7 +18,7 @@ const POLL_INTERVAL_MS = 5000;
 const MAX_POLL_DURATION_MS = 5 * 60 * 1000;
 
 export default function CarteraView() {
-  const [view, setView] = useState('positions');
+  const [view, setView] = useState('strategy');
   const [reloadToken, setReloadToken] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const [status, setStatus] = useState(null);
@@ -197,6 +198,7 @@ export default function CarteraView() {
             value={view}
             onChange={setView}
             options={[
+              { value: 'strategy', label: 'Estrategia' },
               { value: 'positions', label: 'Posiciones' },
               { value: 'catalog', label: 'Catálogo' },
               { value: 'watchlists', label: 'Watchlists' },
@@ -222,6 +224,7 @@ export default function CarteraView() {
 
       <WarningBox items={warnings} />
 
+      {view === 'strategy' && <StrategyView reloadToken={reloadToken} />}
       {view === 'positions' && <PositionsView reloadToken={reloadToken} />}
       {view === 'catalog' && <CatalogView reloadToken={reloadToken} />}
       {view === 'watchlists' && <WatchlistsView reloadToken={reloadToken} />}

@@ -158,6 +158,40 @@ export default function PositionsView({ reloadToken = 0 }) {
       .sort((a, b) => (b.value_base ?? -Infinity) - (a.value_base ?? -Infinity));
   }, [rows, summary?.total_value]);
 
+  // Build strategic block groups (Level-1 parent roll-up) for groupBy === 'block'
+  const blockGroups = useMemo(() => {
+    const map = new Map();
+    for (const row of rows) {
+      const topCat = row.category?.parent || row.category || null;
+      const key = topCat ? `cat-${topCat.id}` : 'unclassified';
+      if (!map.has(key)) {
+        map.set(key, {
+          key,
+          label: topCat ? topCat.name : 'Sin clasificar',
+          color: topCat ? (topCat.color || DEFAULT_CATEGORY_COLOR) : '#f59e0b',
+          isUnclassified: !topCat,
+          rows: [],
+          value_base: 0,
+          hasNull: false
+        });
+      }
+      const g = map.get(key);
+      g.rows.push(row);
+      if (row.value_base === null) g.hasNull = true;
+      else g.value_base += row.value_base;
+    }
+    return [...map.values()]
+      .map((g) => ({
+        ...g,
+        value_base: g.hasNull ? null : g.value_base,
+        weight: !g.hasNull && summary?.total_value ? g.value_base / summary.total_value : null
+      }))
+      .sort((a, b) => {
+        if (a.isUnclassified !== b.isUnclassified) return a.isUnclassified ? 1 : -1;
+        return (b.value_base ?? -Infinity) - (a.value_base ?? -Infinity);
+      });
+  }, [rows, summary?.total_value]);
+
   const handleQuickAssignCustody = async (listingId, accountId, groupId) => {
     const key = `${listingId}:${accountId}`;
     setAssigningKey(key);
@@ -210,6 +244,7 @@ export default function PositionsView({ reloadToken = 0 }) {
             value={groupBy}
             onChange={setGroupBy}
             options={[
+              { value: 'block', label: 'Por Bloque Estratégico' },
               { value: 'account', label: 'Por Cuenta / Broker' },
               { value: 'class', label: 'Por Clase' }
             ]}
@@ -580,18 +615,37 @@ export default function PositionsView({ reloadToken = 0 }) {
           </div>
         )
       ) : (
-        /* Group by Asset Class */
-        classGroups.length === 0 ? (
+        /* Group by Strategic Block or Asset Class */
+        (groupBy === 'block' ? blockGroups : classGroups).length === 0 ? (
           <div className="bg-slate-900 border border-slate-800 rounded-2xl text-center py-12 px-4 text-sm text-slate-400">
             No tenés posiciones abiertas todavía.
           </div>
         ) : (
           <div className="space-y-5">
-            {classGroups.map((grp) => (
-              <div key={grp.asset_class} className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
-                <div className="px-5 py-3 bg-slate-800/40 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
+            {(groupBy === 'block' ? blockGroups : classGroups).map((grp) => (
+              <div
+                key={grp.key || grp.asset_class}
+                className={`bg-slate-900 rounded-2xl overflow-hidden border ${
+                  grp.isUnclassified ? 'border-amber-500/40' : 'border-slate-800'
+                }`}
+              >
+                <div
+                  className={`px-5 py-3 border-b flex flex-wrap items-center justify-between gap-2 ${
+                    grp.isUnclassified
+                      ? 'bg-amber-500/10 border-amber-500/30'
+                      : 'bg-slate-800/40 border-slate-800'
+                  }`}
+                >
                   <div className="flex items-center gap-2">
-                    <h3 className="text-base font-bold text-white">{grp.label}</h3>
+                    {grp.color && (
+                      <span
+                        className="w-2.5 h-2.5 rounded-full shrink-0"
+                        style={{ backgroundColor: grp.color }}
+                      />
+                    )}
+                    <h3 className={`text-base font-bold ${grp.isUnclassified ? 'text-amber-200' : 'text-white'}`}>
+                      {grp.label}
+                    </h3>
                     <span className="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 border border-slate-700/60">
                       {grp.rows.length} {grp.rows.length === 1 ? 'activo' : 'activos'}
                     </span>
@@ -660,7 +714,9 @@ export default function PositionsView({ reloadToken = 0 }) {
                                         className="w-2 h-2 rounded-full"
                                         style={{ backgroundColor: row.category.color || DEFAULT_CATEGORY_COLOR }}
                                       />
-                                      {row.category.name}
+                                      {row.category.parent
+                                        ? `${row.category.parent.name} · ${row.category.name}`
+                                        : row.category.name}
                                     </span>
                                   ) : (
                                     <span className="text-slate-500">—</span>

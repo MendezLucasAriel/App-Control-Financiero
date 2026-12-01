@@ -584,3 +584,28 @@ export const deleteSavingsGoal = (id) => sendJson('DELETE', `${API_BASE}/savings
 
 export const getSavingsGoals = fetchSavingsGoals;
 export const getSavingsGoal = fetchSavingsGoal;
+
+// --- Cartera C6-E2: Core-Satellite Strategy & Cash Reservations ---
+export const fetchCarteraStrategyOverview = (params = {}) => {
+  const qs = new URLSearchParams();
+  if (params.base) qs.set('base', params.base);
+  if (params.rate_type) qs.set('rate_type', params.rate_type);
+  if (params.profile_id) qs.set('profile_id', String(params.profile_id));
+  if (params.exclude_tactical) qs.set('exclude_tactical', '1');
+  if (params.include_discarded) qs.set('include_discarded', '1');
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  return fetchJson(`${API_BASE}/cartera/strategy/overview${suffix}`);
+};
+
+export const fetchCarteraStrategyProfiles = () => fetchJson(`${API_BASE}/cartera/strategy/profiles`);
+export const createCarteraStrategyProfile = (data) => sendJson('POST', `${API_BASE}/cartera/strategy/profiles`, data);
+export const updateCarteraStrategyProfile = (id, data) => sendJson('PUT', `${API_BASE}/cartera/strategy/profiles/${id}`, data);
+export const deleteCarteraStrategyProfile = (id) => sendJson('DELETE', `${API_BASE}/cartera/strategy/profiles/${id}`);
+export const activateCarteraStrategyProfile = (id) => sendJson('POST', `${API_BASE}/cartera/strategy/profiles/${id}/activate`, {});
+export const updateCarteraStrategyTargets = (id, targets) => sendJson('PUT', `${API_BASE}/cartera/strategy/profiles/${id}/targets`, { targets });
+export const initCarteraStrategyTemplate = () => sendJson('POST', `${API_BASE}/cartera/strategy/init-template`, {});
+
+export const fetchCarteraCashReservations = () => fetchJson(`${API_BASE}/cartera/strategy/reservations`);
+export const createCarteraCashReservation = (data) => sendJson('POST', `${API_BASE}/cartera/strategy/reservations`, data);
+export const updateCarteraCashReservation = (id, data) => sendJson('PUT', `${API_BASE}/cartera/strategy/reservations/${id}`, data);
+export const deleteCarteraCashReservation = (id) => sendJson('DELETE', `${API_BASE}/cartera/strategy/reservations/${id}`);
