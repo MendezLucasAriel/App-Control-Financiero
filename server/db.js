@@ -631,6 +631,26 @@ export function initDatabase() {
     );
     CREATE INDEX IF NOT EXISTS idx_cartera_llm_suggestions_asset ON cartera_llm_suggestions(asset_id, created_at DESC);
 
+    CREATE TABLE IF NOT EXISTS cartera_custody_groups (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+      color TEXT NOT NULL DEFAULT '#f59e0b',
+      notes TEXT,
+      created_at TEXT DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS cartera_position_exclusions (
+      listing_id INTEGER NOT NULL,
+      account_id INTEGER NOT NULL,
+      custody_group_id INTEGER NOT NULL,
+      notes TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      PRIMARY KEY (listing_id, account_id),
+      FOREIGN KEY (listing_id) REFERENCES cartera_listings(id) ON DELETE CASCADE,
+      FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE,
+      FOREIGN KEY (custody_group_id) REFERENCES cartera_custody_groups(id) ON DELETE CASCADE
+    );
+
     CREATE TABLE IF NOT EXISTS savings_goals (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       name TEXT NOT NULL COLLATE NOCASE,

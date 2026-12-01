@@ -255,12 +255,37 @@ export function loadCarteraPositions({ accountId = null, includeClosed = false }
       realized_pnl: replay.realized_pnl,
       is_closed: replay.is_closed,
       opened_at: replay.opened_at,
+      buy_count: replay.buy_count,
+      min_buy_price: replay.min_buy_price,
+      max_buy_price: replay.max_buy_price,
+      first_buy_date: replay.first_buy_date,
+      last_buy_date: replay.last_buy_date,
       trade_count: trades.length,
       price,
       ...valuatePosition(replay, price)
     });
   }
   return positions.sort((a, b) => a.asset_name.localeCompare(b.asset_name, 'es') || a.account_id - b.account_id);
+}
+
+// Map<"listingId:accountId", { custody_group_id, group_name, group_color, notes }> for third-party positions.
+export function loadCustodyExclusionsMap() {
+  const rows = db.prepare(`
+    SELECT e.listing_id, e.account_id, e.custody_group_id, e.notes,
+           g.name AS group_name, g.color AS group_color
+    FROM cartera_position_exclusions e
+    JOIN cartera_custody_groups g ON g.id = e.custody_group_id
+  `).all();
+  const map = new Map();
+  for (const r of rows) {
+    map.set(`${r.listing_id}:${r.account_id}`, {
+      custody_group_id: r.custody_group_id,
+      group_name: r.group_name,
+      group_color: r.group_color,
+      notes: r.notes
+    });
+  }
+  return map;
 }
 
 

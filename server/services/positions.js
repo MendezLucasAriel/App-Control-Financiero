@@ -37,6 +37,10 @@ export function replayPositions(trades, priceDivisor = 1) {
   let cost = dec(0);
   let realized = dec(0);
   let openedAt = null;
+  let buyCount = 0;
+  let minBuyPrice = null;
+  let maxBuyPrice = null;
+  let lastBuyDate = null;
   const tradeResults = {};
 
   for (const t of sorted) {
@@ -47,6 +51,11 @@ export function replayPositions(trades, priceDivisor = 1) {
       cost = cost.plus(cash.times(-1));
       qty = qty.plus(q);
       if (openedAt === null) openedAt = t.date;
+      buyCount += 1;
+      const buyPrice = Number(t.price);
+      if (minBuyPrice === null || buyPrice < minBuyPrice) minBuyPrice = buyPrice;
+      if (maxBuyPrice === null || buyPrice > maxBuyPrice) maxBuyPrice = buyPrice;
+      lastBuyDate = t.date;
       tradeResults[t.id] = { cash_amount: toNumber(cash), realized_pnl: null };
     } else {
       if (q.gt(qty)) {
@@ -62,6 +71,10 @@ export function replayPositions(trades, priceDivisor = 1) {
       if (qty.eq(0)) {
         cost = dec(0);
         openedAt = null;
+        buyCount = 0;
+        minBuyPrice = null;
+        maxBuyPrice = null;
+        lastBuyDate = null;
       }
       tradeResults[t.id] = { cash_amount: toNumber(cash), realized_pnl: toNumber(pnl) };
     }
@@ -74,6 +87,11 @@ export function replayPositions(trades, priceDivisor = 1) {
     realized_pnl: toNumber(realized),
     is_closed: qty.eq(0),
     opened_at: openedAt,
+    buy_count: buyCount,
+    min_buy_price: minBuyPrice,
+    max_buy_price: maxBuyPrice,
+    first_buy_date: openedAt,
+    last_buy_date: lastBuyDate,
     trade_results: tradeResults
   };
 }
