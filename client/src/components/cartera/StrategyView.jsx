@@ -87,6 +87,7 @@ export default function StrategyView({ reloadToken = 0 }) {
   const [base, setBase] = useState('USD');
   const [rateType, setRateType] = useState('ccl');
   const [selectedProfileId, setSelectedProfileId] = useState('');
+  const [selectedTemplateId, setSelectedTemplateId] = useState('core_satellite');
   const [excludeTactical, setExcludeTactical] = useState(false);
   const [includeDiscarded, setIncludeDiscarded] = useState(false);
 
@@ -102,6 +103,7 @@ export default function StrategyView({ reloadToken = 0 }) {
   const [initLoading, setInitLoading] = useState(false);
   const [activating, setActivating] = useState(false);
 
+  const [categoriesModalTab, setCategoriesModalTab] = useState('blocks');
   const [showCategoriesModal, setShowCategoriesModal] = useState(false);
   const [profileModalState, setProfileModalState] = useState(null); // null | { profile }
   const [reservationModalState, setReservationModalState] = useState(null); // null | { reservation }
@@ -117,6 +119,7 @@ export default function StrategyView({ reloadToken = 0 }) {
           base,
           rate_type: rateType,
           profile_id: selectedProfileId || undefined,
+          template_id: selectedTemplateId,
           exclude_tactical: excludeTactical,
           include_discarded: includeDiscarded
         }),
@@ -137,22 +140,22 @@ export default function StrategyView({ reloadToken = 0 }) {
     } finally {
       setLoading(false);
     }
-  }, [base, rateType, selectedProfileId, excludeTactical, includeDiscarded]);
+  }, [base, rateType, selectedProfileId, selectedTemplateId, excludeTactical, includeDiscarded]);
 
   useEffect(() => {
     loadData();
   }, [loadData, reloadToken]);
 
-  const handleInitTemplate = async () => {
+  const handleInitTemplate = async (tplId = selectedTemplateId) => {
     setInitLoading(true);
     setError(null);
     try {
-      const res = await initCarteraStrategyTemplate();
+      const res = await initCarteraStrategyTemplate(tplId);
       if (res.success) {
         setSelectedProfileId('');
         await loadData();
       } else {
-        setError(res.error || 'No se pudo cargar la plantilla Core-Satellite.');
+        setError(res.error || 'No se pudo adoptar la plantilla de estrategia.');
       }
     } catch (err) {
       setError(err.message || 'Error de conexión.');
@@ -196,10 +199,14 @@ export default function StrategyView({ reloadToken = 0 }) {
     setExpandedBlocks((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
+  const isVirtualTemplate = Boolean(data?.is_virtual_template);
+  const templates = data?.templates || [];
+  const roles = data?.roles || [];
   const profile = data?.profile || null;
   const profiles = data?.profiles || [];
   const overview = data?.overview || null;
   const totals = overview?.totals || null;
+  const roleSummary = overview?.role_summary || [];
   const blocks = overview?.blocks || [];
   const unclassified = overview?.unclassified || null;
   const cashRow = overview?.cash_row || null;
@@ -207,7 +214,7 @@ export default function StrategyView({ reloadToken = 0 }) {
   const sectorConc = overview?.concentrations?.sectors || null;
   const playbook = data?.playbook || { principles: '', rules: [], roadmap: [] };
 
-  const isComparingInactive = Boolean(profile && !profile.is_active);
+  const isComparingInactive = Boolean(!isVirtualTemplate && profile && !profile.is_active);
   const alertsCount = (singleAssetConc?.alerts?.length || 0) + (cashRow?.reservations?.filter((r) => r.exceeds_balance).length || 0);
 
   return (
@@ -245,14 +252,17 @@ export default function StrategyView({ reloadToken = 0 }) {
 
           <button
             type="button"
-            onClick={() => setShowCategoriesModal(true)}
+            onClick={() => {
+              setCategoriesModalTab('blocks');
+              setShowCategoriesModal(true);
+            }}
             className={secondaryButtonClass}
           >
             <Layers className="w-3.5 h-3.5 text-sky-400" />
-            Bloques
+            Bloques y Roles
           </button>
 
-          {profile && (
+          {profile && !isVirtualTemplate && (
             <button
               type="button"
               onClick={() => setProfileModalState({ profile })}
@@ -353,40 +363,50 @@ export default function StrategyView({ reloadToken = 0 }) {
         <div className="bg-slate-900 border border-slate-800 rounded-2xl flex items-center justify-center py-16">
           <Loader2 className="w-8 h-8 text-emerald-500 animate-spin" />
         </div>
-      ) : profiles.length === 0 ? (
-        /* Empty state: explicit user action to initialize Core-Satellite template */
-        <div className="bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center max-w-2xl mx-auto space-y-4">
-          <div className="w-12 h-12 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center mx-auto">
-            <Target className="w-6 h-6 text-emerald-400" />
-          </div>
-          <div className="space-y-1.5">
-            <h2 className="text-lg font-bold text-white">Configurá tu Estrategia Core-Satellite</h2>
-            <p className="text-sm text-slate-400">
-              Todavía no tenés un perfil de estrategia creado. Podés cargar la plantilla Core-Satellite lista para usar (Core, Satélite con 5 sub-factores, Asimétrico, Oro, Estabilizador, Táctico + perfiles comparables Balanceado, Agresivo y All-Weather) o crear uno desde cero.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
-            <button
-              type="button"
-              onClick={handleInitTemplate}
-              disabled={initLoading}
-              className={primaryButtonClass}
-            >
-              {initLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Target className="w-4 h-4" />}
-              Cargar plantilla Core-Satellite
-            </button>
-            <button
-              type="button"
-              onClick={() => setProfileModalState({ profile: null })}
-              className={secondaryButtonClass}
-            >
-              <Plus className="w-4 h-4" />
-              Crear perfil desde cero
-            </button>
-          </div>
-        </div>
       ) : (
         <>
+          {isVirtualTemplate && (
+            <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 px-4 py-3.5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <Target className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+                <div className="space-y-0.5">
+                  <div className="text-sm font-bold text-amber-200">
+                    Plantilla de referencia (no guardada)
+                  </div>
+                  <p className="text-xs text-amber-100/80">
+                    Estás previsualizando una estrategia en memoria sin modificar tu base de datos. Elegí la plantilla que mejor se adapte a tu perfil y hacé clic en <strong>Adoptar y Personalizar</strong> para guardarla.
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <select
+                  value={selectedTemplateId}
+                  onChange={(e) => {
+                    setSelectedTemplateId(e.target.value);
+                    setSelectedProfileId('');
+                  }}
+                  className="bg-slate-950 border border-amber-500/40 rounded-xl px-3 py-1.5 text-xs font-semibold text-white focus:outline-none focus:ring-2 focus:ring-amber-400/50"
+                  title="Previsualizar otra plantilla de referencia"
+                >
+                  {templates.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => handleInitTemplate(selectedTemplateId)}
+                  disabled={initLoading}
+                  className={primaryButtonClass}
+                >
+                  {initLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+                  Adoptar y Personalizar
+                </button>
+              </div>
+            </div>
+          )}
+
           {isComparingInactive && (
             <div className="rounded-xl border border-sky-500/30 bg-sky-500/10 px-4 py-2.5 text-xs text-sky-200 flex items-center justify-between gap-3">
               <div className="flex items-center gap-2">
@@ -460,6 +480,58 @@ export default function StrategyView({ reloadToken = 0 }) {
                 <div className="text-[11px] text-slate-500 mt-1">
                   Topes: {singleAssetConc?.max_block_pct ?? '—'}% bloque / {singleAssetConc?.max_portfolio_pct ?? '—'}% total
                 </div>
+              </div>
+            </div>
+          )}
+
+          {/* Dynamic Role Summary Strip */}
+          {roleSummary.length > 0 && (
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  Distribución por Rol Estratégico
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCategoriesModalTab('roles');
+                    setShowCategoriesModal(true);
+                  }}
+                  className="text-[11px] text-sky-400 hover:text-sky-300 transition"
+                >
+                  Gestionar roles
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                {roleSummary.map((rs) => (
+                  <div
+                    key={rs.slug}
+                    className="rounded-xl bg-slate-950/60 border border-slate-800/80 px-3 py-2 flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: rs.color || '#3b82f6' }}
+                        />
+                        <span className="text-xs font-semibold text-slate-200 truncate">{rs.name}</span>
+                      </div>
+                      <div className="text-[11px] text-slate-500 font-mono mt-0.5">
+                        {formatMoney(rs.value_base, base)} · {rs.blocks_count} {rs.blocks_count === 1 ? 'bloque' : 'bloques'}
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="text-sm font-mono font-bold text-white">
+                        {rs.actual_pct != null ? `${rs.actual_pct.toFixed(1)}%` : '—'}
+                      </div>
+                      {rs.max_pct > 0 && (
+                        <div className="text-[10px] font-mono text-slate-400">
+                          Obj {rs.target_pct?.toFixed(1)}%
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
           )}
@@ -1090,6 +1162,7 @@ export default function StrategyView({ reloadToken = 0 }) {
       {/* Modals */}
       {showCategoriesModal && (
         <CategoriesModal
+          initialTab={categoriesModalTab}
           onClose={() => setShowCategoriesModal(false)}
           onSaved={loadData}
         />
@@ -1099,6 +1172,7 @@ export default function StrategyView({ reloadToken = 0 }) {
         <StrategyProfileModal
           profile={profileModalState.profile}
           categories={categories}
+          roles={roles}
           onClose={() => setProfileModalState(null)}
           onSaved={(savedId) => {
             if (savedId) setSelectedProfileId(String(savedId));

@@ -591,12 +591,29 @@ export async function fetchCarteraStrategyOverview(params = {}) {
   if (params.base) qs.set('base', params.base);
   if (params.rate_type) qs.set('rate_type', params.rate_type);
   if (params.profile_id) qs.set('profile_id', String(params.profile_id));
+  if (params.template_id) qs.set('template_id', String(params.template_id));
   if (params.exclude_tactical) qs.set('exclude_tactical', '1');
   if (params.include_discarded) qs.set('include_discarded', '1');
   const suffix = qs.toString() ? `?${qs.toString()}` : '';
   const res = await fetch(`${API_BASE}/cartera/strategy/overview${suffix}`);
   return res.json();
 }
+
+export async function fetchCarteraStrategyTemplates() {
+  const res = await fetch(`${API_BASE}/cartera/strategy/templates`);
+  return res.json();
+}
+
+export async function fetchCarteraStrategyRoles() {
+  const res = await fetch(`${API_BASE}/cartera/strategy/roles`);
+  return res.json();
+}
+export const createCarteraStrategyRole = (data) => sendJson('POST', `${API_BASE}/cartera/strategy/roles`, data);
+export const updateCarteraStrategyRole = (id, data) => sendJson('PUT', `${API_BASE}/cartera/strategy/roles/${id}`, data);
+export const deleteCarteraStrategyRole = (id, reassignTo = null) => {
+  const qs = reassignTo ? `?reassign_to=${encodeURIComponent(reassignTo)}` : '';
+  return sendJson('DELETE', `${API_BASE}/cartera/strategy/roles/${id}${qs}`);
+};
 
 export async function fetchCarteraStrategyProfiles() {
   const res = await fetch(`${API_BASE}/cartera/strategy/profiles`);
@@ -607,7 +624,12 @@ export const updateCarteraStrategyProfile = (id, data) => sendJson('PUT', `${API
 export const deleteCarteraStrategyProfile = (id) => sendJson('DELETE', `${API_BASE}/cartera/strategy/profiles/${id}`);
 export const activateCarteraStrategyProfile = (id) => sendJson('POST', `${API_BASE}/cartera/strategy/profiles/${id}/activate`, {});
 export const updateCarteraStrategyTargets = (id, targets) => sendJson('PUT', `${API_BASE}/cartera/strategy/profiles/${id}/targets`, { targets });
-export const initCarteraStrategyTemplate = () => sendJson('POST', `${API_BASE}/cartera/strategy/init-template`, {});
+export const initCarteraStrategyTemplate = (templateId = 'core_satellite') =>
+  sendJson('POST', `${API_BASE}/cartera/strategy/init-template`, { template_id: templateId });
+
+// --- Cartera C6-E4: Catalog Bulk Actions ---
+export const bulkUpdateCarteraAssets = (data) => sendJson('POST', `${API_BASE}/cartera/assets/bulk-update`, data);
+export const bulkDeleteCarteraAssets = (assetIds) => sendJson('POST', `${API_BASE}/cartera/assets/bulk-delete`, { asset_ids: assetIds });
 
 export async function fetchCarteraCashReservations() {
   const res = await fetch(`${API_BASE}/cartera/strategy/reservations`);

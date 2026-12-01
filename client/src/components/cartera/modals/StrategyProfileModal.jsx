@@ -17,8 +17,8 @@ const toNum = (v) => {
 const compactNumInputClass =
   'w-16 bg-slate-950 border border-slate-700 rounded-xl px-2 py-1 text-right font-mono text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/40';
 
-export default function StrategyProfileModal({ profile = null, categories = [], onClose, onSaved }) {
-  const isEdit = Boolean(profile?.id);
+export default function StrategyProfileModal({ profile = null, categories = [], roles = [], onClose, onSaved }) {
+  const isEdit = Boolean(profile?.id && profile.id > 0);
 
   const [name, setName] = useState(profile?.name || '');
   const [bandMarginPct, setBandMarginPct] = useState(String(profile?.band_margin_pct ?? 0.5));
@@ -75,12 +75,22 @@ export default function StrategyProfileModal({ profile = null, categories = [], 
     }));
   };
 
+  const roleBySlug = useMemo(() => {
+    const map = new Map();
+    for (const r of roles || []) {
+      if (r?.slug) map.set(String(r.slug).toLowerCase(), r);
+    }
+    return map;
+  }, [roles]);
+
   const sumTopTargets = useMemo(() => {
     let minS = 0;
     let tgtS = 0;
     let maxS = 0;
     for (const b of topBlocks) {
-      if (b.role_group === 'discarded' || b.role_group === 'tactical') continue;
+      const slug = String(b.role_group || 'risk').toLowerCase();
+      const behavior = roleBySlug.get(slug)?.behavior || (slug === 'tactical' ? 'tactical' : slug === 'discarded' ? 'discarded' : 'structural');
+      if (behavior !== 'structural') continue;
       const t = targetsState[b.id];
       if (!t) continue;
       minS += toNum(t.min_pct);
@@ -88,7 +98,7 @@ export default function StrategyProfileModal({ profile = null, categories = [], 
       maxS += toNum(t.max_pct);
     }
     return { minS, tgtS, maxS };
-  }, [topBlocks, targetsState]);
+  }, [topBlocks, targetsState, roleBySlug]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -280,7 +290,9 @@ export default function StrategyProfileModal({ profile = null, categories = [], 
                       />
                       <span className="text-xs font-semibold text-white flex-1 min-w-[130px]">
                         {b.name}
-                        <span className="ml-1.5 text-[10px] font-normal text-slate-400">({b.role_group})</span>
+                        <span className="ml-1.5 text-[10px] font-normal text-slate-400">
+                          ({roleBySlug.get(String(b.role_group || 'risk').toLowerCase())?.name || b.role_group})
+                        </span>
                       </span>
                       <div className="flex items-center gap-1.5 text-xs">
                         <input

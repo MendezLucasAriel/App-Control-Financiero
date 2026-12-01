@@ -48,8 +48,9 @@ function formatDcaSubtitle(sp) {
 export default function PositionsView({ reloadToken = 0 }) {
   const [base, setBase] = useState('USD');
   const [rateType, setRateType] = useState('ccl');
-  const [groupBy, setGroupBy] = useState('account'); // 'account' | 'class'
+  const [groupBy, setGroupBy] = useState('account'); // 'account' | 'class' | 'block'
   const [lens, setLens] = useState('financial'); // 'financial' | 'fundamental'
+  const [density, setDensity] = useState('comfortable'); // 'compact' | 'comfortable'
   const [showThirdParty, setShowThirdParty] = useState(false);
 
   const [portfolio, setPortfolio] = useState(null);
@@ -257,6 +258,14 @@ export default function PositionsView({ reloadToken = 0 }) {
               { value: 'fundamental', label: 'Fundamental' }
             ]}
           />
+          <button
+            type="button"
+            onClick={() => setDensity((d) => (d === 'compact' ? 'comfortable' : 'compact'))}
+            className={`${secondaryButtonClass} text-xs font-mono`}
+            title={density === 'compact' ? 'Cambiar a vista cómoda' : 'Cambiar a vista compacta'}
+          >
+            ≡ {density === 'compact' ? 'Compacta' : 'Cómoda'}
+          </button>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
@@ -316,10 +325,19 @@ export default function PositionsView({ reloadToken = 0 }) {
             <div className="text-2xl font-bold font-mono text-white mt-1">
               {formatMoney(summary.total_value, base)}
             </div>
-            <div className="text-[11px] text-slate-500 mt-1">
-              {summary.rate
-                ? `${summary.rate_type.toUpperCase()} ${formatMoney(summary.rate.ars_per_usd, 'ARS')}`
-                : `Sin cotización ${summary.rate_type?.toUpperCase() || ''}`}
+            <div className="flex flex-wrap items-center gap-2 text-[11px] mt-1">
+              {summary.day_change_base != null && (
+                <span className={`font-mono font-semibold ${amountColor(summary.day_change_base)}`}>
+                  Hoy: {summary.day_change_base >= 0 ? '+' : ''}
+                  {formatMoney(summary.day_change_base, base)}
+                  {summary.day_change_pct != null && ` (${formatPct(summary.day_change_pct, { signed: true, decimals: 2 })})`}
+                </span>
+              )}
+              <span className="text-slate-500">
+                {summary.rate
+                  ? `${summary.rate_type.toUpperCase()} ${formatMoney(summary.rate.ars_per_usd, 'ARS')}`
+                  : `Sin cotización ${summary.rate_type?.toUpperCase() || ''}`}
+              </span>
             </div>
           </div>
 
@@ -367,6 +385,7 @@ export default function PositionsView({ reloadToken = 0 }) {
       )}
 
       {/* Main content */}
+      <div className={density === 'compact' ? '[&_table_td]:!py-1.5 [&_table_th]:!py-2 [&_table]:text-xs' : ''}>
       {loading ? (
         <div className="bg-slate-900 border border-slate-800 rounded-2xl flex items-center justify-center py-16">
           <Loader2 className="w-8 h-8 text-emerald-500 animate-spin" />
@@ -798,6 +817,7 @@ export default function PositionsView({ reloadToken = 0 }) {
           </div>
         )
       )}
+      </div>
 
       {/* Third-Party Custody Section */}
       {showThirdParty && (

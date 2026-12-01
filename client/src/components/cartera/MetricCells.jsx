@@ -81,17 +81,33 @@ export function CallBadge({ myCall, suggestion }) {
   );
 }
 
-export function PriceCell({ price }) {
+export function DayChangeBadge({ changePct, compact = false }) {
+  if (changePct === null || changePct === undefined || !Number.isFinite(Number(changePct))) {
+    return null;
+  }
+  const val = Number(changePct);
+  const color = val > 0 ? 'text-emerald-400' : val < 0 ? 'text-rose-400' : 'text-slate-400';
+  return (
+    <span className={`font-mono font-semibold ${compact ? 'text-[10px]' : 'text-[11px]'} ${color}`}>
+      {formatPct(val, { signed: true, decimals: 2 })}
+    </span>
+  );
+}
+
+export function PriceCell({ price, showDayChange = true }) {
   if (!price) {
     return <span className="text-slate-500">—</span>;
   }
   const isStale = isPriceStale(price.fetched_at);
   return (
     <div>
-      <div className="font-mono font-medium text-slate-100">
-        {formatMoney(price.price, price.currency, {
-          maxDecimals: price.price < 1 ? 6 : 2
-        })}
+      <div className="flex items-center justify-end gap-1.5">
+        <span className="font-mono font-medium text-slate-100">
+          {formatMoney(price.price, price.currency, {
+            maxDecimals: price.price < 1 ? 6 : 2
+          })}
+        </span>
+        {showDayChange && <DayChangeBadge changePct={price.change_pct} compact />}
       </div>
       <div
         className={`text-[10px] ${
