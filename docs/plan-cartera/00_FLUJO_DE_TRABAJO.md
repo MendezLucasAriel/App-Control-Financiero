@@ -1,9 +1,9 @@
 # 00 · Flujo de trabajo, reglas y contrato común (Cartera)
 
 > **Leé este archivo COMPLETO antes de cualquier fase.** Todas las fases (`C0` … `C8`) asumen que conocés estas reglas y el contrato técnico común (sección 5).
-> El diseño, la investigación de APIs y la justificación de cada decisión están en [`01_DECISIONES_Y_MODELO.md`](01_DECISIONES_Y_MODELO.md). Las ideas originales, en [`00_BORRADOR_IDEAS.md`](00_BORRADOR_IDEAS.md).
-> La especificación técnica del motor cuantitativo de valuación (DCF de 2 etapas, múltiplos P/E, valor intrínseco, margen de seguridad y zonas de compra) está en [`ESPECIFICACION_VALUACION_DCF.md`](ESPECIFICACION_VALUACION_DCF.md), aplicándose en las fases C2, C5 y C6.
-> La especificación de la arquitectura de debate multi-perspectiva (*Bull vs. Bear + Portfolio Manager*, inspirada en *TradingAgents*) y la triple columna de decisión (`Tu Call` | `Señal DCF` | `Call IA`) está en [`ESPECIFICACION_TRADING_AGENTS_C5.md`](ESPECIFICACION_TRADING_AGENTS_C5.md), aplicándose en las fases C5 y C6.
+> El diseño, la investigación de APIs y la justificación de cada decisión están en [`01_DECISIONES_Y_MODELO.md`](01_DECISIONES_Y_MODELO.md). Las ideas originales y las fases ya cerradas (`C0..C5`) están archivadas en [`archivo/`](archivo/).
+> La especificación técnica del motor cuantitativo de valuación (DCF de 6 regímenes, múltiplos P/E, valor intrínseco, margen de seguridad y zonas de compra) está en [`SPEC_VALUACION_DCF.md`](SPEC_VALUACION_DCF.md).
+> La especificación de la arquitectura de auditoría LLM de 3 pasadas está en [`SPEC_ARQUITECTURA_LLM_3_PASADAS.md`](SPEC_ARQUITECTURA_LLM_3_PASADAS.md), y los proveedores fundamentales SEC EDGAR en [`SPEC_PROVEEDORES_FUNDAMENTALES_SEC_EDGAR.md`](SPEC_PROVEEDORES_FUNDAMENTALES_SEC_EDGAR.md).
 > Este directorio es la **especificación ejecutable**: si un archivo de fase y `01_DECISIONES_Y_MODELO.md` se contradicen, **manda el archivo de fase**. Si un archivo de fase contradice el código real, **no se corrige solo: se frena y se avisa**.
 > Los planes de `docs/plan-inversiones/` describen el módulo viejo: sirven como referencia de estilo y de código existente, pero **no se implementan**.
 
@@ -50,24 +50,24 @@ Una branch por fase. **Secuenciales**: se crean desde la branch de integración 
 
 | Orden | Archivo | Branch | Depende de | Tamaño | Estado del archivo |
 |:---:|---|---|---|:---:|---|
-| 1 | `C0_desacople_cuentas.md` | `feat/cartera-c0-desacople-cuentas` | — | L | Escrito |
-| 2 | `C1_catalogo_buscador.md` | `feat/cartera-c1-catalogo` | C0 | L | Escrito |
-| 3 | `C2_precios_fundamentales.md` | `feat/cartera-c2-precios` | C1 | L | Escrito |
-| 4 | `C3_posiciones_trades.md` | `feat/cartera-c3-trades` | C2 | L | Escrito |
-| 4.1 | `C3_1_plataforma_preferida.md` | `feat/cartera-c3-trades` | C3 | S | Implementado |
-| 4b | `C3B_mercados_adicionales_crypto_etf_cedear.md` | `feat/cartera-c3b-mercados` | C3 | M | Implementado |
-| 5 | `C4_importador_ibkr.md` | `feat/cartera-c4-ibkr` | C3B | M | Escrito |
-| 6 | `C5_apis_dcf_llm.md` | `feat/cartera-c5-apis-dcf-llm` | C4 | XL | Escrito |
-| 7 | `C6_vistas.md` | `feat/cartera-c6-vistas` | C5 | M | Escrito |
+| 1 | `archivo/C0_desacople_cuentas.md` | `feat/cartera-c0-desacople-cuentas` | — | L | Implementado (archivado) |
+| 2 | `archivo/C1_catalogo_buscador.md` | `feat/cartera-c1-catalogo` | C0 | L | Implementado (archivado) |
+| 3 | `archivo/C2_precios_fundamentales.md` | `feat/cartera-c2-precios` | C1 | L | Implementado (archivado) |
+| 4 | `archivo/C3_posiciones_trades.md` | `feat/cartera-c3-trades` | C2 | L | Implementado (archivado) |
+| 4.1 | `archivo/C3_1_plataforma_preferida.md` | `feat/cartera-c3-trades` | C3 | S | Implementado (archivado) |
+| 4b | `archivo/C3B_mercados_adicionales_crypto_etf_cedear.md` | `feat/cartera-c3b-mercados` | C3 | M | Implementado (archivado) |
+| 5 | `archivo/C4_importador_ibkr.md` + `archivo/C4B_autoregistro_activos_ibkr.md` | `feat/cartera-c4-ibkr` | C3B | M | Implementado (archivado) |
+| 6 | `archivo/C5_apis_dcf_llm.md` | `feat/cartera-c5-apis-dcf-llm` | C4 | XL | Implementado (archivado) |
+| 7 | `C6_CORE_SATELLITE_PLAN.md` | `feat/cartera-c6-core-satellite` | C5 | XL (E1–E3) | **Activo · Listo para ejecutar** |
+| 7.2 | `C6_comite_estrategias_llm.md` | *(pendiente)* | C6 | M | Especificación |
+| 7.3 | `C6_radar_oportunidades.md` | *(pendiente)* | C6 | L | Borrador de diseño |
 | 8 | `C7_calendario.md` | `feat/cartera-c7-calendario` | C6 | M | Escrito |
 | 9 | `C8_limpieza.md` | `feat/cartera-c8-limpieza` | C7 | M | Escrito |
 
-> **Nota sobre la secuencia de trabajo de C6 (Vistas, Estrategias, Radar y Calibración):**
-> Para permitir la visualización temprana del portafolio consolidado antes de perfeccionar detalles analíticos, el ecosistema C6 se aborda en la siguiente secuencia de co-diseño e implementación:
-> 1. **C6 Vistas (`C6_vistas.md`):** Cimiento obligatorio de datos (`carteraPortfolio.js` -> `aggregatePortfolio()`) y UI (`SummaryView.jsx` con 4 tarjetas de resumen, tabla de posiciones con `% Total Cartera` y `% Plataforma`, y columnas de métricas en `WatchlistsView.jsx`).
-> 2. **C6 Estrategias / Comité Macro (`C6_comite_estrategias_llm.md`):** Evaluación macro de la cartera consolidada (pesos relativos y cash sin exponer montos en USD) vs. watchlists y estrategia objetivo (`MANTENER`, `ACUMULAR`, `REBALANCEAR`, `ROTAR`).
-> 3. **C6 Radar de Oportunidades (`C6_radar_oportunidades.md`):** Screener quantamental masivo con SEC EDGAR + Yahoo Finance sobre ~500 empresas del mercado con filtros de oportunidad (QARP, Deep Value, GARP, Dividends) y auditoría LLM on-demand.
-> 4. **C6B Afinación Integral y Calibraciones:** Ajuste fino con la interfaz completa y datos reales en pantalla (calibración DCF para activos atípicos como FCFF de MELI, filtros de UI y performance).
+> **Nota sobre la secuencia de trabajo de C6 (Core-Satellite, Comité IA y Radar):**
+> 1. **C6 Core-Satellite (`C6_CORE_SATELLITE_PLAN.md` · branch única `feat/cartera-c6-core-satellite`):** Reemplaza al plan inicial archivado en `archivo/C6_vistas.md`. Se ejecuta en 3 etapas secuenciales mediante commits en la misma branch (`E1` Auditoría/Terceros/DCA/Posiciones/Layout ancho → `E2` Motor Core-Satellite/Bandas ±m/Cash Reservado/Perfiles/Estrategia → `E3` Convicción/Playbook/Snapshot `.md` Privado).
+> 2. **C6.2 Comité Macro IA (`C6_comite_estrategias_llm.md`):** Consume directamente el `publicPortfolioSnapshot` generado en C6-E3 para recomendaciones macro (`MANTENER`, `ACUMULAR`, `REBALANCEAR`, `ROTAR`).
+> 3. **C6.3 Radar de Oportunidades (`C6_radar_oportunidades.md`):** Screener quantamental masivo con SEC EDGAR + Yahoo Finance sobre ~500 empresas del mercado con auditoría LLM on-demand.
 
 **Archivos "calientes":** `App.jsx`, `Header.jsx`, `api.js`, `db.js`, `settings.js`, `index.js`, `package.json` y `PROJECT_INDEX.md` se tocan en varias fases. Si uno de ustedes trabaja en otra feature en paralelo, coordinen para no editarlos a la vez, o mergeen `feat/cartera_de_inversiones_v2` en la branch antes de abrir el PR.
 
