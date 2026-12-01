@@ -13,7 +13,8 @@ import {
   ChevronRight,
   PieChart,
   BarChart3,
-  Info
+  Info,
+  ArrowDownLeft
 } from 'lucide-react';
 import {
   SegmentedControl,
@@ -34,6 +35,9 @@ import {
 import CategoriesModal from './modals/CategoriesModal';
 import StrategyProfileModal from './modals/StrategyProfileModal';
 import CashReservationModal from './modals/CashReservationModal';
+import PlaybookModal from './modals/PlaybookModal';
+import SnapshotExportModal from './modals/SnapshotExportModal';
+import { roadmapStatusMeta } from './labels';
 
 const STATUS_META = {
   SIN_IMPLEMENTAR: { label: 'Sin implementar', cls: 'bg-slate-800 text-slate-300 border-slate-700' },
@@ -101,6 +105,8 @@ export default function StrategyView({ reloadToken = 0 }) {
   const [showCategoriesModal, setShowCategoriesModal] = useState(false);
   const [profileModalState, setProfileModalState] = useState(null); // null | { profile }
   const [reservationModalState, setReservationModalState] = useState(null); // null | { reservation }
+  const [showPlaybookModal, setShowPlaybookModal] = useState(false);
+  const [showSnapshotModal, setShowSnapshotModal] = useState(false);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -199,6 +205,7 @@ export default function StrategyView({ reloadToken = 0 }) {
   const cashRow = overview?.cash_row || null;
   const singleAssetConc = overview?.concentrations?.single_asset || null;
   const sectorConc = overview?.concentrations?.sectors || null;
+  const playbook = data?.playbook || { principles: '', rules: [], roadmap: [] };
 
   const isComparingInactive = Boolean(profile && !profile.is_active);
   const alertsCount = (singleAssetConc?.alerts?.length || 0) + (cashRow?.reservations?.filter((r) => r.exceeds_balance).length || 0);
@@ -272,6 +279,25 @@ export default function StrategyView({ reloadToken = 0 }) {
           >
             <Wallet className="w-3.5 h-3.5 text-amber-400" />
             Reservar Cash
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowPlaybookModal(true)}
+            className={secondaryButtonClass}
+          >
+            <Target className="w-3.5 h-3.5 text-indigo-400" />
+            Playbook
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowSnapshotModal(true)}
+            className={secondaryButtonClass}
+            title="Exportar Snapshot Markdown (Modo Privado por defecto)"
+          >
+            <ArrowDownLeft className="w-3.5 h-3.5 text-emerald-400" />
+            Exportar .md
           </button>
         </div>
 
@@ -945,6 +971,119 @@ export default function StrategyView({ reloadToken = 0 }) {
               </div>
             </div>
           </div>
+
+          {/* Playbook & Roadmap Panel (C6-E3) */}
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
+            <div className="px-5 py-3.5 bg-slate-800/40 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Target className="w-4 h-4 text-indigo-400" />
+                <h3 className="text-sm font-bold text-white">Playbook, Reglas Operativas y Hoja de Ruta</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPlaybookModal(true)}
+                className={secondaryButtonClass}
+              >
+                <Edit3 className="w-3.5 h-3.5 text-indigo-400" />
+                Editar Playbook
+              </button>
+            </div>
+
+            <div className="p-5 space-y-5">
+              {!playbook.principles && playbook.rules.length === 0 && playbook.roadmap.length === 0 ? (
+                <div className="text-center py-6 space-y-2">
+                  <p className="text-xs text-slate-400">
+                    Todavía no definiste tus principios rectores, reglas operativas ni hoja de ruta de cartera.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setShowPlaybookModal(true)}
+                    className={secondaryButtonClass}
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Crear Playbook estratégico
+                  </button>
+                </div>
+              ) : (
+                <>
+                  {playbook.principles && (
+                    <div className="rounded-xl bg-slate-800/40 border border-slate-800 p-3.5 space-y-1">
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                        Principios Rectores
+                      </div>
+                      <p className="text-xs text-slate-200 whitespace-pre-line leading-relaxed">
+                        {playbook.principles}
+                      </p>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    {/* Operating Rules */}
+                    <div className="space-y-2">
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                        Reglas Operativas ({playbook.rules.length})
+                      </div>
+                      {playbook.rules.length === 0 ? (
+                        <p className="text-xs text-slate-500 italic">Sin reglas cargadas.</p>
+                      ) : (
+                        <div className="space-y-2">
+                          {playbook.rules.map((r) => (
+                            <div key={r.id || r.title} className="rounded-xl bg-slate-800/30 border border-slate-800 p-3">
+                              <div className="text-xs font-semibold text-white">{r.title}</div>
+                              {r.detail && (
+                                <p className="text-xs text-slate-400 mt-1 whitespace-pre-line leading-relaxed">
+                                  {r.detail}
+                                </p>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Roadmap */}
+                    <div className="space-y-2">
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                        Hoja de Ruta ({playbook.roadmap.length})
+                      </div>
+                      {playbook.roadmap.length === 0 ? (
+                        <p className="text-xs text-slate-500 italic">Sin hitos cargados.</p>
+                      ) : (
+                        <div className="space-y-2">
+                          {playbook.roadmap.map((m) => {
+                            const st = roadmapStatusMeta(m.status);
+                            return (
+                              <div
+                                key={m.id || m.title}
+                                className="rounded-xl bg-slate-800/30 border border-slate-800 p-3 flex items-start justify-between gap-3"
+                              >
+                                <div className="min-w-0">
+                                  <div className={`text-xs font-semibold ${m.status === 'done' ? 'text-slate-400 line-through' : 'text-white'}`}>
+                                    {m.title}
+                                  </div>
+                                  {m.notes && (
+                                    <p className="text-[11px] text-slate-400 mt-0.5">{m.notes}</p>
+                                  )}
+                                </div>
+                                <div className="flex items-center gap-2 shrink-0">
+                                  {m.target_date && (
+                                    <span className="text-[11px] font-mono text-slate-400">{m.target_date}</span>
+                                  )}
+                                  <span className={`text-[10px] px-2 py-0.5 rounded-full font-semibold border ${st.badgeClass}`}>
+                                    {st.label}
+                                  </span>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
         </>
       )}
 
@@ -977,6 +1116,25 @@ export default function StrategyView({ reloadToken = 0 }) {
           assets={assets}
           onClose={() => setReservationModalState(null)}
           onSaved={loadData}
+        />
+      )}
+
+      {showPlaybookModal && (
+        <PlaybookModal
+          playbook={playbook}
+          onClose={() => setShowPlaybookModal(false)}
+          onSaved={loadData}
+        />
+      )}
+
+      {showSnapshotModal && (
+        <SnapshotExportModal
+          base={base}
+          rateType={rateType}
+          profileId={profile?.id || null}
+          excludeTactical={excludeTactical}
+          includeDiscarded={includeDiscarded}
+          onClose={() => setShowSnapshotModal(false)}
         />
       )}
     </div>

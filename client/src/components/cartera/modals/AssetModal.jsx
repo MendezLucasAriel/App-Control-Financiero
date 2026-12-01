@@ -12,6 +12,7 @@ import {
 import {
   ASSET_CLASSES,
   CALLS,
+  CONVICTION_TIERS,
   PRICE_SOURCE_LABELS,
   VALUATION_SIGNAL_LABELS,
   REGIME_LABELS,
@@ -74,6 +75,8 @@ export default function AssetModal({ asset, categories = [], onClose, onSaved })
   const [description, setDescription] = useState(asset.description || '');
   const [myCall, setMyCall] = useState(asset.my_call || '');
   const [myThesis, setMyThesis] = useState(asset.my_thesis || '');
+  const [convictionTier, setConvictionTier] = useState(asset.conviction_tier || '');
+  const [exitRule, setExitRule] = useState(asset.exit_rule || '');
   const [notes, setNotes] = useState(asset.notes || '');
   const [isActive, setIsActive] = useState(Boolean(asset.is_active));
 
@@ -448,6 +451,8 @@ export default function AssetModal({ asset, categories = [], onClose, onSaved })
         description: description.trim() || null,
         my_call: myCall || null,
         my_thesis: myThesis.trim() || null,
+        conviction_tier: convictionTier || null,
+        exit_rule: exitRule.trim() || null,
         notes: notes.trim() || null,
         is_active: isActive ? 1 : 0,
         ...(assetClass === 'etf' ? { sector_weights: sectorWeightsPayload } : {})
@@ -808,6 +813,34 @@ export default function AssetModal({ asset, categories = [], onClose, onSaved })
               )}
             </div>
           </Field>
+
+          <Field label="Nivel de convicción" hint="Ortogonal a Tu Call">
+            <select
+              value={convictionTier}
+              onChange={(e) => setConvictionTier(e.target.value)}
+              className={inputClass}
+            >
+              <option value="">Sin definir</option>
+              {CONVICTION_TIERS.map((t) => (
+                <option key={t.value} value={t.value}>
+                  {t.label}
+                </option>
+              ))}
+            </select>
+          </Field>
+
+          <div className="sm:col-span-2">
+            <Field label="Regla de salida / recorte" hint="Criterio objetivo para reducir o cerrar la posición">
+              <input
+                type="text"
+                value={exitRule}
+                onChange={(e) => setExitRule(e.target.value)}
+                className={inputClass}
+                placeholder="Ej. Recortar si supera 15% de cartera o si el ROIC cae por debajo del 18%"
+                maxLength={1000}
+              />
+            </Field>
+          </div>
 
           <div className="sm:col-span-2">
             <Field label="Descripción de la empresa / activo">

@@ -616,3 +616,23 @@ export async function fetchCarteraCashReservations() {
 export const createCarteraCashReservation = (data) => sendJson('POST', `${API_BASE}/cartera/strategy/reservations`, data);
 export const updateCarteraCashReservation = (id, data) => sendJson('PUT', `${API_BASE}/cartera/strategy/reservations/${id}`, data);
 export const deleteCarteraCashReservation = (id) => sendJson('DELETE', `${API_BASE}/cartera/strategy/reservations/${id}`);
+
+// --- Cartera C6-E3: Playbook & Snapshot Exporter ---
+export async function fetchCarteraPlaybook() {
+  const res = await fetch(`${API_BASE}/cartera/strategy/playbook`);
+  return res.json();
+}
+export const updateCarteraPlaybook = (data) => sendJson('PUT', `${API_BASE}/cartera/strategy/playbook`, data);
+
+export async function fetchCarteraSnapshot(params = {}) {
+  const qs = new URLSearchParams();
+  if (params.base) qs.set('base', params.base);
+  if (params.rate_type) qs.set('rate_type', params.rate_type);
+  if (params.profile_id) qs.set('profile_id', String(params.profile_id));
+  if (params.exclude_tactical) qs.set('exclude_tactical', '1');
+  if (params.include_discarded) qs.set('include_discarded', '1');
+  if (params.include_amounts) qs.set('include_amounts', '1');
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  const res = await fetch(`${API_BASE}/cartera/portfolio/snapshot${suffix}`);
+  return res.json();
+}

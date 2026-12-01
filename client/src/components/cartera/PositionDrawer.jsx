@@ -7,7 +7,7 @@ import {
   formatDate
 } from '../../utils/format';
 import { amountColor, ErrorBox, inputClass, secondaryButtonClass } from '../common/ui';
-import { assetClassLabel, DEFAULT_CATEGORY_COLOR } from './labels';
+import { assetClassLabel, convictionMeta, DEFAULT_CATEGORY_COLOR } from './labels';
 import { CallBadge, PriceCell } from './MetricCells';
 import {
   fetchCarteraTrades,
@@ -95,6 +95,14 @@ export default function PositionDrawer({
                   {row.category.name}
                 </span>
               )}
+              {(() => {
+                const cm = convictionMeta(row.conviction_tier);
+                return cm ? (
+                  <span className={`text-xs px-2 py-0.5 rounded-md font-semibold border ${cm.badgeClass}`}>
+                    {cm.label}
+                  </span>
+                ) : null;
+              })()}
             </div>
             <p className="text-sm text-slate-400 mt-1 truncate">{row.name}</p>
           </div>
@@ -171,6 +179,16 @@ export default function PositionDrawer({
                 Tesis de inversión
               </div>
               <p className="text-xs text-slate-400 whitespace-pre-line leading-relaxed">{row.my_thesis}</p>
+            </div>
+          )}
+
+          {row.exit_rule && (
+            <div className="bg-amber-500/5 border border-amber-500/25 rounded-xl p-3.5 space-y-1">
+              <div className="text-xs font-semibold text-amber-300 flex items-center gap-1.5">
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
+                Regla de salida / recorte
+              </div>
+              <p className="text-xs text-amber-100/80 whitespace-pre-line leading-relaxed">{row.exit_rule}</p>
             </div>
           )}
 

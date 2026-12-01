@@ -22,7 +22,7 @@ import {
   formatQuantity,
   formatPct
 } from '../../utils/format';
-import { assetClassLabel, DEFAULT_CATEGORY_COLOR } from './labels';
+import { assetClassLabel, convictionMeta, DEFAULT_CATEGORY_COLOR } from './labels';
 import {
   CallBadge,
   PriceCell,
@@ -457,6 +457,17 @@ export default function PositionsView({ reloadToken = 0 }) {
                               <td className="px-4 py-3">
                                 <div className="flex items-center gap-2">
                                   <span className="font-mono font-bold text-white">{sp.ticker}</span>
+                                  {(() => {
+                                    const cm = convictionMeta(row.conviction_tier);
+                                    return cm ? (
+                                      <span
+                                        className={`text-[10px] px-1.5 py-0.5 rounded font-semibold border ${cm.badgeClass}`}
+                                        title={cm.label}
+                                      >
+                                        {cm.shortLabel}
+                                      </span>
+                                    ) : null;
+                                  })()}
                                   <span className="text-xs text-slate-300 truncate max-w-[200px]">{row.name}</span>
                                   {sp.price_missing && (
                                     <span
@@ -696,6 +707,17 @@ export default function PositionsView({ reloadToken = 0 }) {
                             <td className="px-4 py-3">
                               <div className="flex items-center gap-2">
                                 <span className="font-mono font-bold text-white">{row.ticker}</span>
+                                {(() => {
+                                  const cm = convictionMeta(row.conviction_tier);
+                                  return cm ? (
+                                    <span
+                                      className={`text-[10px] px-1.5 py-0.5 rounded font-semibold border ${cm.badgeClass}`}
+                                      title={cm.label}
+                                    >
+                                      {cm.shortLabel}
+                                    </span>
+                                  ) : null;
+                                })()}
                                 <span className="text-xs text-slate-300 truncate max-w-[200px]">{row.name}</span>
                               </div>
                               {totalBuys >= 2 && (
