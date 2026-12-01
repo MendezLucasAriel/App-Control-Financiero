@@ -527,6 +527,26 @@ export async function fetchCarteraLlmFramework() {
 }
 export const updateCarteraLlmFramework = (data) => sendJson('PUT', `${API_BASE}/cartera/llm/framework`, data);
 
+// ---------------- Cartera: Portfolio y Custodia de Terceros (C6-E1) ----------------
+export async function fetchCarteraPortfolio(params = {}) {
+  const res = await fetch(`${API_BASE}/cartera/portfolio${buildQuery(params)}`);
+  return res.json();
+}
+export async function fetchCustodyGroups() {
+  const res = await fetch(`${API_BASE}/cartera/custody/groups`);
+  return res.json();
+}
+export const createCustodyGroup = (data) => sendJson('POST', `${API_BASE}/cartera/custody/groups`, data);
+export const updateCustodyGroup = (id, data) => sendJson('PUT', `${API_BASE}/cartera/custody/groups/${id}`, data);
+export const deleteCustodyGroup = (id) => sendJson('DELETE', `${API_BASE}/cartera/custody/groups/${id}`);
+export async function fetchCustodyExclusions() {
+  const res = await fetch(`${API_BASE}/cartera/custody/exclusions`);
+  return res.json();
+}
+export const upsertCustodyExclusion = (data) => sendJson('PUT', `${API_BASE}/cartera/custody/exclusions`, data);
+export const deleteCustodyExclusion = (listingId, accountId) =>
+  sendJson('DELETE', `${API_BASE}/cartera/custody/exclusions/${listingId}/${accountId}`);
+
 // ---------------- Runway de Emergencia ----------------
 export async function fetchRunway(params = {}) {
   const searchParams = new URLSearchParams();

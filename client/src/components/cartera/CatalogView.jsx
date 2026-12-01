@@ -224,7 +224,7 @@ export default function CatalogView({ reloadToken = 0 }) {
                 <th className="px-4 py-3 font-semibold text-right">ROIC</th>
                 <th className="px-4 py-3 font-semibold text-right">FCF yield</th>
                 <th className="px-4 py-3 font-semibold text-center">Watchlists</th>
-                <th className="px-4 py-3 font-semibold text-right">Acciones</th>
+                <th className="px-3 py-3 font-semibold text-right sticky right-0 bg-slate-800/95 backdrop-blur-xs">Acciones</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60">
@@ -450,7 +450,7 @@ export default function CatalogView({ reloadToken = 0 }) {
                       {asset.watchlists?.length ?? 0}
                     </td>
 
-                    <td className="px-4 py-3 text-right whitespace-nowrap">
+                    <td className="px-3 py-3 text-right whitespace-nowrap sticky right-0 bg-slate-900/95 backdrop-blur-xs">
                       <button
                         type="button"
                         onClick={() => setEditingAsset(asset)}

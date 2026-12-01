@@ -145,7 +145,7 @@ export default function App() {
       />
 
       {/* Main Container */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+      <main className={`flex-1 ${activeTab === 'cartera' ? 'max-w-[1600px]' : 'max-w-7xl'} w-full mx-auto px-4 sm:px-6 lg:px-8 py-6`}>
         {activeTab === 'dashboard' && (
           <DashboardView
             analytics={analytics}

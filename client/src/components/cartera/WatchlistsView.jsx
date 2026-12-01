@@ -7,10 +7,14 @@ import {
 } from '../common/ui';
 import {
   assetClassLabel,
-  callLabel,
-  callClass,
   DEFAULT_CATEGORY_COLOR
 } from './labels';
+import {
+  PriceCell,
+  CallBadge,
+  MarketMetricsHeader,
+  MarketMetricsCells
+} from './MetricCells';
 import {
   fetchWatchlists,
   fetchWatchlistItems,
@@ -289,11 +293,13 @@ export default function WatchlistsView({ reloadToken = 0 }) {
                 <th className="px-4 py-3 font-semibold">Ticker</th>
                 <th className="px-4 py-3 font-semibold">Nombre</th>
                 <th className="px-4 py-3 font-semibold">Clase</th>
+                <th className="px-4 py-3 font-semibold text-right">Precio</th>
                 <th className="px-4 py-3 font-semibold">Categoría</th>
                 <th className="px-4 py-3 font-semibold">Call</th>
+                <MarketMetricsHeader />
                 <th className="px-4 py-3 font-semibold">Watchlists</th>
                 <th className="px-4 py-3 font-semibold min-w-[200px]">Nota</th>
-                <th className="px-4 py-3 font-semibold text-right w-16">Acción</th>
+                <th className="px-3 py-3 font-semibold text-right w-14 sticky right-0 bg-slate-800/95 backdrop-blur-xs">Acción</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60">
@@ -345,6 +351,11 @@ export default function WatchlistsView({ reloadToken = 0 }) {
                       {assetClassLabel(asset.asset_class)}
                     </td>
 
+                    {/* Precio */}
+                    <td className="px-4 py-3 text-right whitespace-nowrap">
+                      <PriceCell price={asset.price} />
+                    </td>
+
                     {/* Categoría */}
                     <td className="px-4 py-3 whitespace-nowrap">
                       {asset.category ? (
@@ -367,14 +378,11 @@ export default function WatchlistsView({ reloadToken = 0 }) {
 
                     {/* Call */}
                     <td className="px-4 py-3 whitespace-nowrap">
-                      <span
-                        className={`text-xs font-semibold ${callClass(
-                          asset.my_call
-                        )}`}
-                      >
-                        {callLabel(asset.my_call)}
-                      </span>
+                      <CallBadge myCall={asset.my_call} suggestion={asset.llm_suggestion} />
                     </td>
+
+                    {/* Métricas de mercado */}
+                    <MarketMetricsCells fundamentals={asset.fundamentals} />
 
                     {/* Watchlists chips */}
                     <td className="px-4 py-3">
@@ -483,7 +491,7 @@ export default function WatchlistsView({ reloadToken = 0 }) {
                     </td>
 
                     {/* Botón X para remover */}
-                    <td className="px-4 py-3 text-right whitespace-nowrap">
+                    <td className="px-3 py-3 text-right whitespace-nowrap sticky right-0 bg-slate-900/95 backdrop-blur-xs">
                       {removeWlId ? (
                         <button
                           type="button"

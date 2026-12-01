@@ -57,6 +57,16 @@ export default function NetWorthStrip({ refreshKey, onNavigate }) {
             ARS {formatMoney(netWorth.subtotal_ars, 'ARS')} · USD {formatMoney(netWorth.subtotal_usd, 'USD')}
             {netWorth.rate && ` · ${rateTypeLabel(rateType)} ${formatMoney(netWorth.rate.ars_per_usd, 'ARS')}`}
           </p>
+          {netWorth.third_party_total > 0 && (
+            <p className="text-[11px] text-amber-300/90 mt-0.5">
+              Total en cuentas: {netWorth.gross_total_custodied !== null && netWorth.gross_total_custodied !== undefined
+                ? formatMoney(netWorth.gross_total_custodied, 'USD')
+                : '—'} · En custodia: {formatMoney(netWorth.third_party_total, 'USD')}
+              {Array.isArray(netWorth.third_party_by_group) && netWorth.third_party_by_group.length > 0 && (
+                <> ({netWorth.third_party_by_group.map((g) => `${g.name} ${formatMoney(g.value_base, 'USD')}`).join(' · ')})</>
+              )}
+            </p>
+          )}
         </div>
       </div>
 
