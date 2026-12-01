@@ -3,7 +3,7 @@
 > **⚠️ PROTOCOLO OBLIGATORIO DE MANTENIMIENTO PARA LA IA (Antigravity):**
 > Este documento es la fuente de verdad arquitectónica del proyecto. Cada vez que desarrollemos o modifiquemos una funcionalidad, agreguemos endpoints, creemos componentes o alteremos el esquema de base de datos, **la IA DEBE actualizar este archivo** para mantener sincronizado el mapa de navegación rápido y evitar inspecciones de carpetas innecesarias o pérdida de contexto entre sesiones.
 >
-> *Última actualización: 2026-12-01 (Cartera C6 Etapa 1: `carteraPortfolio` por broker con Cash al pie, custodia de terceros por persona `cartera_custody_groups`/`cartera_position_exclusions`, doble línea en `NetWorthStrip`, métricas DCA del ciclo actual en `positions.js`, pestaña `Posiciones`, `PositionDrawer`, `CustodyGroupsModal`, `MetricCells` en Posiciones/Watchlists y layout ancho `max-w-[1600px]` en Cartera)*
+> *Última actualización: 2026-12-01 (Cartera C6 Etapa 2: motor Core-Satellite `carteraStrategy.js` + `/api/cartera/strategy`, árbol 2 niveles en `cartera_categories`, perfiles comparables `cartera_strategy_profiles`/`cartera_strategy_targets`, reservas virtuales `cartera_cash_reservations`, look-through sectorial ETF `sector_weights_json`, pestaña `Estrategia` por defecto, `StrategyProfileModal`, `CashReservationModal`, `CategoriesModal` 2 niveles y agrupación `Por Bloque Estratégico` en `Posiciones`)*
 
 ---
 
@@ -95,6 +95,8 @@ Control-Financiero-AntiGravity/
 │   │   ├── carteraPortfolio.test.js # Tests de integración HTTP de `/api/cartera/portfolio`, cash_by_account, DCA y cotizaciones
 │   │   ├── carteraCustody.js       # Endpoints REST CRUD de grupos de custodia de terceros y exclusiones por posición (`/api/cartera/custody`) (C6-E1)
 │   │   ├── carteraCustody.test.js  # Tests de integración HTTP de custodia de terceros, exclusiones y doble línea en `/api/accounts/net-worth`
+│   │   ├── carteraStrategy.js      # Endpoints REST de Estrategia Core-Satellite (`/api/cartera/strategy`: overview, perfiles comparables, bandas, init-template y reservas virtuales de cash) (C6-E2)
+│   │   ├── carteraStrategy.test.js # Tests de integración HTTP de categorías 2 niveles, perfiles, bandas, look-through ETF y reservas de cash (C6-E2)
 │   │   ├── carteraImport.js        # Endpoints REST de importación de extractos (preview, confirmación atómica con auto-registro de activos y plataforma preferida, lotes y deshecho de IBKR Flex Query)
 │   │   ├── carteraImport.test.js   # Tests de integración HTTP de importación de operaciones IBKR y auto-registro en catálogo
 │   │   ├── carteraLlm.js           # Endpoints REST de auditoría IA de 3 pasadas (/analyze, /suggestions, /decision, /framework)
@@ -117,6 +119,8 @@ Control-Financiero-AntiGravity/
 │   │   ├── carteraFundamentals.test.js # Tests unitarios de cálculo de fundamentales, valuación DCF y múltiplos
 │   │   ├── carteraPortfolio.js     # Lógica pura de agregación de cartera: consolidación propia vs custodia de terceros, `cash_by_account`, `avg_price_base`, pesos por broker y consolidados y métricas DCA (C6-E1)
 │   │   ├── carteraPortfolio.test.js # Tests unitarios de agregación de cartera, `cash_by_account`, pesos por broker y custodia de terceros
+│   │   ├── carteraStrategy.js      # Motor puro Core-Satellite: evaluación de estados con margen ±m, tabla maestra, sub-distribución base 100%, Cash Libre/Reservado, doble tope individual y doble exposición sectorial (C6-E2)
+│   │   ├── carteraStrategy.test.js # Tests unitarios del motor Core-Satellite, estados ±m, tácticos/descartados, reservas y concentraciones (C6-E2)
 │   │   ├── carteraImport.js        # Orquestador del importador de cartera: deduplicación, auto-registro automático de activos y cotizaciones desde IBKR Flex Query con vinculación de plataforma preferida (default_account_id), resolución de cuentas/listings y confirmación/deshecho transaccional de lotes
 │   │   ├── carteraQueue.js         # Cola persistente de consultas a Alpha Vantage (budget diario, reintentos y procesamiento asíncrono)
 │   │   ├── carteraQueries.js       # Consultas SQL optimizadas y lecturas de activos, listings, categorías y watchlists
@@ -232,17 +236,20 @@ Control-Financiero-AntiGravity/
         │   │       └── GoalHistoryModal.jsx    # Historial auditable de movimientos del objetivo con badges semánticos
         │   ├── cartera/            # Nuevo módulo integral de Cartera (C1–C6)
         │   │   ├── labels.js       # Constantes y etiquetas de clases de activos, monedas, calls, colores, proveedores, regímenes de DCF, lentes primarias, recomendaciones de IA y disclaimers
-        │   │   ├── CarteraView.jsx # Vista contenedora con sub-pestañas (Posiciones, Catálogo, Watchlists y Operaciones), refresco con TTL 15m y barra de estado de rotación
+        │   │   ├── CarteraView.jsx # Vista contenedora con 5 sub-pestañas definitivas (Estrategia, Posiciones, Catálogo, Watchlists y Operaciones), refresco con TTL 15m y barra de estado de rotación
+        │   │   ├── StrategyView.jsx # Vista principal de Estrategia Core-Satellite (C6-E2): perfiles comparables, Tabla Maestra con margen ±m, sub-distribución interna base 100%, Cash Libre/Reservado, doble tope individual y doble exposición sectorial
         │   │   ├── MetricCells.jsx # Celdas compartidas de precio, call, barra de consenso y métricas fundamentales (`MarketMetricsHeader` / `MarketMetricsCells`) usadas en Posiciones y Watchlists (C6-E1)
-        │   │   ├── PositionsView.jsx # Vista de Posiciones (C6-E1): agrupación por Cuenta/Broker (con fila fija Cash al pie) o Clase, lente Financiera vs Fundamental, PPP unitario + Costo, subtítulo DCA y sección auditable de custodia de terceros
+        │   │   ├── PositionsView.jsx # Vista de Posiciones (C6-E1/E2): agrupación por Bloque Estratégico, Cuenta/Broker (con fila fija Cash al pie) o Clase, lente Financiera vs Fundamental, PPP unitario + Costo, subtítulo DCA y sección auditable de custodia de terceros
         │   │   ├── PositionDrawer.jsx # Panel lateral de detalle de posición consolidada: KPIs, desglose por broker, ciclo DCA actual, asignación de custodia e historial reciente de trades (C6-E1)
         │   │   ├── CatalogView.jsx # Catálogo de activos con buscador, filtros, calls, columna Call IA (recomendación y estrés), Señal DCF (lente primaria y gap de expectativas), disclaimer legal y botón Marco IA
         │   │   ├── WatchlistsView.jsx # Gestor interactivo de listas de seguimiento con métricas de mercado (`MetricCells`), notas inline por activo y accesos rápidos
         │   │   ├── OperationsView.jsx # Vista de operaciones (trades) con filtros por activo/cuenta y acciones de carga, edición y borrado
         │   │   └── modals/         # Modales de operaciones de cartera
         │   │       ├── AssetSearchModal.jsx # Buscador en vivo de activos con autocompletado externo o alta manual, selector de plataforma preferida en Paso 2 y nombre limpio de plataforma (acc.name)
-        │   │       ├── AssetModal.jsx       # Alta y edición integral: tesis, calls, categoría, notas, pestaña Mercado con insignias de régimen y lente primaria, pestaña IA con DCF Base vs Estresado, Reverse DCF expectativas, tesis Bull/Bear, 3 riesgos de ruina, acordeón <think> y botones Adoptar/Descartar
-        │   │       ├── CategoriesModal.jsx  # Gestión completa de categorías de cartera (nombre y color HEX)
+        │   │       ├── AssetModal.jsx       # Alta y edición integral: tesis, calls, bloque jerárquico, look-through sectorial ETF, notas, pestaña Mercado con insignias de régimen y lente primaria, pestaña IA con DCF Base vs Estresado, Reverse DCF expectativas, tesis Bull/Bear, 3 riesgos de ruina, acordeón <think> y botones Adoptar/Descartar
+        │   │       ├── CategoriesModal.jsx  # Gestión de bloques Nivel 1 (rol estratégico) y sub-bloques Nivel 2 con color HEX (C6-E2)
+        │   │       ├── StrategyProfileModal.jsx # Alta/edición de perfiles de estrategia, margen ±m, topes individuales, banda de cash y tabla de bandas objetivo (C6-E2)
+        │   │       ├── CashReservationModal.jsx # Alta/edición de reservas virtuales de cash por broker hacia un bloque o activo destino (C6-E2)
         │   │       ├── CustodyGroupsModal.jsx # Gestión CRUD de personas/grupos de custodia de terceros (ej. Juli, Luna) (C6-E1)
         │   │       ├── AddToWatchlistModal.jsx # Vinculación de activos a listas de seguimiento con notas
         │   │       ├── TradeModal.jsx       # Alta y edición de operaciones (compra/venta) con tenencia en tiempo real, preselección de plataforma y nombre limpio de plataforma (acc.name)
