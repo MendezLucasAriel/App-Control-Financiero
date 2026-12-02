@@ -914,7 +914,7 @@ export default function PerformanceView({ reloadToken = 0 }) {
           </div>
         )}
 
-        {/* Row 2: Unified 15 Ranges + Granularity */}
+        {/* Row 2: Unified 15 Ranges */}
         <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2.5 border-t border-slate-800/80">
           <div className="flex flex-wrap items-center gap-1">
             {SHORT_RANGE_OPTIONS.map((r) => (
@@ -949,25 +949,9 @@ export default function PerformanceView({ reloadToken = 0 }) {
             ))}
           </div>
 
-          <div className="flex items-center gap-2">
-            <span className="text-xs text-slate-500 hidden sm:inline">Granularidad:</span>
-            <div className="inline-flex bg-slate-950 border border-slate-800 rounded-lg p-0.5">
-              {GRANULARITY_OPTIONS.map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => setGranularity(opt.value)}
-                  className={`px-2.5 py-1 text-xs rounded-md transition font-medium ${
-                    granularity === opt.value
-                      ? 'bg-slate-800 text-white'
-                      : 'text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
+          <span className="text-[11px] text-slate-500">
+            Rango compartido entre Gráfico, Drawdown y Matriz de Correlación
+          </span>
         </div>
       </div>
 
@@ -1254,12 +1238,33 @@ export default function PerformanceView({ reloadToken = 0 }) {
                 )}
               </div>
 
-              {data?.effective_granularity && (
-                <span className="text-[11px] text-slate-500">
-                  Resolución: {GRANULARITY_LABELS[data.effective_granularity] || data.effective_granularity}
-                  {granularity === 'auto' ? ' (Auto)' : ''} · TWR calculado en base diaria
-                </span>
-              )}
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-slate-500 hidden sm:inline">Granularidad:</span>
+                  <div className="inline-flex bg-slate-950 border border-slate-800 rounded-lg p-0.5">
+                    {GRANULARITY_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => setGranularity(opt.value)}
+                        className={`px-2.5 py-1 text-xs rounded-md transition font-medium ${
+                          granularity === opt.value
+                            ? 'bg-slate-800 text-white'
+                            : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {data?.effective_granularity && (
+                  <span className="text-[11px] text-slate-500 hidden xl:inline">
+                    {GRANULARITY_LABELS[data.effective_granularity] || data.effective_granularity}
+                    {granularity === 'auto' ? ' (Auto)' : ''} · TWR diario
+                  </span>
+                )}
+              </div>
             </div>
 
             {/* Period Summary Strip */}
@@ -1689,7 +1694,6 @@ export default function PerformanceView({ reloadToken = 0 }) {
             rateType={rateType}
             benchmark={benchmark}
             range={range}
-            granularity={granularity}
             accountFilter={accountFilter}
             categoryFilter={categoryFilter}
             globalSourceKey={globalSourceKey}

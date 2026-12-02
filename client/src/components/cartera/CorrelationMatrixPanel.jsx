@@ -25,12 +25,26 @@ import {
 import AssetSelectionDrawer from './AssetSelectionDrawer';
 
 const SHORT_FLOOR_RANGES = new Set(['1s', '2s', 'MTD', '1m']);
+const MONTHLY_DISALLOWED_WINDOWS = new Set(['3m', '6m', 'YTD']);
+
+const FREQUENCY_OPTIONS = [
+  { value: 'auto', label: 'Auto' },
+  { value: 'daily', label: 'Diario' },
+  { value: 'weekly', label: 'Semanal' },
+  { value: 'monthly', label: 'Mensual' }
+];
 
 const FREQUENCY_LABELS = {
   daily: 'Diario',
   weekly: 'Semanal',
   monthly: 'Mensual'
 };
+
+function recommendedFreqForWindow(win) {
+  if (win === '3m') return 'daily';
+  if (win === '6m' || win === 'YTD' || win === '1a' || win === '2a' || win === '3a') return 'weekly';
+  return 'monthly';
+}
 
 function mapGlobalRangeToCorrelationWindow(range) {
   if (SHORT_FLOOR_RANGES.has(range)) return '3m';
@@ -140,7 +154,6 @@ export default function CorrelationMatrixPanel({
   rateType = 'ccl',
   benchmark = 'SP500',
   range = '1a',
-  granularity = 'auto',
   accountFilter = '',
   categoryFilter = '',
   globalSourceKey = 'all',
@@ -158,6 +171,7 @@ export default function CorrelationMatrixPanel({
 }) {
   // E10: Default to 'assets' so users immediately see asset-level correlation even without strategic blocks assigned
   const [mode, setMode] = useState('assets'); // 'assets' | 'blocks'
+  const [frequency, setFrequency] = useState('auto'); // 'auto' | 'daily' | 'weekly' | 'monthly'
   const [includeBenchmark, setIncludeBenchmark] = useState(true);
 
   // Optional universe decoupling (only in mode === 'assets'):
@@ -218,7 +232,7 @@ export default function CorrelationMatrixPanel({
         rate_type: rateType,
         mode,
         window: effectiveWindow,
-        frequency: granularity,
+        frequency,
         benchmark,
         include_benchmark: includeBenchmark
       };
@@ -278,7 +292,7 @@ export default function CorrelationMatrixPanel({
     rateType,
     mode,
     effectiveWindow,
-    granularity,
+    frequency,
     benchmark,
     includeBenchmark,
     accountFilter,
@@ -402,7 +416,7 @@ export default function CorrelationMatrixPanel({
       const matchExisting = savedSets.find(
         (s) => s.name.trim().toLowerCase() === cleanName.toLowerCase()
       );
-      const effectiveFreq = data?.frequency || (granularity === 'auto' ? 'weekly' : granularity);
+      const effectiveFreq = data?.frequency || (frequency === 'auto' ? recommendedFreqForWindow(effectiveWindow) : frequency);
       const payload = {
         name: cleanName,
         asset_ids: customAssetIds,
@@ -458,8 +472,9 @@ export default function CorrelationMatrixPanel({
   const topCorrelated = data?.top_correlated || [];
   const topDiversifiers = data?.top_diversifiers || [];
   const compactMode = entities.length > 10;
-  const effectiveFreqLabel = FREQUENCY_LABELS[data?.frequency] || FREQUENCY_LABELS[granularity] || 'Semanal';
-  const monthlyClamped = granularity === 'monthly' && data?.monthly_allowed === false;
+  const monthlyAllowed = !MONTHLY_DISALLOWED_WINDOWS.has(effectiveWindow);
+  const effectiveFreqLabel = FREQUENCY_LABELS[data?.frequency] || FREQUENCY_LABELS[frequency === 'auto' ? recommendedFreqForWindow(effectiveWindow) : frequency] || 'Semanal';
+  const monthlyClamped = frequency === 'monthly' && !monthlyAllowed;
 
   // Active inspected pair (hover takes precedence over pinned, else first top_correlated)
   const inspectedPair = useMemo(() => {
@@ -514,7 +529,7 @@ export default function CorrelationMatrixPanel({
               )}
               <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-slate-800/80 border border-slate-700/80 text-slate-300 font-normal">
                 {effectiveFreqLabel}
-                {granularity === 'auto' ? ' (Auto)' : monthlyClamped ? ' (ajustada <1a)' : ''}
+                {frequency === 'auto' ? ' (Auto)' : monthlyClamped ? ' (ajustada <1a)' : ''}
               </span>
               {isFloorClamped && (
                 <span
@@ -539,7 +554,39 @@ export default function CorrelationMatrixPanel({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="inline-flex bg-slate-950 border border-slate-800 rounded-lg p-0.5" title="Frecuencia de retornos para la matriz de correlación">
+            {FREQUENCY_OPTIONS.map((opt) => {
+              const disabled = opt.value === 'monthly' && !monthlyAllowed;
+              const active = frequency === opt.value;
+              const recLabel = FREQUENCY_LABELS[recommendedFreqForWindow(effectiveWindow)] || 'Semanal';
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => !disabled && setFrequency(opt.value)}
+                  title={
+                    disabled
+                      ? 'Mensual requiere una ventana de al menos 1 año (1a..DTD)'
+                      : opt.value === 'auto'
+                        ? `Auto (usa ${recLabel} para ${effectiveWindow})`
+                        : opt.label
+                  }
+                  className={`px-2 py-1 text-xs rounded-md transition font-medium ${
+                    active
+                      ? 'bg-slate-800 text-white'
+                      : disabled
+                        ? 'text-slate-600 cursor-not-allowed'
+                        : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+
           <SegmentedControl
             value={mode}
             onChange={(nextMode) => {
@@ -915,7 +962,7 @@ export default function CorrelationMatrixPanel({
       {/* Contextual Methodology Note */}
       <div className="flex items-start gap-2 text-[11px] text-slate-400 bg-slate-950/60 border border-slate-800/80 rounded-xl px-3.5 py-2">
         <Info className="w-3.5 h-3.5 text-indigo-400 shrink-0 mt-0.5" />
-        <span>{methodologyNoteForFrequency(data?.frequency || (granularity === 'auto' ? 'weekly' : granularity))}</span>
+        <span>{methodologyNoteForFrequency(data?.frequency || (frequency === 'auto' ? recommendedFreqForWindow(effectiveWindow) : frequency))}</span>
       </div>
     </div>
   );
