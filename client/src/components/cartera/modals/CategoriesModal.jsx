@@ -322,8 +322,12 @@ export default function CategoriesModal({ onClose, onSaved, initialTab = 'blocks
       if (roleRes.success) {
         const list = roleRes.data || [];
         setRoles(list);
-        if (list.length > 0 && !list.some((r) => r.slug === newRoleGroup)) {
-          setNewRoleGroup(list[0].slug);
+        if (list.length > 0) {
+          const activeRole = list.find((r) => r.slug === newRoleGroup) || list[0];
+          if (activeRole.slug !== newRoleGroup) {
+            setNewRoleGroup(activeRole.slug);
+          }
+          setNewColor((prev) => (prev === DEFAULT_CATEGORY_COLOR && activeRole.color ? activeRole.color : prev));
         }
       }
     } catch (err) {
@@ -371,8 +375,9 @@ export default function CategoriesModal({ onClose, onSaved, initialTab = 'blocks
       const res = await createCarteraCategory(payload);
       if (res.success) {
         setNewName('');
-        setNewColor(DEFAULT_CATEGORY_COLOR);
         setNewParentId('');
+        const roleColor = roles.find((r) => r.slug === newRoleGroup)?.color || DEFAULT_CATEGORY_COLOR;
+        setNewColor(roleColor);
         await loadAll();
       } else {
         setError(res.error || 'Error al crear el bloque.');
@@ -504,7 +509,17 @@ export default function CategoriesModal({ onClose, onSaved, initialTab = 'blocks
                 />
                 <select
                   value={newParentId}
-                  onChange={(e) => setNewParentId(e.target.value)}
+                  onChange={(e) => {
+                    const nextParentId = e.target.value;
+                    setNewParentId(nextParentId);
+                    if (nextParentId) {
+                      const parent = topBlocks.find((p) => String(p.id) === nextParentId);
+                      if (parent?.color) setNewColor(parent.color);
+                    } else {
+                      const role = roles.find((r) => r.slug === newRoleGroup);
+                      if (role?.color) setNewColor(role.color);
+                    }
+                  }}
                   className={`${compactFieldClass} w-44 shrink-0`}
                   title="Nivel jerárquico"
                 >
@@ -516,7 +531,12 @@ export default function CategoriesModal({ onClose, onSaved, initialTab = 'blocks
                 {!newParentId && (
                   <select
                     value={newRoleGroup}
-                    onChange={(e) => setNewRoleGroup(e.target.value)}
+                    onChange={(e) => {
+                      const nextSlug = e.target.value;
+                      setNewRoleGroup(nextSlug);
+                      const role = roles.find((r) => r.slug === nextSlug);
+                      if (role?.color) setNewColor(role.color);
+                    }}
                     className={`${compactFieldClass} w-36 shrink-0`}
                     title="Rol estratégico"
                   >
