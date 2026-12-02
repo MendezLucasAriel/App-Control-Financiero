@@ -45,6 +45,7 @@ import TradeModal from './modals/TradeModal';
 import IbkrImportModal from './modals/IbkrImportModal';
 import SnapshotExportModal from './modals/SnapshotExportModal';
 import DrawdownPanel from './DrawdownPanel';
+import CorrelationMatrixPanel from './CorrelationMatrixPanel';
 
 const SHORT_RANGE_OPTIONS = ['1s', '2s', 'MTD', '1m', '3m', '6m', 'YTD', '1a'];
 const LONG_RANGE_OPTIONS = ['2a', '3a', '5a', '7a', '10a', 'DTD', 'Todo'];
@@ -1311,6 +1312,18 @@ export default function PerformanceView({ reloadToken = 0 }) {
               onSelectEpisode={handleSelectEpisode}
             />
           )}
+
+          {/* Multi-Market Correlation Matrix Panel */}
+          <CorrelationMatrixPanel
+            base={base}
+            rateType={rateType}
+            benchmark={benchmark}
+            accountFilter={accountFilter}
+            categoryFilter={categoryFilter}
+            assets={assets}
+            openHoldings={topHoldings}
+            reloadToken={reloadToken}
+          />
 
           {/* Top Holdings Card (IBKR style with green vertical bar) */}
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">

@@ -685,3 +685,46 @@ export async function fetchCarteraPerformance(params = {}) {
 
 export const syncCarteraPerformance = (data = {}) =>
   sendJson('POST', `${API_BASE}/cartera/portfolio/performance/sync`, data);
+
+// --- Cartera C6-E9: Multi-Market Correlation Matrix & Saved Sets ---
+export async function fetchCarteraCorrelations(params = {}) {
+  const qs = new URLSearchParams();
+  if (params.base) qs.set('base', params.base);
+  if (params.rate_type) qs.set('rate_type', params.rate_type);
+  if (params.mode) qs.set('mode', params.mode);
+  if (params.window) qs.set('window', params.window);
+  if (params.frequency) qs.set('frequency', params.frequency);
+  if (params.benchmark) qs.set('benchmark', params.benchmark);
+  if (params.include_benchmark !== undefined) {
+    qs.set('include_benchmark', params.include_benchmark ? '1' : '0');
+  }
+  if (params.account_id) qs.set('account_id', String(params.account_id));
+  if (params.category_id) qs.set('category_id', String(params.category_id));
+  if (params.watchlist_id) qs.set('watchlist_id', String(params.watchlist_id));
+  if (params.set_id) qs.set('set_id', String(params.set_id));
+  if (Array.isArray(params.asset_ids) && params.asset_ids.length > 0) {
+    qs.set('asset_ids', params.asset_ids.join(','));
+  } else if (typeof params.asset_ids === 'string' && params.asset_ids.trim()) {
+    qs.set('asset_ids', params.asset_ids.trim());
+  }
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  const res = await fetch(`${API_BASE}/cartera/portfolio/correlations${suffix}`);
+  return res.json();
+}
+
+export const syncCarteraCorrelations = (data = {}) =>
+  sendJson('POST', `${API_BASE}/cartera/portfolio/correlations/sync`, data);
+
+export async function fetchCorrelationSets() {
+  const res = await fetch(`${API_BASE}/cartera/portfolio/correlation-sets`);
+  return res.json();
+}
+
+export const createCorrelationSet = (data) =>
+  sendJson('POST', `${API_BASE}/cartera/portfolio/correlation-sets`, data);
+
+export const updateCorrelationSet = (id, data) =>
+  sendJson('PUT', `${API_BASE}/cartera/portfolio/correlation-sets/${id}`, data);
+
+export const deleteCorrelationSet = (id) =>
+  sendJson('DELETE', `${API_BASE}/cartera/portfolio/correlation-sets/${id}`);
