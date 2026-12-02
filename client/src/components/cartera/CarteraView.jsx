@@ -8,6 +8,7 @@ import {
   retryCarteraQueue
 } from '../../services/api';
 import StrategyView from './StrategyView';
+import PerformanceView from './PerformanceView';
 import PositionsView from './PositionsView';
 import CatalogView from './CatalogView';
 import WatchlistsView from './WatchlistsView';
@@ -199,6 +200,7 @@ export default function CarteraView() {
             onChange={setView}
             options={[
               { value: 'strategy', label: 'Estrategia' },
+              { value: 'performance', label: 'Rendimiento' },
               { value: 'positions', label: 'Posiciones' },
               { value: 'catalog', label: 'Catálogo' },
               { value: 'watchlists', label: 'Watchlists' },
@@ -225,6 +227,7 @@ export default function CarteraView() {
       <WarningBox items={warnings} />
 
       {view === 'strategy' && <StrategyView reloadToken={reloadToken} />}
+      {view === 'performance' && <PerformanceView reloadToken={reloadToken} />}
       {view === 'positions' && <PositionsView reloadToken={reloadToken} />}
       {view === 'catalog' && <CatalogView reloadToken={reloadToken} />}
       {view === 'watchlists' && <WatchlistsView reloadToken={reloadToken} />}

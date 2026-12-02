@@ -1,0 +1,949 @@
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import {
+  ResponsiveContainer,
+  AreaChart,
+  Area,
+  ComposedChart,
+  Line,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ReferenceLine
+} from 'recharts';
+import {
+  AlertTriangle,
+  ArrowDownLeft,
+  ArrowUpRight,
+  BarChart3,
+  Check,
+  Info,
+  Layers,
+  Loader2,
+  Plus,
+  RotateCcw,
+  TrendingDown,
+  TrendingUp,
+  Wallet
+} from 'lucide-react';
+import {
+  SegmentedControl,
+  WarningBox,
+  ErrorBox,
+  primaryButtonClass,
+  secondaryButtonClass
+} from '../common/ui';
+import { formatMoney, formatPct, formatDate } from '../../utils/format';
+import {
+  fetchCarteraPerformance,
+  syncCarteraPerformance,
+  fetchAccounts,
+  fetchCarteraAssets
+} from '../../services/api';
+import TradeModal from './modals/TradeModal';
+import IbkrImportModal from './modals/IbkrImportModal';
+import SnapshotExportModal from './modals/SnapshotExportModal';
+
+const RANGE_OPTIONS = ['1s', '2s', 'MTD', '1m', '3m', '6m', 'YTD', '1a', 'Todo'];
+
+const GRANULARITY_OPTIONS = [
+  { value: 'auto', label: 'Auto' },
+  { value: 'daily', label: 'Diario' },
+  { value: 'weekly', label: 'Semanal' },
+  { value: 'monthly', label: 'Mensual' }
+];
+
+const GRANULARITY_LABELS = {
+  daily: 'Diario',
+  weekly: 'Semanal',
+  monthly: 'Mensual'
+};
+
+function formatAxisDate(isoDate, range) {
+  if (!isoDate || isoDate.length < 10) return isoDate || '';
+  const [y, m, d] = isoDate.split('-');
+  if (range === '1s' || range === '2s' || range === 'MTD' || range === '1m') {
+    return `${d}/${m}`;
+  }
+  return `${d}/${m}/${y.slice(2)}`;
+}
+
+function formatCompactMoney(val, base) {
+  if (val === null || val === undefined || !Number.isFinite(Number(val))) return '—';
+  const n = Number(val);
+  const prefix = base === 'ARS' ? '$' : 'US$';
+  const abs = Math.abs(n);
+  if (abs >= 1_000_000) return `${prefix}${(n / 1_000_000).toFixed(1)}M`;
+  if (abs >= 1_000) return `${prefix}${(n / 1_000).toFixed(1)}k`;
+  return `${prefix}${n.toFixed(0)}`;
+}
+
+function PerformanceTooltip({ active, payload, label, chartMode, base, benchmarkLabel }) {
+  if (!active || !payload || payload.length === 0) return null;
+  const pt = payload[0]?.payload;
+  if (!pt) return null;
+
+  const alpha = (pt.twr_pct != null && pt.benchmark_pct != null)
+    ? pt.twr_pct - pt.benchmark_pct
+    : null;
+
+  return (
+    <div className="bg-slate-950/95 border border-slate-700 rounded-xl p-3 shadow-xl text-xs space-y-1.5 min-w-[200px]">
+      <div className="text-slate-400 font-medium border-b border-slate-800 pb-1">
+        {formatDate(label)}
+      </div>
+
+      {chartMode === 'value' ? (
+        <>
+          <div className="flex items-center justify-between gap-4">
+            <span className="text-slate-400">Valor total</span>
+            <span className="text-white font-semibold tabular-nums">
+              {formatMoney(pt.value, base)}
+            </span>
+          </div>
+          {pt.positions_value != null && (
+            <div className="flex items-center justify-between gap-4">
+              <span className="text-slate-500">Posiciones</span>
+              <span className="text-slate-200 tabular-nums">
+                {formatMoney(pt.positions_value, base)}
+              </span>
+            </div>
+          )}
+          {pt.cash_value != null && pt.cash_value !== 0 && (
+            <div className="flex items-center justify-between gap-4">
+              <span className="text-slate-500">Efectivo</span>
+              <span className="text-slate-300 tabular-nums">
+                {formatMoney(pt.cash_value, base)}
+              </span>
+            </div>
+          )}
+          {pt.cash_flow != null && Math.abs(pt.cash_flow) > 0.001 && (
+            <div className="flex items-center justify-between gap-4 pt-1 border-t border-slate-800/80">
+              <span className="text-slate-400">Flujo externo</span>
+              <span className={pt.cash_flow > 0 ? 'text-emerald-400 tabular-nums' : 'text-rose-400 tabular-nums'}>
+                {pt.cash_flow > 0 ? '+' : ''}{formatMoney(pt.cash_flow, base)}
+              </span>
+            </div>
+          )}
+        </>
+      ) : (
+        <>
+          <div className="flex items-center justify-between gap-4">
+            <span className="text-slate-400">Tu cartera (TWR)</span>
+            <span className={`font-semibold tabular-nums ${pt.twr_pct >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+              {formatPct(pt.twr_pct)}
+            </span>
+          </div>
+          {pt.benchmark_pct != null && (
+            <div className="flex items-center justify-between gap-4">
+              <span className="text-violet-300">{benchmarkLabel}</span>
+              <span className="text-violet-300 font-medium tabular-nums">
+                {formatPct(pt.benchmark_pct)}
+              </span>
+            </div>
+          )}
+          {alpha != null && (
+            <div className="flex items-center justify-between gap-4">
+              <span className="text-slate-500">Diferencia</span>
+              <span className={`tabular-nums ${alpha >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                {formatPct(alpha)}
+              </span>
+            </div>
+          )}
+          <div className="flex items-center justify-between gap-4 pt-1 border-t border-slate-800/80">
+            <span className="text-slate-500">Valor total</span>
+            <span className="text-slate-200 tabular-nums">
+              {formatMoney(pt.value, base)}
+            </span>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+export default function PerformanceView({ reloadToken = 0 }) {
+  const [base, setBase] = useState('USD');
+  const [rateType, setRateType] = useState('ccl');
+  const [chartMode, setChartMode] = useState('twr');
+  const [range, setRange] = useState('1a');
+  const [granularity, setGranularity] = useState('auto');
+  const [benchmark, setBenchmark] = useState('SP500');
+
+  const [data, setData] = useState(null);
+  const [warnings, setWarnings] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+
+  const [syncing, setSyncing] = useState(false);
+  const [syncNotice, setSyncNotice] = useState(null);
+
+  // Quick-action modals state
+  const [accounts, setAccounts] = useState([]);
+  const [assets, setAssets] = useState([]);
+  const [showTradeModal, setShowTradeModal] = useState(false);
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [showSnapshotModal, setShowSnapshotModal] = useState(false);
+
+  const loadPerformance = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetchCarteraPerformance({
+        base,
+        rate_type: rateType,
+        range,
+        granularity,
+        benchmark
+      });
+      if (res?.success) {
+        setData(res.data);
+        setWarnings(res.warnings || []);
+      } else {
+        setError(res?.error || 'No se pudo cargar el rendimiento histórico.');
+      }
+    } catch (err) {
+      setError(err.message || 'Error de conexión al cargar rendimiento.');
+    } finally {
+      setLoading(false);
+    }
+  }, [base, rateType, range, granularity, benchmark]);
+
+  useEffect(() => {
+    loadPerformance();
+  }, [loadPerformance, reloadToken]);
+
+  const loadModalDependencies = useCallback(async () => {
+    try {
+      const [accRes, astRes] = await Promise.all([
+        fetchAccounts(false),
+        fetchCarteraAssets()
+      ]);
+      if (accRes?.success) setAccounts(accRes.data || []);
+      if (astRes?.success) setAssets(astRes.data || []);
+    } catch {
+      // Ignore secondary modal preload errors
+    }
+  }, []);
+
+  const handleOpenTrade = () => {
+    loadModalDependencies();
+    setShowTradeModal(true);
+  };
+
+  const handleOpenImport = () => {
+    loadModalDependencies();
+    setShowImportModal(true);
+  };
+
+  const handleSyncHistory = async () => {
+    setSyncing(true);
+    setSyncNotice(null);
+    try {
+      const res = await syncCarteraPerformance({ benchmark });
+      if (res?.success && res.data) {
+        const d = res.data;
+        const syncedCount = d.synced_symbols?.length || 0;
+        const skippedCount = d.skipped_symbols?.length || 0;
+        const failedCount = d.failed_symbols?.length || 0;
+        if (syncedCount === 0 && failedCount === 0) {
+          setSyncNotice({
+            type: 'ok',
+            text: `Histórico ya al día (${skippedCount} símbolos verificados, 0 llamadas de red).`
+          });
+        } else {
+          setSyncNotice({
+            type: failedCount > 0 ? 'warn' : 'ok',
+            text: `Sincronizados ${syncedCount} símbolos (${d.points_saved} cierres diarios guardados)${skippedCount > 0 ? `, ${skippedCount} al día` : ''}${failedCount > 0 ? `, ${failedCount} sin serie en Yahoo` : ''}.`
+          });
+        }
+        await loadPerformance();
+      } else {
+        setSyncNotice({ type: 'warn', text: res?.error || 'No se pudo sincronizar el histórico.' });
+      }
+    } catch (err) {
+      setSyncNotice({ type: 'warn', text: err.message || 'Error de red al sincronizar histórico.' });
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const series = useMemo(() => data?.series || [], [data]);
+  const metrics = data?.metrics || {};
+  const coverage = data?.coverage || {};
+  const summary = data?.portfolio_summary || {};
+  const cashBreakdown = data?.cash_breakdown || {};
+  const topHoldings = data?.top_holdings || [];
+  const thirdParty = data?.third_party || null;
+  const benchmarks = data?.benchmarks || [];
+  const activeBenchmark = data?.benchmark || { id: benchmark, label: benchmark };
+  const capitalOrigin = summary?.capital_origin || null;
+
+  // Dynamic gradient offset for green (> 0%) / red (< 0%) split in TWR chart
+  const twrZeroOffset = useMemo(() => {
+    if (!series.length) return 0.5;
+    const vals = series.map((p) => p.twr_pct).filter((v) => v != null && Number.isFinite(v));
+    if (!vals.length) return 0.5;
+    const max = Math.max(...vals);
+    const min = Math.min(...vals);
+    if (max <= 0) return 0;
+    if (min >= 0) return 1;
+    return max / (max - min);
+  }, [series]);
+
+  const hasBenchmarkSeries = useMemo(
+    () => benchmark !== 'NONE' && series.some((p) => p.benchmark_pct !== null && p.benchmark_pct !== undefined),
+    [benchmark, series]
+  );
+
+  const dayChangePositive = (summary.day_change_base ?? 0) >= 0;
+  const unrealizedPositive = (summary.unrealized_pnl ?? 0) >= 0;
+  const realizedPositive = (summary.realized_pnl_total ?? 0) >= 0;
+
+  return (
+    <div className="space-y-5">
+      {/* Top Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <SegmentedControl
+            value={base}
+            onChange={setBase}
+            options={[
+              { value: 'USD', label: 'USD' },
+              { value: 'ARS', label: 'ARS' }
+            ]}
+          />
+          {base === 'ARS' && (
+            <SegmentedControl
+              value={rateType}
+              onChange={setRateType}
+              options={[
+                { value: 'ccl', label: 'CCL' },
+                { value: 'cripto', label: 'Cripto' }
+              ]}
+            />
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {data?.last_sync_at && (
+            <span className="text-xs text-slate-500 hidden sm:inline">
+              Histórico: {formatDate(data.last_sync_at.slice(0, 10))}
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={handleSyncHistory}
+            disabled={syncing}
+            className={`${secondaryButtonClass} flex items-center gap-2 text-xs`}
+          >
+            {syncing ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-400" />
+            ) : (
+              <RotateCcw className="w-3.5 h-3.5 text-emerald-400" />
+            )}
+            Sincronizar histórico
+          </button>
+        </div>
+      </div>
+
+      {syncNotice && (
+        <div
+          className={`rounded-xl px-4 py-2.5 text-xs flex items-center gap-2 border ${
+            syncNotice.type === 'ok'
+              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
+              : 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+          }`}
+        >
+          {syncNotice.type === 'ok' ? (
+            <Check className="w-4 h-4 shrink-0 text-emerald-400" />
+          ) : (
+            <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400" />
+          )}
+          <span>{syncNotice.text}</span>
+        </div>
+      )}
+
+      <ErrorBox message={error} />
+      <WarningBox items={warnings} />
+
+      {/* Main IBKR-style Grid */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+        {/* Left Compact Rail */}
+        <aside className="xl:col-span-3 space-y-4">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+            {/* Total Value + Today Change */}
+            <div>
+              <div className="text-xs uppercase tracking-wider text-slate-400 font-medium">
+                Valor Consolidado
+              </div>
+              <div className="text-2xl font-bold text-white tabular-nums mt-1">
+                {loading && !data ? '…' : formatMoney(summary.total_value, base)}
+              </div>
+              {summary.day_change_base != null && (
+                <div className={`flex items-center gap-1.5 text-xs font-medium mt-1 tabular-nums ${dayChangePositive ? 'text-emerald-400' : 'text-rose-400'}`}>
+                  {dayChangePositive ? <TrendingUp className="w-3.5 h-3.5" /> : <TrendingDown className="w-3.5 h-3.5" />}
+                  <span>
+                    Hoy: {dayChangePositive ? '+' : ''}{formatMoney(summary.day_change_base, base)}
+                    {summary.day_change_pct != null ? ` (${formatPct(summary.day_change_pct)})` : ''}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {/* Capital Origin Micro-Bar */}
+            {capitalOrigin && capitalOrigin.own_capital_pct != null && (
+              <div className="pt-3 border-t border-slate-800 space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-slate-400">Propio vs. Ganancias</span>
+                  {capitalOrigin.is_estimated && (
+                    <span className="text-[10px] text-amber-400/90" title="Sin depósitos registrados en brokers: estimado desde costo y PyG realizada">
+                      estimado
+                    </span>
+                  )}
+                </div>
+                <div className="h-2 w-full rounded-full bg-slate-800 overflow-hidden flex">
+                  <div
+                    className="h-full bg-sky-500 transition-all"
+                    style={{ width: `${Math.max(0, Math.min(100, capitalOrigin.own_capital_pct))}%` }}
+                  />
+                  <div
+                    className="h-full bg-emerald-400 transition-all"
+                    style={{ width: `${Math.max(0, Math.min(100, capitalOrigin.gain_capital_pct))}%` }}
+                  />
+                </div>
+                <div className="flex items-center justify-between text-[11px] tabular-nums">
+                  <span className="text-sky-300">
+                    Propio {formatPct(capitalOrigin.own_capital_pct, { signed: false, decimals: 1 })}
+                  </span>
+                  <span className="text-emerald-400">
+                    Gan. {formatPct(capitalOrigin.gain_capital_pct, { signed: false, decimals: 1 })}
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {/* Cash Free / Reserved */}
+            <div className="pt-3 border-t border-slate-800 space-y-2 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400 flex items-center gap-1.5">
+                  <Wallet className="w-3.5 h-3.5 text-slate-500" />
+                  Efectivo en brokers
+                </span>
+                <span className="text-slate-200 font-medium tabular-nums">
+                  {formatMoney(cashBreakdown.total_cash_base, base)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-[11px] pl-5">
+                <span className="text-slate-500">Libre</span>
+                <span className="text-slate-300 tabular-nums">
+                  {formatMoney(cashBreakdown.free_cash_base, base)}
+                </span>
+              </div>
+              {cashBreakdown.reserved_cash_base > 0 && (
+                <div className="flex items-center justify-between text-[11px] pl-5">
+                  <span className="text-amber-400/90">Reservado</span>
+                  <span className="text-amber-300 tabular-nums">
+                    {formatMoney(cashBreakdown.reserved_cash_base, base)}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {/* Unrealized & Realized PnL */}
+            <div className="pt-3 border-t border-slate-800 space-y-2 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-slate-400">PyG No Realizada</span>
+                <span className={`font-semibold tabular-nums ${unrealizedPositive ? 'text-emerald-400' : 'text-rose-400'}`}>
+                  {summary.unrealized_pnl != null ? (
+                    <>
+                      {summary.unrealized_pnl > 0 ? '+' : ''}
+                      {formatMoney(summary.unrealized_pnl, base)}
+                    </>
+                  ) : '—'}
+                </span>
+              </div>
+              {summary.unrealized_return != null && (
+                <div className="flex items-center justify-end text-[11px] tabular-nums">
+                  <span className={unrealizedPositive ? 'text-emerald-400/90' : 'text-rose-400/90'}>
+                    {formatPct(summary.unrealized_return * 100)}
+                  </span>
+                </div>
+              )}
+              <div className="flex items-center justify-between pt-1">
+                <span className="text-slate-400">PyG Realizada</span>
+                <span className={`font-medium tabular-nums ${realizedPositive ? 'text-emerald-400' : 'text-rose-400'}`}>
+                  {summary.realized_pnl_total != null ? (
+                    <>
+                      {summary.realized_pnl_total > 0 ? '+' : ''}
+                      {formatMoney(summary.realized_pnl_total, base)}
+                    </>
+                  ) : '—'}
+                </span>
+              </div>
+            </div>
+
+            {/* Third Party Custody */}
+            {thirdParty && thirdParty.total_value_base > 0 && (
+              <div className="pt-3 border-t border-slate-800 space-y-1.5 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-amber-300/90">Custodia terceros</span>
+                  <span className="text-amber-200 font-medium tabular-nums">
+                    {formatMoney(thirdParty.total_value_base, base)}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {(thirdParty.groups || []).map((g) => (
+                    <span
+                      key={g.id}
+                      className="text-[11px] px-2 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-slate-300 tabular-nums"
+                    >
+                      {g.name}: {formatMoney(g.total_value_base, base, { maxDecimals: 0 })}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Quick Action Shortcuts */}
+            <div className="pt-3 border-t border-slate-800 flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={handleOpenTrade}
+                className={`${primaryButtonClass} w-full flex items-center justify-center gap-1.5 text-xs`}
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Operación
+              </button>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={handleOpenImport}
+                  className={`${secondaryButtonClass} flex items-center justify-center gap-1 text-xs px-2`}
+                >
+                  <ArrowDownLeft className="w-3.5 h-3.5" />
+                  IBKR
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowSnapshotModal(true)}
+                  className={`${secondaryButtonClass} flex items-center justify-center gap-1 text-xs px-2`}
+                >
+                  <Layers className="w-3.5 h-3.5" />
+                  Exportar .md
+                </button>
+              </div>
+            </div>
+          </div>
+        </aside>
+
+        {/* Right Main Column */}
+        <div className="xl:col-span-9 space-y-6">
+          {/* Primary Chart Card */}
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+            {/* Mode + Benchmark + Granularity Header */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-3">
+                <SegmentedControl
+                  value={chartMode}
+                  onChange={setChartMode}
+                  options={[
+                    { value: 'value', label: 'Valor' },
+                    { value: 'twr', label: 'Rendimiento (TWR)' }
+                  ]}
+                />
+
+                {chartMode === 'twr' && (
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs text-slate-400">Benchmark:</span>
+                    <select
+                      value={benchmark}
+                      onChange={(e) => setBenchmark(e.target.value)}
+                      className="bg-slate-950 border border-slate-700 text-slate-200 text-xs rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-emerald-500"
+                    >
+                      {(benchmarks.length > 0 ? benchmarks : [{ id: 'SP500', label: 'S&P 500' }]).map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
+
+              {/* Granularity Selector */}
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-slate-500 hidden sm:inline">Granularidad:</span>
+                <div className="inline-flex bg-slate-950 border border-slate-800 rounded-lg p-0.5">
+                  {GRANULARITY_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setGranularity(opt.value)}
+                      className={`px-2.5 py-1 text-xs rounded-md transition font-medium ${
+                        granularity === opt.value
+                          ? 'bg-slate-800 text-white'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* 9 Range Pills */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {RANGE_OPTIONS.map((r) => (
+                  <button
+                    key={r}
+                    type="button"
+                    onClick={() => setRange(r)}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-medium transition border ${
+                      range === r
+                        ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                        : 'bg-slate-950/60 text-slate-400 border-slate-800 hover:text-white hover:border-slate-700'
+                    }`}
+                  >
+                    {r}
+                  </button>
+                ))}
+              </div>
+
+              {data?.effective_granularity && (
+                <span className="text-[11px] text-slate-500">
+                  Resolución: {GRANULARITY_LABELS[data.effective_granularity] || data.effective_granularity}
+                  {granularity === 'auto' ? ' (Auto)' : ''} · TWR calculado en base diaria
+                </span>
+              )}
+            </div>
+
+            {/* Period Summary Strip */}
+            {series.length > 0 && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-950/60 border border-slate-800/80 rounded-xl p-3">
+                {chartMode === 'twr' ? (
+                  <>
+                    <div>
+                      <div className="text-[11px] text-slate-400">Tu Cartera (TWR)</div>
+                      <div className={`text-lg font-bold tabular-nums ${(metrics.twr_pct ?? 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                        {formatPct(metrics.twr_pct)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-slate-400">
+                        {activeBenchmark.label}
+                      </div>
+                      <div className="text-lg font-bold tabular-nums text-violet-300">
+                        {metrics.benchmark_pct != null ? formatPct(metrics.benchmark_pct) : '—'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-slate-400">Diferencia (Alpha)</div>
+                      <div className={`text-lg font-bold tabular-nums ${(metrics.excess_pct ?? 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                        {metrics.excess_pct != null ? formatPct(metrics.excess_pct) : '—'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-slate-400">Flujos netos ({range})</div>
+                      <div className="text-lg font-semibold tabular-nums text-slate-200">
+                        {formatMoney(metrics.net_flows_range, base)}
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div>
+                      <div className="text-[11px] text-slate-400">Valor inicial ({range})</div>
+                      <div className="text-lg font-semibold tabular-nums text-slate-200">
+                        {formatMoney(metrics.start_value, base)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-slate-400">Valor actual</div>
+                      <div className="text-lg font-bold tabular-nums text-white">
+                        {formatMoney(metrics.end_value, base)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-slate-400">Variación ({range})</div>
+                      <div className={`text-lg font-bold tabular-nums ${(metrics.value_change ?? 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                        {metrics.value_change != null ? (
+                          <>
+                            {metrics.value_change > 0 ? '+' : ''}
+                            {formatMoney(metrics.value_change, base)}
+                          </>
+                        ) : '—'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-slate-400">Flujos netos ({range})</div>
+                      <div className="text-lg font-semibold tabular-nums text-slate-200">
+                        {formatMoney(metrics.net_flows_range, base)}
+                      </div>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+
+            {/* Chart Body */}
+            <div className="h-[340px] w-full">
+              {loading && !data ? (
+                <div className="h-full flex items-center justify-center text-slate-400 text-sm gap-2">
+                  <Loader2 className="w-4 h-4 animate-spin text-emerald-400" />
+                  Calculando serie histórica…
+                </div>
+              ) : series.length === 0 ? (
+                <div className="h-full flex flex-col items-center justify-center text-center text-slate-400 gap-2 border border-dashed border-slate-800 rounded-xl p-6">
+                  <BarChart3 className="w-8 h-8 text-slate-600" />
+                  <p className="text-sm text-slate-300 font-medium">
+                    Todavía no hay historial operativo suficiente para graficar.
+                  </p>
+                  <p className="text-xs text-slate-500 max-w-md">
+                    Registrá operaciones o importá tu extracto de IBKR y presioná &ldquo;Sincronizar histórico&rdquo; para descargar cierres diarios.
+                  </p>
+                </div>
+              ) : chartMode === 'value' ? (
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={series} margin={{ top: 10, right: 16, left: 4, bottom: 0 }}>
+                    <defs>
+                      <linearGradient id="carteraValFill" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#10b981" stopOpacity={0.32} />
+                        <stop offset="95%" stopColor="#10b981" stopOpacity={0.02} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" vertical={false} />
+                    <XAxis
+                      dataKey="date"
+                      tickFormatter={(d) => formatAxisDate(d, range)}
+                      stroke="#64748b"
+                      tick={{ fontSize: 11, fill: '#94a3b8' }}
+                      minTickGap={28}
+                    />
+                    <YAxis
+                      tickFormatter={(v) => formatCompactMoney(v, base)}
+                      stroke="#64748b"
+                      tick={{ fontSize: 11, fill: '#94a3b8' }}
+                      width={68}
+                    />
+                    <Tooltip
+                      content={
+                        <PerformanceTooltip
+                          chartMode="value"
+                          base={base}
+                          benchmarkLabel={activeBenchmark.label}
+                        />
+                      }
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="value"
+                      stroke="#10b981"
+                      strokeWidth={2}
+                      fill="url(#carteraValFill)"
+                      isAnimationActive={false}
+                    />
+                  </AreaChart>
+                </ResponsiveContainer>
+              ) : (
+                <ResponsiveContainer width="100%" height="100%">
+                  <ComposedChart data={series} margin={{ top: 10, right: 16, left: 4, bottom: 0 }}>
+                    <defs>
+                      <linearGradient id="twrSplitStroke" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset={twrZeroOffset} stopColor="#10b981" stopOpacity={1} />
+                        <stop offset={twrZeroOffset} stopColor="#f43f5e" stopOpacity={1} />
+                      </linearGradient>
+                      <linearGradient id="twrSplitFill" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset={0} stopColor="#10b981" stopOpacity={0.28} />
+                        <stop offset={twrZeroOffset} stopColor="#10b981" stopOpacity={0.03} />
+                        <stop offset={twrZeroOffset} stopColor="#f43f5e" stopOpacity={0.03} />
+                        <stop offset={1} stopColor="#f43f5e" stopOpacity={0.28} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" vertical={false} />
+                    <XAxis
+                      dataKey="date"
+                      tickFormatter={(d) => formatAxisDate(d, range)}
+                      stroke="#64748b"
+                      tick={{ fontSize: 11, fill: '#94a3b8' }}
+                      minTickGap={28}
+                    />
+                    <YAxis
+                      tickFormatter={(v) => `${Number(v).toFixed(0)}%`}
+                      stroke="#64748b"
+                      tick={{ fontSize: 11, fill: '#94a3b8' }}
+                      width={54}
+                    />
+                    <ReferenceLine y={0} stroke="#475569" strokeDasharray="4 4" />
+                    <Tooltip
+                      content={
+                        <PerformanceTooltip
+                          chartMode="twr"
+                          base={base}
+                          benchmarkLabel={activeBenchmark.label}
+                        />
+                      }
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="twr_pct"
+                      name="Tu cartera (TWR)"
+                      stroke="url(#twrSplitStroke)"
+                      strokeWidth={2.2}
+                      fill="url(#twrSplitFill)"
+                      isAnimationActive={false}
+                    />
+                    {hasBenchmarkSeries && (
+                      <Line
+                        type="monotone"
+                        dataKey="benchmark_pct"
+                        name={activeBenchmark.label}
+                        stroke="#a78bfa"
+                        strokeWidth={1.8}
+                        dot={false}
+                        isAnimationActive={false}
+                      />
+                    )}
+                  </ComposedChart>
+                </ResponsiveContainer>
+              )}
+            </div>
+
+            {/* Coverage / Benchmark Hint */}
+            {(coverage.coverage_pct < 100 || (benchmark !== 'NONE' && !hasBenchmarkSeries && series.length > 0)) && (
+              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400 bg-slate-950/70 border border-slate-800 rounded-xl px-3.5 py-2">
+                <Info className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                <span>
+                  {coverage.coverage_pct < 100 && (
+                    <>
+                      Cobertura de cierres históricos: <strong className="text-slate-200">{coverage.coverage_pct}%</strong>
+                      {coverage.fallback_tickers?.length > 0 && (
+                        <> (respaldo con último precio en: {coverage.fallback_tickers.join(', ')})</>
+                      )}
+                      .{' '}
+                    </>
+                  )}
+                  {benchmark !== 'NONE' && !hasBenchmarkSeries && (
+                    <>
+                      Sin cierres cacheados para <strong className="text-violet-300">{activeBenchmark.label}</strong>.{' '}
+                    </>
+                  )}
+                  Presioná <strong className="text-emerald-300">Sincronizar histórico</strong> para actualizar los cierres diarios.
+                </span>
+              </div>
+            )}
+          </div>
+
+          {/* Top Holdings Card (IBKR style with green vertical bar) */}
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-semibold text-white flex items-center gap-2">
+                <ArrowUpRight className="w-4 h-4 text-emerald-400" />
+                Posiciones Principales
+              </h2>
+              <span className="text-xs text-slate-500">Top {topHoldings.length} por valor</span>
+            </div>
+
+            {topHoldings.length === 0 ? (
+              <p className="text-xs text-slate-500 py-4 text-center">
+                No hay posiciones abiertas en cartera propia.
+              </p>
+            ) : (
+              <div className="divide-y divide-slate-800/80">
+                {topHoldings.map((h) => {
+                  const posDay = (h.day_change_pct ?? 0) >= 0;
+                  return (
+                    <div
+                      key={h.asset_id}
+                      className="py-3 first:pt-1 last:pb-1 flex items-center justify-between gap-4"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-1 h-9 rounded-full bg-emerald-400 shrink-0" />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="font-semibold text-sm text-white">{h.ticker}</span>
+                            {h.weight != null && (
+                              <span className="text-[11px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 tabular-nums">
+                                {formatPct(h.weight * 100, { signed: false, decimals: 1 })}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs text-slate-400 truncate max-w-[260px] sm:max-w-sm">
+                            {h.name}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-6 shrink-0 text-right tabular-nums">
+                        <div className="hidden sm:block">
+                          <div className="text-xs text-slate-300">
+                            {h.price != null ? formatMoney(h.price, h.price_currency || 'USD') : '—'}
+                          </div>
+                          <div className="text-[11px] text-slate-500">Último</div>
+                        </div>
+
+                        <div className="min-w-[72px]">
+                          <div className={`text-xs font-medium ${h.day_change_pct == null ? 'text-slate-500' : posDay ? 'text-emerald-400' : 'text-rose-400'}`}>
+                            {h.day_change_pct != null ? formatPct(h.day_change_pct) : '—'}
+                          </div>
+                          <div className="text-[11px] text-slate-500">Hoy</div>
+                        </div>
+
+                        <div className="min-w-[100px]">
+                          <div className="text-sm font-semibold text-white">
+                            {formatMoney(h.value_base, base)}
+                          </div>
+                          {h.unrealized_return != null && (
+                            <div className={`text-[11px] ${h.unrealized_return >= 0 ? 'text-emerald-400/90' : 'text-rose-400/90'}`}>
+                              {formatPct(h.unrealized_return * 100)}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Quick Action Modals */}
+      {showTradeModal && (
+        <TradeModal
+          isOpen={showTradeModal}
+          onClose={() => setShowTradeModal(false)}
+          onSaved={() => {
+            setShowTradeModal(false);
+            loadPerformance();
+          }}
+          accounts={accounts}
+          assets={assets}
+        />
+      )}
+
+      {showImportModal && (
+        <IbkrImportModal
+          isOpen={showImportModal}
+          onClose={() => setShowImportModal(false)}
+          onSuccess={() => {
+            setShowImportModal(false);
+            loadPerformance();
+          }}
+          accounts={accounts}
+        />
+      )}
+
+      {showSnapshotModal && (
+        <SnapshotExportModal
+          base={base}
+          rateType={rateType}
+          onClose={() => setShowSnapshotModal(false)}
+        />
+      )}
+    </div>
+  );
+}

@@ -663,3 +663,19 @@ export async function fetchCarteraSnapshot(params = {}) {
   const res = await fetch(`${API_BASE}/cartera/portfolio/snapshot${suffix}`);
   return res.json();
 }
+
+// --- Cartera C6-E6: Performance (Value & Daily Chained TWR vs Benchmark) ---
+export async function fetchCarteraPerformance(params = {}) {
+  const qs = new URLSearchParams();
+  if (params.base) qs.set('base', params.base);
+  if (params.rate_type) qs.set('rate_type', params.rate_type);
+  if (params.range) qs.set('range', params.range);
+  if (params.granularity) qs.set('granularity', params.granularity);
+  if (params.benchmark) qs.set('benchmark', params.benchmark);
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  const res = await fetch(`${API_BASE}/cartera/portfolio/performance${suffix}`);
+  return res.json();
+}
+
+export const syncCarteraPerformance = (data = {}) =>
+  sendJson('POST', `${API_BASE}/cartera/portfolio/performance/sync`, data);
