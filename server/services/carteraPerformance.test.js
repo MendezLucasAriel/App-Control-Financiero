@@ -231,10 +231,10 @@ test('buildDailyPerformanceSeries: modo sin flujos externos usa posiciones y fal
   assert.equal(res.coverage.has_external_flows, false);
   assert.ok(res.coverage.fallback_tickers.includes('MANUAL1'));
   assert.ok(res.coverage.coverage_pct < 100);
-  // Day 1: 2*100 = 200; Day 2: 2*120 + 50 = 290 (CF=50 -> r2 = (290-50)/200 - 1 = +20%)
-  // Day 3: 4*120 + 50 = 530 (CF=240 -> r3 = (530-240)/290 - 1 = 0%) -> TWR stays +20%
+  // Day 1: 2*100 = 200; Day 2: 2*120 + 50 = 290 (CF=50 -> start-of-day r2 = 290 / (200+50) - 1 = +16%)
+  // Day 3: 4*120 + 50 = 530 (CF=240 -> r3 = 530 / (290+240) - 1 = 0%) -> TWR stays +16%
   assert.equal(res.series[2].value, 530);
-  close(res.metrics.twr_pct, 20.0);
+  close(res.metrics.twr_pct, 16.0);
 });
 
 test('downsamplePerformanceSeries: Auto cambia a Semanal solo en Todo > 400 días y preserva último punto real', () => {
