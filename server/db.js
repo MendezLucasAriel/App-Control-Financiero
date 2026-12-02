@@ -701,6 +701,17 @@ export function initDatabase() {
       FOREIGN KEY (target_category_id) REFERENCES cartera_categories(id) ON DELETE SET NULL
     );
 
+    CREATE TABLE IF NOT EXISTS cartera_correlation_sets (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+      asset_ids_json TEXT NOT NULL DEFAULT '[]',
+      include_benchmark INTEGER NOT NULL DEFAULT 1,
+      default_window TEXT NOT NULL DEFAULT '6m',
+      default_frequency TEXT NOT NULL DEFAULT 'weekly',
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT (datetime('now'))
+    );
+
     CREATE TABLE IF NOT EXISTS savings_goals (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       name TEXT NOT NULL COLLATE NOCASE,

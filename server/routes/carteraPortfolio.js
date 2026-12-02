@@ -10,6 +10,12 @@ import { computeStrategyOverview } from '../services/carteraStrategy.js';
 import { buildPublicPortfolioSnapshot, renderSnapshotMarkdown } from '../services/carteraSnapshot.js';
 import { loadBrokerExternalMovements, computeExternalCapitalFlows, computeCapitalOrigin } from '../services/carteraCapital.js';
 import { loadPortfolioPerformance, syncPerformanceHistory } from '../services/carteraPerformance.js';
+import {
+  CORRELATION_WINDOWS,
+  CORRELATION_FREQUENCIES,
+  loadPortfolioCorrelations,
+  syncCorrelationHistory
+} from '../services/carteraCorrelations.js';
 import { toBase } from '../services/fx.js';
 import { loadStrategyPlaybook } from './carteraStrategy.js';
 
@@ -321,6 +327,272 @@ router.post('/performance/sync', async (req, res) => {
     const force = Boolean(req.body?.force);
     const data = await syncPerformanceHistory({ benchmarkId, force });
     return res.json({ success: true, data });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+function formatCorrelationSetRow(row) {
+  let assetIds = [];
+  try {
+    const parsed = JSON.parse(row.asset_ids_json || '[]');
+    if (Array.isArray(parsed)) {
+      assetIds = parsed.map(Number).filter((id) => Number.isInteger(id) && id > 0);
+    }
+  } catch {
+    assetIds = [];
+  }
+  return {
+    id: row.id,
+    name: row.name,
+    asset_ids: assetIds,
+    include_benchmark: Boolean(row.include_benchmark),
+    default_window: row.default_window,
+    default_frequency: row.default_frequency,
+    created_at: row.created_at,
+    updated_at: row.updated_at
+  };
+}
+
+function validateCorrelationSetPayload(body) {
+  const name = typeof body?.name === 'string' ? body.name.trim() : '';
+  if (!name) {
+    return { error: 'El nombre de la selección es obligatorio.' };
+  }
+  if (name.length > 80) {
+    return { error: 'El nombre de la selección no puede superar 80 caracteres.' };
+  }
+
+  const rawIds = Array.isArray(body?.asset_ids) ? body.asset_ids : [];
+  const assetIds = [...new Set(rawIds.map(Number).filter((id) => Number.isInteger(id) && id > 0))];
+  if (assetIds.length < 2) {
+    return { error: 'Seleccioná al menos 2 activos válidos para guardar una matriz.' };
+  }
+
+  // Verify all asset_ids exist in cartera_assets
+  const placeholders = assetIds.map(() => '?').join(', ');
+  const foundRows = db.prepare(`SELECT id FROM cartera_assets WHERE id IN (${placeholders})`).all(...assetIds);
+  if (foundRows.length !== assetIds.length) {
+    return { error: 'Uno o más activos seleccionados no existen en el catálogo.' };
+  }
+
+  const defaultWindow = body?.default_window !== undefined && body?.default_window !== ''
+    ? String(body.default_window).trim()
+    : '6m';
+  if (!CORRELATION_WINDOWS.includes(defaultWindow)) {
+    return { error: `Ventana inválida. Permitidas: ${CORRELATION_WINDOWS.join(', ')}.` };
+  }
+
+  const defaultFrequency = body?.default_frequency !== undefined && body?.default_frequency !== ''
+    ? String(body.default_frequency).trim().toLowerCase()
+    : 'weekly';
+  if (!CORRELATION_FREQUENCIES.includes(defaultFrequency)) {
+    return { error: `Frecuencia inválida. Permitidas: ${CORRELATION_FREQUENCIES.join(', ')}.` };
+  }
+
+  const includeBenchmark = body?.include_benchmark === undefined
+    ? 1
+    : (body.include_benchmark === true || body.include_benchmark === 1 || body.include_benchmark === '1' || body.include_benchmark === 'true' ? 1 : 0);
+
+  return {
+    data: {
+      name,
+      assetIds,
+      includeBenchmark,
+      defaultWindow,
+      defaultFrequency
+    }
+  };
+}
+
+// GET /api/cartera/portfolio/correlations (0 external network calls)
+router.get('/correlations', (req, res) => {
+  try {
+    const base = req.query.base === 'ARS' ? 'ARS' : 'USD';
+    const rateType = resolveRateType(req.query.rate_type);
+    const mode = req.query.mode === 'assets' ? 'assets' : 'blocks';
+    const windowKey = req.query.window || '6m';
+    const frequency = req.query.frequency || 'auto';
+    const benchmarkId = req.query.benchmark || 'SP500';
+    const includeBenchmark = req.query.include_benchmark === undefined
+      ? true
+      : parseBoolInt(req.query.include_benchmark, 1) === 1;
+
+    const accountId = req.query.account_id !== undefined && req.query.account_id !== ''
+      ? Number(req.query.account_id)
+      : null;
+    const categoryId = req.query.category_id !== undefined && req.query.category_id !== ''
+      ? Number(req.query.category_id)
+      : null;
+    const watchlistId = req.query.watchlist_id !== undefined && req.query.watchlist_id !== ''
+      ? Number(req.query.watchlist_id)
+      : null;
+    const setId = req.query.set_id !== undefined && req.query.set_id !== ''
+      ? Number(req.query.set_id)
+      : null;
+
+    let assetIds = null;
+    if (typeof req.query.asset_ids === 'string' && req.query.asset_ids.trim() !== '') {
+      assetIds = req.query.asset_ids
+        .split(',')
+        .map((s) => Number(s.trim()))
+        .filter((n) => Number.isInteger(n) && n > 0);
+    }
+
+    const { result } = buildPortfolioContext(base, rateType);
+
+    const data = loadPortfolioCorrelations({
+      portfolio: result,
+      mode,
+      window: windowKey,
+      frequency,
+      benchmarkId,
+      includeBenchmark,
+      accountId: Number.isFinite(accountId) ? accountId : null,
+      categoryId: Number.isFinite(categoryId) ? categoryId : null,
+      assetIds,
+      watchlistId: Number.isFinite(watchlistId) ? watchlistId : null,
+      setId: Number.isFinite(setId) ? setId : null
+    });
+
+    return res.json({ success: true, data });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// POST /api/cartera/portfolio/correlations/sync
+router.post('/correlations/sync', async (req, res) => {
+  try {
+    const assetIds = Array.isArray(req.body?.asset_ids) ? req.body.asset_ids : null;
+    const watchlistId = req.body?.watchlist_id !== undefined && req.body?.watchlist_id !== null && req.body?.watchlist_id !== ''
+      ? Number(req.body.watchlist_id)
+      : null;
+    const setId = req.body?.set_id !== undefined && req.body?.set_id !== null && req.body?.set_id !== ''
+      ? Number(req.body.set_id)
+      : null;
+    const windowKey = req.body?.window || '1a';
+    const benchmarkId = req.body?.benchmark || 'SP500';
+    const force = Boolean(req.body?.force);
+
+    const data = await syncCorrelationHistory({
+      assetIds,
+      watchlistId: Number.isFinite(watchlistId) ? watchlistId : null,
+      setId: Number.isFinite(setId) ? setId : null,
+      window: windowKey,
+      benchmarkId,
+      force
+    });
+
+    return res.json({ success: true, data });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// GET /api/cartera/portfolio/correlation-sets
+router.get('/correlation-sets', (req, res) => {
+  try {
+    const rows = db.prepare(`
+      SELECT * FROM cartera_correlation_sets
+      ORDER BY updated_at DESC, name COLLATE NOCASE ASC
+    `).all();
+    return res.json({ success: true, data: rows.map(formatCorrelationSetRow) });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// POST /api/cartera/portfolio/correlation-sets
+router.post('/correlation-sets', (req, res) => {
+  try {
+    const validated = validateCorrelationSetPayload(req.body);
+    if (validated.error) {
+      return res.status(400).json({ success: false, error: validated.error });
+    }
+    const { name, assetIds, includeBenchmark, defaultWindow, defaultFrequency } = validated.data;
+
+    const existing = db.prepare('SELECT id FROM cartera_correlation_sets WHERE name = ?').get(name);
+    if (existing) {
+      return res.status(409).json({ success: false, error: `Ya existe una selección guardada llamada "${name}".` });
+    }
+
+    const info = db.prepare(`
+      INSERT INTO cartera_correlation_sets (name, asset_ids_json, include_benchmark, default_window, default_frequency)
+      VALUES (?, ?, ?, ?, ?)
+    `).run(name, JSON.stringify(assetIds), includeBenchmark, defaultWindow, defaultFrequency);
+
+    const createdId = Number(info.lastInsertRowid);
+    const created = db.prepare('SELECT * FROM cartera_correlation_sets WHERE id = ?').get(createdId);
+    return res.status(201).json({ success: true, data: formatCorrelationSetRow(created) });
+  } catch (err) {
+    if (String(err?.message || '').includes('UNIQUE')) {
+      return res.status(409).json({ success: false, error: 'Ya existe una selección con ese nombre.' });
+    }
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// PUT /api/cartera/portfolio/correlation-sets/:id
+router.put('/correlation-sets/:id', (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ success: false, error: 'ID de selección inválido.' });
+    }
+    const existing = db.prepare('SELECT * FROM cartera_correlation_sets WHERE id = ?').get(id);
+    if (!existing) {
+      return res.status(404).json({ success: false, error: 'Selección guardada no encontrada.' });
+    }
+
+    const mergedBody = {
+      name: req.body?.name !== undefined ? req.body.name : existing.name,
+      asset_ids: req.body?.asset_ids !== undefined ? req.body.asset_ids : JSON.parse(existing.asset_ids_json || '[]'),
+      include_benchmark: req.body?.include_benchmark !== undefined ? req.body.include_benchmark : Boolean(existing.include_benchmark),
+      default_window: req.body?.default_window !== undefined ? req.body.default_window : existing.default_window,
+      default_frequency: req.body?.default_frequency !== undefined ? req.body.default_frequency : existing.default_frequency
+    };
+
+    const validated = validateCorrelationSetPayload(mergedBody);
+    if (validated.error) {
+      return res.status(400).json({ success: false, error: validated.error });
+    }
+    const { name, assetIds, includeBenchmark, defaultWindow, defaultFrequency } = validated.data;
+
+    const conflict = db.prepare('SELECT id FROM cartera_correlation_sets WHERE name = ? AND id != ?').get(name, id);
+    if (conflict) {
+      return res.status(409).json({ success: false, error: `Ya existe otra selección llamada "${name}".` });
+    }
+
+    db.prepare(`
+      UPDATE cartera_correlation_sets
+      SET name = ?, asset_ids_json = ?, include_benchmark = ?, default_window = ?, default_frequency = ?, updated_at = datetime('now')
+      WHERE id = ?
+    `).run(name, JSON.stringify(assetIds), includeBenchmark, defaultWindow, defaultFrequency, id);
+
+    const updated = db.prepare('SELECT * FROM cartera_correlation_sets WHERE id = ?').get(id);
+    return res.json({ success: true, data: formatCorrelationSetRow(updated) });
+  } catch (err) {
+    if (String(err?.message || '').includes('UNIQUE')) {
+      return res.status(409).json({ success: false, error: 'Ya existe otra selección con ese nombre.' });
+    }
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// DELETE /api/cartera/portfolio/correlation-sets/:id
+router.delete('/correlation-sets/:id', (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ success: false, error: 'ID de selección inválido.' });
+    }
+    const existing = db.prepare('SELECT id FROM cartera_correlation_sets WHERE id = ?').get(id);
+    if (!existing) {
+      return res.status(404).json({ success: false, error: 'Selección guardada no encontrada.' });
+    }
+    db.prepare('DELETE FROM cartera_correlation_sets WHERE id = ?').run(id);
+    return res.json({ success: true, data: { id, deleted: true } });
   } catch (err) {
     return res.status(500).json({ success: false, error: err.message });
   }

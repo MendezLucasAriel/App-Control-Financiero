@@ -147,22 +147,22 @@ export function upsertMarketPriceHistory(symbol, rows, source = 'yahoo') {
 }
 
 /**
- * Returns the latest stored date ('YYYY-MM-DD') and fetched_at for a symbol, or null if empty.
+ * Returns the earliest/latest stored dates ('YYYY-MM-DD') and fetched_at for a symbol, or null if empty.
  *
  * @param {string} symbol
- * @returns {{ max_date: string, last_fetched_at: string } | null}
+ * @returns {{ min_date: string, max_date: string, last_fetched_at: string } | null}
  */
 export function getLatestHistoryMeta(symbol) {
   if (!symbol) return null;
   const cleanSymbol = String(symbol).trim().toUpperCase();
   const db = getMarketDb();
   const row = db.prepare(`
-    SELECT MAX(date) AS max_date, MAX(fetched_at) AS last_fetched_at
+    SELECT MIN(date) AS min_date, MAX(date) AS max_date, MAX(fetched_at) AS last_fetched_at
     FROM market_price_history
     WHERE symbol = ?
   `).get(cleanSymbol);
   if (!row || !row.max_date) return null;
-  return { max_date: row.max_date, last_fetched_at: row.last_fetched_at };
+  return { min_date: row.min_date, max_date: row.max_date, last_fetched_at: row.last_fetched_at };
 }
 
 /**

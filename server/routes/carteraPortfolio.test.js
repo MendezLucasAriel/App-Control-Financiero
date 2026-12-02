@@ -10,6 +10,7 @@ import carteraCatalogRouter from './carteraCatalog.js';
 import carteraMarketRouter from './carteraMarket.js';
 import carteraPortfolioRouter from './carteraPortfolio.js';
 import carteraCustodyRouter from './carteraCustody.js';
+import settingsRouter from './settings.js';
 
 delete process.env.FINNHUB_API_KEY;
 delete process.env.ALPHAVANTAGE_API_KEY;
@@ -60,6 +61,7 @@ test.before(async () => {
   app.use('/api/cartera/custody', carteraCustodyRouter);
   app.use('/api/cartera', carteraTradesRouter);
   app.use('/api/cartera', carteraCatalogRouter);
+  app.use('/api/settings', settingsRouter);
 
   server = app.listen(0, '127.0.0.1');
   await new Promise((resolve) => server.once('listening', resolve));
@@ -335,6 +337,145 @@ test('GET /api/cartera/portfolio/performance: serie TWR diaria, benchmark, granu
     }
     try {
       getMarketDb().prepare('DELETE FROM market_price_history WHERE symbol IN (?, ?)').run(ticker, '^GSPC');
+    } catch {}
+  }
+});
+
+test('E9-B1: GET /correlations, CRUD /correlation-sets y backup v1.13', async () => {
+  const t1 = `CORRA${Date.now().toString().slice(-4)}`;
+  const t2 = `CORRB${Date.now().toString().slice(-4)}`;
+  let a1 = null;
+  let a2 = null;
+  let setId = null;
+
+  try {
+    const r1 = await req('POST', '/cartera/assets', {
+      ticker: t1,
+      name: 'Corr Asset A',
+      asset_class: 'stock',
+      currency: 'USD',
+      enrich: false
+    });
+    const r2 = await req('POST', '/cartera/assets', {
+      ticker: t2,
+      name: 'Corr Asset B',
+      asset_class: 'etf',
+      currency: 'USD',
+      enrich: false
+    });
+    assert.equal(r1.status, 201);
+    assert.equal(r2.status, 201);
+    a1 = r1.data.data.id;
+    a2 = r2.data.data.id;
+
+    // Seed 20 weekly points over the last ~150 days for t1 and t2
+    const pts1 = [];
+    const pts2 = [];
+    const today = new Date();
+    for (let i = 160; i >= 0; i -= 1) {
+      const dt = new Date(today.getTime() - i * 86400000);
+      const dow = dt.getUTCDay();
+      if (dow === 0 || dow === 6) continue;
+      const iso = dt.toISOString().slice(0, 10);
+      const wave = Math.sin(i * 0.25);
+      pts1.push({ date: iso, close: Number((100 + wave * 10 + (160 - i) * 0.05).toFixed(4)), currency: 'USD' });
+      pts2.push({ date: iso, close: Number((200 + wave * 20 + (160 - i) * 0.08).toFixed(4)), currency: 'USD' });
+    }
+    upsertMarketPriceHistory(t1, pts1, 'yahoo');
+    upsertMarketPriceHistory(t2, pts2, 'yahoo');
+
+    // Validation: < 2 assets -> 400
+    const badRes = await req('POST', '/cartera/portfolio/correlation-sets', {
+      name: 'Solo uno',
+      asset_ids: [a1]
+    });
+    assert.equal(badRes.status, 400);
+
+    // Create saved correlation set -> 201
+    const setName = `Mi Radar ${Date.now()}`;
+    const createRes = await req('POST', '/cartera/portfolio/correlation-sets', {
+      name: setName,
+      asset_ids: [a1, a2],
+      include_benchmark: false,
+      default_window: '6m',
+      default_frequency: 'weekly'
+    });
+    assert.equal(createRes.status, 201, JSON.stringify(createRes.data));
+    setId = createRes.data.data.id;
+    assert.equal(typeof setId, 'number');
+    assert.deepEqual(createRes.data.data.asset_ids, [a1, a2]);
+    assert.equal(createRes.data.data.include_benchmark, false);
+
+    // Duplicate name -> 409
+    const dupRes = await req('POST', '/cartera/portfolio/correlation-sets', {
+      name: setName,
+      asset_ids: [a1, a2]
+    });
+    assert.equal(dupRes.status, 409);
+
+    // List sets -> contains created set
+    const listRes = await req('GET', '/cartera/portfolio/correlation-sets');
+    assert.equal(listRes.status, 200);
+    assert.ok(listRes.data.data.some((s) => s.id === setId));
+
+    // Update set -> 200
+    const updRes = await req('PUT', `/cartera/portfolio/correlation-sets/${setId}`, {
+      name: `${setName} Editado`,
+      default_window: '1a',
+      default_frequency: 'monthly',
+      include_benchmark: true
+    });
+    assert.equal(updRes.status, 200);
+    assert.equal(updRes.data.data.default_window, '1a');
+    assert.equal(updRes.data.data.default_frequency, 'monthly');
+    assert.equal(updRes.data.data.include_benchmark, true);
+
+    // Update nonexistent -> 404
+    const notFoundUpd = await req('PUT', '/cartera/portfolio/correlation-sets/999999', {
+      name: 'No existe',
+      asset_ids: [a1, a2]
+    });
+    assert.equal(notFoundUpd.status, 404);
+
+    // GET /correlations using set_id (0 external network calls)
+    const corrRes = await req('GET', `/cartera/portfolio/correlations?mode=assets&set_id=${setId}&window=6m&frequency=monthly&include_benchmark=0`);
+    assert.equal(corrRes.status, 200, JSON.stringify(corrRes.data));
+    const cdata = corrRes.data.data;
+    assert.equal(cdata.mode, 'assets');
+    assert.equal(cdata.window, '6m');
+    assert.equal(cdata.monthly_allowed, false);
+    assert.equal(cdata.frequency, 'weekly'); // fallback from disallowed monthly in 6m
+    assert.equal(cdata.entities.length, 2);
+    assert.equal(cdata.matrix.length, 2);
+    assert.ok(cdata.matrix[0][1].r > 0.9, `Expected high positive r, got ${cdata.matrix[0][1].r}`);
+    assert.equal(cdata.top_correlated.length, 1);
+
+    // Backup v1.13 includes cartera_correlation_sets
+    const backupRes = await req('GET', '/settings/backup');
+    assert.equal(backupRes.status, 200);
+    assert.equal(backupRes.data.version, '1.13');
+    assert.ok(Array.isArray(backupRes.data.cartera_correlation_sets));
+    assert.ok(backupRes.data.cartera_correlation_sets.some((s) => s.id === setId));
+
+    // Delete set -> 200, second delete -> 404
+    const delRes = await req('DELETE', `/cartera/portfolio/correlation-sets/${setId}`);
+    assert.equal(delRes.status, 200);
+    setId = null;
+
+    const delAgain = await req('DELETE', '/cartera/portfolio/correlation-sets/999999');
+    assert.equal(delAgain.status, 404);
+  } finally {
+    if (setId) {
+      try { await req('DELETE', `/cartera/portfolio/correlation-sets/${setId}`); } catch {}
+    }
+    if (a1) {
+      try { await req('DELETE', `/cartera/assets/${a1}`); } catch {}
+    }
+    if (a2) {
+      try { await req('DELETE', `/cartera/assets/${a2}`); } catch {}
+    }
+    try {
+      getMarketDb().prepare('DELETE FROM market_price_history WHERE symbol IN (?, ?)').run(t1, t2);
     } catch {}
   }
 });
