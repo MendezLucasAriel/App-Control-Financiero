@@ -200,6 +200,8 @@ export default function PerformanceView({ reloadToken = 0 }) {
   const [range, setRange] = useState('1a');
   const [granularity, setGranularity] = useState('auto');
   const [benchmark, setBenchmark] = useState('SP500');
+  const [accountFilter, setAccountFilter] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('');
 
   const [data, setData] = useState(null);
   const [warnings, setWarnings] = useState([]);
@@ -225,7 +227,9 @@ export default function PerformanceView({ reloadToken = 0 }) {
         rate_type: rateType,
         range,
         granularity,
-        benchmark
+        benchmark,
+        account_id: accountFilter || undefined,
+        category_id: categoryFilter || undefined
       });
       if (res?.success) {
         setData(res.data);
@@ -238,7 +242,7 @@ export default function PerformanceView({ reloadToken = 0 }) {
     } finally {
       setLoading(false);
     }
-  }, [base, rateType, range, granularity, benchmark]);
+  }, [base, rateType, range, granularity, benchmark, accountFilter, categoryFilter]);
 
   useEffect(() => {
     loadPerformance();
@@ -307,6 +311,8 @@ export default function PerformanceView({ reloadToken = 0 }) {
   const topHoldings = data?.top_holdings || [];
   const thirdParty = data?.third_party || null;
   const benchmarks = data?.benchmarks || [];
+  const filterAccounts = data?.filter_options?.accounts || [];
+  const filterCategories = data?.filter_options?.categories || [];
   const activeBenchmark = data?.benchmark || { id: benchmark, label: benchmark };
   const capitalOrigin = summary?.capital_origin || null;
 
@@ -365,6 +371,38 @@ export default function PerformanceView({ reloadToken = 0 }) {
                 { value: 'cripto', label: 'Cripto' }
               ]}
             />
+          )}
+
+          {filterAccounts.length > 0 && (
+            <select
+              value={accountFilter}
+              onChange={(e) => setAccountFilter(e.target.value)}
+              className="bg-slate-900 border border-slate-700 text-slate-200 text-xs rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-emerald-500"
+              aria-label="Filtrar por broker"
+            >
+              <option value="">Todos los brokers</option>
+              {filterAccounts.map((acc) => (
+                <option key={acc.id} value={String(acc.id)}>
+                  {acc.name}
+                </option>
+              ))}
+            </select>
+          )}
+
+          {filterCategories.length > 0 && (
+            <select
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value)}
+              className="bg-slate-900 border border-slate-700 text-slate-200 text-xs rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-emerald-500"
+              aria-label="Filtrar por bloque estratégico"
+            >
+              <option value="">Todos los bloques</option>
+              {filterCategories.map((cat) => (
+                <option key={cat.id} value={String(cat.id)}>
+                  {cat.parent_id ? `↳ ${cat.name}` : cat.name}
+                </option>
+              ))}
+            </select>
           )}
         </div>
 

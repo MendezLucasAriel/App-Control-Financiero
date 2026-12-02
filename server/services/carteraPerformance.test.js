@@ -154,6 +154,49 @@ test('buildDailyPerformanceSeries: compras sin depósito previo (fondeo parcial)
   close(res.series[2].twr_pct, (400 / 4050) * 100);
 });
 
+test('buildDailyPerformanceSeries: inflow grande sobre saldo inicial chico usa denominador start-of-day (sin caída -27%)', () => {
+  // Reproduces exact bug from screenshot:
+  // Day 1: $55.41 cash. Day 2: buy $500 of stock whose valuation is $485 (-$15, -3% on $500).
+  // Correct return on Day 2 = -15 / (55.41 + 500) = -2.70%, NOT -15 / 55.41 = -27.07%!
+  const priceHistory = new Map([
+    ['AAPL', [
+      { date: '2026-06-07', close: 100, currency: 'USD' },
+      { date: '2026-06-08', close: 97, currency: 'USD' }
+    ]]
+  ]);
+
+  const res = buildDailyPerformanceSeries({
+    trades: [
+      {
+        id: 1,
+        listing_id: 10,
+        account_id: 1,
+        trade_type: 'buy',
+        quantity: '5',
+        price: 100,
+        fee: 0,
+        date: '2026-06-08',
+        currency: 'USD',
+        ticker: 'AAPL',
+        yahoo_symbol: 'AAPL'
+      }
+    ],
+    brokerMovements: [
+      { id: 1, account_id: 1, currency: 'USD', amount: 55.41, kind: 'opening', date: '2026-06-07' }
+    ],
+    brokerAccountIds: [1],
+    priceHistoryBySymbol: priceHistory,
+    base: 'USD',
+    range: 'Todo',
+    granularity: 'daily',
+    today: '2026-06-08'
+  });
+
+  const expected = (-15 / (55.41 + 500)) * 100; // -2.7007%
+  close(res.metrics.twr_pct, expected, 0.01);
+  assert.equal(res.series[1].pnl_value, -15);
+});
+
 test('buildDailyPerformanceSeries: modo sin flujos externos usa posiciones y fallback transparente', () => {
   // No broker deposits recorded; user bought 2 MSFT @ $100 on Day 1, and 2 more @ $120 on Day 3
   // Also holds a manual asset MANUAL1 with no Yahoo history (triggers fallback_tickers & coverage < 100%)

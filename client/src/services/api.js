@@ -672,6 +672,8 @@ export async function fetchCarteraPerformance(params = {}) {
   if (params.range) qs.set('range', params.range);
   if (params.granularity) qs.set('granularity', params.granularity);
   if (params.benchmark) qs.set('benchmark', params.benchmark);
+  if (params.account_id) qs.set('account_id', String(params.account_id));
+  if (params.category_id) qs.set('category_id', String(params.category_id));
   const suffix = qs.toString() ? `?${qs.toString()}` : '';
   const res = await fetch(`${API_BASE}/cartera/portfolio/performance${suffix}`);
   return res.json();

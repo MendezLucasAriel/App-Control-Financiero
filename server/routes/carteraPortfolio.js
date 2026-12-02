@@ -181,7 +181,7 @@ router.get('/snapshot', (req, res) => {
   }
 });
 
-// GET /api/cartera/portfolio/performance?base=USD|ARS&range=1s|2s|MTD|1m|3m|6m|YTD|1a|Todo&granularity=auto|daily|weekly|monthly&benchmark=SP500
+// GET /api/cartera/portfolio/performance?base=USD|ARS&range=1s|2s|MTD|1m|3m|6m|YTD|1a|Todo&granularity=auto|daily|weekly|monthly&benchmark=SP500&account_id=&category_id=
 router.get('/performance', (req, res) => {
   try {
     const base = req.query.base === 'ARS' ? 'ARS' : 'USD';
@@ -189,6 +189,12 @@ router.get('/performance', (req, res) => {
     const range = req.query.range || '1a';
     const granularity = req.query.granularity || 'auto';
     const benchmarkId = req.query.benchmark || 'SP500';
+    const accountId = req.query.account_id !== undefined && req.query.account_id !== ''
+      ? Number(req.query.account_id)
+      : null;
+    const categoryId = req.query.category_id !== undefined && req.query.category_id !== ''
+      ? Number(req.query.category_id)
+      : null;
 
     const { result, rate, arsPerUsd, usdtRate } = buildPortfolioContext(base, rateType);
 
@@ -199,8 +205,31 @@ router.get('/performance', (req, res) => {
       usdtRate,
       range,
       granularity,
-      benchmarkId
+      benchmarkId,
+      accountId,
+      categoryId
     });
+
+    // Available filter options (active brokers + strategic blocks/sub-blocks)
+    const filterAccounts = db.prepare(`
+      SELECT id, name, type
+      FROM accounts
+      WHERE is_active = 1 AND type IN ('broker', 'exchange')
+      ORDER BY display_order ASC, name COLLATE NOCASE ASC
+    `).all();
+    const filterCategories = db.prepare(`
+      SELECT id, name, color, parent_id, role_group
+      FROM cartera_categories
+      ORDER BY COALESCE(parent_id, id) ASC, parent_id IS NOT NULL ASC, sort_order ASC, name COLLATE NOCASE ASC
+    `).all();
+
+    let categoryIdsSet = null;
+    if (categoryId !== null && Number.isFinite(categoryId)) {
+      categoryIdsSet = new Set([categoryId]);
+      for (const c of filterCategories) {
+        if (c.parent_id === categoryId) categoryIdsSet.add(c.id);
+      }
+    }
 
     // Cash free vs reserved breakdown for the left IBKR rail
     const reservationRows = db.prepare(`
@@ -219,7 +248,15 @@ router.get('/performance', (req, res) => {
       ? roundMoney(Math.max(0, totalCashBase - reservedRounded), base)
       : totalCashBase;
 
-    const topHoldings = [...(result.rows || [])]
+    const filteredRows = (result.rows || []).filter((r) => {
+      if (categoryIdsSet && !categoryIdsSet.has(r.category_id)) return false;
+      if (accountId !== null && Number.isFinite(accountId)) {
+        return (r.positions || []).some((p) => p.account_id === accountId);
+      }
+      return true;
+    });
+
+    const topHoldings = [...filteredRows]
       .sort((a, b) => (b.value_base ?? -1) - (a.value_base ?? -1))
       .slice(0, 5)
       .map((r) => ({
@@ -242,6 +279,14 @@ router.get('/performance', (req, res) => {
       success: true,
       data: {
         ...perf,
+        active_filters: {
+          account_id: Number.isFinite(accountId) ? accountId : null,
+          category_id: Number.isFinite(categoryId) ? categoryId : null
+        },
+        filter_options: {
+          accounts: filterAccounts,
+          categories: filterCategories
+        },
         portfolio_summary: {
           ...result.summary,
           rate_type: rateType,

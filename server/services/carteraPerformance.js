@@ -429,10 +429,23 @@ export function buildDailyPerformanceSeries({
     // Handles funded, partially funded, and unfunded/IBKR-imported trades with zero distortion.
     const cfDay = tradeNetInflowBase + (positiveCashBase - prevPositiveCashBase);
 
-    // 5. Daily chained TWR: r_t = (V_t - CF_t) / V_{t-1} - 1 (0% = breakeven with own invested capital)
+    // 5. Daily chained TWR (Start-of-Day inflow / End-of-Day outflow, 0% = breakeven):
+    // - When CF_t > 0 (inflow): capital at risk is V_{t-1} + CF_t -> r_t = V_t / (V_{t-1} + CF_t) - 1.
+    //   This prevents a small V_{t-1} from amplifying an inflow's intraday/price delta by 10x.
+    // - When CF_t <= 0 (no inflow or outflow): r_t = (V_t - CF_t) / V_{t-1} - 1.
     let dailyReturn = 0;
     if (twrValueBase !== null) {
-      if (prevValueTwr > 1e-6) {
+      if (cfDay > 1e-6) {
+        const denom = prevValueTwr + cfDay;
+        if (denom > 1e-6 && twrValueBase > 0) {
+          dailyReturn = (twrValueBase / denom) - 1;
+          if (1 + dailyReturn > 0) {
+            cumIndex *= (1 + dailyReturn);
+          } else {
+            dailyReturn = 0;
+          }
+        }
+      } else if (prevValueTwr > 1e-6) {
         const adjustedEnd = twrValueBase - cfDay;
         if (adjustedEnd > 0) {
           dailyReturn = (adjustedEnd / prevValueTwr) - 1;
@@ -441,14 +454,6 @@ export function buildDailyPerformanceSeries({
           } else {
             dailyReturn = 0;
           }
-        }
-      } else if (cfDay > 1e-6 && twrValueBase > 0) {
-        // Inception day: measure intraday move relative to own capital invested on day 1 (0% = breakeven)
-        dailyReturn = (twrValueBase - cfDay) / cfDay;
-        if (1 + dailyReturn > 0) {
-          cumIndex *= (1 + dailyReturn);
-        } else {
-          dailyReturn = 0;
         }
       }
     }
@@ -574,58 +579,97 @@ export function loadPortfolioPerformance({
   range = '1a',
   granularity = 'auto',
   benchmarkId = 'SP500',
+  accountId = null,
+  categoryId = null,
   today = todayISO()
 } = {}) {
   const benchmark = resolveBenchmark(benchmarkId);
+  const filterAccountId = accountId != null && accountId !== '' && Number.isFinite(Number(accountId))
+    ? Number(accountId)
+    : null;
+  const filterCategoryId = categoryId != null && categoryId !== '' && Number.isFinite(Number(categoryId))
+    ? Number(categoryId)
+    : null;
+
+  // Resolve category tree (if a parent block is selected, include all its child sub-blocks)
+  let categoryIdsFilter = null;
+  if (filterCategoryId !== null) {
+    const childRows = db.prepare('SELECT id FROM cartera_categories WHERE parent_id = ?').all(filterCategoryId);
+    categoryIdsFilter = [filterCategoryId, ...childRows.map((r) => r.id)];
+  }
 
   // Active broker/exchange accounts
   const brokerRows = db.prepare(`
     SELECT id FROM accounts
     WHERE is_active = 1 AND type IN ('broker', 'exchange')
   `).all();
-  const brokerAccountIds = brokerRows.map((r) => r.id);
+  const brokerAccountIds = filterAccountId !== null
+    ? brokerRows.map((r) => r.id).filter((id) => id === filterAccountId)
+    : brokerRows.map((r) => r.id);
 
   // Own trades only (excluding cartera_position_exclusions)
+  const tradeWhere = ['e.listing_id IS NULL', 't.date <= ?'];
+  const tradeParams = [today];
+  if (filterAccountId !== null) {
+    tradeWhere.push('t.account_id = ?');
+    tradeParams.push(filterAccountId);
+  }
+  if (categoryIdsFilter !== null) {
+    tradeWhere.push(`a.category_id IN (${categoryIdsFilter.map(() => '?').join(', ')})`);
+    tradeParams.push(...categoryIdsFilter);
+  }
+
   const trades = db.prepare(`
     SELECT t.id, t.listing_id, t.account_id, t.trade_type, t.quantity, t.price, t.fee, t.date,
-           l.ticker, l.exchange, l.currency, l.provider_symbol, a.asset_class, a.isin
+           l.ticker, l.exchange, l.currency, l.provider_symbol, a.asset_class, a.isin, a.category_id
     FROM cartera_trades t
     JOIN cartera_listings l ON l.id = t.listing_id
     JOIN cartera_assets a ON a.id = l.asset_id
     LEFT JOIN cartera_position_exclusions e
       ON e.listing_id = t.listing_id AND e.account_id = t.account_id
-    WHERE e.listing_id IS NULL
-      AND t.date <= ?
+    WHERE ${tradeWhere.join(' AND ')}
     ORDER BY t.date ASC, COALESCE(t.time, '00:00') ASC, t.id ASC
-  `).all(today).map((row) => ({
+  `).all(...tradeParams).map((row) => ({
     ...row,
     yahoo_symbol: resolveYahooSymbol(row)
   }));
 
-  // All movements on active brokers (including counterpart type for external flow detection)
-  const brokerMovements = brokerAccountIds.length === 0 ? [] : db.prepare(`
-    SELECT m.id, m.account_id, m.currency, m.amount, m.kind, m.ref_type, m.ref_id, m.date,
-           CASE
-             WHEN m.kind = 'transfer_in' THEN tr.source_account_id
-             WHEN m.kind = 'transfer_out' THEN tr.target_account_id
-             ELSE NULL
-           END AS counterpart_account_id,
-           ca.type AS counterpart_account_type
-    FROM account_movements m
-    JOIN accounts a ON a.id = m.account_id
-    LEFT JOIN account_transfers tr ON m.ref_type = 'transfer' AND tr.id = m.ref_id
-    LEFT JOIN accounts ca ON ca.id = (
-      CASE
-        WHEN m.kind = 'transfer_in' THEN tr.source_account_id
-        WHEN m.kind = 'transfer_out' THEN tr.target_account_id
-        ELSE NULL
-      END
-    )
-    WHERE a.is_active = 1
-      AND a.type IN ('broker', 'exchange')
-      AND m.date <= ?
-    ORDER BY m.date ASC, m.id ASC
-  `).all(today);
+  // All movements on active brokers (skipped when filtering by strategic block, since cash is per-broker)
+  let brokerMovements = [];
+  if (brokerAccountIds.length > 0 && categoryIdsFilter === null) {
+    const movWhere = [
+      'a.is_active = 1',
+      "a.type IN ('broker', 'exchange')",
+      'm.date <= ?'
+    ];
+    const movParams = [today];
+    if (filterAccountId !== null) {
+      movWhere.push('m.account_id = ?');
+      movParams.push(filterAccountId);
+    }
+
+    brokerMovements = db.prepare(`
+      SELECT m.id, m.account_id, m.currency, m.amount, m.kind, m.ref_type, m.ref_id, m.date,
+             CASE
+               WHEN m.kind = 'transfer_in' THEN tr.source_account_id
+               WHEN m.kind = 'transfer_out' THEN tr.target_account_id
+               ELSE NULL
+             END AS counterpart_account_id,
+             ca.type AS counterpart_account_type
+      FROM account_movements m
+      JOIN accounts a ON a.id = m.account_id
+      LEFT JOIN account_transfers tr ON m.ref_type = 'transfer' AND tr.id = m.ref_id
+      LEFT JOIN accounts ca ON ca.id = (
+        CASE
+          WHEN m.kind = 'transfer_in' THEN tr.source_account_id
+          WHEN m.kind = 'transfer_out' THEN tr.target_account_id
+          ELSE NULL
+        END
+      )
+      WHERE ${movWhere.join(' AND ')}
+      ORDER BY m.date ASC, m.id ASC
+    `).all(...movParams);
+  }
 
   // Latest prices from cartera_prices (best available per listing)
   const priceRows = db.prepare(`
