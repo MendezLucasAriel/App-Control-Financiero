@@ -2,49 +2,40 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   AlertTriangle,
   BarChart3,
-  Check,
   Info,
   Layers,
   Loader2,
   PieChart,
   Plus,
   RotateCcw,
-  Save,
-  Trash2,
-  X
+  Trash2
 } from 'lucide-react';
 import {
   SegmentedControl,
   ErrorBox,
-  primaryButtonClass,
   secondaryButtonClass
 } from '../common/ui';
 import { formatPct, formatDate } from '../../utils/format';
 import {
   fetchCarteraCorrelations,
-  syncCarteraCorrelations,
-  fetchCorrelationSets,
   createCorrelationSet,
   updateCorrelationSet,
-  deleteCorrelationSet,
-  fetchWatchlists,
-  fetchCarteraAssets
+  deleteCorrelationSet
 } from '../../services/api';
+import AssetSelectionDrawer from './AssetSelectionDrawer';
 
-const SHORT_WINDOWS = ['3m', '6m', 'YTD', '1a'];
-const LONG_WINDOWS = ['2a', '3a', '5a', '7a', '10a', 'DTD'];
-const MONTHLY_DISALLOWED = new Set(['3m', '6m', 'YTD']);
+const SHORT_FLOOR_RANGES = new Set(['1s', '2s', 'MTD', '1m']);
 
-const FREQUENCY_OPTIONS = [
-  { value: 'daily', label: 'Diario' },
-  { value: 'weekly', label: 'Semanal' },
-  { value: 'monthly', label: 'Mensual' }
-];
+const FREQUENCY_LABELS = {
+  daily: 'Diario',
+  weekly: 'Semanal',
+  monthly: 'Mensual'
+};
 
-function recommendedFreqForWindow(win) {
-  if (win === '3m') return 'daily';
-  if (win === '6m' || win === 'YTD' || win === '1a' || win === '2a' || win === '3a') return 'weekly';
-  return 'monthly';
+function mapGlobalRangeToCorrelationWindow(range) {
+  if (SHORT_FLOOR_RANGES.has(range)) return '3m';
+  if (range === 'Todo') return '10a';
+  return range || '1a';
 }
 
 function formatCorr(r) {
@@ -148,31 +139,34 @@ export default function CorrelationMatrixPanel({
   base = 'USD',
   rateType = 'ccl',
   benchmark = 'SP500',
+  range = '1a',
+  granularity = 'auto',
   accountFilter = '',
   categoryFilter = '',
-  assets = [],
-  openHoldings = [],
+  globalSourceKey = 'all',
+  globalCustomAssetIds = [],
+  globalActiveSetId = null,
+  globalActiveWatchlistId = null,
+  savedSets = [],
+  watchlists = [],
+  catalogAssets = [],
+  openWeightsByAssetId = {},
+  onSavedSetsChanged,
+  onOpenWeightsDetected,
+  onSyncStateChange,
   reloadToken = 0
 }) {
-  const [mode, setMode] = useState('blocks'); // 'blocks' | 'assets'
-  const [windowKey, setWindowKey] = useState('6m');
-  const [frequency, setFrequency] = useState('weekly');
+  // E10: Default to 'assets' so users immediately see asset-level correlation even without strategic blocks assigned
+  const [mode, setMode] = useState('assets'); // 'assets' | 'blocks'
   const [includeBenchmark, setIncludeBenchmark] = useState(true);
 
-  // Asset source selector (only used in mode === 'assets')
-  // 'open' | 'wl:<id>' | 'set:<id>' | 'custom'
-  const [sourceKey, setSourceKey] = useState('open');
+  // Optional universe decoupling (only in mode === 'assets'):
+  // 'global' (default: inherits Global Bar) | 'open' | 'wl:<id>' | 'set:<id>' | 'custom'
+  const [localSourceKey, setLocalSourceKey] = useState('global');
   const [customAssetIds, setCustomAssetIds] = useState([]);
   const [showCustomizer, setShowCustomizer] = useState(false);
-  const [assetSearch, setAssetSearch] = useState('');
 
-  // Saved sets & watchlists & catalog assets
-  const [savedSets, setSavedSets] = useState([]);
-  const [watchlists, setWatchlists] = useState([]);
-  const [catalogAssets, setCatalogAssets] = useState(assets || []);
-  const [openWeightsByAssetId, setOpenWeightsByAssetId] = useState({});
-
-  // Save set form state
+  // Save set form state (for matrix-only customizer)
   const [saveName, setSaveName] = useState('');
   const [savingSet, setSavingSet] = useState(false);
   const [saveFeedback, setSaveFeedback] = useState(null);
@@ -181,68 +175,39 @@ export default function CorrelationMatrixPanel({
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [syncing, setSyncing] = useState(false);
-  const [syncNotice, setSyncNotice] = useState(null);
 
   // Interactive hover / inspector state
-  const [hoveredCell, setHoveredCell] = useState(null); // { i, j }
-  const [pinnedPair, setPinnedPair] = useState(null); // { i, j }
+  const [hoveredCell, setHoveredCell] = useState(null);
+  const [pinnedPair, setPinnedPair] = useState(null);
 
-  useEffect(() => {
-    if (Array.isArray(assets) && assets.length > 0) {
-      setCatalogAssets(assets);
-    }
-  }, [assets]);
+  const effectiveWindow = useMemo(() => mapGlobalRangeToCorrelationWindow(range), [range]);
+  const isFloorClamped = SHORT_FLOOR_RANGES.has(range);
+  const isTodoMapped = range === 'Todo';
+  const isDecoupled = mode === 'assets' && localSourceKey !== 'global';
 
-  // Seed initial open weights from openHoldings prop if provided
-  useEffect(() => {
-    if (!Array.isArray(openHoldings) || openHoldings.length === 0) return;
-    setOpenWeightsByAssetId((prev) => {
-      const next = { ...prev };
-      for (const h of openHoldings) {
-        if (h.asset_id && h.weight != null && next[h.asset_id] === undefined) {
-          next[h.asset_id] = Number((h.weight * 100).toFixed(1));
-        }
-      }
-      return next;
-    });
-  }, [openHoldings]);
-
-  const loadMetadata = useCallback(async () => {
-    try {
-      const calls = [fetchCorrelationSets(), fetchWatchlists()];
-      if (!Array.isArray(assets) || assets.length === 0) {
-        calls.push(fetchCarteraAssets());
-      }
-      const results = await Promise.all(calls);
-      if (results[0]?.success) setSavedSets(results[0].data || []);
-      if (results[1]?.success) setWatchlists(results[1].data || []);
-      if (results[2]?.success) setCatalogAssets(results[2].data || []);
-    } catch {
-      // Secondary metadata load errors are non-fatal
-    }
-  }, [assets]);
-
-  useEffect(() => {
-    loadMetadata();
-  }, [loadMetadata, reloadToken]);
-
-  const activeSetId = useMemo(() => {
-    if (!sourceKey.startsWith('set:')) return null;
-    const id = Number(sourceKey.slice(4));
+  const localSetId = useMemo(() => {
+    if (!localSourceKey.startsWith('set:')) return null;
+    const id = Number(localSourceKey.slice(4));
     return Number.isInteger(id) && id > 0 ? id : null;
-  }, [sourceKey]);
+  }, [localSourceKey]);
 
-  const activeWatchlistId = useMemo(() => {
-    if (!sourceKey.startsWith('wl:')) return null;
-    const id = Number(sourceKey.slice(3));
+  const localWatchlistId = useMemo(() => {
+    if (!localSourceKey.startsWith('wl:')) return null;
+    const id = Number(localSourceKey.slice(3));
     return Number.isInteger(id) && id > 0 ? id : null;
-  }, [sourceKey]);
+  }, [localSourceKey]);
 
-  const activeSavedSet = useMemo(
-    () => (activeSetId ? savedSets.find((s) => s.id === activeSetId) || null : null),
-    [activeSetId, savedSets]
+  const activeLocalSavedSet = useMemo(
+    () => (localSetId ? savedSets.find((s) => s.id === localSetId) || null : null),
+    [localSetId, savedSets]
   );
+
+  // Reset decoupled local set if it was deleted externally
+  useEffect(() => {
+    if (localSetId && !savedSets.some((s) => s.id === localSetId)) {
+      setLocalSourceKey('global');
+    }
+  }, [localSetId, savedSets]);
 
   const loadCorrelations = useCallback(async () => {
     setLoading(true);
@@ -252,29 +217,44 @@ export default function CorrelationMatrixPanel({
         base,
         rate_type: rateType,
         mode,
-        window: windowKey,
-        frequency,
+        window: effectiveWindow,
+        frequency: granularity,
         benchmark,
-        include_benchmark: includeBenchmark,
-        account_id: accountFilter || undefined,
-        category_id: categoryFilter || undefined
+        include_benchmark: includeBenchmark
       };
-      if (mode === 'assets') {
-        if (sourceKey === 'custom' && customAssetIds.length > 0) {
-          params.asset_ids = customAssetIds;
-        } else if (activeSetId) {
-          params.set_id = activeSetId;
-        } else if (activeWatchlistId) {
-          params.watchlist_id = activeWatchlistId;
+
+      if (mode === 'blocks') {
+        if (accountFilter) params.account_id = accountFilter;
+        if (categoryFilter) params.category_id = categoryFilter;
+      } else if (localSourceKey === 'global') {
+        // Inherit Global Bar filters & universe
+        if (accountFilter) params.account_id = accountFilter;
+        if (categoryFilter) params.category_id = categoryFilter;
+        if (globalSourceKey === 'custom' && globalCustomAssetIds.length > 0) {
+          params.asset_ids = globalCustomAssetIds;
+        } else if (globalActiveSetId) {
+          params.set_id = globalActiveSetId;
+        } else if (globalActiveWatchlistId) {
+          params.watchlist_id = globalActiveWatchlistId;
         }
+      } else if (localSourceKey === 'custom' && customAssetIds.length > 0) {
+        params.asset_ids = customAssetIds;
+      } else if (localSetId) {
+        params.set_id = localSetId;
+      } else if (localWatchlistId) {
+        params.watchlist_id = localWatchlistId;
       }
+      // Note: when localSourceKey === 'open', omit account_id/category_id/asset_ids so it loads ALL open positions
 
       const res = await fetchCarteraCorrelations(params);
       if (res?.success) {
         setData(res.data);
         setPinnedPair(null);
-        // Capture full open holdings weights whenever we load default open positions
-        if (mode === 'assets' && sourceKey === 'open' && Array.isArray(res.data?.entities)) {
+        // Share full open holdings weights with parent whenever loading unfiltered open positions
+        const isUnfilteredOpen =
+          mode === 'assets' &&
+          (localSourceKey === 'open' || (localSourceKey === 'global' && globalSourceKey === 'all' && !accountFilter && !categoryFilter));
+        if (isUnfilteredOpen && Array.isArray(res.data?.entities) && onOpenWeightsDetected) {
           const weights = {};
           for (const ent of res.data.entities) {
             if (!ent.is_benchmark && ent.asset_id && ent.weight_pct != null) {
@@ -282,7 +262,7 @@ export default function CorrelationMatrixPanel({
             }
           }
           if (Object.keys(weights).length > 0) {
-            setOpenWeightsByAssetId(weights);
+            onOpenWeightsDetected(weights);
           }
         }
       } else {
@@ -297,52 +277,72 @@ export default function CorrelationMatrixPanel({
     base,
     rateType,
     mode,
-    windowKey,
-    frequency,
+    effectiveWindow,
+    granularity,
     benchmark,
     includeBenchmark,
     accountFilter,
     categoryFilter,
-    sourceKey,
+    localSourceKey,
+    globalSourceKey,
+    globalCustomAssetIds,
+    globalActiveSetId,
+    globalActiveWatchlistId,
     customAssetIds,
-    activeSetId,
-    activeWatchlistId
+    localSetId,
+    localWatchlistId,
+    onOpenWeightsDetected
   ]);
 
   useEffect(() => {
     loadCorrelations();
   }, [loadCorrelations, reloadToken]);
 
-  const handleWindowChange = (nextWin) => {
-    setWindowKey(nextWin);
-    setFrequency(recommendedFreqForWindow(nextWin));
-    setSyncNotice(null);
-  };
+  const missingHistory = useMemo(() => data?.missing_history || [], [data]);
 
-  const handleSourceChange = (nextKey) => {
-    setSourceKey(nextKey);
+  // Notify parent about missing history & any decoupled universe so the single global Sync button covers it
+  useEffect(() => {
+    if (!onSyncStateChange) return;
+    let decoupledTarget = null;
+    if (mode === 'assets' && localSourceKey !== 'global') {
+      if (localSourceKey === 'custom' && customAssetIds.length > 0) {
+        decoupledTarget = { asset_ids: customAssetIds };
+      } else if (localSetId) {
+        decoupledTarget = { set_id: localSetId };
+      } else if (localWatchlistId) {
+        decoupledTarget = { watchlist_id: localWatchlistId };
+      }
+    }
+    onSyncStateChange({
+      missingCount: missingHistory.length,
+      decoupledTarget
+    });
+  }, [onSyncStateChange, missingHistory.length, mode, localSourceKey, customAssetIds, localSetId, localWatchlistId]);
+
+  const handleLocalSourceChange = (nextKey) => {
+    setLocalSourceKey(nextKey);
     setSaveFeedback(null);
-    setSyncNotice(null);
-    if (nextKey.startsWith('set:')) {
+    if (nextKey === 'global') {
+      setShowCustomizer(false);
+      setSaveName('');
+    } else if (nextKey.startsWith('set:')) {
       const id = Number(nextKey.slice(4));
       const found = savedSets.find((s) => s.id === id);
       if (found) {
         setCustomAssetIds(found.asset_ids || []);
         setSaveName(found.name || '');
         setIncludeBenchmark(Boolean(found.include_benchmark));
-        if (found.default_window) setWindowKey(found.default_window);
-        if (found.default_frequency) {
-          const allowed = !MONTHLY_DISALLOWED.has(found.default_window || windowKey);
-          setFrequency(
-            found.default_frequency === 'monthly' && !allowed
-              ? recommendedFreqForWindow(found.default_window || windowKey)
-              : found.default_frequency
-          );
-        }
       }
     } else if (nextKey === 'open') {
       setSaveName('');
     }
+  };
+
+  const handleResetToGlobal = () => {
+    setLocalSourceKey('global');
+    setShowCustomizer(false);
+    setSaveName('');
+    setSaveFeedback(null);
   };
 
   const handleOpenCustomizer = () => {
@@ -361,21 +361,19 @@ export default function CorrelationMatrixPanel({
 
   const handleToggleAsset = (assetId) => {
     setSaveFeedback(null);
-    setCustomAssetIds((prev) => {
-      const exists = prev.includes(assetId);
-      const next = exists ? prev.filter((id) => id !== assetId) : [...prev, assetId];
-      return next;
-    });
-    setSourceKey('custom');
+    setCustomAssetIds((prev) => (
+      prev.includes(assetId) ? prev.filter((id) => id !== assetId) : [...prev, assetId]
+    ));
+    setLocalSourceKey('custom');
   };
 
   const handleSelectAllOpen = () => {
     const openIds = Object.keys(openWeightsByAssetId).map(Number).filter((id) => id > 0);
     if (openIds.length > 0) {
       setCustomAssetIds(openIds);
-      setSourceKey('custom');
+      setLocalSourceKey('custom');
     } else {
-      setSourceKey('open');
+      setLocalSourceKey('open');
       setCustomAssetIds([]);
     }
     setSaveFeedback(null);
@@ -404,12 +402,13 @@ export default function CorrelationMatrixPanel({
       const matchExisting = savedSets.find(
         (s) => s.name.trim().toLowerCase() === cleanName.toLowerCase()
       );
+      const effectiveFreq = data?.frequency || (granularity === 'auto' ? 'weekly' : granularity);
       const payload = {
         name: cleanName,
         asset_ids: customAssetIds,
         include_benchmark: includeBenchmark,
-        default_window: windowKey,
-        default_frequency: frequency
+        default_window: effectiveWindow,
+        default_frequency: effectiveFreq
       };
 
       const res = matchExisting
@@ -417,9 +416,8 @@ export default function CorrelationMatrixPanel({
         : await createCorrelationSet(payload);
 
       if (res?.success && res.data) {
-        const setsRes = await fetchCorrelationSets();
-        if (setsRes?.success) setSavedSets(setsRes.data || []);
-        setSourceKey(`set:${res.data.id}`);
+        if (onSavedSetsChanged) await onSavedSetsChanged();
+        setLocalSourceKey(`set:${res.data.id}`);
         setSaveFeedback({
           type: 'ok',
           text: matchExisting ? `Selección "${res.data.name}" actualizada.` : `Selección "${res.data.name}" guardada.`
@@ -434,15 +432,15 @@ export default function CorrelationMatrixPanel({
     }
   };
 
-  const handleDeleteSavedSet = async () => {
-    if (!activeSavedSet) return;
-    if (!window.confirm(`¿Eliminar la selección guardada "${activeSavedSet.name}"?`)) return;
+  const handleDeleteLocalSavedSet = async () => {
+    if (!activeLocalSavedSet) return;
+    if (!window.confirm(`¿Eliminar la selección guardada "${activeLocalSavedSet.name}"?`)) return;
 
     try {
-      const res = await deleteCorrelationSet(activeSavedSet.id);
+      const res = await deleteCorrelationSet(activeLocalSavedSet.id);
       if (res?.success) {
-        setSavedSets((prev) => prev.filter((s) => s.id !== activeSavedSet.id));
-        setSourceKey('open');
+        if (onSavedSetsChanged) await onSavedSetsChanged();
+        setLocalSourceKey('global');
         setCustomAssetIds([]);
         setSaveName('');
         setSaveFeedback(null);
@@ -454,91 +452,14 @@ export default function CorrelationMatrixPanel({
     }
   };
 
-  const handleSyncWindowHistory = async () => {
-    setSyncing(true);
-    setSyncNotice(null);
-    try {
-      const body = {
-        window: windowKey,
-        benchmark: includeBenchmark ? benchmark : 'NONE'
-      };
-      if (mode === 'assets') {
-        if (sourceKey === 'custom' && customAssetIds.length > 0) {
-          body.asset_ids = customAssetIds;
-        } else if (activeSetId) {
-          body.set_id = activeSetId;
-        } else if (activeWatchlistId) {
-          body.watchlist_id = activeWatchlistId;
-        }
-      }
-      const res = await syncCarteraCorrelations(body);
-      if (res?.success && res.data) {
-        const d = res.data;
-        const syncedCount = d.synced_symbols?.length || 0;
-        const skippedCount = d.skipped_symbols?.length || 0;
-        const failedCount = d.failed_symbols?.length || 0;
-        if (syncedCount === 0 && failedCount === 0) {
-          setSyncNotice({
-            type: 'ok',
-            text: `Ventana ${windowKey} ya cubierta (${skippedCount} símbolos al día, 0 llamadas externas).`
-          });
-        } else {
-          setSyncNotice({
-            type: failedCount > 0 ? 'warn' : 'ok',
-            text: `Backfill ${windowKey}: ${syncedCount} símbolos sincronizados (${d.points_saved} cierres)${skippedCount > 0 ? `, ${skippedCount} al día` : ''}${failedCount > 0 ? `, ${failedCount} sin serie` : ''}.`
-          });
-        }
-        await loadCorrelations();
-      } else {
-        setSyncNotice({ type: 'warn', text: res?.error || 'No se pudo sincronizar el histórico de la ventana.' });
-      }
-    } catch (err) {
-      setSyncNotice({ type: 'warn', text: err.message || 'Error de red al sincronizar histórico.' });
-    } finally {
-      setSyncing(false);
-    }
-  };
-
   const entities = useMemo(() => data?.entities || [], [data]);
+  const nonBenchmarkEntities = useMemo(() => entities.filter((e) => !e.is_benchmark), [entities]);
   const matrix = useMemo(() => data?.matrix || [], [data]);
   const topCorrelated = data?.top_correlated || [];
   const topDiversifiers = data?.top_diversifiers || [];
-  const missingHistory = data?.missing_history || [];
-  const monthlyAllowed = !MONTHLY_DISALLOWED.has(windowKey);
   const compactMode = entities.length > 10;
-
-  // Filtered catalog assets for the customizer drawer
-  const filteredCatalogAssets = useMemo(() => {
-    const q = assetSearch.trim().toLowerCase();
-    const list = (catalogAssets || []).map((a) => {
-      const primaryListing = (a.listings || []).find((l) => l.is_primary) || (a.listings || [])[0];
-      const ticker = a.ticker || primaryListing?.ticker || '';
-      const openWeight = openWeightsByAssetId[a.id] ?? null;
-      return {
-        id: a.id,
-        ticker,
-        name: a.name || ticker,
-        asset_class: a.asset_class,
-        openWeight
-      };
-    });
-
-    const matched = q
-      ? list.filter((a) => a.ticker.toLowerCase().includes(q) || a.name.toLowerCase().includes(q))
-      : list;
-
-    // Sort: selected first, then open holdings by weight desc, then ticker asc
-    const selectedSet = new Set(customAssetIds);
-    return matched.sort((a, b) => {
-      const selA = selectedSet.has(a.id) ? 1 : 0;
-      const selB = selectedSet.has(b.id) ? 1 : 0;
-      if (selA !== selB) return selB - selA;
-      const openA = a.openWeight !== null ? a.openWeight : -1;
-      const openB = b.openWeight !== null ? b.openWeight : -1;
-      if (openA !== openB) return openB - openA;
-      return a.ticker.localeCompare(b.ticker);
-    });
-  }, [catalogAssets, assetSearch, openWeightsByAssetId, customAssetIds]);
+  const effectiveFreqLabel = FREQUENCY_LABELS[data?.frequency] || FREQUENCY_LABELS[granularity] || 'Semanal';
+  const monthlyClamped = granularity === 'monthly' && data?.monthly_allowed === false;
 
   // Active inspected pair (hover takes precedence over pinned, else first top_correlated)
   const inspectedPair = useMemo(() => {
@@ -575,31 +496,45 @@ export default function CorrelationMatrixPanel({
     }
   };
 
-  const existingNameMatch = useMemo(() => {
-    const clean = saveName.trim().toLowerCase();
-    if (!clean) return null;
-    return savedSets.find((s) => s.name.trim().toLowerCase() === clean) || null;
-  }, [saveName, savedSets]);
-
   return (
     <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
       {/* Header Row */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-xl bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center text-indigo-300">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-8 h-8 rounded-xl bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center text-indigo-300 shrink-0">
             <BarChart3 className="w-4 h-4" />
           </div>
-          <div>
-            <h2 className="text-sm font-semibold text-white flex items-center gap-2">
-              Matriz de Correlación
+          <div className="min-w-0">
+            <h2 className="text-sm font-semibold text-white flex flex-wrap items-center gap-2">
+              <span>Matriz de Correlación</span>
               {compactMode && (
                 <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-slate-300 font-normal">
                   Modo compacto ({entities.length}×{entities.length})
                 </span>
               )}
+              <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-slate-800/80 border border-slate-700/80 text-slate-300 font-normal">
+                {effectiveFreqLabel}
+                {granularity === 'auto' ? ' (Auto)' : monthlyClamped ? ' (ajustada <1a)' : ''}
+              </span>
+              {isFloorClamped && (
+                <span
+                  className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/35 text-amber-200 font-normal"
+                  title="La correlación necesita al menos 3 meses de retornos para ser estadísticamente significativa"
+                >
+                  Piso correlación: 3m
+                </span>
+              )}
+              {isTodoMapped && (
+                <span
+                  className="text-[10px] px-1.5 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-slate-300 font-normal"
+                  title="En rango Todo, la matriz de correlación utiliza la ventana máxima de 10 años"
+                >
+                  Todo → 10a
+                </span>
+              )}
             </h2>
             <p className="text-xs text-slate-400">
-              Pearson sobre retornos observados · {data?.from && data?.to ? `${formatDate(data.from)} → ${formatDate(data.to)}` : `Ventana ${windowKey}`}
+              Pearson sobre retornos observados · {data?.from && data?.to ? `${formatDate(data.from)} → ${formatDate(data.to)}` : `Ventana ${effectiveWindow}`}
             </p>
           </div>
         </div>
@@ -613,8 +548,8 @@ export default function CorrelationMatrixPanel({
               setHoveredCell(null);
             }}
             options={[
-              { value: 'blocks', label: 'Por Bloque' },
-              { value: 'assets', label: 'Por Activo' }
+              { value: 'assets', label: 'Por Activo' },
+              { value: 'blocks', label: 'Por Bloque' }
             ]}
           />
 
@@ -627,309 +562,110 @@ export default function CorrelationMatrixPanel({
             />
             <span>+ Benchmark</span>
           </label>
-
-          <button
-            type="button"
-            onClick={handleSyncWindowHistory}
-            disabled={syncing}
-            className={`inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg border transition font-medium ${
-              missingHistory.length > 0
-                ? 'bg-amber-500/15 border-amber-500/40 text-amber-200 hover:bg-amber-500/25'
-                : 'bg-slate-950 border-slate-700 text-slate-300 hover:bg-slate-800'
-            }`}
-            title="Descarga solo el tramo histórico faltante hacia atrás para esta ventana"
-          >
-            {syncing ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <RotateCcw className="w-3.5 h-3.5" />
-            )}
-            <span>Sincronizar histórico ventana</span>
-            {missingHistory.length > 0 && !syncing && (
-              <span className="px-1.5 py-0.2 rounded-full bg-amber-500/30 text-amber-100 text-[10px] tabular-nums">
-                {missingHistory.length}
-              </span>
-            )}
-          </button>
         </div>
       </div>
 
-      {/* Mode === 'assets' Source Bar */}
+      {/* Mode === 'assets': Optional Universe Decoupling Bar */}
       {mode === 'assets' && (
-        <div className="flex flex-wrap items-center gap-2.5 pt-2 border-t border-slate-800/80">
-          <div className="flex items-center gap-2">
-            <span className="text-xs text-slate-400">Selección:</span>
+        <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-slate-800/80">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs text-slate-400">Universo:</span>
             <select
-              value={sourceKey}
-              onChange={(e) => handleSourceChange(e.target.value)}
-              className="bg-slate-950 border border-slate-700 text-slate-200 text-xs rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-emerald-500 min-w-[220px]"
+              value={localSourceKey}
+              onChange={(e) => handleLocalSourceChange(e.target.value)}
+              aria-label="Universo de la matriz de correlación"
+              className="bg-slate-950 border border-slate-700 text-slate-200 text-xs rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-emerald-500 min-w-[210px]"
             >
-              <optgroup label="Automáticos">
+              <option value="global">Seguir filtro global</option>
+              <optgroup label="Desacoplar solo matriz">
                 <option value="open">Todas las posiciones abiertas</option>
                 {watchlists.map((wl) => (
                   <option key={wl.id} value={`wl:${wl.id}`}>
                     Watchlist: {wl.name} ({wl.item_count ?? 0})
                   </option>
                 ))}
-              </optgroup>
-              {savedSets.length > 0 && (
-                <optgroup label="Mis selecciones guardadas">
-                  {savedSets.map((s) => (
-                    <option key={s.id} value={`set:${s.id}`}>
-                      {s.name} ({s.asset_ids?.length || 0} activos)
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-              {sourceKey === 'custom' && (
-                <optgroup label="Personalizada">
-                  <option value="custom">
-                    Selección personalizada ({customAssetIds.length} activos)
+                {savedSets.map((s) => (
+                  <option key={s.id} value={`set:${s.id}`}>
+                    Guardada: {s.name} ({s.asset_ids?.length || 0} activos)
                   </option>
-                </optgroup>
-              )}
+                ))}
+                {localSourceKey === 'custom' && (
+                  <option value="custom">
+                    Personalizada solo matriz ({customAssetIds.length} activos)
+                  </option>
+                )}
+              </optgroup>
             </select>
-          </div>
 
-          <button
-            type="button"
-            onClick={handleOpenCustomizer}
-            className={`${secondaryButtonClass} inline-flex items-center gap-1.5 text-xs px-3 py-1.5`}
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>{showCustomizer ? 'Cerrar personalizador' : 'Personalizar activos'}</span>
-          </button>
-
-          {activeSavedSet && (
             <button
               type="button"
-              onClick={handleDeleteSavedSet}
-              className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300 hover:bg-rose-500/20 transition"
-              title="Eliminar esta selección guardada"
+              onClick={handleOpenCustomizer}
+              className={`${secondaryButtonClass} inline-flex items-center gap-1.5 text-xs px-3 py-1.5`}
             >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>Eliminar</span>
+              <Plus className="w-3.5 h-3.5" />
+              <span>{showCustomizer ? 'Cerrar personalizador' : 'Personalizar solo matriz'}</span>
             </button>
-          )}
-        </div>
-      )}
 
-      {/* Collapsible Asset Customizer Panel */}
-      {mode === 'assets' && showCustomizer && (
-        <div className="bg-slate-950/90 border border-slate-800 rounded-xl p-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 flex-1 min-w-[220px]">
-              <input
-                type="text"
-                value={assetSearch}
-                onChange={(e) => setAssetSearch(e.target.value)}
-                placeholder="Buscar por ticker o nombre en el catálogo..."
-                className="w-full max-w-sm bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-emerald-500"
-              />
-              <span className="text-xs text-slate-400 tabular-nums shrink-0">
-                {customAssetIds.length} seleccionados
-              </span>
-            </div>
-
-            <div className="flex items-center gap-2">
+            {activeLocalSavedSet && (
               <button
                 type="button"
-                onClick={handleSelectAllOpen}
-                className="text-xs px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-slate-300 hover:text-white hover:border-slate-600 transition"
+                onClick={handleDeleteLocalSavedSet}
+                className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300 hover:bg-rose-500/20 transition"
+                title="Eliminar esta selección guardada"
               >
-                Todos en cartera
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Eliminar</span>
               </button>
-              <button
-                type="button"
-                onClick={handleClearSelection}
-                className="text-xs px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-slate-400 hover:text-rose-300 hover:border-rose-500/40 transition"
-              >
-                Limpiar
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowCustomizer(false)}
-                className="p-1 text-slate-400 hover:text-white"
-                title="Cerrar"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5 max-h-52 overflow-y-auto pr-1">
-            {filteredCatalogAssets.length === 0 ? (
-              <p className="text-xs text-slate-500 col-span-full py-3 text-center">
-                No se encontraron activos con ese filtro.
-              </p>
-            ) : (
-              filteredCatalogAssets.map((a) => {
-                const checked = customAssetIds.includes(a.id);
-                return (
-                  <label
-                    key={a.id}
-                    className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-xs cursor-pointer transition ${
-                      checked
-                        ? 'bg-emerald-500/10 border-emerald-500/40 text-white'
-                        : 'bg-slate-900/70 border-slate-800 text-slate-300 hover:border-slate-700'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => handleToggleAsset(a.id)}
-                        className="rounded border-slate-600 bg-slate-950 text-emerald-500 focus:ring-0 shrink-0"
-                      />
-                      <span className="font-semibold text-white shrink-0">{a.ticker}</span>
-                      <span className="text-slate-400 truncate">{a.name}</span>
-                    </div>
-                    {a.openWeight !== null ? (
-                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 tabular-nums shrink-0">
-                        {formatPct(a.openWeight, { signed: false, decimals: 1 })}
-                      </span>
-                    ) : (
-                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 shrink-0">
-                        Catálogo
-                      </span>
-                    )}
-                  </label>
-                );
-              })
             )}
           </div>
 
-          {/* Save selection bar */}
-          <form onSubmit={handleSaveSet} className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-800">
-            <input
-              type="text"
-              value={saveName}
-              onChange={(e) => {
-                setSaveName(e.target.value);
-                setSaveFeedback(null);
-              }}
-              placeholder="Nombre de selección (ej. Core + Tech + Oro)"
-              className="flex-1 min-w-[200px] bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-emerald-500"
-            />
-            <button
-              type="submit"
-              disabled={savingSet || customAssetIds.length < 2}
-              className={`${primaryButtonClass} inline-flex items-center gap-1.5 text-xs px-3 py-1.5 disabled:opacity-50`}
-            >
-              {savingSet ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-              <span>{existingNameMatch ? 'Actualizar selección' : 'Guardar selección'}</span>
-            </button>
-          </form>
-
-          {saveFeedback && (
-            <div
-              className={`text-xs flex items-center gap-1.5 ${
-                saveFeedback.type === 'ok' ? 'text-emerald-400' : 'text-amber-300'
-              }`}
-            >
-              {saveFeedback.type === 'ok' ? (
-                <Check className="w-3.5 h-3.5 shrink-0" />
-              ) : (
-                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-              )}
-              <span>{saveFeedback.text}</span>
+          {isDecoupled && (
+            <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs">
+              <span>Desacoplada del filtro global</span>
+              <button
+                type="button"
+                onClick={handleResetToGlobal}
+                className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500/30 text-amber-100 transition"
+              >
+                <RotateCcw className="w-3 h-3" />
+                Volver al global
+              </button>
             </div>
           )}
         </div>
       )}
 
-      {/* Temporal Bar: 10 Windows + Frequency Toggle */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-800/80">
-        <div className="flex flex-wrap items-center gap-1">
-          {SHORT_WINDOWS.map((w) => (
-            <button
-              key={w}
-              type="button"
-              onClick={() => handleWindowChange(w)}
-              className={`px-2.5 py-1 rounded-lg text-xs font-medium transition ${
-                windowKey === w
-                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800 border border-transparent'
-              }`}
-            >
-              {w}
-            </button>
-          ))}
-          <span className="h-4 w-px bg-slate-800 mx-1" aria-hidden="true" />
-          {LONG_WINDOWS.map((w) => (
-            <button
-              key={w}
-              type="button"
-              onClick={() => handleWindowChange(w)}
-              className={`px-2.5 py-1 rounded-lg text-xs font-medium transition ${
-                windowKey === w
-                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800 border border-transparent'
-              }`}
-            >
-              {w}
-            </button>
-          ))}
-        </div>
-
-        <div className="inline-flex bg-slate-950 border border-slate-800 rounded-lg p-0.5">
-          {FREQUENCY_OPTIONS.map((opt) => {
-            const disabled = opt.value === 'monthly' && !monthlyAllowed;
-            const active = frequency === opt.value;
-            return (
-              <button
-                key={opt.value}
-                type="button"
-                disabled={disabled}
-                onClick={() => !disabled && setFrequency(opt.value)}
-                title={
-                  disabled
-                    ? 'Mensual requiere una ventana de al menos 1 año (1a..DTD)'
-                    : opt.value === recommendedFreqForWindow(windowKey)
-                      ? `${opt.label} (recomendada para ${windowKey})`
-                      : opt.label
-                }
-                className={`px-2.5 py-1 text-xs rounded-md transition font-medium ${
-                  active
-                    ? 'bg-slate-800 text-white'
-                    : disabled
-                      ? 'text-slate-600 cursor-not-allowed'
-                      : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                {opt.label}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Sync Notice & Errors */}
-      {syncNotice && (
-        <div
-          className={`flex items-center gap-2 text-xs rounded-xl px-3.5 py-2 border ${
-            syncNotice.type === 'ok'
-              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
-              : 'bg-amber-500/10 border-amber-500/30 text-amber-200'
-          }`}
-        >
-          {syncNotice.type === 'ok' ? (
-            <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-          ) : (
-            <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-          )}
-          <span>{syncNotice.text}</span>
-        </div>
+      {/* Collapsible Reusable Asset Customizer (Matrix-only) */}
+      {mode === 'assets' && showCustomizer && (
+        <AssetSelectionDrawer
+          title="Personalizar solo matriz"
+          catalogAssets={catalogAssets}
+          openWeightsByAssetId={openWeightsByAssetId}
+          selectedAssetIds={customAssetIds}
+          onToggleAsset={handleToggleAsset}
+          onSelectAllOpen={handleSelectAllOpen}
+          onClearSelection={handleClearSelection}
+          onClose={() => setShowCustomizer(false)}
+          savedSets={savedSets}
+          saveName={saveName}
+          onSaveNameChange={(val) => {
+            setSaveName(val);
+            setSaveFeedback(null);
+          }}
+          onSaveSet={handleSaveSet}
+          savingSet={savingSet}
+          saveFeedback={saveFeedback}
+        />
       )}
 
       <ErrorBox message={error} />
 
-      {/* Missing history hint */}
+      {/* Missing history hint pointing to the single Global Sync button */}
       {missingHistory.length > 0 && !loading && (
         <div className="flex flex-wrap items-center gap-2 text-xs text-amber-200/90 bg-amber-500/10 border border-amber-500/25 rounded-xl px-3.5 py-2">
           <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
           <span>
-            Hay <strong>{missingHistory.length}</strong> símbolo{missingHistory.length === 1 ? '' : 's'} sin histórico completo para <strong>{windowKey}</strong> ({missingHistory.slice(0, 6).map((m) => m.label).join(', ')}{missingHistory.length > 6 ? '…' : ''}). Presioná <strong>Sincronizar histórico ventana</strong> para descargar solo el tramo faltante.
+            Hay <strong>{missingHistory.length}</strong> símbolo{missingHistory.length === 1 ? '' : 's'} sin histórico completo para <strong>{effectiveWindow}</strong> ({missingHistory.slice(0, 6).map((m) => m.label).join(', ')}{missingHistory.length > 6 ? '…' : ''}). Presioná <strong>Sincronizar histórico</strong> en la barra superior para descargar solo el tramo faltante.
           </span>
         </div>
       )}
@@ -940,9 +676,28 @@ export default function CorrelationMatrixPanel({
           <Loader2 className="w-4 h-4 animate-spin text-emerald-400" />
           <span>Calculando correlaciones…</span>
         </div>
+      ) : mode === 'blocks' && nonBenchmarkEntities.length < 2 ? (
+        <div className="py-8 px-4 text-center space-y-2.5 bg-amber-500/5 border border-amber-500/25 rounded-xl">
+          <div className="flex items-center justify-center gap-2 text-amber-300 text-xs font-medium">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>Menos de 2 bloques estratégicos clasificados con posición abierta</span>
+          </div>
+          <p className="text-xs text-slate-400 max-w-lg mx-auto">
+            Para comparar correlaciones entre bloques necesitás al menos 2 bloques estratégicos con activos asignados. Podés clasificar tus activos desde <strong>Estrategia</strong> o <strong>Catálogo</strong>, o analizar tus activos directamente.
+          </p>
+          <div>
+            <button
+              type="button"
+              onClick={() => setMode('assets')}
+              className={`${secondaryButtonClass} text-xs px-3 py-1.5`}
+            >
+              Ver matriz Por Activo
+            </button>
+          </div>
+        </div>
       ) : entities.length < 2 ? (
         <div className="py-10 text-center text-xs text-slate-400 bg-slate-950/60 border border-slate-800 rounded-xl">
-          Se necesitan al menos 2 {mode === 'blocks' ? 'bloques estratégicos con posición abierta' : 'activos seleccionados'} para construir la matriz de correlación.
+          Se necesitan al menos 2 activos seleccionados para construir la matriz de correlación.
         </div>
       ) : (
         <div className="space-y-4">
@@ -1081,7 +836,7 @@ export default function CorrelationMatrixPanel({
                   </div>
                   <p className="text-[11px] text-slate-400 leading-relaxed">
                     {inspectedPair.isDiag
-                      ? `${inspectedPair.a.full_name} · ${inspectedPair.cell.n} observaciones en ${windowKey}.`
+                      ? `${inspectedPair.a.full_name} · ${inspectedPair.cell.n} observaciones en ${effectiveWindow}.`
                       : describeCorrelation(inspectedPair.cell.r).detail}
                   </p>
                   <div className="text-[11px] text-slate-500 pt-1 border-t border-slate-800/80 flex items-center justify-between tabular-nums">
@@ -1160,7 +915,7 @@ export default function CorrelationMatrixPanel({
       {/* Contextual Methodology Note */}
       <div className="flex items-start gap-2 text-[11px] text-slate-400 bg-slate-950/60 border border-slate-800/80 rounded-xl px-3.5 py-2">
         <Info className="w-3.5 h-3.5 text-indigo-400 shrink-0 mt-0.5" />
-        <span>{methodologyNoteForFrequency(data?.frequency || frequency)}</span>
+        <span>{methodologyNoteForFrequency(data?.frequency || (granularity === 'auto' ? 'weekly' : granularity))}</span>
       </div>
     </div>
   );

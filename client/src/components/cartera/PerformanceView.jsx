@@ -23,6 +23,7 @@ import {
   Loader2,
   Plus,
   RotateCcw,
+  Trash2,
   TrendingDown,
   TrendingUp,
   Wallet
@@ -39,13 +40,19 @@ import {
   fetchCarteraPerformance,
   syncCarteraPerformance,
   fetchAccounts,
-  fetchCarteraAssets
+  fetchCarteraAssets,
+  fetchCorrelationSets,
+  createCorrelationSet,
+  updateCorrelationSet,
+  deleteCorrelationSet,
+  fetchWatchlists
 } from '../../services/api';
 import TradeModal from './modals/TradeModal';
 import IbkrImportModal from './modals/IbkrImportModal';
 import SnapshotExportModal from './modals/SnapshotExportModal';
 import DrawdownPanel from './DrawdownPanel';
 import CorrelationMatrixPanel from './CorrelationMatrixPanel';
+import AssetSelectionDrawer from './AssetSelectionDrawer';
 
 const SHORT_RANGE_OPTIONS = ['1s', '2s', 'MTD', '1m', '3m', '6m', 'YTD', '1a'];
 const LONG_RANGE_OPTIONS = ['2a', '3a', '5a', '7a', '10a', 'DTD', 'Todo'];
@@ -268,6 +275,21 @@ export default function PerformanceView({ reloadToken = 0 }) {
 
   const [syncing, setSyncing] = useState(false);
   const [syncNotice, setSyncNotice] = useState(null);
+  const [syncVersion, setSyncVersion] = useState(0);
+
+  // Global universe selection ('all' | 'wl:<id>' | 'set:<id>' | 'custom')
+  const [globalSourceKey, setGlobalSourceKey] = useState('all');
+  const [globalCustomAssetIds, setGlobalCustomAssetIds] = useState([]);
+  const [showGlobalCustomizer, setShowGlobalCustomizer] = useState(false);
+  const [globalSaveName, setGlobalSaveName] = useState('');
+  const [savingGlobalSet, setSavingGlobalSet] = useState(false);
+  const [globalSaveFeedback, setGlobalSaveFeedback] = useState(null);
+
+  // Shared metadata (saved sets, watchlists, catalog, open weights)
+  const [savedSets, setSavedSets] = useState([]);
+  const [watchlists, setWatchlists] = useState([]);
+  const [openWeightsByAssetId, setOpenWeightsByAssetId] = useState({});
+  const [corrSyncState, setCorrSyncState] = useState({ missingCount: 0, decoupledTarget: null });
 
   // Quick-action modals state
   const [accounts, setAccounts] = useState([]);
@@ -276,11 +298,64 @@ export default function PerformanceView({ reloadToken = 0 }) {
   const [showImportModal, setShowImportModal] = useState(false);
   const [showSnapshotModal, setShowSnapshotModal] = useState(false);
 
+  const globalActiveSetId = useMemo(() => {
+    if (!globalSourceKey.startsWith('set:')) return null;
+    const id = Number(globalSourceKey.slice(4));
+    return Number.isInteger(id) && id > 0 ? id : null;
+  }, [globalSourceKey]);
+
+  const globalActiveWatchlistId = useMemo(() => {
+    if (!globalSourceKey.startsWith('wl:')) return null;
+    const id = Number(globalSourceKey.slice(3));
+    return Number.isInteger(id) && id > 0 ? id : null;
+  }, [globalSourceKey]);
+
+  const activeGlobalSavedSet = useMemo(
+    () => (globalActiveSetId ? savedSets.find((s) => s.id === globalActiveSetId) || null : null),
+    [globalActiveSetId, savedSets]
+  );
+
+  const loadSharedMetadata = useCallback(async () => {
+    try {
+      const [setsRes, wlRes, astRes] = await Promise.all([
+        fetchCorrelationSets(),
+        fetchWatchlists(),
+        fetchCarteraAssets()
+      ]);
+      if (setsRes?.success) setSavedSets(setsRes.data || []);
+      if (wlRes?.success) setWatchlists(wlRes.data || []);
+      if (astRes?.success) setAssets(astRes.data || []);
+    } catch {
+      // Non-fatal metadata load errors
+    }
+  }, []);
+
+  useEffect(() => {
+    loadSharedMetadata();
+  }, [loadSharedMetadata, reloadToken]);
+
+  const refreshSavedSets = useCallback(async () => {
+    try {
+      const setsRes = await fetchCorrelationSets();
+      if (setsRes?.success) setSavedSets(setsRes.data || []);
+    } catch {
+      // Non-fatal
+    }
+  }, []);
+
+  const handleOpenWeightsDetected = useCallback((weights) => {
+    setOpenWeightsByAssetId((prev) => ({ ...prev, ...weights }));
+  }, []);
+
+  const handleCorrSyncStateChange = useCallback((nextState) => {
+    setCorrSyncState(nextState);
+  }, []);
+
   const loadPerformance = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetchCarteraPerformance({
+      const params = {
         base,
         rate_type: rateType,
         range,
@@ -290,10 +365,32 @@ export default function PerformanceView({ reloadToken = 0 }) {
         min_dd_pct: minDdPct,
         account_id: accountFilter || undefined,
         category_id: categoryFilter || undefined
-      });
+      };
+      if (globalSourceKey === 'custom' && globalCustomAssetIds.length > 0) {
+        params.asset_ids = globalCustomAssetIds;
+      } else if (globalActiveSetId) {
+        params.set_id = globalActiveSetId;
+      } else if (globalActiveWatchlistId) {
+        params.watchlist_id = globalActiveWatchlistId;
+      }
+
+      const res = await fetchCarteraPerformance(params);
       if (res?.success) {
         setData(res.data);
         setWarnings(res.warnings || []);
+        // Seed open weights from top_holdings when available
+        const holdings = res.data?.top_holdings || [];
+        if (holdings.length > 0) {
+          setOpenWeightsByAssetId((prev) => {
+            const next = { ...prev };
+            for (const h of holdings) {
+              if (h.asset_id && h.weight != null && next[h.asset_id] === undefined) {
+                next[h.asset_id] = Number((h.weight * 100).toFixed(1));
+              }
+            }
+            return next;
+          });
+        }
       } else {
         setError(res?.error || 'No se pudo cargar el rendimiento histórico.');
       }
@@ -302,7 +399,21 @@ export default function PerformanceView({ reloadToken = 0 }) {
     } finally {
       setLoading(false);
     }
-  }, [base, rateType, range, granularity, benchmark, peakMode, minDdPct, accountFilter, categoryFilter]);
+  }, [
+    base,
+    rateType,
+    range,
+    granularity,
+    benchmark,
+    peakMode,
+    minDdPct,
+    accountFilter,
+    categoryFilter,
+    globalSourceKey,
+    globalCustomAssetIds,
+    globalActiveSetId,
+    globalActiveWatchlistId
+  ]);
 
   useEffect(() => {
     loadPerformance();
@@ -331,11 +442,161 @@ export default function PerformanceView({ reloadToken = 0 }) {
     setShowImportModal(true);
   };
 
+  const handleGlobalSourceChange = (nextKey) => {
+    setGlobalSourceKey(nextKey);
+    setGlobalSaveFeedback(null);
+    if (nextKey === 'all') {
+      setGlobalSaveName('');
+    } else if (nextKey.startsWith('set:')) {
+      const id = Number(nextKey.slice(4));
+      const found = savedSets.find((s) => s.id === id);
+      if (found) {
+        setGlobalCustomAssetIds(found.asset_ids || []);
+        setGlobalSaveName(found.name || '');
+      }
+    }
+  };
+
+  const handleToggleGlobalAsset = (assetId) => {
+    setGlobalSaveFeedback(null);
+    setGlobalCustomAssetIds((prev) => (
+      prev.includes(assetId) ? prev.filter((id) => id !== assetId) : [...prev, assetId]
+    ));
+    setGlobalSourceKey('custom');
+  };
+
+  const handleGlobalSelectAllOpen = () => {
+    const openIds = Object.keys(openWeightsByAssetId).map(Number).filter((id) => id > 0);
+    if (openIds.length > 0) {
+      setGlobalCustomAssetIds(openIds);
+      setGlobalSourceKey('custom');
+    } else {
+      setGlobalSourceKey('all');
+      setGlobalCustomAssetIds([]);
+    }
+    setGlobalSaveFeedback(null);
+  };
+
+  const handleGlobalClearSelection = () => {
+    setGlobalCustomAssetIds([]);
+    setGlobalSourceKey('all');
+    setGlobalSaveFeedback(null);
+  };
+
+  const handleSaveGlobalSet = async (e) => {
+    e.preventDefault();
+    const cleanName = globalSaveName.trim();
+    if (!cleanName) {
+      setGlobalSaveFeedback({ type: 'error', text: 'Ingresá un nombre para guardar la selección.' });
+      return;
+    }
+    if (globalCustomAssetIds.length < 2) {
+      setGlobalSaveFeedback({ type: 'error', text: 'Elegí al menos 2 activos para guardar la selección.' });
+      return;
+    }
+
+    setSavingGlobalSet(true);
+    setGlobalSaveFeedback(null);
+    try {
+      const matchExisting = savedSets.find(
+        (s) => s.name.trim().toLowerCase() === cleanName.toLowerCase()
+      );
+      const corrWin = ['1s', '2s', 'MTD', '1m'].includes(range) ? '3m' : range === 'Todo' ? '10a' : range;
+      const defaultFreq = granularity === 'auto' ? 'weekly' : granularity;
+      const payload = {
+        name: cleanName,
+        asset_ids: globalCustomAssetIds,
+        include_benchmark: benchmark !== 'NONE',
+        default_window: corrWin,
+        default_frequency: defaultFreq
+      };
+
+      const res = matchExisting
+        ? await updateCorrelationSet(matchExisting.id, payload)
+        : await createCorrelationSet(payload);
+
+      if (res?.success && res.data) {
+        await refreshSavedSets();
+        setGlobalSourceKey(`set:${res.data.id}`);
+        setGlobalSaveFeedback({
+          type: 'ok',
+          text: matchExisting ? `Selección "${res.data.name}" actualizada.` : `Selección "${res.data.name}" guardada.`
+        });
+      } else {
+        setGlobalSaveFeedback({ type: 'error', text: res?.error || 'No se pudo guardar la selección.' });
+      }
+    } catch (err) {
+      setGlobalSaveFeedback({ type: 'error', text: err.message || 'Error al guardar la selección.' });
+    } finally {
+      setSavingGlobalSet(false);
+    }
+  };
+
+  const handleDeleteGlobalSavedSet = async () => {
+    if (!activeGlobalSavedSet) return;
+    if (!window.confirm(`¿Eliminar la selección guardada "${activeGlobalSavedSet.name}"?`)) return;
+
+    try {
+      const res = await deleteCorrelationSet(activeGlobalSavedSet.id);
+      if (res?.success) {
+        await refreshSavedSets();
+        setGlobalSourceKey('all');
+        setGlobalCustomAssetIds([]);
+        setGlobalSaveName('');
+        setGlobalSaveFeedback(null);
+      } else {
+        setError(res?.error || 'No se pudo eliminar la selección.');
+      }
+    } catch (err) {
+      setError(err.message || 'Error al eliminar la selección.');
+    }
+  };
+
   const handleSyncHistory = async () => {
     setSyncing(true);
     setSyncNotice(null);
     try {
-      const res = await syncCarteraPerformance({ benchmark });
+      const mergedAssetIds = new Set();
+      let setIdToSync = null;
+      let watchlistIdToSync = null;
+
+      // Global selection
+      if (globalSourceKey === 'custom' && globalCustomAssetIds.length > 0) {
+        for (const id of globalCustomAssetIds) mergedAssetIds.add(id);
+      } else if (globalActiveSetId) {
+        setIdToSync = globalActiveSetId;
+      } else if (globalActiveWatchlistId) {
+        watchlistIdToSync = globalActiveWatchlistId;
+      }
+
+      // Also include any decoupled correlation matrix selection
+      const dec = corrSyncState.decoupledTarget;
+      if (dec) {
+        if (Array.isArray(dec.asset_ids)) {
+          for (const id of dec.asset_ids) mergedAssetIds.add(id);
+        }
+        if (dec.set_id) {
+          if (!setIdToSync) {
+            setIdToSync = dec.set_id;
+          } else if (setIdToSync !== dec.set_id) {
+            const extraSet = savedSets.find((s) => s.id === dec.set_id);
+            for (const id of extraSet?.asset_ids || []) mergedAssetIds.add(id);
+          }
+        }
+        if (dec.watchlist_id && !watchlistIdToSync) {
+          watchlistIdToSync = dec.watchlist_id;
+        }
+      }
+
+      const payload = {
+        benchmark,
+        range
+      };
+      if (mergedAssetIds.size > 0) payload.asset_ids = [...mergedAssetIds];
+      if (setIdToSync) payload.set_id = setIdToSync;
+      if (watchlistIdToSync) payload.watchlist_id = watchlistIdToSync;
+
+      const res = await syncCarteraPerformance(payload);
       if (res?.success && res.data) {
         const d = res.data;
         const syncedCount = d.synced_symbols?.length || 0;
@@ -344,7 +605,7 @@ export default function PerformanceView({ reloadToken = 0 }) {
         if (syncedCount === 0 && failedCount === 0) {
           setSyncNotice({
             type: 'ok',
-            text: `Histórico ya al día (${skippedCount} símbolos verificados, 0 llamadas de red).`
+            text: `Histórico ya al día para ${range} (${skippedCount} símbolos verificados, 0 llamadas de red).`
           });
         } else {
           setSyncNotice({
@@ -353,6 +614,7 @@ export default function PerformanceView({ reloadToken = 0 }) {
           });
         }
         await loadPerformance();
+        setSyncVersion((v) => v + 1);
       } else {
         setSyncNotice({ type: 'warn', text: res?.error || 'No se pudo sincronizar el histórico.' });
       }
@@ -448,82 +710,264 @@ export default function PerformanceView({ reloadToken = 0 }) {
   const unrealizedPositive = (summary.unrealized_pnl ?? 0) >= 0;
   const realizedPositive = (summary.realized_pnl_total ?? 0) >= 0;
 
+  const selectionInfo = data?.selection_info || null;
+  const needsSyncHighlight = corrSyncState.missingCount > 0 || (coverage.coverage_pct != null && coverage.coverage_pct < 100);
+
   return (
     <div className="space-y-5">
-      {/* Top Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <SegmentedControl
-            value={base}
-            onChange={setBase}
-            options={[
-              { value: 'USD', label: 'USD' },
-              { value: 'ARS', label: 'ARS' }
-            ]}
-          />
-          {base === 'ARS' && (
+      {/* Unified Global Filter Bar (Opción B — 2 compact rows) */}
+      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3">
+        {/* Row 1: Currency, Broker, Block, Universe/Selection, Benchmark & Single Sync */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             <SegmentedControl
-              value={rateType}
-              onChange={setRateType}
+              value={base}
+              onChange={setBase}
               options={[
-                { value: 'ccl', label: 'CCL' },
-                { value: 'cripto', label: 'Cripto' }
+                { value: 'USD', label: 'USD' },
+                { value: 'ARS', label: 'ARS' }
               ]}
             />
-          )}
+            {base === 'ARS' && (
+              <SegmentedControl
+                value={rateType}
+                onChange={setRateType}
+                options={[
+                  { value: 'ccl', label: 'CCL' },
+                  { value: 'cripto', label: 'Cripto' }
+                ]}
+              />
+            )}
 
-          {filterAccounts.length > 0 && (
-            <select
-              value={accountFilter}
-              onChange={(e) => setAccountFilter(e.target.value)}
-              className="bg-slate-900 border border-slate-700 text-slate-200 text-xs rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-emerald-500"
-              aria-label="Filtrar por broker"
-            >
-              <option value="">Todos los brokers</option>
-              {filterAccounts.map((acc) => (
-                <option key={acc.id} value={String(acc.id)}>
-                  {acc.name}
-                </option>
-              ))}
-            </select>
-          )}
+            {filterAccounts.length > 0 && (
+              <select
+                value={accountFilter}
+                onChange={(e) => setAccountFilter(e.target.value)}
+                className="bg-slate-950 border border-slate-700 text-slate-200 text-xs rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-emerald-500"
+                aria-label="Filtrar por broker"
+              >
+                <option value="">Todos los brokers</option>
+                {filterAccounts.map((acc) => (
+                  <option key={acc.id} value={String(acc.id)}>
+                    {acc.name}
+                  </option>
+                ))}
+              </select>
+            )}
 
-          {filterCategories.length > 0 && (
-            <select
-              value={categoryFilter}
-              onChange={(e) => setCategoryFilter(e.target.value)}
-              className="bg-slate-900 border border-slate-700 text-slate-200 text-xs rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-emerald-500"
-              aria-label="Filtrar por bloque estratégico"
+            {filterCategories.length > 0 && (
+              <select
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value)}
+                className="bg-slate-950 border border-slate-700 text-slate-200 text-xs rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-emerald-500"
+                aria-label="Filtrar por bloque estratégico"
+              >
+                <option value="">Todos los bloques</option>
+                {filterCategories.map((cat) => (
+                  <option key={cat.id} value={String(cat.id)}>
+                    {cat.parent_id ? `↳ ${cat.name}` : cat.name}
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {/* Global Universe / Selection */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              <select
+                value={globalSourceKey}
+                onChange={(e) => handleGlobalSourceChange(e.target.value)}
+                aria-label="Universo o selección de activos"
+                className="bg-slate-950 border border-slate-700 text-slate-200 text-xs rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-emerald-500 max-w-[240px]"
+              >
+                <option value="all">Toda la cartera (según Broker/Bloque)</option>
+                {watchlists.length > 0 && (
+                  <optgroup label="Watchlists">
+                    {watchlists.map((wl) => (
+                      <option key={wl.id} value={`wl:${wl.id}`}>
+                        Watchlist: {wl.name} ({wl.item_count ?? 0})
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {savedSets.length > 0 && (
+                  <optgroup label="Mis selecciones guardadas">
+                    {savedSets.map((s) => (
+                      <option key={s.id} value={`set:${s.id}`}>
+                        {s.name} ({s.asset_ids?.length || 0} activos)
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {globalSourceKey === 'custom' && (
+                  <optgroup label="Personalizada">
+                    <option value="custom">
+                      Personalizada ({globalCustomAssetIds.length} activos)
+                    </option>
+                  </optgroup>
+                )}
+              </select>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setShowGlobalCustomizer((prev) => !prev);
+                  setGlobalSaveFeedback(null);
+                }}
+                className={`${secondaryButtonClass} inline-flex items-center gap-1 text-xs px-2.5 py-1.5`}
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>{showGlobalCustomizer ? 'Cerrar' : 'Personalizar'}</span>
+              </button>
+
+              {activeGlobalSavedSet && (
+                <button
+                  type="button"
+                  onClick={handleDeleteGlobalSavedSet}
+                  className="inline-flex items-center gap-1 text-xs px-2 py-1.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-300 hover:bg-rose-500/20 transition"
+                  title="Eliminar esta selección guardada"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            {/* Global Benchmark */}
+            <div className="flex items-center gap-1.5">
+              <span className="text-xs text-slate-400">Benchmark:</span>
+              <select
+                value={benchmark}
+                onChange={(e) => setBenchmark(e.target.value)}
+                aria-label="Benchmark de comparación"
+                className="bg-slate-950 border border-slate-700 text-slate-200 text-xs rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-emerald-500"
+              >
+                {(benchmarks.length > 0 ? benchmarks : [{ id: 'SP500', label: 'S&P 500' }]).map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {data?.last_sync_at && (
+              <span className="text-[11px] text-slate-500 hidden lg:inline">
+                Histórico: {formatDate(data.last_sync_at.slice(0, 10))}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={handleSyncHistory}
+              disabled={syncing}
+              className={`inline-flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg border transition font-medium ${
+                needsSyncHighlight
+                  ? 'bg-amber-500/15 border-amber-500/40 text-amber-200 hover:bg-amber-500/25'
+                  : 'bg-slate-950 border-slate-700 text-slate-200 hover:bg-slate-800'
+              }`}
+              title="Sincroniza cierres diarios, backfill del rango activo y activos de tu selección"
             >
-              <option value="">Todos los bloques</option>
-              {filterCategories.map((cat) => (
-                <option key={cat.id} value={String(cat.id)}>
-                  {cat.parent_id ? `↳ ${cat.name}` : cat.name}
-                </option>
-              ))}
-            </select>
-          )}
+              {syncing ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-400" />
+              ) : (
+                <RotateCcw className={`w-3.5 h-3.5 ${needsSyncHighlight ? 'text-amber-300' : 'text-emerald-400'}`} />
+              )}
+              <span>Sincronizar histórico</span>
+              {corrSyncState.missingCount > 0 && !syncing && (
+                <span className="px-1.5 rounded-full bg-amber-500/30 text-amber-100 text-[10px] tabular-nums">
+                  {corrSyncState.missingCount}
+                </span>
+              )}
+            </button>
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {data?.last_sync_at && (
-            <span className="text-xs text-slate-500 hidden sm:inline">
-              Histórico: {formatDate(data.last_sync_at.slice(0, 10))}
+        {/* Collapsible Global Asset Customizer Drawer */}
+        {showGlobalCustomizer && (
+          <AssetSelectionDrawer
+            title="Personalizar universo global"
+            catalogAssets={assets}
+            openWeightsByAssetId={openWeightsByAssetId}
+            selectedAssetIds={globalCustomAssetIds}
+            onToggleAsset={handleToggleGlobalAsset}
+            onSelectAllOpen={handleGlobalSelectAllOpen}
+            onClearSelection={handleGlobalClearSelection}
+            onClose={() => setShowGlobalCustomizer(false)}
+            savedSets={savedSets}
+            saveName={globalSaveName}
+            onSaveNameChange={(val) => {
+              setGlobalSaveName(val);
+              setGlobalSaveFeedback(null);
+            }}
+            onSaveSet={handleSaveGlobalSet}
+            savingSet={savingGlobalSet}
+            saveFeedback={globalSaveFeedback}
+          />
+        )}
+
+        {/* Transparent notice when selection includes unheld/watchlist assets */}
+        {selectionInfo && selectionInfo.unheld_tickers?.length > 0 && (
+          <div className="flex items-start gap-2 text-xs text-amber-200/90 bg-amber-500/10 border border-amber-500/25 rounded-xl px-3.5 py-2">
+            <Info className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+            <span>
+              <strong>{selectionInfo.unheld_tickers.length}</strong> activo{selectionInfo.unheld_tickers.length === 1 ? '' : 's'} de la selección sin operaciones en este ámbito ({selectionInfo.unheld_tickers.join(', ')}): TWR y Drawdown se calculan sobre las <strong>{selectionInfo.held_count}</strong> posiciones reales; la Matriz de Correlación incluye todos los activos.
             </span>
-          )}
-          <button
-            type="button"
-            onClick={handleSyncHistory}
-            disabled={syncing}
-            className={`${secondaryButtonClass} flex items-center gap-2 text-xs`}
-          >
-            {syncing ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-400" />
-            ) : (
-              <RotateCcw className="w-3.5 h-3.5 text-emerald-400" />
-            )}
-            Sincronizar histórico
-          </button>
+          </div>
+        )}
+
+        {/* Row 2: Unified 15 Ranges + Granularity */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2.5 border-t border-slate-800/80">
+          <div className="flex flex-wrap items-center gap-1">
+            {SHORT_RANGE_OPTIONS.map((r) => (
+              <button
+                key={r}
+                type="button"
+                onClick={() => setRange(r)}
+                className={`px-2.5 py-1 rounded-lg text-xs font-medium transition border ${
+                  range === r
+                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                    : 'bg-slate-950/60 text-slate-400 border-slate-800 hover:text-white hover:border-slate-700'
+                }`}
+              >
+                {r}
+              </button>
+            ))}
+            <span className="h-4 w-px bg-slate-800 mx-0.5 hidden sm:inline-block" aria-hidden="true" />
+            {LONG_RANGE_OPTIONS.map((r) => (
+              <button
+                key={r}
+                type="button"
+                onClick={() => setRange(r)}
+                title={r === 'DTD' ? 'Década hasta la fecha (desde 01/01/2020)' : undefined}
+                className={`px-2.5 py-1 rounded-lg text-xs font-medium transition border ${
+                  range === r
+                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                    : 'bg-slate-950/60 text-slate-400 border-slate-800 hover:text-white hover:border-slate-700'
+                }`}
+              >
+                {r}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-slate-500 hidden sm:inline">Granularidad:</span>
+            <div className="inline-flex bg-slate-950 border border-slate-800 rounded-lg p-0.5">
+              {GRANULARITY_OPTIONS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setGranularity(opt.value)}
+                  className={`px-2.5 py-1 text-xs rounded-md transition font-medium ${
+                    granularity === opt.value
+                      ? 'bg-slate-800 text-white'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
       </div>
 
@@ -736,10 +1180,10 @@ export default function PerformanceView({ reloadToken = 0 }) {
         </aside>
 
         {/* Right Main Column */}
-        <div className="xl:col-span-9 space-y-6">
+        <div className="xl:col-span-9 min-w-0 space-y-6">
           {/* Primary Chart Card */}
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
-            {/* Mode + Benchmark + Granularity Header */}
+            {/* Chart Mode & Chart-specific Sub-Controls Only */}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-3">
                 <SegmentedControl
@@ -779,23 +1223,6 @@ export default function PerformanceView({ reloadToken = 0 }) {
                   </div>
                 )}
 
-                {(chartMode === 'twr' || chartMode === 'drawdown') && (
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs text-slate-400">Benchmark:</span>
-                    <select
-                      value={benchmark}
-                      onChange={(e) => setBenchmark(e.target.value)}
-                      className="bg-slate-950 border border-slate-700 text-slate-200 text-xs rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-emerald-500"
-                    >
-                      {(benchmarks.length > 0 ? benchmarks : [{ id: 'SP500', label: 'S&P 500' }]).map((b) => (
-                        <option key={b.id} value={b.id}>
-                          {b.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
-
                 {chartMode === 'drawdown' && (
                   <div className="flex items-center gap-2">
                     <span className="text-xs text-slate-400">Referencia pico:</span>
@@ -825,63 +1252,6 @@ export default function PerformanceView({ reloadToken = 0 }) {
                     </div>
                   </div>
                 )}
-              </div>
-
-              {/* Granularity Selector */}
-              <div className="flex items-center gap-2">
-                <span className="text-xs text-slate-500 hidden sm:inline">Granularidad:</span>
-                <div className="inline-flex bg-slate-950 border border-slate-800 rounded-lg p-0.5">
-                  {GRANULARITY_OPTIONS.map((opt) => (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      onClick={() => setGranularity(opt.value)}
-                      className={`px-2.5 py-1 text-xs rounded-md transition font-medium ${
-                        granularity === opt.value
-                          ? 'bg-slate-800 text-white'
-                          : 'text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            {/* 15 Extended Range Pills */}
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-1.5">
-                {SHORT_RANGE_OPTIONS.map((r) => (
-                  <button
-                    key={r}
-                    type="button"
-                    onClick={() => setRange(r)}
-                    className={`px-2.5 py-1 rounded-lg text-xs font-medium transition border ${
-                      range === r
-                        ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                        : 'bg-slate-950/60 text-slate-400 border-slate-800 hover:text-white hover:border-slate-700'
-                    }`}
-                  >
-                    {r}
-                  </button>
-                ))}
-                <span className="h-4 w-px bg-slate-800 mx-0.5 hidden sm:inline-block" aria-hidden="true" />
-                {LONG_RANGE_OPTIONS.map((r) => (
-                  <button
-                    key={r}
-                    type="button"
-                    onClick={() => setRange(r)}
-                    title={r === 'DTD' ? 'Década hasta la fecha (desde 01/01/2020)' : undefined}
-                    className={`px-2.5 py-1 rounded-lg text-xs font-medium transition border ${
-                      range === r
-                        ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                        : 'bg-slate-950/60 text-slate-400 border-slate-800 hover:text-white hover:border-slate-700'
-                    }`}
-                  >
-                    {r}
-                  </button>
-                ))}
               </div>
 
               {data?.effective_granularity && (
@@ -1318,11 +1688,22 @@ export default function PerformanceView({ reloadToken = 0 }) {
             base={base}
             rateType={rateType}
             benchmark={benchmark}
+            range={range}
+            granularity={granularity}
             accountFilter={accountFilter}
             categoryFilter={categoryFilter}
-            assets={assets}
-            openHoldings={topHoldings}
-            reloadToken={reloadToken}
+            globalSourceKey={globalSourceKey}
+            globalCustomAssetIds={globalCustomAssetIds}
+            globalActiveSetId={globalActiveSetId}
+            globalActiveWatchlistId={globalActiveWatchlistId}
+            savedSets={savedSets}
+            watchlists={watchlists}
+            catalogAssets={assets}
+            openWeightsByAssetId={openWeightsByAssetId}
+            onSavedSetsChanged={refreshSavedSets}
+            onOpenWeightsDetected={handleOpenWeightsDetected}
+            onSyncStateChange={handleCorrSyncStateChange}
+            reloadToken={reloadToken + syncVersion}
           />
 
           {/* Top Holdings Card (IBKR style with green vertical bar) */}

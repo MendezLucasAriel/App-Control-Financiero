@@ -664,7 +664,7 @@ export async function fetchCarteraSnapshot(params = {}) {
   return res.json();
 }
 
-// --- Cartera C6-E6/E8: Performance (Value, Daily Chained TWR vs Benchmark & Drawdown) ---
+// --- Cartera C6-E6/E8/E10: Performance (Value, Daily Chained TWR vs Benchmark & Drawdown) ---
 export async function fetchCarteraPerformance(params = {}) {
   const qs = new URLSearchParams();
   if (params.base) qs.set('base', params.base);
@@ -674,6 +674,13 @@ export async function fetchCarteraPerformance(params = {}) {
   if (params.benchmark) qs.set('benchmark', params.benchmark);
   if (params.account_id) qs.set('account_id', String(params.account_id));
   if (params.category_id) qs.set('category_id', String(params.category_id));
+  if (params.watchlist_id) qs.set('watchlist_id', String(params.watchlist_id));
+  if (params.set_id) qs.set('set_id', String(params.set_id));
+  if (Array.isArray(params.asset_ids) && params.asset_ids.length > 0) {
+    qs.set('asset_ids', params.asset_ids.join(','));
+  } else if (typeof params.asset_ids === 'string' && params.asset_ids.trim()) {
+    qs.set('asset_ids', params.asset_ids.trim());
+  }
   if (params.peak_mode) qs.set('peak_mode', params.peak_mode);
   if (params.min_dd_pct !== undefined && params.min_dd_pct !== null && params.min_dd_pct !== '') {
     qs.set('min_dd_pct', String(params.min_dd_pct));
