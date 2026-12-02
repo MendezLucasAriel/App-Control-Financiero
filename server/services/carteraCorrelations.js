@@ -400,7 +400,7 @@ function resolveExplicitAssetIds({ assetIds = null, setId = null, watchlistId = 
     const rows = db.prepare(`
       SELECT asset_id FROM cartera_watchlist_items
       WHERE watchlist_id = ?
-      ORDER BY id ASC
+      ORDER BY added_at ASC, asset_id ASC
     `).all(Number(watchlistId));
     return [...new Set(rows.map((r) => Number(r.asset_id)).filter((id) => Number.isInteger(id) && id > 0))];
   }

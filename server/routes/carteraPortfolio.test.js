@@ -594,6 +594,11 @@ test('E10: GET /api/cartera/portfolio/performance soporta asset_ids, set_id y wa
     });
     assert.equal(perfWlRes.data.data.top_holdings.length, 1);
     assert.equal(perfWlRes.data.data.top_holdings[0].asset_id, a2);
+
+    // 4. Correlations endpoint with watchlist_id (must not fail with "no such column: id")
+    const corrWlRes = await req('GET', `/cartera/portfolio/correlations?mode=assets&watchlist_id=${wlId}&window=6m&include_benchmark=0`);
+    assert.equal(corrWlRes.status, 200, JSON.stringify(corrWlRes.data));
+    assert.equal(corrWlRes.data.data.entities.length, 2);
   } finally {
     if (setId) { try { await req('DELETE', `/cartera/portfolio/correlation-sets/${setId}`); } catch {} }
     if (wlId) {
