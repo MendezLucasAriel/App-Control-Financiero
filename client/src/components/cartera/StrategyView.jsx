@@ -26,6 +26,7 @@ import {
 import { formatMoney, formatPct } from '../../utils/format';
 import {
   fetchCarteraStrategyOverview,
+  fetchCarteraPortfolio,
   fetchCarteraCategories,
   fetchCarteraAssets,
   initCarteraStrategyTemplate,
@@ -92,6 +93,7 @@ export default function StrategyView({ reloadToken = 0 }) {
   const [includeDiscarded, setIncludeDiscarded] = useState(false);
 
   const [data, setData] = useState(null);
+  const [capitalOrigin, setCapitalOrigin] = useState(null);
   const [warnings, setWarnings] = useState([]);
   const [categories, setCategories] = useState([]);
   const [assets, setAssets] = useState([]);
@@ -114,7 +116,7 @@ export default function StrategyView({ reloadToken = 0 }) {
     setLoading(true);
     setError(null);
     try {
-      const [ovRes, catRes, assetRes] = await Promise.all([
+      const [ovRes, portRes, catRes, assetRes] = await Promise.all([
         fetchCarteraStrategyOverview({
           base,
           rate_type: rateType,
@@ -123,6 +125,7 @@ export default function StrategyView({ reloadToken = 0 }) {
           exclude_tactical: excludeTactical,
           include_discarded: includeDiscarded
         }),
+        fetchCarteraPortfolio({ base, rate_type: rateType }),
         fetchCarteraCategories(),
         fetchCarteraAssets()
       ]);
@@ -132,6 +135,9 @@ export default function StrategyView({ reloadToken = 0 }) {
         setWarnings(ovRes.warnings || []);
       } else {
         setError(ovRes.error || 'Error al cargar la estrategia.');
+      }
+      if (portRes?.success) {
+        setCapitalOrigin(portRes.data?.summary?.capital_origin || null);
       }
       if (catRes.success) setCategories(catRes.data || []);
       if (assetRes.success) setAssets(assetRes.data || []);
@@ -441,6 +447,32 @@ export default function StrategyView({ reloadToken = 0 }) {
                     ? `Sin tácticos (-${formatMoney(totals.tactical_excluded_base, base)})`
                     : 'Cartera propia (terceros excluidos)'}
                 </div>
+                {capitalOrigin && capitalOrigin.own_capital_pct !== null && (
+                  <div
+                    className="mt-2.5 pt-2 border-t border-slate-800/80 space-y-1"
+                    title={`Capital propio: ${formatMoney(capitalOrigin.own_capital_base, base)} · Ganancias: ${formatMoney(capitalOrigin.gain_capital_base, base)}${capitalOrigin.is_estimated ? ' (estimado)' : ''}`}
+                  >
+                    <div className="flex items-center justify-between text-[10px]">
+                      <span className="text-sky-300 font-medium">
+                        Propio {capitalOrigin.own_capital_pct.toFixed(0)}%
+                        {capitalOrigin.is_estimated ? ' (est.)' : ''}
+                      </span>
+                      <span className="text-emerald-400 font-medium">
+                        Ganancias {capitalOrigin.gain_capital_pct.toFixed(0)}%
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden flex">
+                      <div
+                        className="h-full bg-sky-500 transition-all"
+                        style={{ width: `${Math.max(0, Math.min(100, capitalOrigin.own_capital_pct))}%` }}
+                      />
+                      <div
+                        className="h-full bg-emerald-500 transition-all"
+                        style={{ width: `${Math.max(0, Math.min(100, capitalOrigin.gain_capital_pct))}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
