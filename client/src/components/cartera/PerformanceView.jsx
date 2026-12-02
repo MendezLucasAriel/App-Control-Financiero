@@ -78,7 +78,7 @@ function formatCompactMoney(val, base) {
   return `${prefix}${n.toFixed(0)}`;
 }
 
-function PerformanceTooltip({ active, payload, label, chartMode, base, benchmarkLabel }) {
+function PerformanceTooltip({ active, payload, label, chartMode, valueSubMode, base, benchmarkLabel }) {
   if (!active || !payload || payload.length === 0) return null;
   const pt = payload[0]?.payload;
   if (!pt) return null;
@@ -88,12 +88,34 @@ function PerformanceTooltip({ active, payload, label, chartMode, base, benchmark
     : null;
 
   return (
-    <div className="bg-slate-950/95 border border-slate-700 rounded-xl p-3 shadow-xl text-xs space-y-1.5 min-w-[200px]">
+    <div className="bg-slate-950/95 border border-slate-700 rounded-xl p-3 shadow-xl text-xs space-y-1.5 min-w-[210px]">
       <div className="text-slate-400 font-medium border-b border-slate-800 pb-1">
         {formatDate(label)}
       </div>
 
-      {chartMode === 'value' ? (
+      {chartMode === 'value' && valueSubMode === 'pnl' ? (
+        <>
+          <div className="flex items-center justify-between gap-4">
+            <span className="text-slate-400">Ganancia / Pérdida</span>
+            <span className={`font-semibold tabular-nums ${(pt.pnl_value ?? 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+              {pt.pnl_value != null && pt.pnl_value > 0 ? '+' : ''}
+              {formatMoney(pt.pnl_value, base)}
+            </span>
+          </div>
+          <div className="flex items-center justify-between gap-4">
+            <span className="text-slate-500">Rendimiento (TWR)</span>
+            <span className={`tabular-nums ${(pt.twr_pct ?? 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+              {formatPct(pt.twr_pct)}
+            </span>
+          </div>
+          <div className="flex items-center justify-between gap-4 pt-1 border-t border-slate-800/80">
+            <span className="text-slate-500">Valor total</span>
+            <span className="text-slate-200 tabular-nums">
+              {formatMoney(pt.value, base)}
+            </span>
+          </div>
+        </>
+      ) : chartMode === 'value' ? (
         <>
           <div className="flex items-center justify-between gap-4">
             <span className="text-slate-400">Valor total</span>
@@ -101,6 +123,14 @@ function PerformanceTooltip({ active, payload, label, chartMode, base, benchmark
               {formatMoney(pt.value, base)}
             </span>
           </div>
+          {pt.pnl_value != null && (
+            <div className="flex items-center justify-between gap-4">
+              <span className="text-slate-500">PyG vs. invertido</span>
+              <span className={`tabular-nums ${pt.pnl_value >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                {pt.pnl_value > 0 ? '+' : ''}{formatMoney(pt.pnl_value, base)}
+              </span>
+            </div>
+          )}
           {pt.positions_value != null && (
             <div className="flex items-center justify-between gap-4">
               <span className="text-slate-500">Posiciones</span>
@@ -166,6 +196,7 @@ export default function PerformanceView({ reloadToken = 0 }) {
   const [base, setBase] = useState('USD');
   const [rateType, setRateType] = useState('ccl');
   const [chartMode, setChartMode] = useState('twr');
+  const [valueSubMode, setValueSubMode] = useState('total');
   const [range, setRange] = useState('1a');
   const [granularity, setGranularity] = useState('auto');
   const [benchmark, setBenchmark] = useState('SP500');
@@ -283,6 +314,18 @@ export default function PerformanceView({ reloadToken = 0 }) {
   const twrZeroOffset = useMemo(() => {
     if (!series.length) return 0.5;
     const vals = series.map((p) => p.twr_pct).filter((v) => v != null && Number.isFinite(v));
+    if (!vals.length) return 0.5;
+    const max = Math.max(...vals);
+    const min = Math.min(...vals);
+    if (max <= 0) return 0;
+    if (min >= 0) return 1;
+    return max / (max - min);
+  }, [series]);
+
+  // Dynamic gradient offset for green (> $0) / red (< $0) split in PnL ($) chart
+  const pnlZeroOffset = useMemo(() => {
+    if (!series.length) return 0.5;
+    const vals = series.map((p) => p.pnl_value).filter((v) => v != null && Number.isFinite(v));
     if (!vals.length) return 0.5;
     const max = Math.max(...vals);
     const min = Math.min(...vals);
@@ -553,6 +596,33 @@ export default function PerformanceView({ reloadToken = 0 }) {
                   ]}
                 />
 
+                {chartMode === 'value' && (
+                  <div className="inline-flex bg-slate-950 border border-slate-800 rounded-lg p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setValueSubMode('total')}
+                      className={`px-2.5 py-1 text-xs rounded-md transition font-medium ${
+                        valueSubMode === 'total'
+                          ? 'bg-slate-800 text-white'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      Monto total
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setValueSubMode('pnl')}
+                      className={`px-2.5 py-1 text-xs rounded-md transition font-medium ${
+                        valueSubMode === 'pnl'
+                          ? 'bg-slate-800 text-white'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      Ganancia / Pérdida ($)
+                    </button>
+                  </div>
+                )}
+
                 {chartMode === 'twr' && (
                   <div className="flex items-center gap-2">
                     <span className="text-xs text-slate-400">Benchmark:</span>
@@ -652,6 +722,48 @@ export default function PerformanceView({ reloadToken = 0 }) {
                       </div>
                     </div>
                   </>
+                ) : valueSubMode === 'pnl' ? (
+                  <>
+                    <div>
+                      <div className="text-[11px] text-slate-400">PyG al inicio ({range})</div>
+                      <div className={`text-lg font-semibold tabular-nums ${(metrics.start_pnl ?? 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                        {metrics.start_pnl != null ? (
+                          <>
+                            {metrics.start_pnl > 0 ? '+' : ''}
+                            {formatMoney(metrics.start_pnl, base)}
+                          </>
+                        ) : '—'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-slate-400">PyG acumulada actual</div>
+                      <div className={`text-lg font-bold tabular-nums ${(metrics.end_pnl ?? 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                        {metrics.end_pnl != null ? (
+                          <>
+                            {metrics.end_pnl > 0 ? '+' : ''}
+                            {formatMoney(metrics.end_pnl, base)}
+                          </>
+                        ) : '—'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-slate-400">Variación PyG ({range})</div>
+                      <div className={`text-lg font-bold tabular-nums ${(metrics.pnl_change ?? 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                        {metrics.pnl_change != null ? (
+                          <>
+                            {metrics.pnl_change > 0 ? '+' : ''}
+                            {formatMoney(metrics.pnl_change, base)}
+                          </>
+                        ) : '—'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-slate-400">Flujos netos ({range})</div>
+                      <div className="text-lg font-semibold tabular-nums text-slate-200">
+                        {formatMoney(metrics.net_flows_range, base)}
+                      </div>
+                    </div>
+                  </>
                 ) : (
                   <>
                     <div>
@@ -705,6 +817,56 @@ export default function PerformanceView({ reloadToken = 0 }) {
                     Registrá operaciones o importá tu extracto de IBKR y presioná &ldquo;Sincronizar histórico&rdquo; para descargar cierres diarios.
                   </p>
                 </div>
+              ) : chartMode === 'value' && valueSubMode === 'pnl' ? (
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={series} margin={{ top: 10, right: 16, left: 4, bottom: 0 }}>
+                    <defs>
+                      <linearGradient id="pnlSplitStroke" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset={pnlZeroOffset} stopColor="#10b981" stopOpacity={1} />
+                        <stop offset={pnlZeroOffset} stopColor="#f43f5e" stopOpacity={1} />
+                      </linearGradient>
+                      <linearGradient id="pnlSplitFill" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset={0} stopColor="#10b981" stopOpacity={0.28} />
+                        <stop offset={pnlZeroOffset} stopColor="#10b981" stopOpacity={0.03} />
+                        <stop offset={pnlZeroOffset} stopColor="#f43f5e" stopOpacity={0.03} />
+                        <stop offset={1} stopColor="#f43f5e" stopOpacity={0.28} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" vertical={false} />
+                    <XAxis
+                      dataKey="date"
+                      tickFormatter={(d) => formatAxisDate(d, range)}
+                      stroke="#64748b"
+                      tick={{ fontSize: 11, fill: '#94a3b8' }}
+                      minTickGap={28}
+                    />
+                    <YAxis
+                      tickFormatter={(v) => formatCompactMoney(v, base)}
+                      stroke="#64748b"
+                      tick={{ fontSize: 11, fill: '#94a3b8' }}
+                      width={68}
+                    />
+                    <ReferenceLine y={0} stroke="#475569" strokeDasharray="4 4" />
+                    <Tooltip
+                      content={
+                        <PerformanceTooltip
+                          chartMode="value"
+                          valueSubMode="pnl"
+                          base={base}
+                          benchmarkLabel={activeBenchmark.label}
+                        />
+                      }
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="pnl_value"
+                      stroke="url(#pnlSplitStroke)"
+                      strokeWidth={2.2}
+                      fill="url(#pnlSplitFill)"
+                      isAnimationActive={false}
+                    />
+                  </AreaChart>
+                </ResponsiveContainer>
               ) : chartMode === 'value' ? (
                 <ResponsiveContainer width="100%" height="100%">
                   <AreaChart data={series} margin={{ top: 10, right: 16, left: 4, bottom: 0 }}>
@@ -732,6 +894,7 @@ export default function PerformanceView({ reloadToken = 0 }) {
                       content={
                         <PerformanceTooltip
                           chartMode="value"
+                          valueSubMode="total"
                           base={base}
                           benchmarkLabel={activeBenchmark.label}
                         />

@@ -87,6 +87,7 @@ test('buildDailyPerformanceSeries: TWR diario encadenado no se distorsiona con d
   close(res.series[2].twr_pct, 10.0);
 
   assert.equal(res.series[3].value, 2210);
+  assert.equal(res.series[3].pnl_value, 210);
   const expectedTwr4 = ((1.10 * (2210 / 2100)) - 1) * 100;
   close(res.series[3].twr_pct, expectedTwr4);
   close(res.metrics.twr_pct, expectedTwr4);
@@ -96,6 +97,61 @@ test('buildDailyPerformanceSeries: TWR diario encadenado no se distorsiona con d
   close(res.metrics.excess_pct, expectedTwr4 - 5.0);
   assert.equal(res.coverage.coverage_pct, 100);
   assert.deepEqual(res.coverage.fallback_tickers, []);
+});
+
+test('buildDailyPerformanceSeries: compras sin depósito previo (fondeo parcial) no inflan TWR y breakeven es 0%', () => {
+  // Reproduces real-world IBKR case: tiny $50 opening balance, then $4,000 buy with NO deposit movement
+  // Price stays at $100 on buy day -> TWR must stay 0% and pnl_value = $0 (breakeven)
+  // Next day price rises 10% to $110 -> TWR = +10%, pnl_value = +$400
+  const priceHistory = new Map([
+    ['NVDA', [
+      { date: '2026-06-01', close: 100, currency: 'USD' },
+      { date: '2026-06-02', close: 100, currency: 'USD' },
+      { date: '2026-06-03', close: 110, currency: 'USD' }
+    ]]
+  ]);
+
+  const res = buildDailyPerformanceSeries({
+    trades: [
+      {
+        id: 1,
+        listing_id: 10,
+        account_id: 1,
+        trade_type: 'buy',
+        quantity: '40',
+        price: 100,
+        fee: 0,
+        date: '2026-06-02',
+        currency: 'USD',
+        ticker: 'NVDA',
+        yahoo_symbol: 'NVDA'
+      }
+    ],
+    brokerMovements: [
+      { id: 1, account_id: 1, currency: 'USD', amount: 50, kind: 'opening', date: '2026-06-01' }
+      // Note: no -$4000 movement or deposit for the IBKR buy
+    ],
+    brokerAccountIds: [1],
+    priceHistoryBySymbol: priceHistory,
+    base: 'USD',
+    range: 'Todo',
+    granularity: 'daily',
+    today: '2026-06-03'
+  });
+
+  // Day 1: $50 cash, 0% TWR, $0 PnL
+  close(res.series[0].twr_pct, 0);
+  assert.equal(res.series[0].pnl_value, 0);
+
+  // Day 2: +$4,000 buy at $100 -> Valor jumps to $4,050, but TWR MUST stay 0% and PnL = $0
+  assert.equal(res.series[1].value, 4050);
+  close(res.series[1].twr_pct, 0);
+  assert.equal(res.series[1].pnl_value, 0);
+
+  // Day 3: NVDA rises to $110 -> +$400 gain on $4,050 total (4000 NVDA + 50 cash) = +9.8765%
+  assert.equal(res.series[2].value, 4450);
+  assert.equal(res.series[2].pnl_value, 400);
+  close(res.series[2].twr_pct, (400 / 4050) * 100);
 });
 
 test('buildDailyPerformanceSeries: modo sin flujos externos usa posiciones y fallback transparente', () => {

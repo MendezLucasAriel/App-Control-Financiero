@@ -267,11 +267,14 @@ export function buildDailyPerformanceSeries({
 
   // Daily state
   const holdings = new Map(); // listing_id -> Big
+  const costNativeByListing = new Map(); // listing_id -> Big (open cycle cost basis in listing currency)
   const lastTradePrice = new Map(); // listing_id -> { price, currency }
   const cash = { ARS: 0, USD: 0, USDT: 0 };
 
-  let prevValue = 0;
+  let prevValueTwr = 0;
+  let prevPositiveCashBase = 0;
   let cumIndex = 1;
+  let cumRealizedPnlBase = 0;
   let totalHeldListingDays = 0;
   let historicalHeldListingDays = 0;
   const fallbackTickersSet = new Set();
@@ -283,52 +286,63 @@ export function buildDailyPerformanceSeries({
     const rateOnDay = fxRow ? Number(fxRow.ars_per_usd) : currentArsPerUsd;
     const conv = (amount, currency) => toBase(amount, currency, base, rateOnDay, usdtRate);
 
-    // 1. Apply trades on day d (strictly using big.js for quantities)
+    // 1. Apply trades on day d (strictly using big.js for quantities and cost basis)
     const dayTrades = tradesByDate.get(d) || [];
     let tradeNetInflowBase = 0;
 
     for (const t of dayTrades) {
       const qty = dec(t.quantity);
+      const priceDec = dec(t.price || 0);
+      const feeDec = dec(t.fee || 0);
+      const currency = t.currency || 'USD';
       const prevQty = holdings.get(t.listing_id) || dec(0);
-      const nextQty = t.trade_type === 'buy' ? prevQty.plus(qty) : prevQty.minus(qty);
-      if (nextQty.lte(0) || isZero(nextQty)) {
-        holdings.delete(t.listing_id);
+      const prevCost = costNativeByListing.get(t.listing_id) || dec(0);
+
+      if (t.trade_type === 'buy') {
+        const addedCost = qty.times(priceDec).plus(feeDec);
+        holdings.set(t.listing_id, prevQty.plus(qty));
+        costNativeByListing.set(t.listing_id, prevCost.plus(addedCost));
+        const flowBase = conv(toNumber(addedCost), currency);
+        if (flowBase !== null) tradeNetInflowBase += flowBase;
       } else {
-        holdings.set(t.listing_id, nextQty);
+        const sellQty = prevQty.gt(0) && qty.gt(prevQty) ? prevQty : qty;
+        const costSold = prevQty.gt(0) ? prevCost.times(sellQty).div(prevQty) : dec(0);
+        const proceeds = sellQty.times(priceDec).minus(feeDec);
+        const realizedNative = proceeds.minus(costSold);
+        const realizedBase = conv(toNumber(realizedNative), currency);
+        if (realizedBase !== null) cumRealizedPnlBase += realizedBase;
+
+        const nextQty = prevQty.minus(sellQty);
+        const nextCost = prevCost.minus(costSold);
+        if (nextQty.lte(0) || isZero(nextQty)) {
+          holdings.delete(t.listing_id);
+          costNativeByListing.delete(t.listing_id);
+        } else {
+          holdings.set(t.listing_id, nextQty);
+          costNativeByListing.set(t.listing_id, nextCost.lt(0) ? dec(0) : nextCost);
+        }
+
+        const flowBase = conv(toNumber(proceeds), currency);
+        if (flowBase !== null) tradeNetInflowBase -= flowBase;
       }
 
       if (Number.isFinite(Number(t.price)) && Number(t.price) >= 0) {
-        lastTradePrice.set(t.listing_id, { price: Number(t.price), currency: t.currency || 'USD' });
-      }
-
-      if (!hasExternalFlows) {
-        const gross = toNumber(qty.times(dec(t.price || 0)));
-        const fee = Number(t.fee || 0);
-        const nativeFlow = t.trade_type === 'buy' ? (gross + fee) : -(gross - fee);
-        const flowBase = conv(nativeFlow, t.currency || 'USD');
-        if (flowBase !== null) tradeNetInflowBase += flowBase;
+        lastTradePrice.set(t.listing_id, { price: Number(t.price), currency });
       }
     }
 
     // 2. Apply broker movements on day d
     const dayMovements = movementsByDate.get(d) || [];
-    let externalFlowBase = 0;
-
     for (const m of dayMovements) {
       const amt = Number(m.amount || 0);
       if (cash[m.currency] !== undefined) {
         cash[m.currency] += amt;
       }
-      if (hasExternalFlows && isExternalBrokerFlow(m, brokerSet)) {
-        const converted = conv(amt, m.currency);
-        if (converted !== null) externalFlowBase += converted;
-      }
     }
 
-    const cfDay = hasExternalFlows ? externalFlowBase : tradeNetInflowBase;
-
-    // 3. Value all open own holdings on day d
+    // 3. Value all open own holdings on day d + compute open cost basis
     let positionsValueBase = 0;
+    let costBasisBase = 0;
     let missingRate = false;
 
     for (const [listingId, qtyBig] of holdings.entries()) {
@@ -381,10 +395,20 @@ export function buildDailyPerformanceSeries({
           positionsValueBase += baseVal;
         }
       }
+
+      const openCostNative = costNativeByListing.get(listingId);
+      if (openCostNative && openCostNative.gt(0)) {
+        const cBase = conv(toNumber(openCostNative), meta?.currency || 'USD');
+        if (cBase === null) {
+          missingRate = true;
+        } else {
+          costBasisBase += cBase;
+        }
+      }
     }
 
-    // 4. Value broker cash if using full portfolio (external flows present)
-    let cashBase = 0;
+    // 4. Value broker cash (raw for total display; non-negative for TWR capital tracking)
+    let rawCashBase = 0;
     if (hasExternalFlows) {
       for (const cur of ['ARS', 'USD', 'USDT']) {
         if (Math.abs(cash[cur]) < 1e-9) continue;
@@ -392,20 +416,35 @@ export function buildDailyPerformanceSeries({
         if (cVal === null) {
           missingRate = true;
         } else {
-          cashBase += cVal;
+          rawCashBase += cVal;
         }
       }
     }
 
-    const totalValueBase = missingRate ? null : Math.max(0, positionsValueBase + cashBase);
+    const positiveCashBase = hasExternalFlows ? Math.max(0, rawCashBase) : 0;
+    const totalValueBase = missingRate ? null : Math.max(0, positionsValueBase + rawCashBase);
+    const twrValueBase = missingRate ? null : Math.max(0, positionsValueBase + positiveCashBase);
 
-    // 5. Daily chained TWR: r_t = (V_t - CF_t) / V_{t-1} - 1
+    // Exact net external capital flow into TWR portfolio on day d:
+    // Handles funded, partially funded, and unfunded/IBKR-imported trades with zero distortion.
+    const cfDay = tradeNetInflowBase + (positiveCashBase - prevPositiveCashBase);
+
+    // 5. Daily chained TWR: r_t = (V_t - CF_t) / V_{t-1} - 1 (0% = breakeven with own invested capital)
     let dailyReturn = 0;
-    if (totalValueBase !== null && prevValue > 1e-6) {
-      const adjustedEnd = totalValueBase - cfDay;
-      if (adjustedEnd > 0) {
-        dailyReturn = (adjustedEnd / prevValue) - 1;
-        // Guard against extreme negative ratio if unrecorded cash withdrawal happened
+    if (twrValueBase !== null) {
+      if (prevValueTwr > 1e-6) {
+        const adjustedEnd = twrValueBase - cfDay;
+        if (adjustedEnd > 0) {
+          dailyReturn = (adjustedEnd / prevValueTwr) - 1;
+          if (1 + dailyReturn > 0) {
+            cumIndex *= (1 + dailyReturn);
+          } else {
+            dailyReturn = 0;
+          }
+        }
+      } else if (cfDay > 1e-6 && twrValueBase > 0) {
+        // Inception day: measure intraday move relative to own capital invested on day 1 (0% = breakeven)
+        dailyReturn = (twrValueBase - cfDay) / cfDay;
         if (1 + dailyReturn > 0) {
           cumIndex *= (1 + dailyReturn);
         } else {
@@ -414,17 +453,20 @@ export function buildDailyPerformanceSeries({
       }
     }
 
-    if (totalValueBase !== null) {
-      prevValue = totalValueBase;
+    if (twrValueBase !== null) {
+      prevValueTwr = twrValueBase;
+      prevPositiveCashBase = positiveCashBase;
     }
 
+    const pnlValueBase = missingRate ? null : (positionsValueBase - costBasisBase) + cumRealizedPnlBase;
     const benchPt = findLatestOnOrBefore(sortedBench, d);
 
     dailyRecords.push({
       date: d,
       value: totalValueBase === null ? null : roundMoney(totalValueBase, base),
+      pnl_value: pnlValueBase === null ? null : roundMoney(pnlValueBase, base),
       positions_value: missingRate ? null : roundMoney(positionsValueBase, base),
-      cash_value: missingRate ? null : roundMoney(cashBase, base),
+      cash_value: missingRate ? null : roundMoney(rawCashBase, base),
       cash_flow: roundMoney(cfDay, base),
       daily_return: dailyReturn,
       cum_index: cumIndex,
@@ -439,9 +481,6 @@ export function buildDailyPerformanceSeries({
   let baseTwrIndex = 1;
   if (viewStartIdx > 0 && dailyRecords[viewStartIdx - 1].value > 0) {
     baseTwrIndex = dailyRecords[viewStartIdx - 1].cum_index;
-  } else {
-    const firstActive = sliced.find((r) => r.value !== null && r.value > 0);
-    baseTwrIndex = firstActive ? firstActive.cum_index : 1;
   }
 
   let baseBenchClose = null;
@@ -463,6 +502,7 @@ export function buildDailyPerformanceSeries({
     return {
       date: r.date,
       value: r.value,
+      pnl_value: r.pnl_value,
       positions_value: r.positions_value,
       cash_value: r.cash_value,
       cash_flow: r.cash_flow,
@@ -479,6 +519,11 @@ export function buildDailyPerformanceSeries({
   const endValue = lastPt?.value ?? null;
   const valueChange = (startValue !== null && endValue !== null)
     ? roundMoney(endValue - startValue, base)
+    : null;
+  const startPnl = firstPt?.pnl_value ?? null;
+  const endPnl = lastPt?.pnl_value ?? null;
+  const pnlChange = (startPnl !== null && endPnl !== null)
+    ? roundMoney(endPnl - startPnl, base)
     : null;
   const endTwr = lastPt?.twr_pct ?? null;
   const endBench = lastPt?.benchmark_pct ?? null;
@@ -501,6 +546,9 @@ export function buildDailyPerformanceSeries({
       start_value: startValue,
       end_value: endValue,
       value_change: valueChange,
+      start_pnl: startPnl,
+      end_pnl: endPnl,
+      pnl_change: pnlChange,
       twr_pct: endTwr,
       benchmark_pct: endBench,
       excess_pct: excessPct,
