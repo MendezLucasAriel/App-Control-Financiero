@@ -24,7 +24,8 @@ import {
 } from '../../services/api';
 import AssetSelectionDrawer from './AssetSelectionDrawer';
 
-const SHORT_FLOOR_RANGES = new Set(['1s', '2s', 'MTD', '1m']);
+const SHORT_WINDOWS = ['3m', '6m', 'YTD', '1a'];
+const LONG_WINDOWS = ['2a', '3a', '5a', '7a', '10a', 'DTD'];
 const MONTHLY_DISALLOWED_WINDOWS = new Set(['3m', '6m', 'YTD']);
 
 const FREQUENCY_OPTIONS = [
@@ -44,12 +45,6 @@ function recommendedFreqForWindow(win) {
   if (win === '3m') return 'daily';
   if (win === '6m' || win === 'YTD' || win === '1a' || win === '2a' || win === '3a') return 'weekly';
   return 'monthly';
-}
-
-function mapGlobalRangeToCorrelationWindow(range) {
-  if (SHORT_FLOOR_RANGES.has(range)) return '3m';
-  if (range === 'Todo') return '10a';
-  return range || '1a';
 }
 
 function formatCorr(r) {
@@ -153,7 +148,6 @@ export default function CorrelationMatrixPanel({
   base = 'USD',
   rateType = 'ccl',
   benchmark = 'SP500',
-  range = '1a',
   accountFilter = '',
   categoryFilter = '',
   globalSourceKey = 'all',
@@ -171,6 +165,7 @@ export default function CorrelationMatrixPanel({
 }) {
   // E10: Default to 'assets' so users immediately see asset-level correlation even without strategic blocks assigned
   const [mode, setMode] = useState('assets'); // 'assets' | 'blocks'
+  const [windowKey, setWindowKey] = useState('1a');
   const [frequency, setFrequency] = useState('auto'); // 'auto' | 'daily' | 'weekly' | 'monthly'
   const [includeBenchmark, setIncludeBenchmark] = useState(true);
 
@@ -194,9 +189,7 @@ export default function CorrelationMatrixPanel({
   const [hoveredCell, setHoveredCell] = useState(null);
   const [pinnedPair, setPinnedPair] = useState(null);
 
-  const effectiveWindow = useMemo(() => mapGlobalRangeToCorrelationWindow(range), [range]);
-  const isFloorClamped = SHORT_FLOOR_RANGES.has(range);
-  const isTodoMapped = range === 'Todo';
+  const effectiveWindow = windowKey;
   const isDecoupled = mode === 'assets' && localSourceKey !== 'global';
 
   const localSetId = useMemo(() => {
@@ -329,9 +322,10 @@ export default function CorrelationMatrixPanel({
     }
     onSyncStateChange({
       missingCount: missingHistory.length,
-      decoupledTarget
+      decoupledTarget,
+      windowKey
     });
-  }, [onSyncStateChange, missingHistory.length, mode, localSourceKey, customAssetIds, localSetId, localWatchlistId]);
+  }, [onSyncStateChange, missingHistory.length, mode, localSourceKey, customAssetIds, localSetId, localWatchlistId, windowKey]);
 
   const handleLocalSourceChange = (nextKey) => {
     setLocalSourceKey(nextKey);
@@ -531,22 +525,6 @@ export default function CorrelationMatrixPanel({
                 {effectiveFreqLabel}
                 {frequency === 'auto' ? ' (Auto)' : monthlyClamped ? ' (ajustada <1a)' : ''}
               </span>
-              {isFloorClamped && (
-                <span
-                  className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/35 text-amber-200 font-normal"
-                  title="La correlación necesita al menos 3 meses de retornos para ser estadísticamente significativa"
-                >
-                  Piso correlación: 3m
-                </span>
-              )}
-              {isTodoMapped && (
-                <span
-                  className="text-[10px] px-1.5 py-0.5 rounded-full bg-slate-800 border border-slate-700 text-slate-300 font-normal"
-                  title="En rango Todo, la matriz de correlación utiliza la ventana máxima de 10 años"
-                >
-                  Todo → 10a
-                </span>
-              )}
             </h2>
             <p className="text-xs text-slate-400">
               Pearson sobre retornos observados · {data?.from && data?.to ? `${formatDate(data.from)} → ${formatDate(data.to)}` : `Ventana ${effectiveWindow}`}
@@ -610,6 +588,40 @@ export default function CorrelationMatrixPanel({
             <span>+ Benchmark</span>
           </label>
         </div>
+      </div>
+
+      {/* Correlation Independent 10-Window Bar */}
+      <div className="flex flex-wrap items-center gap-1 pt-2 border-t border-slate-800/80">
+        {SHORT_WINDOWS.map((w) => (
+          <button
+            key={w}
+            type="button"
+            onClick={() => setWindowKey(w)}
+            className={`px-2.5 py-1 rounded-lg text-xs font-medium transition border ${
+              windowKey === w
+                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                : 'bg-slate-950/60 text-slate-400 border-slate-800 hover:text-white hover:border-slate-700'
+            }`}
+          >
+            {w}
+          </button>
+        ))}
+        <span className="h-4 w-px bg-slate-800 mx-0.5 hidden sm:inline-block" aria-hidden="true" />
+        {LONG_WINDOWS.map((w) => (
+          <button
+            key={w}
+            type="button"
+            onClick={() => setWindowKey(w)}
+            title={w === 'DTD' ? 'Década hasta la fecha (desde 01/01/2020)' : undefined}
+            className={`px-2.5 py-1 rounded-lg text-xs font-medium transition border ${
+              windowKey === w
+                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                : 'bg-slate-950/60 text-slate-400 border-slate-800 hover:text-white hover:border-slate-700'
+            }`}
+          >
+            {w}
+          </button>
+        ))}
       </div>
 
       {/* Mode === 'assets': Optional Universe Decoupling Bar */}

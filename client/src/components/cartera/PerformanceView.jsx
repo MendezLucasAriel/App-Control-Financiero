@@ -57,6 +57,30 @@ import AssetSelectionDrawer from './AssetSelectionDrawer';
 const SHORT_RANGE_OPTIONS = ['1s', '2s', 'MTD', '1m', '3m', '6m', 'YTD', '1a'];
 const LONG_RANGE_OPTIONS = ['2a', '3a', '5a', '7a', '10a', 'DTD', 'Todo'];
 
+const RANGE_SPAN_RANK = {
+  '1s': 1,
+  '2s': 2,
+  MTD: 3,
+  '1m': 4,
+  '3m': 5,
+  '6m': 6,
+  YTD: 7,
+  '1a': 8,
+  '2a': 9,
+  '3a': 10,
+  '5a': 11,
+  '7a': 12,
+  DTD: 13,
+  '10a': 14,
+  Todo: 15
+};
+
+function widestRange(a, b) {
+  const ra = RANGE_SPAN_RANK[a] || 0;
+  const rb = RANGE_SPAN_RANK[b] || 0;
+  return rb > ra ? b : a;
+}
+
 function formatPpDelta(val) {
   if (val === null || val === undefined || !Number.isFinite(Number(val))) return '—';
   const n = Number(val);
@@ -289,7 +313,7 @@ export default function PerformanceView({ reloadToken = 0 }) {
   const [savedSets, setSavedSets] = useState([]);
   const [watchlists, setWatchlists] = useState([]);
   const [openWeightsByAssetId, setOpenWeightsByAssetId] = useState({});
-  const [corrSyncState, setCorrSyncState] = useState({ missingCount: 0, decoupledTarget: null });
+  const [corrSyncState, setCorrSyncState] = useState({ missingCount: 0, decoupledTarget: null, windowKey: '1a' });
 
   // Quick-action modals state
   const [accounts, setAccounts] = useState([]);
@@ -588,9 +612,10 @@ export default function PerformanceView({ reloadToken = 0 }) {
         }
       }
 
+      const syncRange = widestRange(range, corrSyncState.windowKey || '1a');
       const payload = {
         benchmark,
-        range
+        range: syncRange
       };
       if (mergedAssetIds.size > 0) payload.asset_ids = [...mergedAssetIds];
       if (setIdToSync) payload.set_id = setIdToSync;
@@ -605,7 +630,7 @@ export default function PerformanceView({ reloadToken = 0 }) {
         if (syncedCount === 0 && failedCount === 0) {
           setSyncNotice({
             type: 'ok',
-            text: `Histórico ya al día para ${range} (${skippedCount} símbolos verificados, 0 llamadas de red).`
+            text: `Histórico ya al día para ${syncRange} (${skippedCount} símbolos verificados, 0 llamadas de red).`
           });
         } else {
           setSyncNotice({
@@ -913,46 +938,6 @@ export default function PerformanceView({ reloadToken = 0 }) {
             </span>
           </div>
         )}
-
-        {/* Row 2: Unified 15 Ranges */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2.5 border-t border-slate-800/80">
-          <div className="flex flex-wrap items-center gap-1">
-            {SHORT_RANGE_OPTIONS.map((r) => (
-              <button
-                key={r}
-                type="button"
-                onClick={() => setRange(r)}
-                className={`px-2.5 py-1 rounded-lg text-xs font-medium transition border ${
-                  range === r
-                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                    : 'bg-slate-950/60 text-slate-400 border-slate-800 hover:text-white hover:border-slate-700'
-                }`}
-              >
-                {r}
-              </button>
-            ))}
-            <span className="h-4 w-px bg-slate-800 mx-0.5 hidden sm:inline-block" aria-hidden="true" />
-            {LONG_RANGE_OPTIONS.map((r) => (
-              <button
-                key={r}
-                type="button"
-                onClick={() => setRange(r)}
-                title={r === 'DTD' ? 'Década hasta la fecha (desde 01/01/2020)' : undefined}
-                className={`px-2.5 py-1 rounded-lg text-xs font-medium transition border ${
-                  range === r
-                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                    : 'bg-slate-950/60 text-slate-400 border-slate-800 hover:text-white hover:border-slate-700'
-                }`}
-              >
-                {r}
-              </button>
-            ))}
-          </div>
-
-          <span className="text-[11px] text-slate-500">
-            Rango compartido entre Gráfico, Drawdown y Matriz de Correlación
-          </span>
-        </div>
       </div>
 
       {syncNotice && (
@@ -1265,6 +1250,40 @@ export default function PerformanceView({ reloadToken = 0 }) {
                   </span>
                 )}
               </div>
+            </div>
+
+            {/* Chart 15 Extended Range Pills (independent from Correlation Matrix) */}
+            <div className="flex flex-wrap items-center gap-1 pt-1">
+              {SHORT_RANGE_OPTIONS.map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  onClick={() => setRange(r)}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-medium transition border ${
+                    range === r
+                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                      : 'bg-slate-950/60 text-slate-400 border-slate-800 hover:text-white hover:border-slate-700'
+                  }`}
+                >
+                  {r}
+                </button>
+              ))}
+              <span className="h-4 w-px bg-slate-800 mx-0.5 hidden sm:inline-block" aria-hidden="true" />
+              {LONG_RANGE_OPTIONS.map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  onClick={() => setRange(r)}
+                  title={r === 'DTD' ? 'Década hasta la fecha (desde 01/01/2020)' : undefined}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-medium transition border ${
+                    range === r
+                      ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                      : 'bg-slate-950/60 text-slate-400 border-slate-800 hover:text-white hover:border-slate-700'
+                  }`}
+                >
+                  {r}
+                </button>
+              ))}
             </div>
 
             {/* Period Summary Strip */}
@@ -1693,7 +1712,6 @@ export default function PerformanceView({ reloadToken = 0 }) {
             base={base}
             rateType={rateType}
             benchmark={benchmark}
-            range={range}
             accountFilter={accountFilter}
             categoryFilter={categoryFilter}
             globalSourceKey={globalSourceKey}
