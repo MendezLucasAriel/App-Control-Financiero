@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
 import { db, initDatabase } from '../db.js';
+import { getMarketDb, upsertMarketPriceHistory } from '../marketDb.js';
 import { todayISO } from '../utils/validation.js';
 import accountsRouter from './accounts.js';
 import carteraTradesRouter from './carteraTrades.js';
@@ -214,5 +215,112 @@ test('GET /api/cartera/portfolio: resumen, cotizaciones, cash_by_account, DCA y 
       try { await req('DELETE', `/accounts/${accountId}`); } catch {}
     }
     try { db.prepare("DELETE FROM fx_rates WHERE rate_type = 'cripto'").run(); } catch {}
+  }
+});
+
+test('GET /api/cartera/portfolio/performance: serie TWR diaria, benchmark, granularidad, top holdings y cash breakdown', async () => {
+  let accountId;
+  let assetId;
+  let listingId;
+  let tradeId;
+  const ticker = `ZZPERF${Date.now().toString().slice(-4)}`;
+  const hoy = todayISO();
+
+  // Pick a date 10 days ago
+  const [y, m, d] = hoy.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  dt.setUTCDate(dt.getUTCDate() - 10);
+  const tenDaysAgo = `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+  const midDt = new Date(dt);
+  midDt.setUTCDate(midDt.getUTCDate() + 5);
+  const fiveDaysAgo = `${midDt.getUTCFullYear()}-${String(midDt.getUTCMonth() + 1).padStart(2, '0')}-${String(midDt.getUTCDate()).padStart(2, '0')}`;
+
+  try {
+    const accRes = await req('POST', '/accounts', {
+      name: `ZZ Perf Broker ${Date.now()}`,
+      type: 'broker',
+      opening_balances: [{ currency: 'USD', amount: 1000 }]
+    });
+    assert.equal(accRes.status, 200, JSON.stringify(accRes.data));
+    accountId = accRes.data.data.id;
+
+    // Backdate opening movement so it aligns with tenDaysAgo
+    db.prepare(`UPDATE account_movements SET date = ? WHERE account_id = ? AND kind = 'opening'`).run(tenDaysAgo, accountId);
+
+    const assetRes = await req('POST', '/cartera/assets', {
+      ticker,
+      name: 'Perf Test Asset',
+      asset_class: 'stock',
+      currency: 'USD',
+      enrich: false
+    });
+    assert.equal(assetRes.status, 201, JSON.stringify(assetRes.data));
+    assetId = assetRes.data.data.id;
+    listingId = assetRes.data.data.listings[0].id;
+
+    // Seed historical closes in market_fundamentals.db (isolated from finanzas.db)
+    upsertMarketPriceHistory(ticker, [
+      { date: tenDaysAgo, close: 100, currency: 'USD' },
+      { date: fiveDaysAgo, close: 110, currency: 'USD' },
+      { date: hoy, close: 120, currency: 'USD' }
+    ], 'yahoo');
+
+    upsertMarketPriceHistory('^GSPC', [
+      { date: tenDaysAgo, close: 5000, currency: 'USD' },
+      { date: fiveDaysAgo, close: 5100, currency: 'USD' },
+      { date: hoy, close: 5250, currency: 'USD' }
+    ], 'yahoo');
+
+    // Manual latest price = 120
+    await req('PUT', `/cartera/market/listings/${listingId}/price`, { price: 120, date: hoy });
+
+    // Buy 5 shares @ 100 on tenDaysAgo
+    const trRes = await req('POST', '/cartera/trades', {
+      listing_id: listingId,
+      account_id: accountId,
+      trade_type: 'buy',
+      quantity: '5',
+      price: 100,
+      fee: 0,
+      date: tenDaysAgo
+    });
+    assert.equal(trRes.status, 201, JSON.stringify(trRes.data));
+    tradeId = trRes.data.data.id;
+
+    const perfRes = await req('GET', '/cartera/portfolio/performance?base=USD&range=1m&granularity=daily&benchmark=SP500');
+    assert.equal(perfRes.status, 200, JSON.stringify(perfRes.data));
+    assert.equal(perfRes.data.success, true);
+
+    const data = perfRes.data.data;
+    assert.equal(data.range, '1m');
+    assert.equal(data.effective_granularity, 'daily');
+    assert.equal(data.benchmark.id, 'SP500');
+    assert.ok(data.series.length >= 10);
+    assert.ok(data.metrics.twr_pct > 0, `Expected positive TWR, got ${data.metrics.twr_pct}`);
+    assert.ok(Math.abs(data.metrics.benchmark_pct - 5.0) < 0.01, `Expected +5% benchmark, got ${data.metrics.benchmark_pct}`);
+    assert.ok(data.top_holdings.some((h) => h.ticker === ticker));
+    assert.ok(data.cash_breakdown.total_cash_base >= 500);
+
+    // Weekly downsampling preserves exact final TWR
+    const weeklyRes = await req('GET', '/cartera/portfolio/performance?base=USD&range=1m&granularity=weekly&benchmark=SP500');
+    assert.equal(weeklyRes.status, 200);
+    assert.equal(weeklyRes.data.data.effective_granularity, 'weekly');
+    close(weeklyRes.data.data.metrics.twr_pct, data.metrics.twr_pct);
+  } finally {
+    if (tradeId) {
+      try { await req('DELETE', `/cartera/trades/${tradeId}`); } catch {}
+    }
+    if (listingId) {
+      try { await req('DELETE', `/cartera/market/listings/${listingId}/price`); } catch {}
+    }
+    if (assetId) {
+      try { await req('DELETE', `/cartera/assets/${assetId}`); } catch {}
+    }
+    if (accountId) {
+      try { await req('DELETE', `/accounts/${accountId}`); } catch {}
+    }
+    try {
+      getMarketDb().prepare('DELETE FROM market_price_history WHERE symbol IN (?, ?)').run(ticker, '^GSPC');
+    } catch {}
   }
 });

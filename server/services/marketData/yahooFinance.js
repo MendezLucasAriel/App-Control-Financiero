@@ -456,4 +456,60 @@ export async function getYahooFundamentals(symbol) {
   }
 }
 
+/**
+ * Fetches daily historical closing prices from Yahoo Finance chart API for a public symbol.
+ *
+ * @param {string} symbol - Public ticker or index symbol (e.g. 'AAPL', 'VWRA.L', '^GSPC')
+ * @param {string|Date} period1 - Start date ('YYYY-MM-DD' or Date)
+ * @param {string|Date} period2 - End date ('YYYY-MM-DD' or Date)
+ * @returns {Promise<{ symbol: string, currency: string, points: Array<{ date: string, close: number, currency: string }> }>}
+ */
+export async function getHistoricalCloses(symbol, period1, period2) {
+  const cleanSymbol = normalizeSymbol(symbol);
+  if (!period1 || !period2) {
+    const err = new ProviderError('Yahoo Finance: period1 y period2 son requeridos para el histórico.', 400);
+    err.provider = 'yahoo';
+    err.statusCode = 400;
+    throw err;
+  }
+
+  try {
+    const rawChart = await yahooFinance.chart(cleanSymbol, {
+      period1,
+      period2,
+      interval: '1d'
+    }, DEFAULT_FETCH_OPTIONS);
+
+    const rawQuotes = Array.isArray(rawChart?.quotes) ? rawChart.quotes : [];
+    const currency = String(rawChart?.meta?.currency || 'USD').trim().toUpperCase();
+
+    saveRawApiResponse('yahoo', 'chart.1d', cleanSymbol, {
+      meta: rawChart?.meta ? { symbol: rawChart.meta.symbol, currency } : null,
+      count: rawQuotes.length,
+      period1: String(period1),
+      period2: String(period2)
+    });
+
+    const byDate = new Map();
+    for (const q of rawQuotes) {
+      if (!q || q.date == null || q.close == null) continue;
+      const closeVal = Number(q.close);
+      if (!Number.isFinite(closeVal) || closeVal < 0) continue;
+      let isoDate;
+      try {
+        isoDate = new Date(q.date).toISOString().slice(0, 10);
+      } catch {
+        continue;
+      }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) continue;
+      byDate.set(isoDate, { date: isoDate, close: closeVal, currency });
+    }
+
+    const points = [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
+    return { symbol: cleanSymbol, currency, points };
+  } catch (err) {
+    throw mapYahooError(err);
+  }
+}
+
 export default yahooFinance;

@@ -9,6 +9,8 @@ import { aggregatePortfolio } from '../services/carteraPortfolio.js';
 import { computeStrategyOverview } from '../services/carteraStrategy.js';
 import { buildPublicPortfolioSnapshot, renderSnapshotMarkdown } from '../services/carteraSnapshot.js';
 import { loadBrokerExternalMovements, computeExternalCapitalFlows, computeCapitalOrigin } from '../services/carteraCapital.js';
+import { loadPortfolioPerformance, syncPerformanceHistory } from '../services/carteraPerformance.js';
+import { toBase } from '../services/fx.js';
 import { loadStrategyPlaybook } from './carteraStrategy.js';
 
 const router = Router();
@@ -174,6 +176,99 @@ router.get('/snapshot', (req, res) => {
       },
       warnings: [...(result.warnings || []), ...(strategyOverview.warnings || [])]
     });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// GET /api/cartera/portfolio/performance?base=USD|ARS&range=1s|2s|MTD|1m|3m|6m|YTD|1a|Todo&granularity=auto|daily|weekly|monthly&benchmark=SP500
+router.get('/performance', (req, res) => {
+  try {
+    const base = req.query.base === 'ARS' ? 'ARS' : 'USD';
+    const rateType = resolveRateType(req.query.rate_type);
+    const range = req.query.range || '1a';
+    const granularity = req.query.granularity || 'auto';
+    const benchmarkId = req.query.benchmark || 'SP500';
+
+    const { result, rate, arsPerUsd, usdtRate } = buildPortfolioContext(base, rateType);
+
+    const perf = loadPortfolioPerformance({
+      base,
+      rateType,
+      currentArsPerUsd: arsPerUsd,
+      usdtRate,
+      range,
+      granularity,
+      benchmarkId
+    });
+
+    // Cash free vs reserved breakdown for the left IBKR rail
+    const reservationRows = db.prepare(`
+      SELECT currency, amount FROM cartera_cash_reservations
+    `).all();
+    let reservedCashBase = 0;
+    let missingResRate = false;
+    for (const r of reservationRows) {
+      const conv = toBase(Number(r.amount || 0), r.currency, base, arsPerUsd, usdtRate);
+      if (conv === null) missingResRate = true;
+      else reservedCashBase += conv;
+    }
+    const totalCashBase = result.summary.cash_base;
+    const reservedRounded = missingResRate ? null : roundMoney(reservedCashBase, base);
+    const freeCashBase = (totalCashBase !== null && reservedRounded !== null)
+      ? roundMoney(Math.max(0, totalCashBase - reservedRounded), base)
+      : totalCashBase;
+
+    const topHoldings = [...(result.rows || [])]
+      .sort((a, b) => (b.value_base ?? -1) - (a.value_base ?? -1))
+      .slice(0, 5)
+      .map((r) => ({
+        asset_id: r.asset_id,
+        ticker: r.ticker,
+        name: r.name,
+        asset_class: r.asset_class,
+        quantity: r.quantity,
+        price: r.price?.price ?? null,
+        price_currency: r.price?.currency ?? r.currency ?? 'USD',
+        value_base: r.value_base,
+        weight: r.weight,
+        day_change_base: r.day_change_base ?? null,
+        day_change_pct: r.day_change_pct ?? null,
+        unrealized_pnl_base: r.unrealized_pnl_base ?? null,
+        unrealized_return: r.unrealized_return ?? null
+      }));
+
+    return res.json({
+      success: true,
+      data: {
+        ...perf,
+        portfolio_summary: {
+          ...result.summary,
+          rate_type: rateType,
+          rate: rate ? { date: rate.date, ars_per_usd: rate.ars_per_usd } : null
+        },
+        cash_breakdown: {
+          total_cash_base: totalCashBase,
+          reserved_cash_base: reservedRounded,
+          free_cash_base: freeCashBase
+        },
+        top_holdings: topHoldings,
+        third_party: result.third_party
+      },
+      warnings: result.warnings || []
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// POST /api/cartera/portfolio/performance/sync
+router.post('/performance/sync', async (req, res) => {
+  try {
+    const benchmarkId = req.body?.benchmark || 'SP500';
+    const force = Boolean(req.body?.force);
+    const data = await syncPerformanceHistory({ benchmarkId, force });
+    return res.json({ success: true, data });
   } catch (err) {
     return res.status(500).json({ success: false, error: err.message });
   }
