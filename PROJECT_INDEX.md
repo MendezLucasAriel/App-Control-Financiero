@@ -3,7 +3,7 @@
 > **⚠️ PROTOCOLO OBLIGATORIO DE MANTENIMIENTO PARA LA IA (Antigravity):**
 > Este documento es la fuente de verdad arquitectónica del proyecto. Cada vez que desarrollemos o modifiquemos una funcionalidad, agreguemos endpoints, creemos componentes o alteremos el esquema de base de datos, **la IA DEBE actualizar este archivo** para mantener sincronizado el mapa de navegación rápido y evitar inspecciones de carpetas innecesarias o pérdida de contexto entre sesiones.
 >
-> *Última actualización: 2026-12-01 (Cartera C6 Etapa 4 — Catálogo en lote con `bulk-update`/`bulk-delete` protegiendo activos con historial en `cartera_trades`, roles estratégicos customizables `cartera_role_groups`, 5 plantillas virtuales en memoria sin seeds en `db.js` con los 5 sub-factores exactos de Satélite, variación diaria `prev_close`/`change_pct` + `realized_pnl_total`, backup v1.12, densidad compacta/cómoda y vista Operativa vs Análisis DCF/IA)*
+> *Última actualización: 2026-12-01 (Cartera C6 Etapa 5 — Watchlists Radar Accionable con `target_buy_price` inline, proximidad, bloque estratégico destino y `+ Operar`; motor `carteraCapital.js` de Aporte Neto Propio y Origen del Capital Propio vs. Ganancias; `GET /api/cartera/trades/summary` y `POST /api/cartera/trades/bulk-delete`; `OperationsView` con 9 rangos IBKR, agrupación `Plana|Semanal|Mensual|Trimestral`, 4 KPIs reales y borrado en lote; micro-barra Propio vs. Ganancias en `StrategyView`)*
 
 ---
 
@@ -86,12 +86,12 @@ Control-Financiero-AntiGravity/
 │   │   ├── import.test.js          # Tests de integración de importación CSV/PDF multimoneda, notas de crédito y rollbacks atómicos
 │   │   ├── events.js               # Endpoint SSE (Server-Sent Events) para sincronización en vivo del frontend
 │   │   ├── carteraCatalog.js       # Endpoints REST del catálogo de Cartera, buscador, enriquecimiento, acciones en lote (`bulk-update`/`bulk-delete` con protección de trades) y CRUD de categorías (C1/C6-E4)
-│   │   ├── carteraWatchlists.js    # Endpoints REST de listas de seguimiento (watchlists) y gestión de notas de activos
+│   │   ├── carteraWatchlists.js    # Endpoints REST de listas de seguimiento (watchlists), notas y `target_buy_price` por activo (C1/C6-E5)
 │   │   ├── carteraMarket.js        # Endpoints REST de refresco de mercado, rotación en background, cotizaciones manuales, estado de cola y deep-dive de activos
 │   │   ├── carteraMarket.test.js   # Tests de integración HTTP de refresco de mercado, cotizaciones manuales, cola persistente y deep-dive
-│   │   ├── carteraTrades.js        # Endpoints REST de operaciones (trades) y posiciones valuadas de Cartera
-│   │   ├── carteraTrades.test.js   # Tests de integración HTTP de operaciones y posiciones (10 escenarios C3)
-│   │   ├── carteraPortfolio.js     # Endpoints REST consolidados de cartera valuada (`GET /api/cartera/portfolio`) y exportador Snapshot `.md` (`GET /api/cartera/portfolio/snapshot` en Modo Privado/Completo) (C6-E1/E3)
+│   │   ├── carteraTrades.js        # Endpoints REST de operaciones (trades), posiciones valuadas, `GET /trades/summary` (4 KPIs reales y 9 rangos) y `POST /trades/bulk-delete` atómico (C3/C6-E5)
+│   │   ├── carteraTrades.test.js   # Tests de integración HTTP de operaciones, posiciones, `/trades/summary` y `/trades/bulk-delete` (C3/C6-E5)
+│   │   ├── carteraPortfolio.js     # Endpoints REST consolidados de cartera valuada (`GET /api/cartera/portfolio` con `summary.capital_origin`) y exportador Snapshot `.md` (`GET /api/cartera/portfolio/snapshot` en Modo Privado/Completo) (C6-E1/E3/E5)
 │   │   ├── carteraPortfolio.test.js # Tests de integración HTTP de `/api/cartera/portfolio`, cash_by_account, DCA y cotizaciones
 │   │   ├── carteraCustody.js       # Endpoints REST CRUD de grupos de custodia de terceros y exclusiones por posición (`/api/cartera/custody`) (C6-E1)
 │   │   ├── carteraCustody.test.js  # Tests de integración HTTP de custodia de terceros, exclusiones y doble línea en `/api/accounts/net-worth`
@@ -115,6 +115,8 @@ Control-Financiero-AntiGravity/
 │   │   ├── assetValuation.test.js  # Tests unitarios del registro y fallback del proveedor de valuación
 │   │   ├── carteraCatalog.js       # Lógica pura del catálogo: normalización de tickers, validación de ISIN, colores HEX y sugerencia de clases
 │   │   ├── carteraCatalog.test.js  # Tests unitarios de validación y lógica pura del catálogo
+│   │   ├── carteraCapital.js       # Motor puro y consultas de Aporte Neto Propio, Origen del Capital (Propio vs. Ganancias, 100% propio en pérdida) y resolución de los 9 rangos IBKR (C6-E5)
+│   │   ├── carteraCapital.test.js  # Tests unitarios de rangos IBKR, flujos externos y fórmula exacta Capital Propio vs. Ganancias (C6-E5)
 │   │   ├── carteraFundamentals.js  # Lógica pura de fundamentales y valuación: snapshots, estados contables, WACC, DCF y múltiplos
 │   │   ├── carteraFundamentals.test.js # Tests unitarios de cálculo de fundamentales, valuación DCF y múltiplos
 │   │   ├── carteraPortfolio.js     # Lógica pura de agregación de cartera: consolidación propia vs custodia de terceros, `cash_by_account`, `avg_price_base`, pesos por broker y consolidados, métricas DCA, variación diaria (`day_change_base`/`day_change_pct`) y `realized_pnl_total` (C6-E1/E4)
@@ -239,13 +241,13 @@ Control-Financiero-AntiGravity/
         │   ├── cartera/            # Nuevo módulo integral de Cartera (C1–C6)
         │   │   ├── labels.js       # Constantes y etiquetas de clases de activos, monedas, calls, colores, proveedores, regímenes de DCF, lentes primarias, recomendaciones de IA y disclaimers
         │   │   ├── CarteraView.jsx # Vista contenedora con 5 sub-pestañas definitivas (Estrategia, Posiciones, Catálogo, Watchlists y Operaciones), refresco con TTL 15m y barra de estado de rotación
-        │   │   ├── StrategyView.jsx # Vista principal de Estrategia Core-Satellite (C6-E2/E3/E4): banner de plantilla virtual (5 opciones + Adoptar y Personalizar), resumen dinámico por rol estratégico, perfiles comparables, Tabla Maestra con margen ±m, sub-distribución interna base 100%, Cash Libre/Reservado, doble tope individual, doble exposición sectorial, panel Playbook & Hoja de Ruta y exportador Snapshot `.md`
+        │   │   ├── StrategyView.jsx # Vista principal de Estrategia Core-Satellite (C6-E2/E3/E4/E5): banner de plantilla virtual (5 opciones + Adoptar y Personalizar), micro-barra Capital Propio vs. Ganancias en Hero, resumen dinámico por rol estratégico, perfiles comparables, Tabla Maestra con margen ±m, sub-distribución interna base 100%, Cash Libre/Reservado, doble tope individual, doble exposición sectorial, panel Playbook & Hoja de Ruta y exportador Snapshot `.md`
         │   │   ├── MetricCells.jsx # Celdas compartidas de precio (con `DayChangeBadge`), call, barra de consenso y métricas fundamentales (`MarketMetricsHeader` / `MarketMetricsCells`) usadas en Posiciones y Watchlists (C6-E1/E4)
         │   │   ├── PositionsView.jsx # Vista de Posiciones (C6-E1/E2/E3/E4): agrupación por Bloque Estratégico, Cuenta/Broker (con fila fija Cash al pie) o Clase, lente Financiera vs Fundamental, toggle densidad Compacta/Cómoda, variación diaria en KPI y precio, pills de convicción (`T1/T2/T3`), PPP unitario + Costo, subtítulo DCA y sección auditable de custodia de terceros
         │   │   ├── PositionDrawer.jsx # Panel lateral de detalle de posición consolidada: KPIs, convicción y regla de salida, desglose por broker, ciclo DCA actual, asignación de custodia e historial reciente de trades (C6-E1/E3)
         │   │   ├── CatalogView.jsx # Catálogo de activos (C1/C5/C6-E4): checkboxes + barra flotante en lote (bloque, convicción, eliminar con protección y desactivación de activos con trades), badges de estado (`En Cartera`/`En Watchlist`/`Sin seguimiento`), variación diaria `%`, botón `+ Operar`, toggle densidad Compacta/Cómoda, vista Operativa vs Análisis DCF/IA y botón Marco IA
-        │   │   ├── WatchlistsView.jsx # Gestor interactivo de listas de seguimiento con métricas de mercado (`MetricCells`), notas inline por activo y accesos rápidos
-        │   │   ├── OperationsView.jsx # Vista de operaciones (trades) con filtros por activo/cuenta y acciones de carga, edición y borrado
+        │   │   ├── WatchlistsView.jsx # Watchlists Radar Accionable (C1/C6-E5): `target_buy_price` inline con badge de proximidad (`En zona`), bloque estratégico destino destacando huecos (`Sin implementar`/`En construcción`), filtros rápidos de radar, métricas de mercado (`MetricCells`), notas inline y botón `+ Operar`
+        │   │   ├── OperationsView.jsx # Vista de operaciones (C3/C6-E5): 9 rangos IBKR (`1s..Todo`), selector de agrupación (`Plana|Semanal|Mensual|Trimestral`), 4 KPIs reales (Aporte Neto Propio, PyG Realizada Neta, Origen del Capital Propio vs. Ganancias, Comisiones & Actividad), filtros por tipo/origen/búsqueda y borrado en lote atómico
         │   │   └── modals/         # Modales de operaciones de cartera
         │   │       ├── AssetSearchModal.jsx # Buscador en vivo de activos con autocompletado externo o alta manual, selector de plataforma preferida en Paso 2 y nombre limpio de plataforma (acc.name)
         │   │       ├── AssetModal.jsx       # Alta y edición integral: tesis, calls, convicción (`tier_1/2/3`), regla de salida, bloque jerárquico, look-through sectorial ETF, notas, pestaña Mercado con insignias de régimen y lente primaria, pestaña IA con DCF Base vs Estresado, Reverse DCF expectativas, tesis Bull/Bear, 3 riesgos de ruina, acordeón <think> y botones Adoptar/Descartar
