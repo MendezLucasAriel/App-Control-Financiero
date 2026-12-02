@@ -4,7 +4,18 @@ import { normalizeSearchResults, normalizeQuote } from './finnhub.js';
 import { pickFigi } from './openfigi.js';
 import { normalizeGlobalQuote, avErrorFromBody } from './alphavantage.js';
 import { toBinancePair, normalizeBinanceQuote, getBinanceQuote } from './binance.js';
-import yahooFinance, { getYahooQuote, getYahooEtfProfile, getYahooAssetProfile } from './yahooFinance.js';
+import yahooFinance, {
+  getYahooQuote,
+  getYahooEtfProfile,
+  getYahooAssetProfile,
+  getHistoricalCloses,
+  resolveYahooSymbol,
+  getYahooCandidateSymbols,
+  isUcitsEuropeanEtf,
+  isLondonPenceCurrency,
+  searchYahooSymbolByIsin,
+  resolveYahooQuoteForListing
+} from './yahooFinance.js';
 import { calculateCedearParity, getCedearRatio } from '../cedearValuation.js';
 import { enqueueStatements, enqueueDeepDive, DEEP_DIVE_ENDPOINTS, getQueueStatus, processQueue, getStartOfEasternDay } from '../carteraQueue.js';
 import { getMarketDb } from '../../marketDb.js';
@@ -276,6 +287,129 @@ test('getYahooAssetProfile extracts qualitative business description', async () 
     assert.equal(profile.website, 'https://www.microsoft.com');
   } finally {
     yahooFinance.quoteSummary = origSummary;
+  }
+});
+
+test('UCITS Ireland ETF resolution handles LSEETF, SMART, OTHER and European exchanges', () => {
+  assert.equal(resolveYahooSymbol({ ticker: 'VWRA', exchange: 'LSEETF', currency: 'USD', asset_class: 'etf', isin: 'IE00BK5BQT80' }), 'VWRA.L');
+  assert.equal(resolveYahooSymbol({ ticker: 'IMID', exchange: 'SMART', currency: 'USD', asset_class: 'etf', isin: 'IE00B3YLTY66' }), 'IMID.L');
+  assert.equal(resolveYahooSymbol({ ticker: 'CSPX', exchange: 'OTHER', currency: 'USD', asset_class: 'etf', isin: 'IE00B5BMR087' }), 'CSPX.L');
+  assert.equal(resolveYahooSymbol({ ticker: 'SGLN', exchange: 'LSEETF', currency: 'USD', asset_class: 'etf', isin: 'IE00B4ND3602' }), 'SGLN.L');
+  assert.equal(resolveYahooSymbol({ ticker: 'VWCE', exchange: 'SMART', currency: 'EUR', asset_class: 'etf', isin: 'IE00BK5BQT80' }), 'VWCE.DE');
+  assert.equal(resolveYahooSymbol({ ticker: 'VWCE', exchange: 'IBIS2', currency: 'EUR', asset_class: 'etf', isin: 'IE00BK5BQT80' }), 'VWCE.DE');
+
+  const vwceCandidates = getYahooCandidateSymbols({ ticker: 'VWCE', exchange: 'SMART', currency: 'EUR', asset_class: 'etf', isin: 'IE00BK5BQT80' });
+  assert.deepEqual(vwceCandidates.slice(0, 3), ['VWCE.DE', 'VWCE.AS', 'VWCE.MI']);
+
+  assert.equal(isUcitsEuropeanEtf({ ticker: 'VWRA', exchange: 'LSEETF', asset_class: 'etf' }), true);
+  assert.equal(isUcitsEuropeanEtf({ ticker: 'IMID', exchange: 'SMART', asset_class: 'etf', isin: 'IE00B3YLTY66' }), true);
+  assert.equal(isUcitsEuropeanEtf({ ticker: 'VOO', exchange: 'NYSE ARCA', asset_class: 'etf', isin: 'US9229083632' }), false);
+});
+
+test('getYahooQuote and getHistoricalCloses normalize GBp/GBX pence to GBP without touching standard GBP', async () => {
+  const origQuote = yahooFinance.quote;
+  const origChart = yahooFinance.chart;
+  const marketDb = getTestMarketDb();
+
+  assert.equal(isLondonPenceCurrency('GBp'), true);
+  assert.equal(isLondonPenceCurrency('GBX'), true);
+  assert.equal(isLondonPenceCurrency('GBP'), false);
+  assert.equal(isLondonPenceCurrency('USD'), false);
+
+  try {
+    yahooFinance.quote = async (sym) => {
+      if (sym === 'SGLN.L') {
+        return {
+          regularMarketPrice: 4520,
+          regularMarketPreviousClose: 4480,
+          regularMarketChange: 40,
+          regularMarketChangePercent: 0.8929,
+          regularMarketDayHigh: 4550,
+          regularMarketDayLow: 4470,
+          currency: 'GBp',
+          regularMarketTime: 1760472000000
+        };
+      }
+      if (sym === 'IGLN.L') {
+        return {
+          regularMarketPrice: 55.2,
+          regularMarketPreviousClose: 54.8,
+          currency: 'GBP',
+          regularMarketTime: 1760472000000
+        };
+      }
+      return null;
+    };
+
+    const penceQuote = await getYahooQuote('SGLN.L');
+    assert.equal(penceQuote.price, 45.2);
+    assert.equal(penceQuote.prev_close, 44.8);
+    assert.equal(penceQuote.change, 0.4);
+    assert.equal(penceQuote.high, 45.5);
+    assert.equal(penceQuote.low, 44.7);
+    assert.equal(penceQuote.currency, 'GBP');
+    assert.equal(penceQuote.change_pct, 0.8929);
+
+    const gbpQuote = await getYahooQuote('IGLN.L');
+    assert.equal(gbpQuote.price, 55.2);
+    assert.equal(gbpQuote.prev_close, 54.8);
+    assert.equal(gbpQuote.currency, 'GBP');
+
+    yahooFinance.chart = async (sym) => ({
+      meta: { symbol: sym, currency: 'GBX' },
+      quotes: [
+        { date: new Date('2026-04-01T00:00:00Z'), close: 4410 },
+        { date: new Date('2026-04-02T00:00:00Z'), close: 4520 }
+      ]
+    });
+
+    const hist = await getHistoricalCloses('SGLN.L', '2026-04-01', '2026-04-03');
+    assert.equal(hist.currency, 'GBP');
+    assert.equal(hist.points.length, 2);
+    assert.equal(hist.points[0].close, 44.1);
+    assert.equal(hist.points[1].close, 45.2);
+    assert.equal(hist.points[1].currency, 'GBP');
+  } finally {
+    yahooFinance.quote = origQuote;
+    yahooFinance.chart = origChart;
+    marketDb.prepare("DELETE FROM raw_api_responses WHERE provider = 'yahoo' AND symbol IN ('SGLN.L', 'IGLN.L')").run();
+  }
+});
+
+test('resolveYahooQuoteForListing prioritizes USD listing via ISIN search when primary candidate is GBP', async () => {
+  const origSearch = yahooFinance.search;
+  try {
+    yahooFinance.search = async () => ({
+      quotes: [
+        { symbol: 'SGLN.L', quoteType: 'ETF', currency: 'GBp' },
+        { symbol: 'IGLN.L', quoteType: 'ETF', currency: 'USD' }
+      ]
+    });
+
+    const foundByIsin = await searchYahooSymbolByIsin('IE00B4ND3602', 'USD');
+    assert.equal(foundByIsin, 'IGLN.L');
+
+    const listing = {
+      ticker: 'SGLN',
+      exchange: 'SMART',
+      currency: 'USD',
+      asset_class: 'etf',
+      isin: 'IE00B4ND3602'
+    };
+
+    const res = await resolveYahooQuoteForListing(listing, {
+      quoteFn: async (sym) => {
+        if (sym === 'SGLN.L') return { price: 45.2, currency: 'GBP', prev_close: 44.8, change_pct: 0.89 };
+        if (sym === 'IGLN.L') return { price: 58.1, currency: 'USD', prev_close: 57.5, change_pct: 1.04 };
+        throw new Error('404');
+      }
+    });
+
+    assert.equal(res.symbol, 'IGLN.L');
+    assert.equal(res.quote.currency, 'USD');
+    assert.equal(res.quote.price, 58.1);
+  } finally {
+    yahooFinance.search = origSearch;
   }
 });
 

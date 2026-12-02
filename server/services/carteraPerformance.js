@@ -4,7 +4,13 @@ import { dec, isZero, toNumber, roundMoney } from '../utils/decimal.js';
 import { todayISO, isValidDate } from '../utils/validation.js';
 import { toBase } from './fx.js';
 import { TRADE_RANGE_KEYS, resolveDateRange } from './carteraCapital.js';
-import { resolveYahooSymbol, getHistoricalCloses } from './marketData/yahooFinance.js';
+import {
+  resolveYahooSymbol,
+  getYahooCandidateSymbols,
+  isUcitsIsin,
+  searchYahooSymbolByIsin,
+  getHistoricalCloses
+} from './marketData/yahooFinance.js';
 
 export const GRANULARITY_MODES = ['auto', 'daily', 'weekly', 'monthly'];
 
@@ -534,7 +540,7 @@ export function loadPortfolioPerformance({
   // Own trades only (excluding cartera_position_exclusions)
   const trades = db.prepare(`
     SELECT t.id, t.listing_id, t.account_id, t.trade_type, t.quantity, t.price, t.fee, t.date,
-           l.ticker, l.exchange, l.currency, l.provider_symbol, a.asset_class
+           l.ticker, l.exchange, l.currency, l.provider_symbol, a.asset_class, a.isin
     FROM cartera_trades t
     JOIN cartera_listings l ON l.id = t.listing_id
     JOIN cartera_assets a ON a.id = l.asset_id
@@ -662,14 +668,15 @@ export async function syncPerformanceHistory({
   benchmarkId = 'SP500',
   force = false,
   today = todayISO(),
-  fetchHistoryFn = getHistoricalCloses
+  fetchHistoryFn = getHistoricalCloses,
+  searchByIsinFn = searchYahooSymbolByIsin
 } = {}) {
   const benchmark = resolveBenchmark(benchmarkId);
   const latestExpected = getLatestExpectedTradingDate(today);
 
   // Collect public symbols for all listings that have at least one trade
   const tradedListings = db.prepare(`
-    SELECT DISTINCT l.id, l.ticker, l.exchange, l.currency, l.provider_symbol, a.asset_class
+    SELECT DISTINCT l.id, l.ticker, l.exchange, l.currency, l.provider_symbol, a.asset_class, a.isin
     FROM cartera_trades t
     JOIN cartera_listings l ON l.id = t.listing_id
     JOIN cartera_assets a ON a.id = l.asset_id
@@ -681,10 +688,17 @@ export async function syncPerformanceHistory({
     : addDaysIso(today, -365);
   const backfillFrom = addDaysIso(minTradeDate, -7);
 
+  // Track primary resolved symbols plus any associated listings for UCITS fallback resolution
+  const listingsBySymbol = new Map();
   const publicSymbols = new Set();
   for (const l of tradedListings) {
     const sym = resolveYahooSymbol(l);
-    if (sym) publicSymbols.add(sym.toUpperCase());
+    if (sym) {
+      const upper = sym.toUpperCase();
+      publicSymbols.add(upper);
+      if (!listingsBySymbol.has(upper)) listingsBySymbol.set(upper, []);
+      listingsBySymbol.get(upper).push(l);
+    }
   }
   if (benchmark.symbol) {
     publicSymbols.add(benchmark.symbol.toUpperCase());
@@ -713,14 +727,70 @@ export async function syncPerformanceHistory({
       continue;
     }
 
-    try {
-      const res = await fetchHistoryFn(symbol, period1, period2);
-      const pts = Array.isArray(res?.points) ? res.points : [];
-      const saved = upsertMarketPriceHistory(symbol, pts, 'yahoo');
+    const associatedListings = listingsBySymbol.get(symbol) || [];
+    const tried = new Set();
+    let resolvedSym = null;
+    let resolvedPts = null;
+    let lastError = null;
+
+    // 1. Try primary symbol + any UCITS candidate fallbacks
+    const candidateSymbols = [symbol];
+    for (const l of associatedListings) {
+      for (const cand of getYahooCandidateSymbols(l)) {
+        if (!candidateSymbols.includes(cand)) candidateSymbols.push(cand);
+      }
+    }
+
+    for (const cand of candidateSymbols) {
+      tried.add(cand);
+      try {
+        const res = await fetchHistoryFn(cand, period1, period2);
+        const pts = Array.isArray(res?.points) ? res.points : [];
+        if (pts.length > 0 || candidateSymbols.length === 1) {
+          resolvedSym = cand;
+          resolvedPts = pts;
+          break;
+        }
+      } catch (err) {
+        lastError = err;
+      }
+    }
+
+    // 2. If still unresolved and any associated listing has a UCITS ISIN, try Yahoo ISIN search
+    if (resolvedSym === null) {
+      const ucitsListing = associatedListings.find((l) => isUcitsIsin(l.isin));
+      if (ucitsListing) {
+        const searchedSym = await searchByIsinFn(ucitsListing.isin, ucitsListing.currency || null);
+        if (searchedSym && !tried.has(searchedSym)) {
+          try {
+            const res = await fetchHistoryFn(searchedSym, period1, period2);
+            const pts = Array.isArray(res?.points) ? res.points : [];
+            if (pts.length > 0) {
+              resolvedSym = searchedSym;
+              resolvedPts = pts;
+            }
+          } catch (err) {
+            lastError = err;
+          }
+        }
+      }
+    }
+
+    if (resolvedSym !== null) {
+      const saved = upsertMarketPriceHistory(resolvedSym, resolvedPts || [], 'yahoo');
       pointsSaved += saved;
-      synced.push({ symbol, points: saved, from: period1, to: today });
-    } catch (err) {
-      failed.push({ symbol, error: err?.message || 'Error al sincronizar histórico' });
+      // Persist resolved provider_symbol for associated listings so loadPortfolioPerformance reads the exact symbol
+      if (associatedListings.length > 0) {
+        for (const l of associatedListings) {
+          const curProv = String(l.provider_symbol || '').trim().toUpperCase();
+          if (resolvedSym !== curProv) {
+            db.prepare('UPDATE cartera_listings SET provider_symbol = ? WHERE id = ?').run(resolvedSym, l.id);
+          }
+        }
+      }
+      synced.push({ symbol: resolvedSym, points: saved, from: period1, to: today });
+    } else {
+      failed.push({ symbol, error: lastError?.message || 'Error al sincronizar histórico' });
     }
   }
 

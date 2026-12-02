@@ -14,7 +14,15 @@ import {
   mergeOverviewSnapshots, mergeStatementsSnapshots
 } from './carteraFundamentals.js';
 import { getBinanceQuote } from './marketData/binance.js';
-import { getYahooQuote, getYahooAssetProfile, resolveYahooSymbol, getYahooFundamentals } from './marketData/yahooFinance.js';
+import {
+  getYahooQuote,
+  getYahooAssetProfile,
+  resolveYahooSymbol,
+  getYahooFundamentals,
+  isUcitsEuropeanEtf,
+  resolveYahooQuoteForListing,
+  YAHOO_EXCHANGE_SUFFIX_MAP
+} from './marketData/yahooFinance.js';
 import { getSecCompanyFacts } from './marketData/secEdgar.js';
 import { getStartOfEasternDay } from './carteraQueue.js';
 
@@ -99,10 +107,23 @@ function isCryptoListing(listing) {
 function isYahooListing(listing) {
   const assetClass = String(listing.asset_class || '').toLowerCase();
   if (assetClass === 'cedear') return true;
+  if (isUcitsEuropeanEtf(listing)) return true;
   const ticker = String(listing.ticker || '').toUpperCase();
-  if (ticker.includes('.BA') || ticker.includes('.L') || ticker.endsWith('.BA') || ticker.endsWith('.L')) return true;
+  if (ticker.includes('.')) return true;
+  const providerSym = String(listing.provider_symbol || '').toUpperCase();
+  if (providerSym.includes('.')) return true;
   const exchange = String(listing.exchange || '').toUpperCase();
-  return ['BCBA', 'BYMA', 'LSE', 'LON'].includes(exchange);
+  return Boolean(YAHOO_EXCHANGE_SUFFIX_MAP[exchange]);
+}
+
+function persistResolvedProviderSymbol(listing, resolvedSym) {
+  if (!listing?.id || !resolvedSym) return;
+  const cleanResolved = String(resolvedSym).trim().toUpperCase();
+  const current = String(listing.provider_symbol || '').trim().toUpperCase();
+  if (cleanResolved && cleanResolved !== current) {
+    db.prepare('UPDATE cartera_listings SET provider_symbol = ? WHERE id = ?').run(cleanResolved, listing.id);
+    listing.provider_symbol = cleanResolved;
+  }
 }
 
 // Active listings (primary or traded) whose price is missing or older than the TTL.
@@ -111,7 +132,7 @@ function listingsToPrice(force, listingIds = null) {
     if (listingIds.length === 0) return [];
     const placeholders = listingIds.map(() => '?').join(', ');
     return db.prepare(`
-      SELECT l.id, l.ticker, l.exchange, l.provider_symbol, l.currency, a.asset_class,
+      SELECT l.id, l.ticker, l.exchange, l.provider_symbol, l.currency, a.asset_class, a.isin,
              p.last_fetched
       FROM cartera_listings l
       JOIN cartera_assets a ON a.id = l.asset_id
@@ -126,7 +147,7 @@ function listingsToPrice(force, listingIds = null) {
   }
 
   return db.prepare(`
-    SELECT l.id, l.ticker, l.exchange, l.provider_symbol, l.currency, a.asset_class,
+    SELECT l.id, l.ticker, l.exchange, l.provider_symbol, l.currency, a.asset_class, a.isin,
            p.last_fetched
     FROM cartera_listings l
     JOIN cartera_assets a ON a.id = l.asset_id
@@ -146,7 +167,7 @@ function listingsToPrice(force, listingIds = null) {
 // Non-US international listings (e.g. LSE, SIX, XETRA) eligible for Alpha Vantage GLOBAL_QUOTE when force=true.
 function nonUsListingsToPrice() {
   return db.prepare(`
-    SELECT l.id, l.ticker, l.exchange, l.provider_symbol, l.currency, a.asset_class
+    SELECT l.id, l.ticker, l.exchange, l.provider_symbol, l.currency, a.asset_class, a.isin
     FROM cartera_listings l
     JOIN cartera_assets a ON a.id = l.asset_id
     WHERE a.is_active = 1 AND l.is_primary = 1
@@ -217,14 +238,15 @@ export async function refreshPrices(arg = {}) {
       continue;
     }
 
-    // 2. Internacional / No-US / CEDEARs: Feeder 1 Yahoo Finance con resolveYahooSymbol
+    // 2. Internacional / No-US / CEDEARs / ETFs UCITS: Feeder 1 Yahoo Finance con resolución inteligente + ISIN fallback
     const isUs = US_EXCHANGES.includes(String(listing.exchange || '').trim().toUpperCase());
     if (!isUs || isYahooListing(listing)) {
       try {
-        const yahooSym = resolveYahooSymbol(listing);
-        const quote = await getYahooQuote(yahooSym);
+        const resolved = await resolveYahooQuoteForListing(listing);
+        const quote = resolved?.quote || null;
         recordApiCall('yahoo', 'quote', listing.ticker, quote ? 'ok' : 'empty');
         if (quote && quote.price !== undefined && quote.price !== null) {
+          persistResolvedProviderSymbol(listing, resolved.symbol);
           upsertPrice(listing, 'yahoo', quote);
           summary.updated++;
           continue;
@@ -234,7 +256,7 @@ export async function refreshPrices(arg = {}) {
         if (err instanceof ProviderError && err.status === 429) warnings.push(err.message);
       }
 
-      if (force) {
+      if (force && !isYahooListing(listing)) {
         missing.push(listing);
       } else {
         summary.failed++;
@@ -347,7 +369,7 @@ function lastSnapshot(assetId, kind) {
 // Active stocks/ETFs/CEDEARs whose overview is missing, older than TTL, or incomplete without cooldown.
 function assetsDueForOverview() {
   return db.prepare(`
-    SELECT a.id, a.asset_class, a.sector, a.industry, a.description, l.ticker, l.provider_symbol, l.exchange,
+    SELECT a.id, a.asset_class, a.isin, a.sector, a.industry, a.description, l.ticker, l.provider_symbol, l.exchange, l.currency,
            (SELECT MAX(f.fetched_at) FROM cartera_fundamentals f WHERE f.asset_id = a.id AND f.kind = 'overview') AS last_overview
     FROM cartera_assets a
     JOIN cartera_listings l ON l.asset_id = a.id AND l.is_primary = 1
@@ -422,7 +444,14 @@ export function saveStatements(asset, metrics, source = 'alphavantage') {
 async function runRotation() {
   for (const asset of assetsDueForOverview()) {
     const symbol = asset.provider_symbol || asset.ticker;
-    const listing = { ticker: asset.ticker, provider_symbol: asset.provider_symbol, exchange: asset.exchange, asset_class: asset.asset_class };
+    const listing = {
+      ticker: asset.ticker,
+      provider_symbol: asset.provider_symbol,
+      exchange: asset.exchange,
+      currency: asset.currency,
+      asset_class: asset.asset_class,
+      isin: asset.isin
+    };
     const yahooSym = resolveYahooSymbol(listing);
 
     // Feeder 1: Yahoo Finance quoteSummary
