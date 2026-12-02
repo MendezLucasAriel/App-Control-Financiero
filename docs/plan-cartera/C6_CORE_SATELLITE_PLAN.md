@@ -1,7 +1,7 @@
-# Plan Maestro · Cartera C6 Core-Satellite (7 Etapas · `E1` a `E7` en Branch Única)
+# Plan Maestro · Cartera C6 Core-Satellite (9 Etapas · `E1` a `E9` en Branch Única)
 
-> **Estado:** `EN_PROGRESO (E1..E3 COMPLETADAS · E4..E7 LISTAS PARA EJECUTAR)`
-> **Branch única de todo C6:** `feat/cartera-c6-core-satellite` (creada limpia desde `feat/cartera_de_inversiones_v2` HEAD `41ef2b0`, sin mergear la vieja `feat/cartera-c6-vistas`). Todas las etapas (`E1` a `E7`) se implementan con commits secuenciales sobre **esta misma branch** (1 chat limpio por etapa para cuidar contexto y *Prompt Cache*).
+> **Estado:** `EN_PROGRESO (E1..E7 COMPLETADAS · E8..E9 LISTAS PARA EJECUTAR)`
+> **Branch única de todo C6:** `feat/cartera-c6-core-satellite` (creada limpia desde `feat/cartera_de_inversiones_v2` HEAD `41ef2b0`, sin mergear la vieja `feat/cartera-c6-vistas`). Todas las etapas (`E1` a `E9`) se implementan con commits secuenciales sobre **esta misma branch** (1 chat limpio por etapa para cuidar contexto y *Prompt Cache*).
 > **Rescate aplicado en E1 (`temp/rescate_c6/`):** 5 archivos sólidos y puros de `feat/cartera-c6-vistas` ya integrados en `E1-B1` y `E1-B2`.
 > **Metodología:** `/atomic` v6 Lean (Bloques Cohesivos `B1..B3` por etapa, 1 ejecutor continuo por etapa con validación determinista por consola).
 > **Reglas obligatorias:** `AGENTS.md`, `.MEMORY/architecture.md`, `docs/plan-cartera/00_FLUJO_DE_TRABAJO.md`.
@@ -124,6 +124,18 @@ CREATE TABLE IF NOT EXISTS cartera_cash_reservations (
   FOREIGN KEY (target_asset_id) REFERENCES cartera_assets(id) ON DELETE SET NULL,
   FOREIGN KEY (target_category_id) REFERENCES cartera_categories(id) ON DELETE SET NULL
 );
+
+-- Etapa 9 · Selecciones custom guardadas para Matriz de Correlación (E9)
+CREATE TABLE IF NOT EXISTS cartera_correlation_sets (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+  asset_ids_json TEXT NOT NULL DEFAULT '[]',
+  include_benchmark INTEGER NOT NULL DEFAULT 1,
+  default_window TEXT NOT NULL DEFAULT '6m',
+  default_frequency TEXT NOT NULL DEFAULT 'weekly',
+  created_at TEXT DEFAULT (datetime('now')),
+  updated_at TEXT DEFAULT (datetime('now'))
+);
 ```
 
 ### 2.2 Columnas nuevas vía `addColumnIfMissing()`
@@ -133,13 +145,14 @@ CREATE TABLE IF NOT EXISTS cartera_cash_reservations (
 - **Etapa 3 (`settings`):** key `cartera_strategy_playbook` (JSON `{ rules, roadmap }`).
 
 ### 2.3 Orden en `PATRIMONIO_TABLES` (`server/routes/settings.js`) y Backup
-Subir `version` de `'1.10'` → `'1.11'` (Etapa 1 agrega custodia; Etapa 2 agrega estrategia y reservas):
+Evolución de versión de backup: `'1.10'` → `'1.11'` (E1–E2) → `'1.12'` (E4 `cartera_role_groups`) → **`'1.13'`** (E9 `cartera_correlation_sets`; **E8 no agrega tablas**):
 ```text
-..., 'cartera_categories', 'cartera_assets', 'cartera_listings', 'cartera_watchlists',
+..., 'cartera_role_groups', 'cartera_categories', 'cartera_assets', 'cartera_listings', 'cartera_watchlists',
 'cartera_watchlist_items', 'cartera_prices', 'cartera_fundamentals',
 'cartera_import_batches', 'cartera_trades', 'cartera_llm_suggestions',
 'cartera_custody_groups', 'cartera_position_exclusions',
 'cartera_strategy_profiles', 'cartera_strategy_targets', 'cartera_cash_reservations',
+'cartera_correlation_sets',
 'savings_goals', 'savings_goal_movements'
 ```
 
@@ -416,9 +429,174 @@ Tras completar `E1..E3`, se cerraron las mejoras de `Catálogo`, `Watchlists`, `
 
 ---
 
-## 11. Prompts de Handoff (`/atomic` v6 — Template U1 · Branch Única `feat/cartera-c6-core-satellite`)
+## 11. Etapa 8 (`E8`) · Drawdown ("Estómago de Cartera") & Rangos Extendidos (`2a..10a, DTD`)
 
-> `E1`, `E2` y `E3` ya están completadas en `feat/cartera-c6-core-satellite`. Todas las etapas siguientes (`E4` a `E7`) corren secuencialmente sobre **esta misma branch** (1 chat limpio por etapa con Claude Sonnet o Gemini Pro en exigencia Media).
+**Branch:** `feat/cartera-c6-core-satellite` (commits `E8-B1`, `E8-B2`, `E8-B3`).
+**Objetivo:** Incorporar análisis de riesgo y drawdown ("estómago de cartera") en la pestaña `Rendimiento` reutilizando **100% la serie TWR diaria (`cum_index`) y `market_price_history` de E6** (**0 tablas nuevas en DB, 0 llamadas extra a APIs externas**), y ampliar los rangos temporales de Cartera con **`2a | 3a | 5a | 7a | 10a | DTD`** (*Década hasta la fecha*).
+**Prototipo visual validado:** `temp/reportes_html/cartera_e8_e9_drawdown_correlacion.html` (gitignored, solo referencia local).
+
+### Contratos Técnicos de Etapa 8
+1. **Ampliación centralizada de rangos (`server/services/carteraCapital.js`):**
+   - Ampliar `TRADE_RANGE_KEYS` de 9 a **15 rangos**:
+     `['1s', '2s', 'MTD', '1m', '3m', '6m', 'YTD', '1a', '2a', '3a', '5a', '7a', '10a', 'DTD', 'Todo']`.
+   - En `resolveDateRange(rangeKey, today, customFrom, customTo)`:
+     - `'2a' | '3a' | '5a' | '7a' | '10a'`: `subtractMonthsIso(to, 24 | 36 | 60 | 84 | 120)`.
+     - `'DTD'` (*Decade-To-Date / Década hasta la fecha*): `formatIsoDate(Math.floor(y / 10) * 10, 1, 1)` (ej. en `2026` → `'2020-01-01'`).
+   - En `downsamplePerformanceSeries()` (`server/services/carteraPerformance.js`):
+     - `'auto'` pasa a `'weekly'` siempre que `dailyPoints.length > 400` (aplica también a `2a..10a` y `DTD`, no solo a `'Todo'`).
+     - **Protección de pisos en downsampling:** al agrupar en buckets `weekly`/`monthly`, conservar el último punto del bucket para `value`, `pnl_value`, `positions_value`, `cash_value`, `twr_pct`, `benchmark_pct`, **pero preservar el mínimo (peor caída)** dentro del bucket para `dd_pct` y `bench_dd_pct` (`Math.min`) de modo que el piso visual del gráfico Underwater coincida con el KPI `Max Drawdown`.
+2. **Motor puro de Drawdown (`server/services/carteraPerformance.js`):**
+   - **Cálculo 100% sobre TWR diario (`cum_index`), jamás sobre `value`:** depósitos y retiros nunca generan drawdowns falsos.
+   - **Referencia de pico (`peakMode = 'window' | 'all_time'`, default `'window'`):**
+     - `'window'`: inicializa `runningPeak = sliced[0].cum_index` (`runningPeakDate = sliced[0].date`) y `benchPeak` en el cierre del benchmark al inicio del rango (`viewStartIdx`).
+     - `'all_time'`: inicializa `runningPeak` y `benchPeak` con el máximo histórico acumulado en `dailyRecords[0..viewStartIdx]`, permitiendo ver en rangos cortos (ej. `3m` o `YTD`) si la cartera sigue bajo el agua respecto a un máximo anterior.
+   - En cada punto diario `rebasedDaily` (y preservado en `series`), agregar:
+     - `dd_pct`: `<= 0` (`((cum_index / runningPeak) - 1) * 100`, clampeado a `0` si `> -0.0001`, redondeado a 4 dec).
+     - `bench_dd_pct`: `<= 0 | null` (misma fórmula sobre `benchmark_close` del benchmark seleccionado).
+     - `peak_date`: fecha `'YYYY-MM-DD'` del pico de referencia vigente ese día.
+     - `days_since_peak`: días calendario transcurridos desde `peak_date` hasta `date`.
+   - **Detector puro exportado `computeDrawdowns(dailyPoints, { minThresholdPct = 2 } = {})`:**
+     - Se ejecuta **siempre sobre `rebasedDaily` completo (resolución diaria) ANTES del downsampling**.
+     - Máquina de estados de episodios: abre episodio al bajar por debajo de `0%` (`dd_pct < -0.001`), rastrea `trough_date` y `max_dd_pct` mínimo, y cierra (`status = 'recovered'`, `recovery_date = date`) al volver a `0%` (nuevo pico); si termina bajo el agua al último día queda `status = 'ongoing'`, `recovery_date = null`.
+     - Campos exactos por episodio:
+       `{ peak_date, trough_date, recovery_date, max_dd_pct, benchmark_dd_pct, days_to_trough, days_underwater, status }`
+       - **`benchmark_dd_pct`:** retorno exacto del benchmark en la **misma ventana `[peak_date → trough_date]`** (`((bench[trough] / bench[peak]) - 1) * 100`, o `null` si no hay benchmark; puede ser positivo si el mercado subió mientras tu cartera cayó).
+       - `days_to_trough` y `days_underwater`: días calendario (`>= 1`).
+     - Filtrado por `Math.abs(max_dd_pct) >= minThresholdPct` y ordenado del peor (`max_dd_pct` más negativo) al menos profundo.
+     - Devuelve `{ kpis, episodes }`:
+       - `kpis`: `{ current_dd_pct, current_days_since_peak, current_peak_date, max_dd_pct, max_dd_date, bench_max_dd_pct, longest_underwater_days, longest_underwater_status, longest_underwater_peak_date, longest_underwater_end_date, pct_days_underwater, avg_recovery_days, episode_count }`.
+3. **Endpoint (`server/routes/carteraPortfolio.js`):**
+   - Extender `GET /api/cartera/portfolio/performance` con query params opcionales:
+     - `peak_mode`: `'window' | 'all_time'` (default `'window'`).
+     - `min_dd_pct`: número `0..50` (default `2`).
+   - Respuesta `data` agrega `drawdown: { peak_mode, min_dd_pct, kpis, episodes }` (respetando automáticamente `range`, `account_id` broker y `category_id` bloque/sub-bloque).
+4. **UI Etapa 8 (`E8-B2`):**
+   - `client/src/services/api.js`: pasar `peak_mode` y `min_dd_pct` en `fetchCarteraPerformance(params)`.
+   - `client/src/components/cartera/PerformanceView.jsx`:
+     - Actualizar `RANGE_OPTIONS` a los 15 rangos (agrupados visualmente con separador sutil: `1s | 2s | MTD | 1m | 3m | 6m | YTD | 1a` · `2a | 3a | 5a | 7a | 10a | DTD | Todo`).
+     - **3er modo en el gráfico principal:** `Valor | Rendimiento (TWR) | Drawdown` (`SegmentedControl`).
+     - En modo `Drawdown`:
+       - Toggle **`Referencia pico: Período | Histórico`**.
+       - `<ComposedChart>` Recharts con `<ReferenceLine y={0} />`, `<Area dataKey="dd_pct">` roja invertida desde `0%` hacia abajo (`#f43f5e`, gradiente rose oscuro), `<Line dataKey="bench_dd_pct">` violeta punteada (`#a78bfa`, `strokeDasharray="5 4"`), `<ReferenceArea>` opcional resaltando `[peak_date → recovery_date || lastDate]` cuando el usuario selecciona una fila de la tabla de episodios, y `PerformanceTooltip` oscuro con `Tu Drawdown`, `Benchmark DD`, `Resistencia (pp)`, `Días desde pico` y `TWR acumulado`.
+     - En el rail lateral izquierdo: sumar micro-resumen `DD Actual` y `Max DD` del rango activo.
+     - Renderizar `<DrawdownPanel />` debajo del gráfico principal.
+   - `client/src/components/cartera/DrawdownPanel.jsx` *(nuevo)*:
+     - **4 KPIs de riesgo/estómago:** (1) *Drawdown Actual* (`%` y días desde el pico / badge *En máximo*), (2) *Max Drawdown del período* vs. *Max DD del Benchmark*, (3) *Mayor tiempo bajo el agua* (días + fechas + badge `En curso` si aplica), (4) *% de días bajo el agua* + *Recuperación promedio (días)*.
+     - **Tabla de Episodios de Drawdown:** controles de umbral (`≥ 1% | ≥ 2% | ≥ 5%`, default `≥ 2%`) y límite (`Top 5 | Top 10`, default `Top 5`). Columnas exactas:
+       `# | Caída Máx. | Vs. Benchmark | Pico | Piso | Recuperación | Días caída | Bajo el agua | Estado` (`En curso` ámbar / `Recuperado` esmeralda).
+     - Clic sobre una fila selecciona/deselecciona ese episodio para resaltarlo en el gráfico Underwater (pasando automáticamente el gráfico a modo `Drawdown` si estaba en `Valor`/`TWR`).
+   - `client/src/components/cartera/OperationsView.jsx`: actualizar `RANGE_OPTIONS` a los mismos 15 rangos (`1s..1a | 2a..10a, DTD, Todo`) manteniendo compatibilidad total con `defaultGroupingForRange`.
+   - **Íconos:** exclusivamente de la lista permitida de `AGENTS.md` §8 (`TrendingDown`, `AlertTriangle`, `BarChart3`, `Info`, `History`, `Layers`, `X`, etc.). Sin `localStorage` ni dependencias nuevas.
+
+### Bloques Cohesivos · Etapa 8 (`E8`)
+| Bloque | Alcance | Archivos Permitidos (Crear / Modificar) | Validación Determinista | Commit Previsto |
+| :---: | :--- | :--- | :--- | :--- |
+| **E8-B1** | 15 rangos (`2a..10a, DTD`), motor puro `computeDrawdowns`, `peak_mode`, protección de pisos en downsampling + endpoint `/performance` + tests | `server/services/carteraCapital.js`, `server/services/carteraCapital.test.js`, `server/services/carteraPerformance.js`, `server/services/carteraPerformance.test.js`, `server/routes/carteraPortfolio.js`, `server/routes/carteraPortfolio.test.js` | `npm test` | `feat(cartera-c6): E8-B1 motor drawdown sobre TWR diario, rangos extendidos 2a-10a-DTD y tests` |
+| **E8-B2** | 3er modo `Drawdown` Underwater Recharts, `DrawdownPanel.jsx` (4 KPIs + Episodios interactivos), 15 rangos en `Rendimiento` y `Operaciones` | `client/src/services/api.js`, `client/src/components/cartera/DrawdownPanel.jsx`, `client/src/components/cartera/PerformanceView.jsx`, `client/src/components/cartera/OperationsView.jsx` | `npm run build ; npm --prefix client run lint` | `feat(cartera-c6): E8-B2 grafico Underwater, panel de drawdown con episodios y rangos extendidos en UI` |
+| **E8-B3** | Cierre E8 y actualización de índice/memoria | `PROJECT_INDEX.md`, `.MEMORY/active_tasks.md` | `npm test ; npm run build ; npm --prefix client run lint` | `docs(cartera-c6): E8-B3 actualizar PROJECT_INDEX y estado a E9-B1` |
+
+---
+
+## 12. Etapa 9 (`E9`) · Matriz de Correlación Multi-Mercado (`Diario / Semanal / Mensual`) & Selecciones Guardadas
+
+**Branch:** `feat/cartera-c6-core-satellite` (commits `E9-B1`, `E9-B2`, `E9-B3`).
+**Objetivo:** Incorporar análisis de correlación de Pearson entre **Bloques Estratégicos** o entre **todos los activos elegidos** (sin tope de 10: cartera abierta completa, watchlists o selecciones personalizadas guardadas en `cartera_correlation_sets`), usando retornos observados sin forward-fill sobre `market_price_history` con frecuencias **`Diario | Semanal | Mensual`**, ventanas **`3m..DTD`** y backfill histórico hacia atrás on-demand.
+**Prototipo visual validado:** `temp/reportes_html/cartera_e8_e9_drawdown_correlacion.html` (gitignored, solo referencia local).
+
+### Contratos Técnicos de Etapa 9
+1. **Persistencia de selecciones custom y backup (`server/db.js` + `server/routes/settings.js` + `server/marketDb.js`):**
+   - En `server/db.js`: crear `cartera_correlation_sets` (esquema exacto de §2.1, **cero seeds automáticos**).
+   - En `server/routes/settings.js`: agregar `'cartera_correlation_sets'` a `PATRIMONIO_TABLES` (después de `'cartera_cash_reservations'`) y subir `version` del backup de `'1.12'` → `'1.13'`.
+   - En `server/marketDb.js`: ampliar `getLatestHistoryMeta(symbol)` para devolver `{ min_date, max_date, last_fetched_at }` (`SELECT MIN(date) AS min_date, MAX(date) AS max_date, MAX(fetched_at) AS last_fetched_at ...`).
+2. **Motor puro de Correlación (`server/services/carteraCorrelations.js`):**
+   - **Ventanas soportadas:** `CORRELATION_WINDOWS = ['3m', '6m', 'YTD', '1a', '2a', '3a', '5a', '7a', '10a', 'DTD']` (resueltas con `resolveDateRange` de `carteraCapital.js`).
+   - **Frecuencias de retorno (`daily | weekly | monthly` + `'auto'`):**
+     - **PROHIBIDO usar forward-fill** de feriados o fines de semana (evita sesgar Pearson hacia `0` con ceros artificiales).
+     - `daily`: retornos entre cierres reales consecutivos de cada símbolo; intersección exacta por fecha `YYYY-MM-DD` por par `(i, j)`.
+     - `weekly`: último cierre real de cada semana ISO (`YYYY-Www`) por serie; retornos semanales e intersección por semana ISO (elimina el desfase horario de 4,5h LSE↔NASDAQ y el calendario 24/7 de Crypto).
+     - `monthly`: último cierre real de cada mes (`YYYY-MM`) por serie; retornos mensuales e intersección por mes (estándar institucional de largo plazo). Deshabilitado cuando la ventana es `'3m' | '6m' | 'YTD'` (si llega `'monthly'` en esas ventanas, cae a la frecuencia recomendada).
+     - **Auto-selección recomendada (`recommendedFrequencyForWindow`):** `'3m'` → `'daily'`; `'6m' | 'YTD' | '1a' | '2a' | '3a'` → `'weekly'`; `'5a' | '7a' | '10a' | 'DTD'` → `'monthly'`.
+     - **Mínimo de observaciones comunes:** `15` en `daily`, `10` en `weekly`, `10` en `monthly`. Si `n < minObs` o varianza `<= 1e-14` → `{ r: null, n }` (la UI muestra `—` con tooltip).
+   - **2 Modos de cálculo (`mode = 'assets' | 'blocks'`):**
+     - `mode = 'assets'` (**sin tope artificial de 10**):
+       - Si se especifica `asset_ids` (array de IDs de `cartera_assets`), o `set_id` (resuelve desde `cartera_correlation_sets`), o `watchlist_id` (resuelve desde `cartera_watchlist_items`): evalúa exactamente esos activos del catálogo (posiciones abiertas + watchlists + catálogo).
+       - Si no se especifica ninguno: evalúa **todas las posiciones abiertas propias** (excluyendo `cartera_position_exclusions` y respetando `account_id` broker y `category_id` bloque si están activos), ordenadas por peso descendente.
+       - Para cada activo resuelve el símbolo Yahoo de su listing principal (priorizando listing con posición abierta o moneda USD) y lee `market_price_history` desde `from - 45d` (margen para tener primer cierre base en retornos semanales/mensuales) hasta `today`.
+     - `mode = 'blocks'`: toma los bloques estratégicos padre activos con posición propia (agrupando sub-bloques hijos en su bloque padre), construye una serie índice ponderada de días hábiles reales (excluyendo fines de semana y sin forward-fill entre semanas) a partir de `market_price_history` y calcula la matriz `K×K` entre bloques.
+     - **`include_benchmark` (`true | false`):** cuando es `true` y `benchmark !== 'NONE'`, agrega el benchmark al final de `entities` con `is_benchmark: true`.
+   - **Salida exacta de `computeCorrelationMatrix` / `loadPortfolioCorrelations`:**
+     `{ mode, window, from, to, frequency, recommended_frequency, monthly_allowed, min_obs, entities: [{ id, asset_id?, label, full_name, subtitle, weight_pct?, is_benchmark, symbol, obs_count }], matrix: [[{ r, n }]], top_correlated: [{ a_id, b_id, a_label, b_label, r, n }], top_diversifiers: [...], missing_history: [{ asset_id?, label, symbol, min_date, obs_count }] }`.
+     - `top_correlated` (Top 3 mayor `r`) y `top_diversifiers` (Top 3 menor `r`) excluyen pares con `r === null` y excluyen la fila/columna del benchmark para enfocarse en el riesgo real de la selección.
+   - **Backfill incremental hacia atrás on-demand (`syncCorrelationHistory`):**
+     - Acepta `{ asset_ids?, watchlist_id?, set_id?, window = '1a', benchmarkId = 'SP500', force = false }`.
+     - Envía **únicamente símbolos públicos y rangos de calendario** a Yahoo Finance (nunca montos, cantidades ni fechas privadas).
+     - Para cada símbolo, consulta `getLatestHistoryMeta(symbol)` (`{ min_date, max_date, last_fetched_at }`):
+       - Si no hay filas → pide `[neededFrom .. today + 1d]` (donde `neededFrom = addDaysIso(from, -45)`).
+       - Si existe `min_date > addDaysIso(from, 14)` → pide **solo el tramo faltante hacia atrás** `[neededFrom .. addDaysIso(min_date, -1)]`!
+       - Si `max_date < latestExpected` (o `force`) → pide delta reciente `[addDaysIso(max_date, 1) .. today + 1d]`.
+     - Reutiliza el mismo resolvedor de ETFs UCITS Irlanda de E7 (`resolveYahooSymbol`, `getYahooCandidateSymbols`, `searchYahooSymbolByIsin`) y persiste en `market_price_history` vía `upsertMarketPriceHistory`.
+3. **Endpoints en `server/routes/carteraPortfolio.js`:**
+   - `GET /api/cartera/portfolio/correlations`: query params `mode`, `window`, `frequency`, `benchmark`, `include_benchmark`, `account_id`, `category_id`, `asset_ids` (CSV de IDs), `watchlist_id`, `set_id`. **0 llamadas de red externas.**
+   - `POST /api/cartera/portfolio/correlations/sync`: body `{ asset_ids?, watchlist_id?, set_id?, window?, benchmark?, force? }` — ejecuta `syncCorrelationHistory`.
+   - CRUD `cartera_correlation_sets`:
+     - `GET /api/cartera/portfolio/correlation-sets` (lista ordenada por `updated_at DESC, name COLLATE NOCASE ASC`).
+     - `POST /api/cartera/portfolio/correlation-sets`: valida `name` no vacío (409 si duplicado), `asset_ids` array con `>= 2` IDs válidos de `cartera_assets` (400 si `< 2`), `include_benchmark` booleano, `default_window` ∈ `CORRELATION_WINDOWS`, `default_frequency` ∈ `['daily', 'weekly', 'monthly']`. Devuelve `201` con `id` convertido con `Number(info.lastInsertRowid)`.
+     - `PUT /api/cartera/portfolio/correlation-sets/:id`: actualiza nombre/activos/ventana/frecuencia/benchmark (404 si no existe, 409 si nombre duplicado).
+     - `DELETE /api/cartera/portfolio/correlation-sets/:id`: elimina selección (404 si no existe).
+4. **UI Etapa 9 (`E9-B2`):**
+   - `client/src/services/api.js`: agregar `fetchCarteraCorrelations`, `syncCarteraCorrelations`, `fetchCorrelationSets`, `createCorrelationSet`, `updateCorrelationSet`, `deleteCorrelationSet`.
+   - `client/src/components/cartera/CorrelationMatrixPanel.jsx` *(nuevo)*:
+     - Header con toggle **`Por Bloque` | `Por Activo`** + checkbox **`+ Benchmark`**.
+     - En modo **`Por Activo`**:
+       - Barra de fuente: dropdown **`Selección`** agrupando *(a) Automáticos* (`Todas las posiciones abiertas`, `Watchlists` cargadas con `fetchCarteraWatchlists`) y *(b) Mis selecciones guardadas* (`cartera_correlation_sets`); botón **`Personalizar activos`**; botón **`Eliminar`** (si hay una selección guardada activa, con `window.confirm`); botón **`Sincronizar histórico ventana`** (resaltado cuando `missing_history.length > 0`).
+       - Panel desplegable **`Personalizar activos`**: buscador por ticker/nombre sobre todos los activos del catálogo (`assets`), badges diferenciando *En cartera (`%`)* vs. *Watchlist / Catálogo*, atajos (`Todos en cartera`, `Limpiar`), checkboxes sin límite de 10, y barra inferior **`Guardar selección`** (input nombre + guardar/actualizar si coincide el nombre).
+     - Barra temporal: 10 ventanas (`3m | 6m | YTD | 1a` · `2a | 3a | 5a | 7a | 10a | DTD`) + toggle **`Diario | Semanal | Mensual`** (`Mensual` deshabilitado en `3m / 6m / YTD` con tooltip; al cambiar ventana adopta la frecuencia recomendada y permite cambiarla manualmente).
+     - **Mapa de calor oscuro (`bg-slate-900`):** escala divergente (`< -0,35` esmeralda fuerte → `-0,35..-0,15` esmeralda → `-0,15..+0,39` pizarra neutro → `+0,40..+0,69` ámbar → `+0,70..+0,84` rose → `≥ +0,85` rose intenso; diagonal `1,00` oscura; `null` como `—`). Scroll horizontal y vertical con headers sticky, densidad compacta automática cuando `entities.length > 10`, crosshair fila+columna en hover, **Inspector de Par** + tarjetas **Mayor solapamiento (Top 3)** y **Mejores diversificadores (Top 3)** + nota metodológica contextual según frecuencia activa.
+   - `client/src/components/cartera/PerformanceView.jsx`: renderizar `<CorrelationMatrixPanel />` debajo de `<DrawdownPanel />` pasándole `benchmark`, `accountFilter`, `categoryFilter`, `assets`, `openHoldings` y `reloadToken`.
+   - **Íconos:** exclusivamente de `AGENTS.md` §8 (`Layers`, `BarChart3`, `PieChart`, `RotateCcw`, `Save`, `Trash2`, `Info`, `AlertTriangle`, `Check`, `X`, `Plus`, `Loader2`). Sin `localStorage` ni librerías nuevas.
+
+### Bloques Cohesivos · Etapa 9 (`E9`)
+| Bloque | Alcance | Archivos Permitidos (Crear / Modificar) | Validación Determinista | Commit Previsto |
+| :---: | :--- | :--- | :--- | :--- |
+| **E9-B1** | Tabla `cartera_correlation_sets` + backup `v1.13`, `min_date` en `marketDb.js`, motor puro `carteraCorrelations.js` (`daily/weekly/monthly`, bloques y todos los activos, backfill hacia atrás), endpoints `/correlations`, `/correlations/sync` y CRUD `/correlation-sets` + tests | `server/db.js`, `server/routes/settings.js`, `server/marketDb.js`, `server/services/carteraCorrelations.js`, `server/services/carteraCorrelations.test.js`, `server/routes/carteraPortfolio.js`, `server/routes/carteraPortfolio.test.js`, `server/routes/cartera.test.js` | `npm test` | `feat(cartera-c6): E9-B1 motor correlacion multi-mercado, backfill historico y selecciones guardadas` |
+| **E9-B2** | `CorrelationMatrixPanel.jsx` (Bloques + Todos los activos + Personalizador + Guardar selecciones + 10 ventanas + Diario/Semanal/Mensual + Heatmap oscuro) e integración en `PerformanceView.jsx` | `client/src/services/api.js`, `client/src/components/cartera/CorrelationMatrixPanel.jsx`, `client/src/components/cartera/PerformanceView.jsx` | `npm run build ; npm --prefix client run lint` | `feat(cartera-c6): E9-B2 matriz de correlacion interactiva con selector custom y selecciones guardadas` |
+| **E9-B3** | Cierre integral C6 (`E1..E9`), prueba backup/restore `v1.13` y actualización final de documentación | `PROJECT_INDEX.md`, `.MEMORY/active_tasks.md` | `npm test ; npm run build ; npm --prefix client run lint` | `docs(cartera-c6): E9-B3 cierre integral C6 Core-Satellite (E1..E9) y backup v1.13` |
+
+---
+
+## 13. Prompts de Handoff (`/atomic` v6 — Template U1 · Branch Única `feat/cartera-c6-core-satellite`)
+
+> `E1` a `E7` ya están completadas en `feat/cartera-c6-core-satellite`. Las nuevas etapas **`E8`** y **`E9`** corren secuencialmente sobre **esta misma branch** (1 chat limpio por etapa con Claude Sonnet o Gemini Pro en exigencia Media).
+
+### 🚀 Handoff · Chat Etapa 8 (`E8`: bloques `E8-B1..E8-B3`)
+```text
+/atomic continue docs/plan-cartera/C6_CORE_SATELLITE_PLAN.md
+Vas a ejecutar ÚNICAMENTE la **Etapa 8 (bloques E8-B1, E8-B2 y E8-B3)** del plan en `docs/plan-cartera/C6_CORE_SATELLITE_PLAN.md` sobre la branch actual `feat/cartera-c6-core-satellite`.
+Reglas clave de E8:
+- 0 tablas nuevas en DB y 0 llamadas extra a APIs externas; todo se calcula sobre la serie TWR diaria (`cum_index`) y `market_price_history` existentes.
+- Ampliá `TRADE_RANGE_KEYS` en `server/services/carteraCapital.js` a los 15 rangos (`1s | 2s | MTD | 1m | 3m | 6m | YTD | 1a | 2a | 3a | 5a | 7a | 10a | DTD | Todo`) y propagalos en `PerformanceView.jsx` y `OperationsView.jsx`.
+- Calculá `computeDrawdowns` SIEMPRE sobre la serie diaria completa antes del downsampling; al agrupar weekly/monthly en `downsamplePerformanceSeries()`, preservá `Math.min` para `dd_pct` y `bench_dd_pct` para no esconder pisos; soportá `peak_mode=window|all_time` (default `window`), `min_dd_pct` (default `2`) y `benchmark_dd_pct` como retorno exacto del benchmark en `[peak_date -> trough_date]`.
+- En UI: 3er modo `Drawdown` (Underwater Recharts) + `DrawdownPanel.jsx` (4 KPIs + tabla de episodios Top 5/Top 10, umbral `1%/2%/5%`, clic en fila para resaltar episodio en el gráfico) usando solo íconos Lucide permitidos de AGENTS.md §8.
+Ejecutá E8-B1, E8-B2 y E8-B3 en secuencia, validando cada bloque por consola (`npm test`, `npm run build`, `npm --prefix client run lint`), haciendo 1 commit por bloque con `git add` explícito y sin push ni merge. Al finalizar actualizá el Bloque Actual en `.MEMORY/active_tasks.md` a `E9-B1` y emití el Reporte Final (Template U2).
+```
+
+### 🚀 Handoff · Chat Etapa 9 (`E9`: bloques `E9-B1..E9-B3`)
+```text
+/atomic continue docs/plan-cartera/C6_CORE_SATELLITE_PLAN.md
+Vas a ejecutar ÚNICAMENTE la **Etapa 9 (bloques E9-B1, E9-B2 y E9-B3)** del plan en `docs/plan-cartera/C6_CORE_SATELLITE_PLAN.md` sobre la branch actual `feat/cartera-c6-core-satellite`.
+Prerrequisito: verificar que E8 (`E8-B1..E8-B3`) esté commiteada en esta branch antes de empezar.
+Reglas clave de E9:
+- Agregá la tabla `cartera_correlation_sets` en `server/db.js` (cero seeds), registrala en `PATRIMONIO_TABLES` en `server/routes/settings.js` y subí backup `version` a `'1.13'`. Ampliá `getLatestHistoryMeta()` en `server/marketDb.js` para devolver `min_date`.
+- En `server/services/carteraCorrelations.js`: retornos observados SIN forward-fill (`daily | weekly | monthly`, auto-frecuencia por ventana: `3m->daily`, `6m..3a->weekly`, `5a..10a/DTD->monthly`, deshabilitar `monthly` en `< 1a`, mínimo `15` obs en diario y `10` en semanal/mensual). Soportar `mode=blocks` y `mode=assets` SIN tope de 10 (todas las posiciones abiertas, watchlists o selección custom).
+- `GET /api/cartera/portfolio/correlations` hace 0 llamadas externas; `POST /api/cartera/portfolio/correlations/sync` realiza backfill hacia atrás on-demand solo del tramo faltante `[neededFrom .. min_date - 1]` usando símbolos públicos y el resolvedor UCITS de E7.
+- CRUD completo `/api/cartera/portfolio/correlation-sets` + `CorrelationMatrixPanel.jsx` en tema oscuro (`bg-slate-900`, headers sticky H+V, modo compacto `> 10` cols, buscador/personalizador de activos + guardar/borrar selección, Inspector de Par + Top 3 Solapamiento / Top 3 Diversificadores) usando solo íconos Lucide permitidos de AGENTS.md §8.
+Ejecutá E9-B1, E9-B2 y E9-B3 en secuencia, validando cada bloque por consola (`npm test`, `npm run build`, `npm --prefix client run lint`), haciendo 1 commit por bloque con `git add` explícito y sin push ni merge. Al finalizar marcá `cartera_c6_core_satellite` como `COMPLETADO (E1..E9)` en `.MEMORY/active_tasks.md` y emití el Reporte Final (Template U2).
+```
+
+---
+
+<details>
+<summary>Prompts históricos ya ejecutados (E4..E7)</summary>
 
 ### 🚀 Handoff · Chat Etapa 4 (`E4`: bloques `E4-B1..E4-B3`)
 ```text
@@ -451,3 +629,4 @@ Vas a ejecutar ÚNICAMENTE la **Etapa 7 (bloques E7-B1 y E7-B2)** del plan en `d
 Foco estricto en mini-fix de resolución/precios/histórico de ETFs UCITS de Irlanda (`IE...`, `LSEETF`, `SMART`, `GBp/GBX`) y smoke-check integral de todo C6 (`E1..E7`) sin abrir todavía el rediseño grande de APIs e IA (fase post-C6).
 Ejecutá E7-B1 y E7-B2 en secuencia, validando por consola (`npm test ; npm run build ; npm --prefix client run lint`), haciendo 1 commit por bloque con `git add` explícito y sin push ni merge. Al finalizar marcá `cartera_c6_core_satellite` como `COMPLETADO (E1..E7)` en `.MEMORY/active_tasks.md` y emití el Reporte Final (Template U2).
 ```
+</details>
