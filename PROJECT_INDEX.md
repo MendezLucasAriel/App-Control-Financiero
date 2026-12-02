@@ -3,7 +3,7 @@
 > **⚠️ PROTOCOLO OBLIGATORIO DE MANTENIMIENTO PARA LA IA (Antigravity):**
 > Este documento es la fuente de verdad arquitectónica del proyecto. Cada vez que desarrollemos o modifiquemos una funcionalidad, agreguemos endpoints, creemos componentes o alteremos el esquema de base de datos, **la IA DEBE actualizar este archivo** para mantener sincronizado el mapa de navegación rápido y evitar inspecciones de carpetas innecesarias o pérdida de contexto entre sesiones.
 >
-> *Última actualización: 2026-12-01 (Cartera C6 Etapa 6 — Caché histórico `market_price_history` aislado en `data/market_fundamentals.db` (`server/marketDb.js`), `getHistoricalCloses` en `yahooFinance.js`, motor `carteraPerformance.js` de Valor y TWR diario encadenado vs 9 benchmarks con sync incremental y granularidad `Auto|Diario|Semanal|Mensual`, endpoints `GET /api/cartera/portfolio/performance` y `POST /api/cartera/portfolio/performance/sync`, y 6ª pestaña `Rendimiento` estilo IBKR en `PerformanceView.jsx`)*
+> *Última actualización: 2026-12-01 (Cartera C6 Etapa 7 — Cierre integral C6 `E1..E7`: mini-fix de resolución/ruteo directo a Yahoo Finance, búsqueda por ISIN, persistencia de `provider_symbol`, guardia de peniques `GBp`/`GBX` ÷ 100 → `GBP` en cotizaciones y cierres históricos TWR para ETFs UCITS de Irlanda/Europa (`IE...`/`LU...`, `LSEETF`, `SMART`, `OTHER`) en `yahooFinance.js`, `carteraRefresh.js` y `carteraPerformance.js`, + verificación integral de backup/restore `v1.12`)*
 
 ---
 
@@ -88,7 +88,7 @@ Control-Financiero-AntiGravity/
 │   │   ├── carteraCatalog.js       # Endpoints REST del catálogo de Cartera, buscador, enriquecimiento, acciones en lote (`bulk-update`/`bulk-delete` con protección de trades) y CRUD de categorías (C1/C6-E4)
 │   │   ├── carteraWatchlists.js    # Endpoints REST de listas de seguimiento (watchlists), notas y `target_buy_price` por activo (C1/C6-E5)
 │   │   ├── carteraMarket.js        # Endpoints REST de refresco de mercado, rotación en background, cotizaciones manuales, estado de cola y deep-dive de activos
-│   │   ├── carteraMarket.test.js   # Tests de integración HTTP de refresco de mercado, cotizaciones manuales, cola persistente y deep-dive
+│   │   ├── carteraMarket.test.js   # Tests de integración HTTP de refresco de mercado (incl. ruteo Yahoo, guardia GBp y persistencia `provider_symbol` de ETFs UCITS Irlanda), cotizaciones manuales, cola persistente y deep-dive (C3B/C6-E7)
 │   │   ├── carteraTrades.js        # Endpoints REST de operaciones (trades), posiciones valuadas, `GET /trades/summary` (4 KPIs reales y 9 rangos) y `POST /trades/bulk-delete` atómico (C3/C6-E5)
 │   │   ├── carteraTrades.test.js   # Tests de integración HTTP de operaciones, posiciones, `/trades/summary` y `/trades/bulk-delete` (C3/C6-E5)
 │   │   ├── carteraPortfolio.js     # Endpoints REST consolidados de cartera valuada (`GET /api/cartera/portfolio` con `summary.capital_origin`), Snapshot `.md` (`/snapshot`) y rendimiento histórico TWR (`/performance`, `/performance/sync`) (C6-E1/E3/E5/E6)
@@ -119,7 +119,7 @@ Control-Financiero-AntiGravity/
 │   │   ├── carteraCapital.test.js  # Tests unitarios de rangos IBKR, flujos externos y fórmula exacta Capital Propio vs. Ganancias (C6-E5)
 │   │   ├── carteraFundamentals.js  # Lógica pura de fundamentales y valuación: snapshots, estados contables, WACC, DCF y múltiplos
 │   │   ├── carteraFundamentals.test.js # Tests unitarios de cálculo de fundamentales, valuación DCF y múltiplos
-│   │   ├── carteraPerformance.js   # Motor puro de rendimiento histórico: cálculo diario interno de Valor y TWR encadenado vs 9 benchmarks, downsampling `Auto|Diario|Semanal|Mensual`, cobertura y sync incremental en `market_price_history` (C6-E6)
+│   │   ├── carteraPerformance.js   # Motor puro de rendimiento histórico: cálculo diario interno de Valor y TWR encadenado vs 9 benchmarks, downsampling `Auto|Diario|Semanal|Mensual`, cobertura y sync incremental en `market_price_history` con resolución UCITS/ISIN y persistencia de `provider_symbol` (C6-E6/E7)
 │   │   ├── carteraPerformance.test.js # Tests unitarios de TWR diario con depósitos, fallback sin flujos externos, granularidad y sync incremental aislado en `market_fundamentals.db` (C6-E6)
 │   │   ├── carteraPortfolio.js     # Lógica pura de agregación de cartera: consolidación propia vs custodia de terceros, `cash_by_account`, `avg_price_base`, pesos por broker y consolidados, métricas DCA, variación diaria (`day_change_base`/`day_change_pct`) y `realized_pnl_total` (C6-E1/E4)
 │   │   ├── carteraPortfolio.test.js # Tests unitarios de agregación de cartera, `cash_by_account`, pesos por broker y custodia de terceros
@@ -130,7 +130,7 @@ Control-Financiero-AntiGravity/
 │   │   ├── carteraImport.js        # Orquestador del importador de cartera: deduplicación, auto-registro automático de activos y cotizaciones desde IBKR Flex Query con vinculación de plataforma preferida (default_account_id), resolución de cuentas/listings y confirmación/deshecho transaccional de lotes
 │   │   ├── carteraQueue.js         # Cola persistente de consultas a Alpha Vantage (budget diario, reintentos y procesamiento asíncrono)
 │   │   ├── carteraQueries.js       # Consultas SQL optimizadas y lecturas de activos, listings, categorías y watchlists
-│   │   ├── carteraRefresh.js       # Orquestador del refresco de precios (Finnhub, Binance, Yahoo) y rotación de fundamentales
+│   │   ├── carteraRefresh.js       # Orquestador del refresco de precios (Finnhub, Binance, Yahoo con ruteo directo UCITS/ISIN, fallback inteligente y persistencia `provider_symbol`) y rotación de fundamentales (C3B/C6-E4/E7)
 │   │   ├── cedearValuation.js      # Lógica y fórmulas financieras para CEDEARs: ratios de conversión, paridad, precio teórico en ARS, dólar implícito y spread vs CCL
 │   │   ├── eventBus.js             # Bus de eventos en memoria (EventEmitter nativo) para notificaciones en tiempo real
 │   │   ├── eventBus.test.js        # Tests unitarios del bus de eventos
@@ -150,7 +150,7 @@ Control-Financiero-AntiGravity/
 │   │   │   ├── finnhub.js          # Cliente de Finnhub para búsqueda de símbolos, cotizaciones (/quote) y perfil de empresa
 │   │   │   ├── alphavantage.js     # Cliente de Alpha Vantage para fundamentales (OVERVIEW, estados contables) y cotización global
 │   │   │   ├── binance.js          # Cliente de Binance para cotizaciones y variaciones 24h de pares cripto (/ticker/price, /ticker/24hr)
-│   │   │   ├── yahooFinance.js     # Cliente de Yahoo Finance (yahoo-finance2) para cotizaciones de ETFs/CEDEARs, perfil cualitativo y cierres diarios históricos (`getHistoricalCloses`) (C3B/C6-E6)
+│   │   │   ├── yahooFinance.js     # Cliente de Yahoo Finance (yahoo-finance2) para cotizaciones de ETFs/CEDEARs, resolución UCITS Irlanda/Europa (`IE...`/`LU...`, `LSEETF`, `SMART`), guardia de peniques `GBp`/`GBX` ÷ 100 → `GBP`, búsqueda por ISIN (`searchYahooSymbolByIsin`), perfil cualitativo y cierres diarios históricos (`getHistoricalCloses`) (C3B/C6-E6/E7)
 │   │   │   ├── openfigi.js         # Cliente de OpenFIGI para mapeo de tickers US a FIGI y ShareClass FIGI
 │   │   │   └── marketData.test.js  # Tests unitarios de los adaptadores de Finnhub, Alpha Vantage, Binance, Yahoo Finance y OpenFIGI
 │   │   ├── pacingService.js        # Motor modular de cálculo de ritmo de gastos variables (pacing): acumulados, benchmark 3M, proyección a fin de mes, cálculo de hitos proactivos con salto inteligente anti-spam, diagnósticos objetivos contextuales y formateo de mensajes para Telegram
