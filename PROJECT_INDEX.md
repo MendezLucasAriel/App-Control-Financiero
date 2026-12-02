@@ -3,7 +3,7 @@
 > **⚠️ PROTOCOLO OBLIGATORIO DE MANTENIMIENTO PARA LA IA (Antigravity):**
 > Este documento es la fuente de verdad arquitectónica del proyecto. Cada vez que desarrollemos o modifiquemos una funcionalidad, agreguemos endpoints, creemos componentes o alteremos el esquema de base de datos, **la IA DEBE actualizar este archivo** para mantener sincronizado el mapa de navegación rápido y evitar inspecciones de carpetas innecesarias o pérdida de contexto entre sesiones.
 >
-> *Última actualización: 2026-12-01 (Cartera C6 Etapa 5 — Watchlists Radar Accionable con `target_buy_price` inline, proximidad, bloque estratégico destino y `+ Operar`; motor `carteraCapital.js` de Aporte Neto Propio y Origen del Capital Propio vs. Ganancias; `GET /api/cartera/trades/summary` y `POST /api/cartera/trades/bulk-delete`; `OperationsView` con 9 rangos IBKR, agrupación `Plana|Semanal|Mensual|Trimestral`, 4 KPIs reales y borrado en lote; micro-barra Propio vs. Ganancias en `StrategyView`)*
+> *Última actualización: 2026-12-01 (Cartera C6 Etapa 6 — Caché histórico `market_price_history` aislado en `data/market_fundamentals.db` (`server/marketDb.js`), `getHistoricalCloses` en `yahooFinance.js`, motor `carteraPerformance.js` de Valor y TWR diario encadenado vs 9 benchmarks con sync incremental y granularidad `Auto|Diario|Semanal|Mensual`, endpoints `GET /api/cartera/portfolio/performance` y `POST /api/cartera/portfolio/performance/sync`, y 6ª pestaña `Rendimiento` estilo IBKR en `PerformanceView.jsx`)*
 
 ---
 
@@ -58,7 +58,7 @@ Control-Financiero-AntiGravity/
 ├── server/                         # Backend en Node.js (ES Modules, Express, SQLite nativo)
 │   ├── index.js                    # Punto de entrada Express, middlewares, estáticos y health check
 │   ├── db.js                       # Configuración de SQLite (node:sqlite DatabaseSync), esquemas y semillas
-│   ├── marketDb.js                 # Data Lake SQLite secundario: inicialización y acceso a raw_api_responses y cartera_api_queue
+│   ├── marketDb.js                 # Data Lake SQLite secundario: inicialización y acceso a raw_api_responses, cartera_api_queue y caché histórico market_price_history (C6-E6)
 │   ├── scripts/
 │   │   ├── run-tests.js            # Runner de tests que ejecuta npm test sobre base SQLite temporal aislada
 │   │   ├── seed_dummy_data.js      # Generador de datos simulados realistas (400+ transacciones, 9 meses de historial)
@@ -91,7 +91,7 @@ Control-Financiero-AntiGravity/
 │   │   ├── carteraMarket.test.js   # Tests de integración HTTP de refresco de mercado, cotizaciones manuales, cola persistente y deep-dive
 │   │   ├── carteraTrades.js        # Endpoints REST de operaciones (trades), posiciones valuadas, `GET /trades/summary` (4 KPIs reales y 9 rangos) y `POST /trades/bulk-delete` atómico (C3/C6-E5)
 │   │   ├── carteraTrades.test.js   # Tests de integración HTTP de operaciones, posiciones, `/trades/summary` y `/trades/bulk-delete` (C3/C6-E5)
-│   │   ├── carteraPortfolio.js     # Endpoints REST consolidados de cartera valuada (`GET /api/cartera/portfolio` con `summary.capital_origin`) y exportador Snapshot `.md` (`GET /api/cartera/portfolio/snapshot` en Modo Privado/Completo) (C6-E1/E3/E5)
+│   │   ├── carteraPortfolio.js     # Endpoints REST consolidados de cartera valuada (`GET /api/cartera/portfolio` con `summary.capital_origin`), Snapshot `.md` (`/snapshot`) y rendimiento histórico TWR (`/performance`, `/performance/sync`) (C6-E1/E3/E5/E6)
 │   │   ├── carteraPortfolio.test.js # Tests de integración HTTP de `/api/cartera/portfolio`, cash_by_account, DCA y cotizaciones
 │   │   ├── carteraCustody.js       # Endpoints REST CRUD de grupos de custodia de terceros y exclusiones por posición (`/api/cartera/custody`) (C6-E1)
 │   │   ├── carteraCustody.test.js  # Tests de integración HTTP de custodia de terceros, exclusiones y doble línea en `/api/accounts/net-worth`
@@ -119,6 +119,8 @@ Control-Financiero-AntiGravity/
 │   │   ├── carteraCapital.test.js  # Tests unitarios de rangos IBKR, flujos externos y fórmula exacta Capital Propio vs. Ganancias (C6-E5)
 │   │   ├── carteraFundamentals.js  # Lógica pura de fundamentales y valuación: snapshots, estados contables, WACC, DCF y múltiplos
 │   │   ├── carteraFundamentals.test.js # Tests unitarios de cálculo de fundamentales, valuación DCF y múltiplos
+│   │   ├── carteraPerformance.js   # Motor puro de rendimiento histórico: cálculo diario interno de Valor y TWR encadenado vs 9 benchmarks, downsampling `Auto|Diario|Semanal|Mensual`, cobertura y sync incremental en `market_price_history` (C6-E6)
+│   │   ├── carteraPerformance.test.js # Tests unitarios de TWR diario con depósitos, fallback sin flujos externos, granularidad y sync incremental aislado en `market_fundamentals.db` (C6-E6)
 │   │   ├── carteraPortfolio.js     # Lógica pura de agregación de cartera: consolidación propia vs custodia de terceros, `cash_by_account`, `avg_price_base`, pesos por broker y consolidados, métricas DCA, variación diaria (`day_change_base`/`day_change_pct`) y `realized_pnl_total` (C6-E1/E4)
 │   │   ├── carteraPortfolio.test.js # Tests unitarios de agregación de cartera, `cash_by_account`, pesos por broker y custodia de terceros
 │   │   ├── carteraStrategy.js      # Motor puro Core-Satellite: 5 plantillas puras virtuales (`STRATEGY_TEMPLATES`, 5 sub-factores exactos de Satélite), roles customizables (`DEFAULT_ROLE_GROUPS`, `role_summary`), evaluación de estados con margen ±m, tabla maestra, sub-distribución base 100%, Cash Libre/Reservado, doble tope individual y doble exposición sectorial (C6-E2/E4)
@@ -148,7 +150,7 @@ Control-Financiero-AntiGravity/
 │   │   │   ├── finnhub.js          # Cliente de Finnhub para búsqueda de símbolos, cotizaciones (/quote) y perfil de empresa
 │   │   │   ├── alphavantage.js     # Cliente de Alpha Vantage para fundamentales (OVERVIEW, estados contables) y cotización global
 │   │   │   ├── binance.js          # Cliente de Binance para cotizaciones y variaciones 24h de pares cripto (/ticker/price, /ticker/24hr)
-│   │   │   ├── yahooFinance.js     # Cliente de Yahoo Finance (yahoo-finance2) para cotizaciones de ETFs/CEDEARs y perfil cualitativo
+│   │   │   ├── yahooFinance.js     # Cliente de Yahoo Finance (yahoo-finance2) para cotizaciones de ETFs/CEDEARs, perfil cualitativo y cierres diarios históricos (`getHistoricalCloses`) (C3B/C6-E6)
 │   │   │   ├── openfigi.js         # Cliente de OpenFIGI para mapeo de tickers US a FIGI y ShareClass FIGI
 │   │   │   └── marketData.test.js  # Tests unitarios de los adaptadores de Finnhub, Alpha Vantage, Binance, Yahoo Finance y OpenFIGI
 │   │   ├── pacingService.js        # Motor modular de cálculo de ritmo de gastos variables (pacing): acumulados, benchmark 3M, proyección a fin de mes, cálculo de hitos proactivos con salto inteligente anti-spam, diagnósticos objetivos contextuales y formateo de mensajes para Telegram
@@ -240,8 +242,9 @@ Control-Financiero-AntiGravity/
         │   │       └── GoalHistoryModal.jsx    # Historial auditable de movimientos del objetivo con badges semánticos
         │   ├── cartera/            # Nuevo módulo integral de Cartera (C1–C6)
         │   │   ├── labels.js       # Constantes y etiquetas de clases de activos, monedas, calls, colores, proveedores, regímenes de DCF, lentes primarias, recomendaciones de IA y disclaimers
-        │   │   ├── CarteraView.jsx # Vista contenedora con 5 sub-pestañas definitivas (Estrategia, Posiciones, Catálogo, Watchlists y Operaciones), refresco con TTL 15m y barra de estado de rotación
+        │   │   ├── CarteraView.jsx # Vista contenedora con 6 sub-pestañas definitivas (Estrategia, Rendimiento, Posiciones, Catálogo, Watchlists y Operaciones), refresco con TTL 15m y barra de estado de rotación
         │   │   ├── StrategyView.jsx # Vista principal de Estrategia Core-Satellite (C6-E2/E3/E4/E5): banner de plantilla virtual (5 opciones + Adoptar y Personalizar), micro-barra Capital Propio vs. Ganancias en Hero, resumen dinámico por rol estratégico, perfiles comparables, Tabla Maestra con margen ±m, sub-distribución interna base 100%, Cash Libre/Reservado, doble tope individual, doble exposición sectorial, panel Playbook & Hoja de Ruta y exportador Snapshot `.md`
+        │   │   ├── PerformanceView.jsx # 6ª sub-pestaña Rendimiento estilo IBKR (C6-E6): rail lateral compacto (Valor, Hoy, Propio vs. Ganancias, Efectivo Libre/Reservado, PyG, Custodia y atajos), gráfico dual Valor / TWR con split verde/rojo sobre 0% vs 9 benchmarks, 9 rangos (`1s..Todo`), granularidad (`Auto|Diario|Semanal|Mensual`), sync incremental y tarjeta Posiciones Principales (Top 5)
         │   │   ├── MetricCells.jsx # Celdas compartidas de precio (con `DayChangeBadge`), call, barra de consenso y métricas fundamentales (`MarketMetricsHeader` / `MarketMetricsCells`) usadas en Posiciones y Watchlists (C6-E1/E4)
         │   │   ├── PositionsView.jsx # Vista de Posiciones (C6-E1/E2/E3/E4): agrupación por Bloque Estratégico, Cuenta/Broker (con fila fija Cash al pie) o Clase, lente Financiera vs Fundamental, toggle densidad Compacta/Cómoda, variación diaria en KPI y precio, pills de convicción (`T1/T2/T3`), PPP unitario + Costo, subtítulo DCA y sección auditable de custodia de terceros
         │   │   ├── PositionDrawer.jsx # Panel lateral de detalle de posición consolidada: KPIs, convicción y regla de salida, desglose por broker, ciclo DCA actual, asignación de custodia e historial reciente de trades (C6-E1/E3)
