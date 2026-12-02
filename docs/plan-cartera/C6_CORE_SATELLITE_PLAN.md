@@ -1,7 +1,7 @@
-# Plan Maestro · Cartera C6 Core-Satellite (9 Etapas · `E1` a `E9` en Branch Única)
+# Plan Maestro · Cartera C6 Core-Satellite (10 Etapas · `E1` a `E10` en Branch Única)
 
-> **Estado:** `EN_PROGRESO (E1..E7 COMPLETADAS · E8..E9 LISTAS PARA EJECUTAR)`
-> **Branch única de todo C6:** `feat/cartera-c6-core-satellite` (creada limpia desde `feat/cartera_de_inversiones_v2` HEAD `41ef2b0`, sin mergear la vieja `feat/cartera-c6-vistas`). Todas las etapas (`E1` a `E9`) se implementan con commits secuenciales sobre **esta misma branch** (1 chat limpio por etapa para cuidar contexto y *Prompt Cache*).
+> **Estado:** `EN_PROGRESO (E1..E9 COMPLETADAS · E10 LISTA PARA EJECUTAR)`
+> **Branch única de todo C6:** `feat/cartera-c6-core-satellite` (creada limpia desde `feat/cartera_de_inversiones_v2` HEAD `41ef2b0`, sin mergear la vieja `feat/cartera-c6-vistas`). Todas las etapas (`E1` a `E10`) se implementan con commits secuenciales sobre **esta misma branch** (1 chat limpio por etapa para cuidar contexto y *Prompt Cache*).
 > **Rescate aplicado en E1 (`temp/rescate_c6/`):** 5 archivos sólidos y puros de `feat/cartera-c6-vistas` ya integrados en `E1-B1` y `E1-B2`.
 > **Metodología:** `/atomic` v6 Lean (Bloques Cohesivos `B1..B3` por etapa, 1 ejecutor continuo por etapa con validación determinista por consola).
 > **Reglas obligatorias:** `AGENTS.md`, `.MEMORY/architecture.md`, `docs/plan-cartera/00_FLUJO_DE_TRABAJO.md`.
@@ -564,9 +564,75 @@ Tras completar `E1..E3`, se cerraron las mejoras de `Catálogo`, `Watchlists`, `
 
 ---
 
-## 13. Prompts de Handoff (`/atomic` v6 — Template U1 · Branch Única `feat/cartera-c6-core-satellite`)
+## 13. Etapa 10 (`E10`) · Estandarización de Filtros en `Rendimiento` (Barra Global Opción B + Desacople Opcional en Correlación)
 
-> `E1` a `E7` ya están completadas en `feat/cartera-c6-core-satellite`. Las nuevas etapas **`E8`** y **`E9`** corren secuencialmente sobre **esta misma branch** (1 chat limpio por etapa con Claude Sonnet o Gemini Pro en exigencia Media).
+**Branch:** `feat/cartera-c6-core-satellite` (commits `E10-B1`, `E10-B2`, `E10-B3`).
+**Objetivo:** Eliminar la fragmentación y duplicación de filtros en la pestaña `Rendimiento` unificando `Moneda`, `Broker`, `Bloque`, `Universo / Selección de Activos (Watchlists y Selecciones Guardadas)`, `Benchmark`, `Rango (15)`, `Granularidad` y **1 único botón `Sincronizar histórico`** en una sola **Barra Global** arriba de la vista (Opción B), permitiendo además **desacoplar opcionalmente el universo de la Matriz de Correlación** (ej. ver TWR/Drawdown de un subconjunto de activos arriba y la correlación de todas tus posiciones abiertas abajo), y corrigiendo los dos problemas visuales detectados en capturas (`min-w-0` en `xl:col-span-9` y default `Por Activo` en Correlación). **0 tablas nuevas en DB.**
+**Prototipo visual validado:** `temp/reportes_html/cartera_e10_filtros_comparador.html` (gitignored, Opción B + desacople opcional).
+
+### Contratos Técnicos de Etapa 10
+1. **Filtro por subconjunto de activos y Sync unificado en Backend (`server/services/carteraPerformance.js` + `server/routes/carteraPortfolio.js`):**
+   - **Extender `loadPortfolioPerformance()`** para aceptar `assetIds` (`number[] | null`, opcional):
+     - Cuando `assetIds` es un array no vacío, filtrar `trades` por `a.id IN (...)` y omitir `brokerMovements` (igual que cuando se filtra por `categoryId`, ya que el efectivo es por cuenta broker y no por activo individual).
+     - Construir `selection_info` (cuando `assetIds` fue enviado): `{ requested_count, held_count, unheld_tickers: string[] }` identificando qué activos de la selección elegida no tienen trades en el ámbito activo (típico al elegir una Watchlist con candidatas).
+   - **Extender `GET /api/cartera/portfolio/performance`:**
+     - Aceptar query params opcionales `asset_ids` (CSV de IDs enteros positivos), `set_id` (resuelve `asset_ids_json` desde `cartera_correlation_sets`) y `watchlist_id` (resuelve `asset_id` desde `cartera_watchlist_items`).
+     - Si viene `asset_ids` / `set_id` / `watchlist_id`, filtrar tanto `loadPortfolioPerformance` como `top_holdings` por ese conjunto de activos, devolviendo `selection_info` en `data`.
+   - **Extender `syncPerformanceHistory()` y `POST /api/cartera/portfolio/performance/sync`:**
+     - Aceptar opcionalmente `{ benchmark, range?, asset_ids?, set_id?, watchlist_id?, force? }`.
+     - Además de sincronizar el delta reciente de posiciones operadas + benchmark, si `range` requiere fechas anteriores a `meta.min_date` (ej. `2a..10a`, `DTD`) o si el universo incluye activos del catálogo/watchlist sin trades, ejecuta el **backfill incremental hacia atrás** (`[neededFrom .. min_date - 1]`) reutilizando el resolvedor UCITS de E7 (enviando solo símbolos públicos).
+     - Mantener `POST /api/cartera/portfolio/correlations/sync` 100% operativo y retrocompatible para no romper tests de E9.
+2. **Selector Reutilizable de Activos (`client/src/components/cartera/AssetSelectionDrawer.jsx`, nuevo):**
+   - Extraer el panel desplegable de personalización de activos (buscador en catálogo por ticker/nombre, checkboxes sin tope con badge `%` cartera vs. `Watchlist`, atajos `Todos en cartera` / `Limpiar`, y formulario `Guardar / Actualizar selección` en `cartera_correlation_sets`) como componente puro reutilizable.
+   - Consumido **tanto por la Barra Global de `PerformanceView.jsx`** (cuando el usuario personaliza el universo global) **como por `CorrelationMatrixPanel.jsx`** (cuando el usuario elige personalizar solo la matriz).
+3. **Barra Global Única y Fixes Visuales (`client/src/components/cartera/PerformanceView.jsx`):**
+   - **Fix desborde horizontal:** agregar `min-w-0` en `<div className="xl:col-span-9 min-w-0 space-y-6">` para que matrices `13×13` o mayores scrolleen dentro de su contenedor sin cortar los controles del header.
+   - **Barra Global Única (2 filas compactas en tarjeta superior de `Rendimiento`):**
+     - **Fila 1 (Universo, Benchmark & Sync):** `USD | ARS` (+ `CCL | Cripto`) · `Broker` · `Bloque` *(si existen categorías)* · **`Universo / Selección`** (`Toda la cartera (según Broker/Bloque)`, `Watchlists`, `Mis selecciones guardadas`, `Personalizada`) + botón `+ Personalizar` (abre `AssetSelectionDrawer`) + botón `Eliminar` (si hay selección guardada activa) · **`Benchmark`** (`S&P 500 ▾`) · **1 único botón `Sincronizar histórico`** (llama al sync unificado pasando `benchmark`, `range` y la selección activa, tanto global como la de correlación si estuviera desacoplada).
+     - Si `data.selection_info?.unheld_tickers?.length > 0`, mostrar aviso ámbar transparente indicando que esos activos no tienen operaciones en cartera (TWR y Drawdown se calculan sobre las posiciones reales de la selección; la Matriz de Correlación incluye todos).
+     - **Fila 2 (Tiempo unificado):** **15 Rangos** (`1s..1a` · `2a..10a, DTD, Todo`) + **`Granularidad`** (`Auto | Diario | Semanal | Mensual`).
+   - **Tarjeta del Gráfico principal:** eliminar los controles ahora elevados a la Barra Global (deja **solo** `Valor | Rendimiento (TWR) | Drawdown`, sub-toggle `Total | PyG` en Valor, y `Pico: Período | Histórico` en Drawdown).
+4. **Matriz de Correlación Acoplada con Desacople Opcional (`client/src/components/cartera/CorrelationMatrixPanel.jsx`):**
+   - **Cero duplicación temporal ni de Sync:** eliminar su propia fila de 10 rangos, su toggle `Diario/Semanal/Mensual` y su botón `Sincronizar histórico ventana`.
+   - Hereda automáticamente `range`, `granularity` y `benchmark` desde `PerformanceView.jsx`:
+     - Mapeo limpio de rango global a ventana de correlación: `1s | 2s | MTD | 1m` → `'3m'` (mostrando badge ámbar discreto *"Piso correlación: 3m"*); `Todo` → `'10a'`; resto (`3m..DTD`) 1:1.
+     - Frecuencia: pasa `granularity` global directo a `GET /api/cartera/portfolio/correlations` (`carteraCorrelations.js` ya resuelve `'auto'` y clampea `'monthly'` si `< 1a`, mostrando badge informativo con la frecuencia efectiva usada).
+   - **Default inteligente (`Por Activo`):** iniciar `mode` en `'assets'` (en lugar de `'blocks'`); si el usuario cambia a `'blocks'` y la respuesta trae `< 2` bloques clasificados (ej. solo `Sin clasificar`), mostrar un aviso amigable invitando a asignar bloques en `Estrategia` o `Catálogo`.
+   - **Desacople opcional de universo (para análisis cruzado):**
+     - En modo `Por Activo`, ofrecer un selector compacto **`Universo`** cuyo valor por defecto es **`Seguir filtro global`** (hereda `Broker`, `Bloque` y/o la `Selección` elegida arriba).
+     - Permite cambiar en 1 clic a **`Todas las posiciones abiertas`** (p. ej. si arriba estás filtrando 3 acciones para TWR/Drawdown y abajo querés ver la matriz de toda tu cartera), cualquier **`Watchlist`**, cualquier **`Selección guardada`** o **`+ Personalizar solo matriz`** (reutilizando `AssetSelectionDrawer`).
+     - Cuando está desacoplada del filtro global, mostrar badge ámbar compacto con botón **`Volver al global`** (1 clic).
+   - **Íconos:** solo de la lista permitida de `AGENTS.md` §8. Sin `localStorage` ni librerías nuevas.
+
+### Bloques Cohesivos · Etapa 10 (`E10`)
+| Bloque | Alcance | Archivos Permitidos (Crear / Modificar) | Validación Determinista | Commit Previsto |
+| :---: | :--- | :--- | :--- | :--- |
+| **E10-B1** | Filtro `asset_ids` / `set_id` / `watchlist_id` + `selection_info` en `carteraPerformance.js` y `/performance`, sync unificado con backfill por rango + tests | `server/services/carteraPerformance.js`, `server/services/carteraPerformance.test.js`, `server/routes/carteraPortfolio.js`, `server/routes/carteraPortfolio.test.js` | `npm test` | `feat(cartera-c6): E10-B1 filtro por activos y selecciones en performance y sync historico unificado` |
+| **E10-B2** | `AssetSelectionDrawer.jsx` reutilizable, Barra Global Única en `PerformanceView.jsx`, fix `min-w-0`, desacople opcional y herencia de tiempo/sync en `CorrelationMatrixPanel.jsx` | `client/src/services/api.js`, `client/src/components/cartera/AssetSelectionDrawer.jsx`, `client/src/components/cartera/PerformanceView.jsx`, `client/src/components/cartera/CorrelationMatrixPanel.jsx` | `npm run build ; npm --prefix client run lint` | `feat(cartera-c6): E10-B2 barra global unificada en Rendimiento, selector dual reutilizable y fix overflow` |
+| **E10-B3** | Cierre integral C6 (`E1..E10`) y actualización de `PROJECT_INDEX.md` + `.MEMORY/active_tasks.md` | `PROJECT_INDEX.md`, `.MEMORY/active_tasks.md` | `npm test ; npm run build ; npm --prefix client run lint` | `docs(cartera-c6): E10-B3 cierre integral C6 Core-Satellite (E1..E10)` |
+
+---
+
+## 14. Prompts de Handoff (`/atomic` v6 — Template U1 · Branch Única `feat/cartera-c6-core-satellite`)
+
+> `E1` a `E9` ya están completadas en `feat/cartera-c6-core-satellite`. La etapa **`E10`** cierra el pulido de filtros unificados en `Rendimiento` sobre **esta misma branch** (1 chat limpio con Claude Sonnet o Gemini Pro en exigencia Media).
+
+### 🚀 Handoff · Chat Etapa 10 (`E10`: bloques `E10-B1..E10-B3`)
+```text
+/atomic continue docs/plan-cartera/C6_CORE_SATELLITE_PLAN.md
+Vas a ejecutar ÚNICAMENTE la **Etapa 10 (bloques E10-B1, E10-B2 y E10-B3)** del plan en `docs/plan-cartera/C6_CORE_SATELLITE_PLAN.md` sobre la branch actual `feat/cartera-c6-core-satellite`.
+Reglas clave de E10:
+- 0 tablas nuevas en DB (reutilizar `cartera_correlation_sets` de E9). Mantener retrocompatible `POST /api/cartera/portfolio/correlations/sync` para que ningún test de E9 falle.
+- En backend (`carteraPerformance.js` + `carteraPortfolio.js`): soportar `asset_ids`, `set_id` y `watchlist_id` en `GET /api/cartera/portfolio/performance` (omitiendo `brokerMovements` cuando se filtra por activos, devolviendo `selection_info: { requested_count, held_count, unheld_tickers }` y filtrando `top_holdings`), y unificar `POST /api/cartera/portfolio/performance/sync` para cubrir backfill hacia atrás según `range` + activos custom/watchlist.
+- En frontend: crear `AssetSelectionDrawer.jsx` reutilizable; unificar en `PerformanceView.jsx` una sola Barra Global arriba (`USD/ARS`, `Broker`, `Bloque`, `Universo/Selección + Personalizar`, `Benchmark`, 1 único botón `Sincronizar histórico`, `15 Rangos` y `Granularidad`); aplicar fix `min-w-0` en `xl:col-span-9`; y en `CorrelationMatrixPanel.jsx` quitar barras duplicadas de rango/granularidad/sync (heredando de arriba con piso `3m` y `Todo -> 10a`), arrancar en `Por Activo` por defecto con aviso claro si `Por Bloque` tiene `< 2` bloques clasificados, y ofrecer selector compacto de desacople opcional (`Seguir filtro global` por defecto vs `Todas las posiciones abiertas` / `Watchlist` / `Guardada` / `Personalizar solo matriz`).
+- Usar solo íconos Lucide permitidos de AGENTS.md §8, sin `localStorage` ni librerías nuevas.
+Ejecutá E10-B1, E10-B2 y E10-B3 en secuencia, validando cada bloque por consola (`npm test`, `npm run build`, `npm --prefix client run lint`), haciendo 1 commit por bloque con `git add` explícito y sin push ni merge. Al finalizar marcá `cartera_c6_core_satellite` como `COMPLETADO (E1..E10)` en `.MEMORY/active_tasks.md` y emití el Reporte Final (Template U2).
+```
+
+---
+
+<details>
+<summary>Prompts históricos ya ejecutados (E4..E9)</summary>
 
 ### 🚀 Handoff · Chat Etapa 8 (`E8`: bloques `E8-B1..E8-B3`)
 ```text
@@ -592,11 +658,6 @@ Reglas clave de E9:
 - CRUD completo `/api/cartera/portfolio/correlation-sets` + `CorrelationMatrixPanel.jsx` en tema oscuro (`bg-slate-900`, headers sticky H+V, modo compacto `> 10` cols, buscador/personalizador de activos + guardar/borrar selección, Inspector de Par + Top 3 Solapamiento / Top 3 Diversificadores) usando solo íconos Lucide permitidos de AGENTS.md §8.
 Ejecutá E9-B1, E9-B2 y E9-B3 en secuencia, validando cada bloque por consola (`npm test`, `npm run build`, `npm --prefix client run lint`), haciendo 1 commit por bloque con `git add` explícito y sin push ni merge. Al finalizar marcá `cartera_c6_core_satellite` como `COMPLETADO (E1..E9)` en `.MEMORY/active_tasks.md` y emití el Reporte Final (Template U2).
 ```
-
----
-
-<details>
-<summary>Prompts históricos ya ejecutados (E4..E7)</summary>
 
 ### 🚀 Handoff · Chat Etapa 4 (`E4`: bloques `E4-B1..E4-B3`)
 ```text
