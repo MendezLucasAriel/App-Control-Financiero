@@ -295,6 +295,7 @@ export function aggregatePortfolio({
   }
   tpGroupsList.sort((a, b) => a.name.localeCompare(b.name, 'es'));
   const tpTotalValueBase = tpGroupsList.length === 0 ? 0 : sumOrNull(tpGroupsList.map((g) => g.total_value_base));
+  const tpTotalCostBase = tpGroupsList.length === 0 ? 0 : sumOrNull(tpGroupsList.map((g) => g.total_cost_base));
 
   const realizedPnlTotal = realizedPnlParts.length === 0 ? 0 : sumOrNull(realizedPnlParts);
   const validSummaryDayChanges = rows.map((r) => r.day_change_base).filter((v) => v !== null);
@@ -332,6 +333,7 @@ export function aggregatePortfolio({
     cash_by_account: cashByAccountList,
     third_party: {
       total_value_base: tpTotalValueBase,
+      total_cost_base: tpTotalCostBase,
       groups: tpGroupsList
     },
     warnings

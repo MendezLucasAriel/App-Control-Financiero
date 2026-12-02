@@ -8,11 +8,12 @@ import { loadCarteraPositions, listCarteraAssets, loadCustodyExclusionsMap } fro
 import { aggregatePortfolio } from '../services/carteraPortfolio.js';
 import { computeStrategyOverview } from '../services/carteraStrategy.js';
 import { buildPublicPortfolioSnapshot, renderSnapshotMarkdown } from '../services/carteraSnapshot.js';
+import { loadBrokerExternalMovements, computeExternalCapitalFlows, computeCapitalOrigin } from '../services/carteraCapital.js';
 import { loadStrategyPlaybook } from './carteraStrategy.js';
 
 const router = Router();
 
-function buildPortfolioContext(base, rateType) {
+export function buildPortfolioContext(base, rateType) {
   const rate = getLatestRate(rateType);
 
   // Cash = balances of the active broker/exchange accounts (D4).
@@ -54,6 +55,23 @@ function buildPortfolioContext(base, rateType) {
     base,
     arsPerUsd,
     usdtRate
+  });
+
+  const { brokerAccountIds, movements } = loadBrokerExternalMovements();
+  const flows = computeExternalCapitalFlows({
+    movements,
+    brokerAccountIds,
+    thirdPartyCostBase: result.third_party?.total_cost_base || 0,
+    base,
+    arsPerUsd,
+    usdtRate
+  });
+  result.summary.capital_origin = computeCapitalOrigin({
+    totalValue: result.summary.total_value,
+    netContributionsBase: flows.net_contributions_base,
+    costBasisTotal: result.summary.cost,
+    realizedPnlTotal: result.summary.realized_pnl_total,
+    hasExternalFlows: flows.has_external_flows
   });
 
   return { result, rate, arsPerUsd, usdtRate, assets };

@@ -734,3 +734,76 @@ test('E4: bulk-update updates category/conviction/is_active and bulk-delete skip
     if (catId) db.prepare('DELETE FROM cartera_categories WHERE id = ?').run(catId);
   }
 });
+
+// 11. Watchlists Radar target_buy_price (C6-E5)
+test('Watchlists Radar: target_buy_price CRUD, partial update preserving note, and validation', async () => {
+  let wlId;
+  let assetId;
+  try {
+    const wlRes = await fetch(`${baseUrl}/watchlists`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Radar E5 Target' })
+    });
+    assert.equal(wlRes.status, 201);
+    wlId = (await wlRes.json()).data.id;
+
+    const assetRes = await fetch(`${baseUrl}/assets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ticker: 'RDR5', asset_class: 'stock', name: 'Radar E5 Stock', enrich: false })
+    });
+    assert.equal(assetRes.status, 201);
+    assetId = (await assetRes.json()).data.id;
+
+    // Add with note and target_buy_price
+    const addRes = await fetch(`${baseUrl}/watchlists/${wlId}/items`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ asset_id: assetId, note: 'Esperar correccion', target_buy_price: 150.5 })
+    });
+    assert.equal(addRes.status, 201);
+    const addData = await addRes.json();
+    assert.equal(addData.data.target_buy_price, 150.5);
+
+    // Partial PUT updating only target_buy_price preserves note
+    const putRes = await fetch(`${baseUrl}/watchlists/${wlId}/items/${assetId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ target_buy_price: 142.25 })
+    });
+    assert.equal(putRes.status, 200);
+    const putData = await putRes.json();
+    assert.equal(putData.data.note, 'Esperar correccion');
+    assert.equal(putData.data.target_buy_price, 142.25);
+
+    // Invalid target_buy_price <= 0 -> 400
+    const badRes = await fetch(`${baseUrl}/watchlists/${wlId}/items/${assetId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ target_buy_price: -10 })
+    });
+    assert.equal(badRes.status, 400);
+
+    // GET /watchlists/items returns target_buy_price inside asset.watchlists
+    const itemsRes = await fetch(`${baseUrl}/watchlists/items?watchlist_id=${wlId}`);
+    assert.equal(itemsRes.status, 200);
+    const itemsData = await itemsRes.json();
+    const found = itemsData.data.find((a) => a.id === assetId);
+    assert.ok(found);
+    const wlEntry = found.watchlists.find((w) => w.id === wlId);
+    assert.equal(wlEntry.target_buy_price, 142.25);
+
+    // Clearing target_buy_price to null
+    const clearRes = await fetch(`${baseUrl}/watchlists/${wlId}/items/${assetId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ target_buy_price: null })
+    });
+    assert.equal(clearRes.status, 200);
+    assert.equal((await clearRes.json()).data.target_buy_price, null);
+  } finally {
+    if (assetId) db.prepare('DELETE FROM cartera_assets WHERE id = ?').run(assetId);
+    if (wlId) db.prepare('DELETE FROM cartera_watchlists WHERE id = ?').run(wlId);
+  }
+});

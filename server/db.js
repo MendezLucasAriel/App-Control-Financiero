@@ -835,6 +835,9 @@ export function initDatabase() {
   addColumnIfMissing('cartera_prices', 'prev_close', 'REAL');
   addColumnIfMissing('cartera_prices', 'change_pct', 'REAL');
 
+  // Cartera: Watchlist radar target buy price (C6-E5)
+  addColumnIfMissing('cartera_watchlist_items', 'target_buy_price', 'REAL');
+
   seedInitialData();
 }
 

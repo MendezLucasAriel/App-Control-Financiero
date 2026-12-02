@@ -16,17 +16,24 @@ function listingsByAsset(assetIds) {
   return result;
 }
 
-// Watchlists of several assets, grouped by asset id: [{ id, name, note }].
+// Watchlists of several assets, grouped by asset id: [{ id, name, note, target_buy_price }].
 function watchlistsByAsset(assetIds) {
   const result = {};
   if (assetIds.length === 0) return result;
   const rows = db.prepare(`
-    SELECT i.asset_id, w.id, w.name, i.note
+    SELECT i.asset_id, w.id, w.name, i.note, i.target_buy_price
     FROM cartera_watchlist_items i JOIN cartera_watchlists w ON w.id = i.watchlist_id
     WHERE i.asset_id IN (${assetIds.map(() => '?').join(', ')})
     ORDER BY w.name COLLATE NOCASE ASC
   `).all(...assetIds);
-  for (const r of rows) (result[r.asset_id] ||= []).push({ id: r.id, name: r.name, note: r.note });
+  for (const r of rows) {
+    (result[r.asset_id] ||= []).push({
+      id: r.id,
+      name: r.name,
+      note: r.note,
+      target_buy_price: r.target_buy_price ?? null
+    });
+  }
   return result;
 }
 
