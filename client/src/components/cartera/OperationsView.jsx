@@ -34,7 +34,8 @@ import {
 import TradeModal from './modals/TradeModal.jsx';
 import IbkrImportModal from './modals/IbkrImportModal.jsx';
 
-const RANGE_OPTIONS = ['1s', '2s', 'MTD', '1m', '3m', '6m', 'YTD', '1a', 'Todo'];
+const SHORT_RANGE_OPTIONS = ['1s', '2s', 'MTD', '1m', '3m', '6m', 'YTD', '1a'];
+const LONG_RANGE_OPTIONS = ['2a', '3a', '5a', '7a', '10a', 'DTD', 'Todo'];
 
 const GROUPING_OPTIONS = [
   { value: 'flat', label: 'Plana' },
@@ -425,13 +426,29 @@ export default function OperationsView({ reloadToken = 0 }) {
     <div className="space-y-4">
       {/* Top Range Bar + Grouping + Base/Rate + Primary Actions */}
       <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3">
-        {/* 9 IBKR Range Pills */}
+        {/* 15 Extended Range Pills */}
         <div className="flex flex-wrap items-center gap-1.5 bg-slate-900 border border-slate-800 rounded-xl p-1">
-          {RANGE_OPTIONS.map((rk) => (
+          {SHORT_RANGE_OPTIONS.map((rk) => (
             <button
               key={rk}
               type="button"
               onClick={() => handleRangeChange(rk)}
+              className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition ${
+                rangeKey === rk
+                  ? 'bg-emerald-600 text-white'
+                  : 'text-slate-400 hover:text-white hover:bg-slate-800'
+              }`}
+            >
+              {rk}
+            </button>
+          ))}
+          <span className="h-4 w-px bg-slate-800 mx-0.5 hidden sm:inline-block" aria-hidden="true" />
+          {LONG_RANGE_OPTIONS.map((rk) => (
+            <button
+              key={rk}
+              type="button"
+              onClick={() => handleRangeChange(rk)}
+              title={rk === 'DTD' ? 'Década hasta la fecha (desde 01/01/2020)' : undefined}
               className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition ${
                 rangeKey === rk
                   ? 'bg-emerald-600 text-white'

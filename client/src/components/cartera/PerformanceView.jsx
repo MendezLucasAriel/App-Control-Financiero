@@ -9,7 +9,8 @@ import {
   YAxis,
   CartesianGrid,
   Tooltip,
-  ReferenceLine
+  ReferenceLine,
+  ReferenceArea
 } from 'recharts';
 import {
   AlertTriangle,
@@ -43,8 +44,21 @@ import {
 import TradeModal from './modals/TradeModal';
 import IbkrImportModal from './modals/IbkrImportModal';
 import SnapshotExportModal from './modals/SnapshotExportModal';
+import DrawdownPanel from './DrawdownPanel';
 
-const RANGE_OPTIONS = ['1s', '2s', 'MTD', '1m', '3m', '6m', 'YTD', '1a', 'Todo'];
+const SHORT_RANGE_OPTIONS = ['1s', '2s', 'MTD', '1m', '3m', '6m', 'YTD', '1a'];
+const LONG_RANGE_OPTIONS = ['2a', '3a', '5a', '7a', '10a', 'DTD', 'Todo'];
+
+function formatPpDelta(val) {
+  if (val === null || val === undefined || !Number.isFinite(Number(val))) return '—';
+  const n = Number(val);
+  const formatted = new Intl.NumberFormat('es-AR', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  }).format(Math.abs(n));
+  const sign = n > 0 ? '+' : n < 0 ? '−' : '';
+  return `${sign}${formatted} pp`;
+}
 
 const GRANULARITY_OPTIONS = [
   { value: 'auto', label: 'Auto' },
@@ -86,14 +100,54 @@ function PerformanceTooltip({ active, payload, label, chartMode, valueSubMode, b
   const alpha = (pt.twr_pct != null && pt.benchmark_pct != null)
     ? pt.twr_pct - pt.benchmark_pct
     : null;
+  const ddResistance = (pt.dd_pct != null && pt.bench_dd_pct != null)
+    ? pt.dd_pct - pt.bench_dd_pct
+    : null;
 
   return (
-    <div className="bg-slate-950/95 border border-slate-700 rounded-xl p-3 shadow-xl text-xs space-y-1.5 min-w-[210px]">
+    <div className="bg-slate-950/95 border border-slate-700 rounded-xl p-3 shadow-xl text-xs space-y-1.5 min-w-[220px]">
       <div className="text-slate-400 font-medium border-b border-slate-800 pb-1">
         {formatDate(label)}
       </div>
 
-      {chartMode === 'value' && valueSubMode === 'pnl' ? (
+      {chartMode === 'drawdown' ? (
+        <>
+          <div className="flex items-center justify-between gap-4">
+            <span className="text-slate-400">Tu Drawdown</span>
+            <span className={`font-semibold tabular-nums ${(pt.dd_pct ?? 0) < -0.001 ? 'text-rose-400' : 'text-emerald-400'}`}>
+              {formatPct(pt.dd_pct)}
+            </span>
+          </div>
+          {pt.bench_dd_pct != null && (
+            <div className="flex items-center justify-between gap-4">
+              <span className="text-violet-300">{benchmarkLabel} DD</span>
+              <span className="text-violet-300 font-medium tabular-nums">
+                {formatPct(pt.bench_dd_pct)}
+              </span>
+            </div>
+          )}
+          {ddResistance != null && (
+            <div className="flex items-center justify-between gap-4">
+              <span className="text-slate-500">Resistencia (pp)</span>
+              <span className={`tabular-nums font-medium ${ddResistance >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                {formatPpDelta(ddResistance)}
+              </span>
+            </div>
+          )}
+          <div className="flex items-center justify-between gap-4">
+            <span className="text-slate-500">Días desde pico</span>
+            <span className="text-slate-200 tabular-nums">
+              {pt.days_since_peak > 0 ? `${pt.days_since_peak} días` : 'En máximo'}
+            </span>
+          </div>
+          <div className="flex items-center justify-between gap-4 pt-1 border-t border-slate-800/80">
+            <span className="text-slate-500">TWR acumulado</span>
+            <span className={`tabular-nums ${(pt.twr_pct ?? 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+              {formatPct(pt.twr_pct)}
+            </span>
+          </div>
+        </>
+      ) : chartMode === 'value' && valueSubMode === 'pnl' ? (
         <>
           <div className="flex items-center justify-between gap-4">
             <span className="text-slate-400">Ganancia / Pérdida</span>
@@ -200,6 +254,9 @@ export default function PerformanceView({ reloadToken = 0 }) {
   const [range, setRange] = useState('1a');
   const [granularity, setGranularity] = useState('auto');
   const [benchmark, setBenchmark] = useState('SP500');
+  const [peakMode, setPeakMode] = useState('window');
+  const [minDdPct, setMinDdPct] = useState(2);
+  const [selectedEpisode, setSelectedEpisode] = useState(null);
   const [accountFilter, setAccountFilter] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('');
 
@@ -228,6 +285,8 @@ export default function PerformanceView({ reloadToken = 0 }) {
         range,
         granularity,
         benchmark,
+        peak_mode: peakMode,
+        min_dd_pct: minDdPct,
         account_id: accountFilter || undefined,
         category_id: categoryFilter || undefined
       });
@@ -242,7 +301,7 @@ export default function PerformanceView({ reloadToken = 0 }) {
     } finally {
       setLoading(false);
     }
-  }, [base, rateType, range, granularity, benchmark, accountFilter, categoryFilter]);
+  }, [base, rateType, range, granularity, benchmark, peakMode, minDdPct, accountFilter, categoryFilter]);
 
   useEffect(() => {
     loadPerformance();
@@ -305,6 +364,8 @@ export default function PerformanceView({ reloadToken = 0 }) {
 
   const series = useMemo(() => data?.series || [], [data]);
   const metrics = data?.metrics || {};
+  const drawdown = data?.drawdown || null;
+  const ddKpis = drawdown?.kpis || {};
   const coverage = data?.coverage || {};
   const summary = data?.portfolio_summary || {};
   const cashBreakdown = data?.cash_breakdown || {};
@@ -315,6 +376,38 @@ export default function PerformanceView({ reloadToken = 0 }) {
   const filterCategories = data?.filter_options?.categories || [];
   const activeBenchmark = data?.benchmark || { id: benchmark, label: benchmark };
   const capitalOrigin = summary?.capital_origin || null;
+
+  const handleSelectEpisode = useCallback((ep) => {
+    setSelectedEpisode(ep);
+    if (ep) {
+      setChartMode('drawdown');
+    }
+  }, []);
+
+  const activeEpisode = useMemo(() => {
+    if (!selectedEpisode) return null;
+    const list = drawdown?.episodes || [];
+    return list.find(
+      (ep) => ep.peak_date === selectedEpisode.peak_date && ep.trough_date === selectedEpisode.trough_date
+    ) || null;
+  }, [selectedEpisode, drawdown]);
+
+  // Snap selected episode dates to actual x-axis points present in `series`
+  const highlightedRange = useMemo(() => {
+    if (!activeEpisode || !series.length) return null;
+    const startTarget = activeEpisode.peak_date;
+    const endTarget = activeEpisode.recovery_date || series[series.length - 1].date;
+    const x1Pt = series.find((p) => p.date >= startTarget) || series[0];
+    let x2Pt = series[series.length - 1];
+    for (let i = series.length - 1; i >= 0; i--) {
+      if (series[i].date <= endTarget) {
+        x2Pt = series[i];
+        break;
+      }
+    }
+    if (!x1Pt || !x2Pt) return null;
+    return { x1: x1Pt.date, x2: x2Pt.date };
+  }, [activeEpisode, series]);
 
   // Dynamic gradient offset for green (> 0%) / red (< 0%) split in TWR chart
   const twrZeroOffset = useMemo(() => {
@@ -342,6 +435,11 @@ export default function PerformanceView({ reloadToken = 0 }) {
 
   const hasBenchmarkSeries = useMemo(
     () => benchmark !== 'NONE' && series.some((p) => p.benchmark_pct !== null && p.benchmark_pct !== undefined),
+    [benchmark, series]
+  );
+
+  const hasBenchDdSeries = useMemo(
+    () => benchmark !== 'NONE' && series.some((p) => p.bench_dd_pct !== null && p.bench_dd_pct !== undefined),
     [benchmark, series]
   );
 
@@ -564,6 +662,24 @@ export default function PerformanceView({ reloadToken = 0 }) {
               </div>
             </div>
 
+            {/* Drawdown Micro-Summary */}
+            {ddKpis.current_dd_pct != null && (
+              <div className="pt-3 border-t border-slate-800 space-y-1.5 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-400">DD Actual</span>
+                  <span className={`font-semibold tabular-nums ${ddKpis.current_dd_pct < -0.001 ? 'text-rose-400' : 'text-emerald-400'}`}>
+                    {formatPct(ddKpis.current_dd_pct)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-400">Max DD ({range})</span>
+                  <span className={`font-medium tabular-nums ${(ddKpis.max_dd_pct ?? 0) < -0.001 ? 'text-rose-400' : 'text-emerald-400'}`}>
+                    {formatPct(ddKpis.max_dd_pct)}
+                  </span>
+                </div>
+              </div>
+            )}
+
             {/* Third Party Custody */}
             {thirdParty && thirdParty.total_value_base > 0 && (
               <div className="pt-3 border-t border-slate-800 space-y-1.5 text-xs">
@@ -630,7 +746,8 @@ export default function PerformanceView({ reloadToken = 0 }) {
                   onChange={setChartMode}
                   options={[
                     { value: 'value', label: 'Valor' },
-                    { value: 'twr', label: 'Rendimiento (TWR)' }
+                    { value: 'twr', label: 'Rendimiento (TWR)' },
+                    { value: 'drawdown', label: 'Drawdown' }
                   ]}
                 />
 
@@ -661,7 +778,7 @@ export default function PerformanceView({ reloadToken = 0 }) {
                   </div>
                 )}
 
-                {chartMode === 'twr' && (
+                {(chartMode === 'twr' || chartMode === 'drawdown') && (
                   <div className="flex items-center gap-2">
                     <span className="text-xs text-slate-400">Benchmark:</span>
                     <select
@@ -675,6 +792,36 @@ export default function PerformanceView({ reloadToken = 0 }) {
                         </option>
                       ))}
                     </select>
+                  </div>
+                )}
+
+                {chartMode === 'drawdown' && (
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs text-slate-400">Referencia pico:</span>
+                    <div className="inline-flex bg-slate-950 border border-slate-800 rounded-lg p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setPeakMode('window')}
+                        className={`px-2.5 py-1 text-xs rounded-md transition font-medium ${
+                          peakMode === 'window'
+                            ? 'bg-slate-800 text-white'
+                            : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        Período
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPeakMode('all_time')}
+                        className={`px-2.5 py-1 text-xs rounded-md transition font-medium ${
+                          peakMode === 'all_time'
+                            ? 'bg-slate-800 text-white'
+                            : 'text-slate-400 hover:text-slate-200'
+                        }`}
+                      >
+                        Histórico
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>
@@ -701,14 +848,30 @@ export default function PerformanceView({ reloadToken = 0 }) {
               </div>
             </div>
 
-            {/* 9 Range Pills */}
+            {/* 15 Extended Range Pills */}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-1.5">
-                {RANGE_OPTIONS.map((r) => (
+                {SHORT_RANGE_OPTIONS.map((r) => (
                   <button
                     key={r}
                     type="button"
                     onClick={() => setRange(r)}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-medium transition border ${
+                      range === r
+                        ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                        : 'bg-slate-950/60 text-slate-400 border-slate-800 hover:text-white hover:border-slate-700'
+                    }`}
+                  >
+                    {r}
+                  </button>
+                ))}
+                <span className="h-4 w-px bg-slate-800 mx-0.5 hidden sm:inline-block" aria-hidden="true" />
+                {LONG_RANGE_OPTIONS.map((r) => (
+                  <button
+                    key={r}
+                    type="button"
+                    onClick={() => setRange(r)}
+                    title={r === 'DTD' ? 'Década hasta la fecha (desde 01/01/2020)' : undefined}
                     className={`px-2.5 py-1 rounded-lg text-xs font-medium transition border ${
                       range === r
                         ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
@@ -731,7 +894,36 @@ export default function PerformanceView({ reloadToken = 0 }) {
             {/* Period Summary Strip */}
             {series.length > 0 && (
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-slate-950/60 border border-slate-800/80 rounded-xl p-3">
-                {chartMode === 'twr' ? (
+                {chartMode === 'drawdown' ? (
+                  <>
+                    <div>
+                      <div className="text-[11px] text-slate-400">Drawdown Actual</div>
+                      <div className={`text-lg font-bold tabular-nums ${(ddKpis.current_dd_pct ?? 0) < -0.001 ? 'text-rose-400' : 'text-emerald-400'}`}>
+                        {ddKpis.current_dd_pct != null ? formatPct(ddKpis.current_dd_pct) : '—'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-slate-400">Max Drawdown ({range})</div>
+                      <div className={`text-lg font-bold tabular-nums ${(ddKpis.max_dd_pct ?? 0) < -0.001 ? 'text-rose-400' : 'text-emerald-400'}`}>
+                        {ddKpis.max_dd_pct != null ? formatPct(ddKpis.max_dd_pct) : '—'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-slate-400">Max DD ({activeBenchmark.label})</div>
+                      <div className="text-lg font-bold tabular-nums text-violet-300">
+                        {ddKpis.bench_max_dd_pct != null ? formatPct(ddKpis.bench_max_dd_pct) : '—'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[11px] text-slate-400">Bajo el agua ({range})</div>
+                      <div className="text-lg font-semibold tabular-nums text-slate-200">
+                        {ddKpis.pct_days_underwater != null
+                          ? formatPct(ddKpis.pct_days_underwater, { signed: false, decimals: 1 })
+                          : '—'}
+                      </div>
+                    </div>
+                  </>
+                ) : chartMode === 'twr' ? (
                   <>
                     <div>
                       <div className="text-[11px] text-slate-400">Tu Cartera (TWR)</div>
@@ -948,6 +1140,75 @@ export default function PerformanceView({ reloadToken = 0 }) {
                     />
                   </AreaChart>
                 </ResponsiveContainer>
+              ) : chartMode === 'drawdown' ? (
+                <ResponsiveContainer width="100%" height="100%">
+                  <ComposedChart data={series} margin={{ top: 10, right: 16, left: 4, bottom: 0 }}>
+                    <defs>
+                      <linearGradient id="ddUnderwaterFill" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="#f43f5e" stopOpacity={0.08} />
+                        <stop offset="100%" stopColor="#f43f5e" stopOpacity={0.42} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" vertical={false} />
+                    <XAxis
+                      dataKey="date"
+                      tickFormatter={(d) => formatAxisDate(d, range)}
+                      stroke="#64748b"
+                      tick={{ fontSize: 11, fill: '#94a3b8' }}
+                      minTickGap={28}
+                    />
+                    <YAxis
+                      domain={['auto', 0]}
+                      tickFormatter={(v) => `${Number(v).toFixed(0)}%`}
+                      stroke="#64748b"
+                      tick={{ fontSize: 11, fill: '#94a3b8' }}
+                      width={54}
+                    />
+                    <ReferenceLine y={0} stroke="#475569" strokeDasharray="4 4" />
+                    {highlightedRange && (
+                      <ReferenceArea
+                        x1={highlightedRange.x1}
+                        x2={highlightedRange.x2}
+                        fill="#f43f5e"
+                        fillOpacity={0.14}
+                        stroke="#f43f5e"
+                        strokeOpacity={0.45}
+                        strokeDasharray="3 3"
+                      />
+                    )}
+                    <Tooltip
+                      content={
+                        <PerformanceTooltip
+                          chartMode="drawdown"
+                          base={base}
+                          benchmarkLabel={activeBenchmark.label}
+                        />
+                      }
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="dd_pct"
+                      name="Tu Drawdown"
+                      stroke="#f43f5e"
+                      strokeWidth={2}
+                      fill="url(#ddUnderwaterFill)"
+                      baseValue={0}
+                      isAnimationActive={false}
+                    />
+                    {hasBenchDdSeries && (
+                      <Line
+                        type="monotone"
+                        dataKey="bench_dd_pct"
+                        name={`${activeBenchmark.label} DD`}
+                        stroke="#a78bfa"
+                        strokeWidth={1.7}
+                        strokeDasharray="5 4"
+                        dot={false}
+                        isAnimationActive={false}
+                      />
+                    )}
+                  </ComposedChart>
+                </ResponsiveContainer>
               ) : (
                 <ResponsiveContainer width="100%" height="100%">
                   <ComposedChart data={series} margin={{ top: 10, right: 16, left: 4, bottom: 0 }}>
@@ -1036,6 +1297,20 @@ export default function PerformanceView({ reloadToken = 0 }) {
               </div>
             )}
           </div>
+
+          {/* Drawdown Risk & Episodes Panel */}
+          {drawdown && (
+            <DrawdownPanel
+              drawdown={drawdown}
+              benchmarkLabel={activeBenchmark.label}
+              hasBenchmark={hasBenchDdSeries}
+              range={range}
+              minDdPct={minDdPct}
+              onMinDdPctChange={setMinDdPct}
+              selectedEpisode={activeEpisode}
+              onSelectEpisode={handleSelectEpisode}
+            />
+          )}
 
           {/* Top Holdings Card (IBKR style with green vertical bar) */}
           <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4">
