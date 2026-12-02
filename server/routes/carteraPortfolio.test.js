@@ -479,3 +479,132 @@ test('E9-B1: GET /correlations, CRUD /correlation-sets y backup v1.13', async ()
     } catch {}
   }
 });
+
+test('E10: GET /api/cartera/portfolio/performance soporta asset_ids, set_id y watchlist_id con selection_info, sin brokerMovements y top_holdings filtrado', async () => {
+  const tag = Date.now().toString().slice(-5);
+  const t1 = `E10A${tag}`;
+  const t2 = `E10B${tag}`;
+  const t3 = `E10C${tag}`;
+  let accId = null;
+  let a1 = null;
+  let a2 = null;
+  let a3 = null;
+  let trade1 = null;
+  let trade2 = null;
+  let setId = null;
+  let wlId = null;
+
+  try {
+    // Broker account with $5,000 cash opening (to verify brokerMovements are omitted when filtering by assets)
+    const accRes = await req('POST', '/accounts', {
+      name: `Broker E10 ${tag}`,
+      type: 'broker',
+      opening_balances: [{ currency: 'USD', amount: 5000 }]
+    });
+    assert.equal(accRes.status, 200, JSON.stringify(accRes.data));
+    accId = accRes.data.data.id;
+
+    // Create 3 assets: a1 & a2 held, a3 unheld (watchlist candidate)
+    const r1 = await req('POST', '/cartera/assets', { ticker: t1, name: 'E10 Held A', asset_class: 'stock', currency: 'USD', enrich: false });
+    const r2 = await req('POST', '/cartera/assets', { ticker: t2, name: 'E10 Held B', asset_class: 'stock', currency: 'USD', enrich: false });
+    const r3 = await req('POST', '/cartera/assets', { ticker: t3, name: 'E10 Unheld C', asset_class: 'stock', currency: 'USD', enrich: false });
+    assert.equal(r1.status, 201);
+    assert.equal(r2.status, 201);
+    assert.equal(r3.status, 201);
+    a1 = r1.data.data.id;
+    a2 = r2.data.data.id;
+    a3 = r3.data.data.id;
+    const l1 = r1.data.data.listings[0].id;
+    const l2 = r2.data.data.listings[0].id;
+
+    // Buy 10 of a1 @ $100 ($1,000) and 5 of a2 @ $200 ($1,000)
+    const tr1 = await req('POST', '/cartera/trades', {
+      account_id: accId,
+      listing_id: l1,
+      trade_type: 'buy',
+      quantity: '10',
+      price: 100,
+      fee: 0,
+      date: '2026-01-10',
+      currency: 'USD'
+    });
+    const tr2 = await req('POST', '/cartera/trades', {
+      account_id: accId,
+      listing_id: l2,
+      trade_type: 'buy',
+      quantity: '5',
+      price: 200,
+      fee: 0,
+      date: '2026-01-10',
+      currency: 'USD'
+    });
+    assert.equal(tr1.status, 201);
+    assert.equal(tr2.status, 201);
+    trade1 = tr1.data.data.id;
+    trade2 = tr2.data.data.id;
+
+    // 1. Filter by explicit asset_ids = [a1, a3]
+    const perfAssetRes = await req('GET', `/cartera/portfolio/performance?base=USD&range=Todo&asset_ids=${a1},${a3}&account_id=${accId}`);
+    assert.equal(perfAssetRes.status, 200, JSON.stringify(perfAssetRes.data));
+    const pData = perfAssetRes.data.data;
+    assert.deepEqual(pData.selection_info, {
+      requested_count: 2,
+      held_count: 1,
+      unheld_tickers: [t3]
+    });
+    // Value must reflect ONLY a1 (~$1,000), NOT broker cash ($3,000) nor a2 ($1,000)
+    assert.equal(pData.metrics.end_value, 1000);
+    assert.equal(pData.top_holdings.length, 1);
+    assert.equal(pData.top_holdings[0].asset_id, a1);
+
+    // 2. Saved correlation set with [a1, a3] -> filter by set_id
+    const setRes = await req('POST', '/cartera/portfolio/correlation-sets', {
+      name: `Set E10 ${tag}`,
+      asset_ids: [a1, a3],
+      include_benchmark: false,
+      default_window: '6m',
+      default_frequency: 'weekly'
+    });
+    assert.equal(setRes.status, 201);
+    setId = setRes.data.data.id;
+
+    const perfSetRes = await req('GET', `/cartera/portfolio/performance?base=USD&range=Todo&set_id=${setId}&account_id=${accId}`);
+    assert.equal(perfSetRes.status, 200);
+    assert.deepEqual(perfSetRes.data.data.selection_info, {
+      requested_count: 2,
+      held_count: 1,
+      unheld_tickers: [t3]
+    });
+    assert.equal(perfSetRes.data.data.metrics.end_value, 1000);
+    assert.equal(perfSetRes.data.data.top_holdings.length, 1);
+    assert.equal(perfSetRes.data.data.top_holdings[0].asset_id, a1);
+
+    // 3. Watchlist with [a2, a3] -> filter by watchlist_id
+    const wlInfo = db.prepare('INSERT INTO cartera_watchlists (name) VALUES (?)').run(`WL E10 ${tag}`);
+    wlId = Number(wlInfo.lastInsertRowid);
+    db.prepare('INSERT INTO cartera_watchlist_items (watchlist_id, asset_id) VALUES (?, ?)').run(wlId, a2);
+    db.prepare('INSERT INTO cartera_watchlist_items (watchlist_id, asset_id) VALUES (?, ?)').run(wlId, a3);
+
+    const perfWlRes = await req('GET', `/cartera/portfolio/performance?base=USD&range=Todo&watchlist_id=${wlId}&account_id=${accId}`);
+    assert.equal(perfWlRes.status, 200);
+    assert.deepEqual(perfWlRes.data.data.selection_info, {
+      requested_count: 2,
+      held_count: 1,
+      unheld_tickers: [t3]
+    });
+    assert.equal(perfWlRes.data.data.top_holdings.length, 1);
+    assert.equal(perfWlRes.data.data.top_holdings[0].asset_id, a2);
+  } finally {
+    if (setId) { try { await req('DELETE', `/cartera/portfolio/correlation-sets/${setId}`); } catch {} }
+    if (wlId) {
+      try { db.prepare('DELETE FROM cartera_watchlist_items WHERE watchlist_id = ?').run(wlId); } catch {}
+      try { db.prepare('DELETE FROM cartera_watchlists WHERE id = ?').run(wlId); } catch {}
+    }
+    if (trade1) { try { await req('DELETE', `/cartera/trades/${trade1}`); } catch {} }
+    if (trade2) { try { await req('DELETE', `/cartera/trades/${trade2}`); } catch {} }
+    if (a1) { try { await req('DELETE', `/cartera/assets/${a1}`); } catch {} }
+    if (a2) { try { await req('DELETE', `/cartera/assets/${a2}`); } catch {} }
+    if (a3) { try { await req('DELETE', `/cartera/assets/${a3}`); } catch {} }
+    if (accId) { try { await req('DELETE', `/accounts/${accId}`); } catch {} }
+  }
+});

@@ -9,7 +9,11 @@ import { aggregatePortfolio } from '../services/carteraPortfolio.js';
 import { computeStrategyOverview } from '../services/carteraStrategy.js';
 import { buildPublicPortfolioSnapshot, renderSnapshotMarkdown } from '../services/carteraSnapshot.js';
 import { loadBrokerExternalMovements, computeExternalCapitalFlows, computeCapitalOrigin } from '../services/carteraCapital.js';
-import { loadPortfolioPerformance, syncPerformanceHistory } from '../services/carteraPerformance.js';
+import {
+  loadPortfolioPerformance,
+  syncPerformanceHistory,
+  resolveSelectionAssetIds
+} from '../services/carteraPerformance.js';
 import {
   CORRELATION_WINDOWS,
   CORRELATION_FREQUENCIES,
@@ -187,7 +191,7 @@ router.get('/snapshot', (req, res) => {
   }
 });
 
-// GET /api/cartera/portfolio/performance?base=USD|ARS&range=1s..1a|2a..10a|DTD|Todo&granularity=auto|daily|weekly|monthly&benchmark=SP500&account_id=&category_id=&peak_mode=window|all_time&min_dd_pct=2
+// GET /api/cartera/portfolio/performance?base=USD|ARS&range=1s..1a|2a..10a|DTD|Todo&granularity=auto|daily|weekly|monthly&benchmark=SP500&account_id=&category_id=&asset_ids=&set_id=&watchlist_id=&peak_mode=window|all_time&min_dd_pct=2
 router.get('/performance', (req, res) => {
   try {
     const base = req.query.base === 'ARS' ? 'ARS' : 'USD';
@@ -206,6 +210,26 @@ router.get('/performance', (req, res) => {
     const categoryId = req.query.category_id !== undefined && req.query.category_id !== ''
       ? Number(req.query.category_id)
       : null;
+    const setId = req.query.set_id !== undefined && req.query.set_id !== ''
+      ? Number(req.query.set_id)
+      : null;
+    const watchlistId = req.query.watchlist_id !== undefined && req.query.watchlist_id !== ''
+      ? Number(req.query.watchlist_id)
+      : null;
+
+    let rawAssetIds = null;
+    if (typeof req.query.asset_ids === 'string' && req.query.asset_ids.trim() !== '') {
+      rawAssetIds = req.query.asset_ids
+        .split(',')
+        .map((s) => Number(s.trim()))
+        .filter((n) => Number.isInteger(n) && n > 0);
+    }
+
+    const resolvedAssetIds = resolveSelectionAssetIds({
+      assetIds: rawAssetIds,
+      setId: Number.isFinite(setId) ? setId : null,
+      watchlistId: Number.isFinite(watchlistId) ? watchlistId : null
+    });
 
     const { result, rate, arsPerUsd, usdtRate } = buildPortfolioContext(base, rateType);
 
@@ -219,6 +243,7 @@ router.get('/performance', (req, res) => {
       benchmarkId,
       accountId,
       categoryId,
+      assetIds: resolvedAssetIds,
       peakMode,
       minDdPct
     });
@@ -244,6 +269,8 @@ router.get('/performance', (req, res) => {
       }
     }
 
+    const assetIdsSet = resolvedAssetIds !== null ? new Set(resolvedAssetIds) : null;
+
     // Cash free vs reserved breakdown for the left IBKR rail
     const reservationRows = db.prepare(`
       SELECT currency, amount FROM cartera_cash_reservations
@@ -262,6 +289,7 @@ router.get('/performance', (req, res) => {
       : totalCashBase;
 
     const filteredRows = (result.rows || []).filter((r) => {
+      if (assetIdsSet && !assetIdsSet.has(r.asset_id)) return false;
       if (categoryIdsSet && !categoryIdsSet.has(r.category_id)) return false;
       if (accountId !== null && Number.isFinite(accountId)) {
         return (r.positions || []).some((p) => p.account_id === accountId);
@@ -294,7 +322,10 @@ router.get('/performance', (req, res) => {
         ...perf,
         active_filters: {
           account_id: Number.isFinite(accountId) ? accountId : null,
-          category_id: Number.isFinite(categoryId) ? categoryId : null
+          category_id: Number.isFinite(categoryId) ? categoryId : null,
+          asset_ids: resolvedAssetIds,
+          set_id: Number.isFinite(setId) ? setId : null,
+          watchlist_id: Number.isFinite(watchlistId) ? watchlistId : null
         },
         filter_options: {
           accounts: filterAccounts,
@@ -324,8 +355,26 @@ router.get('/performance', (req, res) => {
 router.post('/performance/sync', async (req, res) => {
   try {
     const benchmarkId = req.body?.benchmark || 'SP500';
+    const range = typeof req.body?.range === 'string' && req.body.range.trim() !== ''
+      ? req.body.range.trim()
+      : null;
+    const assetIds = Array.isArray(req.body?.asset_ids) ? req.body.asset_ids : null;
+    const setId = req.body?.set_id !== undefined && req.body?.set_id !== null && req.body?.set_id !== ''
+      ? Number(req.body.set_id)
+      : null;
+    const watchlistId = req.body?.watchlist_id !== undefined && req.body?.watchlist_id !== null && req.body?.watchlist_id !== ''
+      ? Number(req.body.watchlist_id)
+      : null;
     const force = Boolean(req.body?.force);
-    const data = await syncPerformanceHistory({ benchmarkId, force });
+
+    const data = await syncPerformanceHistory({
+      benchmarkId,
+      range,
+      assetIds,
+      setId: Number.isFinite(setId) ? setId : null,
+      watchlistId: Number.isFinite(watchlistId) ? watchlistId : null,
+      force
+    });
     return res.json({ success: true, data });
   } catch (err) {
     return res.status(500).json({ success: false, error: err.message });

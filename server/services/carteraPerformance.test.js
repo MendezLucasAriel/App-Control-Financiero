@@ -468,3 +468,67 @@ test('buildDailyPerformanceSeries: retiros externos no generan drawdown falso, p
   assert.equal(minSampledDd, -22.5, 'Downsampling weekly debe preservar el piso exacto dd_pct');
   assert.equal(minSampledBenchDd, -11.2, 'Downsampling weekly debe preservar el piso exacto bench_dd_pct');
 });
+
+test('syncPerformanceHistory (E10): backfill incremental hacia atras segun range y activos custom/watchlist sin trades', async () => {
+  const mdb = getMarketDb();
+  const benchSym = '^N225';
+  const watchTicker = `E10WL${Date.now().toString().slice(-4)}`;
+
+  // Create an unheld catalog asset with a primary listing (no trades)
+  const assetInfo = db.prepare(`
+    INSERT INTO cartera_assets (name, asset_class) VALUES (?, 'stock')
+  `).run(`Watchlist Asset ${watchTicker}`);
+  const assetId = Number(assetInfo.lastInsertRowid);
+  const listingInfo = db.prepare(`
+    INSERT INTO cartera_listings (asset_id, ticker, exchange, currency, is_primary)
+    VALUES (?, ?, 'NASDAQ', 'USD', 1)
+  `).run(assetId, watchTicker);
+  const listingId = Number(listingInfo.lastInsertRowid);
+
+  try {
+    mdb.prepare('DELETE FROM market_price_history WHERE symbol IN (?, ?)').run(benchSym, watchTicker);
+
+    // Seed recent-only history for benchmark (only 2026-01-01..2026-03-10)
+    upsertMarketPriceHistory(benchSym, [
+      { date: '2026-01-05', close: 38000, currency: 'JPY' },
+      { date: '2026-03-10', close: 39000, currency: 'JPY' }
+    ], 'yahoo');
+
+    const calls = [];
+    const fakeFetch = async (symbol, period1, period2) => {
+      calls.push({ symbol, period1, period2 });
+      return {
+        symbol,
+        currency: 'USD',
+        points: [
+          { date: period1, close: 100, currency: 'USD' },
+          { date: period2 <= '2026-03-10' ? period2 : '2026-03-10', close: 110, currency: 'USD' }
+        ]
+      };
+    };
+
+    const res = await syncPerformanceHistory({
+      benchmarkId: 'N225',
+      range: '3a',
+      assetIds: [assetId],
+      today: '2026-03-10',
+      fetchHistoryFn: fakeFetch
+    });
+
+    // 1. Benchmark should ONLY backfill backwards up to min_date - 1 ('2026-01-04'), NOT re-fetch recent delta
+    const benchCall = calls.find((c) => c.symbol === benchSym);
+    assert.ok(benchCall, 'Debe hacer backfill hacia atrás del benchmark para rango 3a');
+    assert.equal(benchCall.period2, '2026-01-04', 'Backfill debe terminar exactamente en min_date - 1');
+    assert.ok(benchCall.period1 <= '2023-02-01', `period1 debe cubrir 3a + margen, recibido ${benchCall.period1}`);
+
+    // 2. Unheld watchlist/custom asset must also be fetched in full for the 3a window
+    const watchCall = calls.find((c) => c.symbol === watchTicker);
+    assert.ok(watchCall, 'Debe sincronizar también activos custom/watchlist sin trades');
+    assert.ok(watchCall.period1 <= '2023-02-01');
+    assert.ok(res.points_saved >= 4);
+  } finally {
+    db.prepare('DELETE FROM cartera_listings WHERE id = ?').run(listingId);
+    db.prepare('DELETE FROM cartera_assets WHERE id = ?').run(assetId);
+    mdb.prepare('DELETE FROM market_price_history WHERE symbol IN (?, ?)').run(benchSym, watchTicker);
+  }
+});

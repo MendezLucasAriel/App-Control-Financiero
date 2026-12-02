@@ -872,6 +872,55 @@ export function buildDailyPerformanceSeries({
   };
 }
 
+// Resolves target asset IDs from explicit assetIds, setId, or watchlistId.
+export function resolveSelectionAssetIds({ assetIds = null, setId = null, watchlistId = null } = {}) {
+  if (Array.isArray(assetIds) && assetIds.length > 0) {
+    const clean = [...new Set(assetIds.map(Number).filter((id) => Number.isInteger(id) && id > 0))];
+    if (clean.length > 0) return clean;
+  }
+  if (setId !== null && setId !== undefined && Number.isInteger(Number(setId)) && Number(setId) > 0) {
+    const row = db.prepare('SELECT asset_ids_json FROM cartera_correlation_sets WHERE id = ?').get(Number(setId));
+    if (row) {
+      try {
+        const parsed = JSON.parse(row.asset_ids_json || '[]');
+        if (Array.isArray(parsed)) {
+          return [...new Set(parsed.map(Number).filter((id) => Number.isInteger(id) && id > 0))];
+        }
+      } catch {
+        return [];
+      }
+    }
+    return [];
+  }
+  if (watchlistId !== null && watchlistId !== undefined && Number.isInteger(Number(watchlistId)) && Number(watchlistId) > 0) {
+    const rows = db.prepare(`
+      SELECT asset_id FROM cartera_watchlist_items
+      WHERE watchlist_id = ?
+      ORDER BY added_at ASC, asset_id ASC
+    `).all(Number(watchlistId));
+    return [...new Set(rows.map((r) => Number(r.asset_id)).filter((id) => Number.isInteger(id) && id > 0))];
+  }
+  return null;
+}
+
+function collectExtraSyncAssetIds({ assetIds = null, setId = null, watchlistId = null } = {}) {
+  const collected = new Set();
+  if (Array.isArray(assetIds)) {
+    for (const id of assetIds.map(Number).filter((n) => Number.isInteger(n) && n > 0)) {
+      collected.add(id);
+    }
+  }
+  if (setId !== null && setId !== undefined && Number.isInteger(Number(setId)) && Number(setId) > 0) {
+    const ids = resolveSelectionAssetIds({ setId }) || [];
+    for (const id of ids) collected.add(id);
+  }
+  if (watchlistId !== null && watchlistId !== undefined && Number.isInteger(Number(watchlistId)) && Number(watchlistId) > 0) {
+    const ids = resolveSelectionAssetIds({ watchlistId }) || [];
+    for (const id of ids) collected.add(id);
+  }
+  return [...collected];
+}
+
 // Loads all inputs from SQLite + market_fundamentals.db and computes performance series.
 export function loadPortfolioPerformance({
   base = 'USD',
@@ -883,6 +932,9 @@ export function loadPortfolioPerformance({
   benchmarkId = 'SP500',
   accountId = null,
   categoryId = null,
+  assetIds = null,
+  setId = null,
+  watchlistId = null,
   peakMode = 'window',
   minDdPct = 2,
   today = todayISO()
@@ -894,6 +946,8 @@ export function loadPortfolioPerformance({
   const filterCategoryId = categoryId != null && categoryId !== '' && Number.isFinite(Number(categoryId))
     ? Number(categoryId)
     : null;
+  const resolvedAssetIds = resolveSelectionAssetIds({ assetIds, setId, watchlistId });
+  const hasAssetFilter = resolvedAssetIds !== null;
 
   // Resolve category tree (if a parent block is selected, include all its child sub-blocks)
   let categoryIdsFilter = null;
@@ -912,35 +966,78 @@ export function loadPortfolioPerformance({
     : brokerRows.map((r) => r.id);
 
   // Own trades only (excluding cartera_position_exclusions)
-  const tradeWhere = ['e.listing_id IS NULL', 't.date <= ?'];
-  const tradeParams = [today];
-  if (filterAccountId !== null) {
-    tradeWhere.push('t.account_id = ?');
-    tradeParams.push(filterAccountId);
-  }
-  if (categoryIdsFilter !== null) {
-    tradeWhere.push(`a.category_id IN (${categoryIdsFilter.map(() => '?').join(', ')})`);
-    tradeParams.push(...categoryIdsFilter);
+  let trades = [];
+  if (!hasAssetFilter || resolvedAssetIds.length > 0) {
+    const tradeWhere = ['e.listing_id IS NULL', 't.date <= ?'];
+    const tradeParams = [today];
+    if (filterAccountId !== null) {
+      tradeWhere.push('t.account_id = ?');
+      tradeParams.push(filterAccountId);
+    }
+    if (categoryIdsFilter !== null) {
+      tradeWhere.push(`a.category_id IN (${categoryIdsFilter.map(() => '?').join(', ')})`);
+      tradeParams.push(...categoryIdsFilter);
+    }
+    if (hasAssetFilter) {
+      tradeWhere.push(`a.id IN (${resolvedAssetIds.map(() => '?').join(', ')})`);
+      tradeParams.push(...resolvedAssetIds);
+    }
+
+    trades = db.prepare(`
+      SELECT t.id, t.listing_id, t.account_id, t.trade_type, t.quantity, t.price, t.fee, t.date,
+             l.ticker, l.exchange, l.currency, l.provider_symbol, a.id AS asset_id, a.asset_class, a.isin, a.category_id
+      FROM cartera_trades t
+      JOIN cartera_listings l ON l.id = t.listing_id
+      JOIN cartera_assets a ON a.id = l.asset_id
+      LEFT JOIN cartera_position_exclusions e
+        ON e.listing_id = t.listing_id AND e.account_id = t.account_id
+      WHERE ${tradeWhere.join(' AND ')}
+      ORDER BY t.date ASC, COALESCE(t.time, '00:00') ASC, t.id ASC
+    `).all(...tradeParams).map((row) => ({
+      ...row,
+      yahoo_symbol: resolveYahooSymbol(row)
+    }));
   }
 
-  const trades = db.prepare(`
-    SELECT t.id, t.listing_id, t.account_id, t.trade_type, t.quantity, t.price, t.fee, t.date,
-           l.ticker, l.exchange, l.currency, l.provider_symbol, a.asset_class, a.isin, a.category_id
-    FROM cartera_trades t
-    JOIN cartera_listings l ON l.id = t.listing_id
-    JOIN cartera_assets a ON a.id = l.asset_id
-    LEFT JOIN cartera_position_exclusions e
-      ON e.listing_id = t.listing_id AND e.account_id = t.account_id
-    WHERE ${tradeWhere.join(' AND ')}
-    ORDER BY t.date ASC, COALESCE(t.time, '00:00') ASC, t.id ASC
-  `).all(...tradeParams).map((row) => ({
-    ...row,
-    yahoo_symbol: resolveYahooSymbol(row)
-  }));
+  // Build selection_info when filtering by explicit assets / saved set / watchlist
+  let selectionInfo = null;
+  if (hasAssetFilter) {
+    if (resolvedAssetIds.length === 0) {
+      selectionInfo = { requested_count: 0, held_count: 0, unheld_tickers: [] };
+    } else {
+      const placeholders = resolvedAssetIds.map(() => '?').join(', ');
+      const assetRows = db.prepare(`
+        SELECT a.id, a.name,
+               (SELECT l.ticker FROM cartera_listings l
+                WHERE l.asset_id = a.id
+                ORDER BY l.is_primary DESC, l.id ASC
+                LIMIT 1) AS ticker
+        FROM cartera_assets a
+        WHERE a.id IN (${placeholders})
+      `).all(...resolvedAssetIds);
+      const assetById = new Map(assetRows.map((r) => [r.id, r]));
+      const heldAssetIds = new Set(trades.map((t) => Number(t.asset_id)));
+      const unheldTickers = [];
+      let heldCount = 0;
+      for (const aid of resolvedAssetIds) {
+        if (heldAssetIds.has(aid)) {
+          heldCount += 1;
+        } else {
+          const info = assetById.get(aid);
+          unheldTickers.push(info?.ticker || info?.name || `#${aid}`);
+        }
+      }
+      selectionInfo = {
+        requested_count: resolvedAssetIds.length,
+        held_count: heldCount,
+        unheld_tickers: unheldTickers
+      };
+    }
+  }
 
-  // All movements on active brokers (skipped when filtering by strategic block, since cash is per-broker)
+  // All movements on active brokers (skipped when filtering by strategic block or asset selection, since cash is per-broker)
   let brokerMovements = [];
-  if (brokerAccountIds.length > 0 && categoryIdsFilter === null) {
+  if (brokerAccountIds.length > 0 && categoryIdsFilter === null && !hasAssetFilter) {
     const movWhere = [
       'a.is_active = 1',
       "a.type IN ('broker', 'exchange')",
@@ -1054,16 +1151,22 @@ export function loadPortfolioPerformance({
     base,
     benchmark,
     benchmarks: PERFORMANCE_BENCHMARKS,
+    selection_info: selectionInfo,
     last_sync_at: lastSyncAt
   };
 }
 
 /**
  * Incrementally syncs daily closing prices into data/market_fundamentals.db (`market_price_history`).
+ * Supports forward delta sync + backward backfill for extended ranges (`range`) and custom/watchlist assets.
  * Sends ONLY public symbols and public calendar windows to Yahoo Finance.
  */
 export async function syncPerformanceHistory({
   benchmarkId = 'SP500',
+  range = null,
+  assetIds = null,
+  setId = null,
+  watchlistId = null,
   force = false,
   today = todayISO(),
   fetchHistoryFn = getHistoricalCloses,
@@ -1074,22 +1177,62 @@ export async function syncPerformanceHistory({
 
   // Collect public symbols for all listings that have at least one trade
   const tradedListings = db.prepare(`
-    SELECT DISTINCT l.id, l.ticker, l.exchange, l.currency, l.provider_symbol, a.asset_class, a.isin
+    SELECT DISTINCT l.id, l.asset_id, l.ticker, l.exchange, l.currency, l.provider_symbol, a.asset_class, a.isin
     FROM cartera_trades t
     JOIN cartera_listings l ON l.id = t.listing_id
     JOIN cartera_assets a ON a.id = l.asset_id
   `).all();
 
+  // Also include primary listings of any explicit custom/set/watchlist assets (even if unheld)
+  const extraAssetIds = collectExtraSyncAssetIds({ assetIds, setId, watchlistId });
+  const extraListings = [];
+  if (extraAssetIds.length > 0) {
+    const placeholders = extraAssetIds.map(() => '?').join(', ');
+    const rows = db.prepare(`
+      SELECT l.id, l.asset_id, l.ticker, l.exchange, l.currency, l.provider_symbol, l.is_primary, a.asset_class, a.isin
+      FROM cartera_listings l
+      JOIN cartera_assets a ON a.id = l.asset_id
+      WHERE l.asset_id IN (${placeholders})
+      ORDER BY l.is_primary DESC, (l.provider_symbol IS NOT NULL) DESC, (UPPER(l.currency) = 'USD') DESC, l.id ASC
+    `).all(...extraAssetIds);
+    const seenAssets = new Set();
+    for (const r of rows) {
+      if (!seenAssets.has(r.asset_id)) {
+        seenAssets.add(r.asset_id);
+        extraListings.push(r);
+      }
+    }
+  }
+
   const minTradeRow = db.prepare('SELECT MIN(date) AS min_date FROM cartera_trades WHERE date <= ?').get(today);
   const minTradeDate = (isValidDate(minTradeRow?.min_date) && minTradeRow.min_date <= today)
     ? minTradeRow.min_date
     : addDaysIso(today, -365);
-  const backfillFrom = addDaysIso(minTradeDate, -7);
+  const defaultBackfillFrom = addDaysIso(minTradeDate, -7);
+
+  // Determine optional range-based backward backfill boundary
+  let neededFrom = defaultBackfillFrom;
+  let minDateThreshold = null;
+  let effectiveRange = null;
+  if (range && TRADE_RANGE_KEYS.includes(range)) {
+    effectiveRange = range === 'Todo' ? '10a' : range;
+    const resolvedRange = resolveDateRange(effectiveRange, today);
+    if (resolvedRange?.from && isValidDate(resolvedRange.from)) {
+      const rangeNeededFrom = addDaysIso(resolvedRange.from, -45);
+      if (rangeNeededFrom < neededFrom) {
+        neededFrom = rangeNeededFrom;
+      }
+      minDateThreshold = addDaysIso(resolvedRange.from, 14);
+    }
+  }
 
   // Track primary resolved symbols plus any associated listings for UCITS fallback resolution
   const listingsBySymbol = new Map();
+  const seenListingIds = new Set();
   const publicSymbols = new Set();
-  for (const l of tradedListings) {
+  for (const l of [...tradedListings, ...extraListings]) {
+    if (seenListingIds.has(l.id)) continue;
+    seenListingIds.add(l.id);
     const sym = resolveYahooSymbol(l);
     if (sym) {
       const upper = sym.toUpperCase();
@@ -1107,31 +1250,39 @@ export async function syncPerformanceHistory({
   const failed = [];
   let pointsSaved = 0;
 
-  const period2 = addDaysIso(today, 1);
+  const period2Today = addDaysIso(today, 1);
 
   for (const symbol of publicSymbols) {
     const meta = getLatestHistoryMeta(symbol);
-    const alreadyCurrent = meta && meta.max_date >= latestExpected;
-    const fetchedToday = meta && meta.last_fetched_at && meta.last_fetched_at.slice(0, 10) >= today;
+    const segments = [];
 
-    if (!force && (alreadyCurrent || fetchedToday)) {
-      skipped.push(symbol);
-      continue;
+    if (!meta) {
+      segments.push({ kind: 'full', period1: neededFrom, period2: period2Today });
+    } else {
+      // Backward backfill ONLY for the missing earlier range [neededFrom .. min_date - 1] when range requires earlier dates
+      if (minDateThreshold && meta.min_date && meta.min_date > minDateThreshold) {
+        const backEnd = addDaysIso(meta.min_date, -1);
+        if (neededFrom <= backEnd) {
+          segments.push({ kind: 'backfill', period1: neededFrom, period2: backEnd });
+        }
+      }
+      // Forward delta if stale or forced
+      const alreadyCurrent = meta.max_date >= latestExpected;
+      const fetchedToday = meta.last_fetched_at && meta.last_fetched_at.slice(0, 10) >= today;
+      if (force || (!alreadyCurrent && !fetchedToday)) {
+        const fwdStart = addDaysIso(meta.max_date, 1);
+        if (fwdStart <= today) {
+          segments.push({ kind: 'delta', period1: fwdStart, period2: period2Today });
+        }
+      }
     }
 
-    const period1 = meta?.max_date ? addDaysIso(meta.max_date, 1) : backfillFrom;
-    if (period1 > today) {
+    if (segments.length === 0) {
       skipped.push(symbol);
       continue;
     }
 
     const associatedListings = listingsBySymbol.get(symbol) || [];
-    const tried = new Set();
-    let resolvedSym = null;
-    let resolvedPts = null;
-    let lastError = null;
-
-    // 1. Try primary symbol + any UCITS candidate fallbacks
     const candidateSymbols = [symbol];
     for (const l of associatedListings) {
       for (const cand of getYahooCandidateSymbols(l)) {
@@ -1139,44 +1290,64 @@ export async function syncPerformanceHistory({
       }
     }
 
-    for (const cand of candidateSymbols) {
-      tried.add(cand);
-      try {
-        const res = await fetchHistoryFn(cand, period1, period2);
-        const pts = Array.isArray(res?.points) ? res.points : [];
-        if (pts.length > 0 || candidateSymbols.length === 1) {
-          resolvedSym = cand;
-          resolvedPts = pts;
-          break;
-        }
-      } catch (err) {
-        lastError = err;
-      }
-    }
+    let resolvedSym = null;
+    let totalSavedForSym = 0;
+    let anySuccess = false;
+    let lastError = null;
+    const syncedRanges = [];
 
-    // 2. If still unresolved and any associated listing has a UCITS ISIN, try Yahoo ISIN search
-    if (resolvedSym === null) {
-      const ucitsListing = associatedListings.find((l) => isUcitsIsin(l.isin));
-      if (ucitsListing) {
-        const searchedSym = await searchByIsinFn(ucitsListing.isin, ucitsListing.currency || null);
-        if (searchedSym && !tried.has(searchedSym)) {
-          try {
-            const res = await fetchHistoryFn(searchedSym, period1, period2);
-            const pts = Array.isArray(res?.points) ? res.points : [];
-            if (pts.length > 0) {
-              resolvedSym = searchedSym;
-              resolvedPts = pts;
+    for (const seg of segments) {
+      const tried = new Set();
+      let segSym = null;
+      let segPts = null;
+
+      const listToTry = resolvedSym ? [resolvedSym] : candidateSymbols;
+      for (const cand of listToTry) {
+        tried.add(cand);
+        try {
+          const res = await fetchHistoryFn(cand, seg.period1, seg.period2);
+          const pts = Array.isArray(res?.points) ? res.points : [];
+          if (pts.length > 0 || listToTry.length === 1) {
+            segSym = cand;
+            segPts = pts;
+            break;
+          }
+        } catch (err) {
+          lastError = err;
+        }
+      }
+
+      // If still unresolved and any associated listing has a UCITS ISIN, try Yahoo ISIN search
+      if (segSym === null && !resolvedSym) {
+        const ucitsListing = associatedListings.find((l) => isUcitsIsin(l.isin));
+        if (ucitsListing) {
+          const searchedSym = await searchByIsinFn(ucitsListing.isin, ucitsListing.currency || null);
+          if (searchedSym && !tried.has(searchedSym)) {
+            try {
+              const res = await fetchHistoryFn(searchedSym, seg.period1, seg.period2);
+              const pts = Array.isArray(res?.points) ? res.points : [];
+              if (pts.length > 0) {
+                segSym = searchedSym;
+                segPts = pts;
+              }
+            } catch (err) {
+              lastError = err;
             }
-          } catch (err) {
-            lastError = err;
           }
         }
       }
+
+      if (segSym !== null) {
+        resolvedSym = segSym;
+        anySuccess = true;
+        const saved = upsertMarketPriceHistory(segSym, segPts || [], 'yahoo');
+        totalSavedForSym += saved;
+        pointsSaved += saved;
+        syncedRanges.push({ kind: seg.kind, from: seg.period1, to: seg.period2, points: saved });
+      }
     }
 
-    if (resolvedSym !== null) {
-      const saved = upsertMarketPriceHistory(resolvedSym, resolvedPts || [], 'yahoo');
-      pointsSaved += saved;
+    if (anySuccess && resolvedSym) {
       // Persist resolved provider_symbol for associated listings so loadPortfolioPerformance reads the exact symbol
       if (associatedListings.length > 0) {
         for (const l of associatedListings) {
@@ -1186,7 +1357,8 @@ export async function syncPerformanceHistory({
           }
         }
       }
-      synced.push({ symbol: resolvedSym, points: saved, from: period1, to: today });
+      const firstFrom = syncedRanges[0]?.from || neededFrom;
+      synced.push({ symbol: resolvedSym, points: totalSavedForSym, from: firstFrom, to: today, segments: syncedRanges });
     } else {
       failed.push({ symbol, error: lastError?.message || 'Error al sincronizar histórico' });
     }
@@ -1194,6 +1366,8 @@ export async function syncPerformanceHistory({
 
   return {
     benchmark,
+    range: effectiveRange,
+    needed_from: neededFrom,
     synced_symbols: synced,
     skipped_symbols: skipped,
     failed_symbols: failed,
