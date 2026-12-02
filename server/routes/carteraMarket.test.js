@@ -567,6 +567,21 @@ test('UCITS Ireland ETFs route directly to Yahoo, normalize GBp, persist provide
       db.prepare('DELETE FROM cartera_trades WHERE account_id = ?').run(accId);
       db.prepare('DELETE FROM accounts WHERE id = ?').run(accId);
     }
+
+    // Verify backfill-profiles skips ETFs (never queries Yahoo assetProfile for VWRA/IMID/SGLN)
+    const origSummary = yahooFinance.quoteSummary;
+    const summarySymbols = [];
+    try {
+      yahooFinance.quoteSummary = async (sym) => {
+        summarySymbols.push(sym);
+        return null;
+      };
+      const bfRes = await req(srv.baseUrl, 'POST', '/api/cartera/market/backfill-profiles');
+      assert.equal(bfRes.status, 200);
+      assert.equal(summarySymbols.some((s) => ['VWRA', 'VWRA.L', 'IMID', 'IMID.L', 'SGLN', 'SGLN.L'].includes(s)), false);
+    } finally {
+      yahooFinance.quoteSummary = origSummary;
+    }
   } finally {
     yahooFinance.quote = origQuote;
     yahooFinance.chart = origChart;

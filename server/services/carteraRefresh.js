@@ -573,22 +573,26 @@ export function getRefreshStatus() {
   };
 }
 
-// Backfill qualitative descriptions for active assets missing Yahoo profile
+// Backfill qualitative descriptions for active stocks missing Yahoo profile (ETFs/crypto do not expose Yahoo assetProfile)
 export async function backfillYahooAssetProfiles() {
   try {
     const pending = db.prepare(`
-      SELECT a.id, l.ticker
+      SELECT a.id, a.asset_class, a.isin, l.ticker, l.exchange, l.currency, l.provider_symbol
       FROM cartera_assets a
       JOIN cartera_listings l ON l.asset_id = a.id AND l.is_primary = 1
-      WHERE a.is_active = 1 AND a.description_yahoo IS NULL
+      WHERE a.is_active = 1
+        AND a.asset_class = 'stock'
+        AND a.description_yahoo IS NULL
     `).all();
 
     if (pending.length === 0) return 0;
 
     let updatedCount = 0;
     for (const item of pending) {
+      const yahooSym = resolveYahooSymbol(item);
+      if (!yahooSym) continue;
       try {
-        const profile = await getYahooAssetProfile(item.ticker);
+        const profile = await getYahooAssetProfile(yahooSym);
         if (profile?.description && typeof profile.description === 'string' && profile.description.trim()) {
           const desc = profile.description.trim();
           const sectorVal = profile.sector && typeof profile.sector === 'string' ? profile.sector.trim() : null;
@@ -605,7 +609,7 @@ export async function backfillYahooAssetProfiles() {
           updatedCount++;
         }
       } catch (err) {
-        console.warn(`[backfillYahoo] No se pudo obtener perfil para ${item.ticker}:`, err?.message);
+        console.warn(`[backfillYahoo] No se pudo obtener perfil para ${yahooSym}:`, err?.message);
       }
     }
     return updatedCount;
