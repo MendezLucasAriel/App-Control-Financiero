@@ -2,7 +2,10 @@ import { db } from '../db.js';
 import { toBase } from './fx.js';
 import { todayISO, isValidDate } from '../utils/validation.js';
 
-export const TRADE_RANGE_KEYS = ['1s', '2s', 'MTD', '1m', '3m', '6m', 'YTD', '1a', 'Todo'];
+export const TRADE_RANGE_KEYS = [
+  '1s', '2s', 'MTD', '1m', '3m', '6m', 'YTD', '1a',
+  '2a', '3a', '5a', '7a', '10a', 'DTD', 'Todo'
+];
 
 function pad2(n) {
   return String(n).padStart(2, '0');
@@ -28,7 +31,7 @@ function subtractMonthsIso(isoDate, months) {
   return formatIsoDate(dt.getUTCFullYear(), dt.getUTCMonth() + 1, clampedDay);
 }
 
-// Resolves one of the 9 IBKR ranges ('1s' | '2s' | 'MTD' | '1m' | '3m' | '6m' | 'YTD' | '1a' | 'Todo')
+// Resolves one of the 15 extended ranges ('1s'..'1a', '2a'..'10a', 'DTD', 'Todo')
 // into { key, from, to }. Explicit valid customFrom/customTo override computed bounds.
 export function resolveDateRange(rangeKey = 'Todo', today = todayISO(), customFrom = null, customTo = null) {
   const key = TRADE_RANGE_KEYS.includes(rangeKey) ? rangeKey : 'Todo';
@@ -63,6 +66,24 @@ export function resolveDateRange(rangeKey = 'Todo', today = todayISO(), customFr
       break;
     case '1a':
       from = subtractMonthsIso(to, 12);
+      break;
+    case '2a':
+      from = subtractMonthsIso(to, 24);
+      break;
+    case '3a':
+      from = subtractMonthsIso(to, 36);
+      break;
+    case '5a':
+      from = subtractMonthsIso(to, 60);
+      break;
+    case '7a':
+      from = subtractMonthsIso(to, 84);
+      break;
+    case '10a':
+      from = subtractMonthsIso(to, 120);
+      break;
+    case 'DTD':
+      from = formatIsoDate(Math.floor(y / 10) * 10, 1, 1);
       break;
     case 'Todo':
     default:

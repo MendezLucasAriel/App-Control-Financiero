@@ -306,6 +306,20 @@ test('GET /api/cartera/portfolio/performance: serie TWR diaria, benchmark, granu
     assert.equal(weeklyRes.status, 200);
     assert.equal(weeklyRes.data.data.effective_granularity, 'weekly');
     close(weeklyRes.data.data.metrics.twr_pct, data.metrics.twr_pct);
+
+    // Drawdown payload, peak_mode, min_dd_pct and extended range DTD
+    assert.ok(data.drawdown, 'Response must include drawdown object');
+    assert.equal(data.drawdown.peak_mode, 'window');
+    assert.equal(data.drawdown.min_dd_pct, 2);
+    assert.equal(typeof data.series[0].dd_pct, 'number');
+
+    const ddRes = await req('GET', '/cartera/portfolio/performance?base=USD&range=DTD&peak_mode=all_time&min_dd_pct=5&benchmark=SP500');
+    assert.equal(ddRes.status, 200);
+    assert.equal(ddRes.data.data.range, 'DTD');
+    assert.equal(ddRes.data.data.drawdown.peak_mode, 'all_time');
+    assert.equal(ddRes.data.data.drawdown.min_dd_pct, 5);
+    assert.ok(Array.isArray(ddRes.data.data.drawdown.episodes));
+    assert.equal(typeof ddRes.data.data.drawdown.kpis.pct_days_underwater, 'number');
   } finally {
     if (tradeId) {
       try { await req('DELETE', `/cartera/trades/${tradeId}`); } catch {}

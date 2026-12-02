@@ -13,6 +13,7 @@ import {
 } from './marketData/yahooFinance.js';
 
 export const GRANULARITY_MODES = ['auto', 'daily', 'weekly', 'monthly'];
+export const PEAK_MODES = ['window', 'all_time'];
 
 export const PERFORMANCE_BENCHMARKS = [
   { id: 'NONE', label: 'Sin benchmark', symbol: null },
@@ -36,6 +37,20 @@ export function resolveBenchmark(id = 'SP500') {
 export function resolveGranularity(mode = 'auto') {
   const clean = String(mode || 'auto').trim().toLowerCase();
   return GRANULARITY_MODES.includes(clean) ? clean : 'auto';
+}
+
+export function resolvePeakMode(mode = 'window') {
+  const clean = String(mode || 'window').trim().toLowerCase();
+  return PEAK_MODES.includes(clean) ? clean : 'window';
+}
+
+function diffCalendarDays(fromIso, toIso) {
+  if (!fromIso || !toIso) return 0;
+  const [y1, m1, d1] = fromIso.split('-').map(Number);
+  const [y2, m2, d2] = toIso.split('-').map(Number);
+  const t1 = Date.UTC(y1, m1 - 1, d1);
+  const t2 = Date.UTC(y2, m2 - 1, d2);
+  return Math.round((t2 - t1) / 86400000);
 }
 
 function pad2(n) {
@@ -88,10 +103,11 @@ function isoWeekKey(isoDate) {
 }
 
 // Downsamples a pre-computed daily performance series without ever altering daily TWR math.
-export function downsamplePerformanceSeries(dailyPoints, granularity = 'auto', range = 'Todo') {
+// Preserves the minimum (worst floor) of dd_pct and bench_dd_pct inside each weekly/monthly bucket.
+export function downsamplePerformanceSeries(dailyPoints, granularity = 'auto', _range = 'Todo') {
   const requested = resolveGranularity(granularity);
   const effective = requested === 'auto'
-    ? (range === 'Todo' && dailyPoints.length > 400 ? 'weekly' : 'daily')
+    ? (Array.isArray(dailyPoints) && dailyPoints.length > 400 ? 'weekly' : 'daily')
     : requested;
 
   if (!Array.isArray(dailyPoints) || dailyPoints.length === 0) {
@@ -105,12 +121,37 @@ export function downsamplePerformanceSeries(dailyPoints, granularity = 'auto', r
     ? (d) => d.slice(0, 7)
     : isoWeekKey;
 
-  const bucketLast = new Map();
+  const buckets = new Map();
   for (const pt of dailyPoints) {
-    bucketLast.set(keyFn(pt.date), pt);
+    const key = keyFn(pt.date);
+    const existing = buckets.get(key);
+    if (!existing) {
+      buckets.set(key, {
+        last: pt,
+        minDd: typeof pt.dd_pct === 'number' ? pt.dd_pct : null,
+        minBenchDd: typeof pt.bench_dd_pct === 'number' ? pt.bench_dd_pct : null
+      });
+    } else {
+      existing.last = pt;
+      if (typeof pt.dd_pct === 'number') {
+        existing.minDd = existing.minDd === null ? pt.dd_pct : Math.min(existing.minDd, pt.dd_pct);
+      }
+      if (typeof pt.bench_dd_pct === 'number') {
+        existing.minBenchDd = existing.minBenchDd === null ? pt.bench_dd_pct : Math.min(existing.minBenchDd, pt.bench_dd_pct);
+      }
+    }
   }
 
-  const sampled = [...bucketLast.values()];
+  const sampled = [...buckets.values()].map((b) => {
+    const hasDdOverride = b.minDd !== null && 'dd_pct' in b.last && b.minDd !== b.last.dd_pct;
+    const hasBenchOverride = b.minBenchDd !== null && 'bench_dd_pct' in b.last && b.minBenchDd !== b.last.bench_dd_pct;
+    if (!hasDdOverride && !hasBenchOverride) return b.last;
+    const pt = { ...b.last };
+    if (hasDdOverride) pt.dd_pct = b.minDd;
+    if (hasBenchOverride) pt.bench_dd_pct = b.minBenchDd;
+    return pt;
+  });
+
   const firstPt = dailyPoints[0];
   const lastPt = dailyPoints[dailyPoints.length - 1];
 
@@ -122,6 +163,178 @@ export function downsamplePerformanceSeries(dailyPoints, granularity = 'auto', r
   }
 
   return { effective_granularity: effective, points: sampled };
+}
+
+/**
+ * Pure drawdown KPIs & episode detector.
+ * MUST always run on the full daily rebased series BEFORE downsampling.
+ */
+export function computeDrawdowns(dailyPoints, { minThresholdPct = 2, benchCloseByDate = null } = {}) {
+  const threshold = Number.isFinite(Number(minThresholdPct))
+    ? Math.max(0, Math.min(50, Number(minThresholdPct)))
+    : 2;
+
+  if (!Array.isArray(dailyPoints) || dailyPoints.length === 0) {
+    return {
+      kpis: {
+        current_dd_pct: null,
+        current_days_since_peak: 0,
+        current_peak_date: null,
+        max_dd_pct: null,
+        max_dd_date: null,
+        bench_max_dd_pct: null,
+        longest_underwater_days: 0,
+        longest_underwater_status: null,
+        longest_underwater_peak_date: null,
+        longest_underwater_end_date: null,
+        pct_days_underwater: 0,
+        avg_recovery_days: null,
+        episode_count: 0
+      },
+      episodes: []
+    };
+  }
+
+  // Build benchmark lookup from explicit map and/or dailyPoints
+  const pointBenchClose = new Map();
+  const pointBenchPct = new Map();
+  for (const pt of dailyPoints) {
+    if (typeof pt.benchmark_close === 'number' && pt.benchmark_close > 0) {
+      pointBenchClose.set(pt.date, pt.benchmark_close);
+    }
+    if (typeof pt.benchmark_pct === 'number') {
+      pointBenchPct.set(pt.date, pt.benchmark_pct);
+    }
+  }
+
+  const computeBenchmarkWindowReturn = (peakDate, troughDate) => {
+    const pClose = benchCloseByDate?.get(peakDate) ?? pointBenchClose.get(peakDate) ?? null;
+    const tClose = benchCloseByDate?.get(troughDate) ?? pointBenchClose.get(troughDate) ?? null;
+    if (pClose !== null && tClose !== null && pClose > 0) {
+      return Number((((tClose / pClose) - 1) * 100).toFixed(4));
+    }
+    const pPct = pointBenchPct.get(peakDate);
+    const tPct = pointBenchPct.get(troughDate);
+    if (pPct !== undefined && tPct !== undefined) {
+      const denom = 1 + (pPct / 100);
+      if (denom > 0) {
+        return Number(((((1 + (tPct / 100)) / denom) - 1) * 100).toFixed(4));
+      }
+    }
+    return null;
+  };
+
+  let maxDdPct = 0;
+  let maxDdDate = null;
+  let benchMaxDdPct = null;
+  let underwaterDayCount = 0;
+
+  const allEpisodes = [];
+  let current = null;
+
+  for (let i = 0; i < dailyPoints.length; i++) {
+    const pt = dailyPoints[i];
+    const dd = typeof pt.dd_pct === 'number' ? pt.dd_pct : 0;
+
+    if (dd < maxDdPct) {
+      maxDdPct = dd;
+      maxDdDate = pt.date;
+    }
+    if (typeof pt.bench_dd_pct === 'number') {
+      benchMaxDdPct = benchMaxDdPct === null ? pt.bench_dd_pct : Math.min(benchMaxDdPct, pt.bench_dd_pct);
+    }
+
+    const isUnderwater = dd < -0.001;
+    if (isUnderwater) {
+      underwaterDayCount += 1;
+      if (!current) {
+        const prevDate = i > 0 ? dailyPoints[i - 1].date : pt.date;
+        current = {
+          peak_date: pt.peak_date || prevDate,
+          trough_date: pt.date,
+          max_dd_pct: dd
+        };
+      } else if (dd < current.max_dd_pct) {
+        current.max_dd_pct = dd;
+        current.trough_date = pt.date;
+      }
+    } else if (current) {
+      allEpisodes.push({
+        peak_date: current.peak_date,
+        trough_date: current.trough_date,
+        recovery_date: pt.date,
+        max_dd_pct: Number(current.max_dd_pct.toFixed(4)),
+        benchmark_dd_pct: computeBenchmarkWindowReturn(current.peak_date, current.trough_date),
+        days_to_trough: Math.max(1, diffCalendarDays(current.peak_date, current.trough_date)),
+        days_underwater: Math.max(1, diffCalendarDays(current.peak_date, pt.date)),
+        status: 'recovered'
+      });
+      current = null;
+    }
+  }
+
+  const lastPt = dailyPoints[dailyPoints.length - 1];
+  if (current) {
+    allEpisodes.push({
+      peak_date: current.peak_date,
+      trough_date: current.trough_date,
+      recovery_date: null,
+      max_dd_pct: Number(current.max_dd_pct.toFixed(4)),
+      benchmark_dd_pct: computeBenchmarkWindowReturn(current.peak_date, current.trough_date),
+      days_to_trough: Math.max(1, diffCalendarDays(current.peak_date, current.trough_date)),
+      days_underwater: Math.max(1, diffCalendarDays(current.peak_date, lastPt.date)),
+      status: 'ongoing'
+    });
+  }
+
+  // Longest underwater episode across all episodes in window
+  let longest = null;
+  for (const ep of allEpisodes) {
+    if (!longest || ep.days_underwater > longest.days_underwater) {
+      longest = ep;
+    }
+  }
+
+  // Filter episodes by threshold and sort worst (most negative) first
+  const filteredEpisodes = allEpisodes
+    .filter((ep) => Math.abs(ep.max_dd_pct) >= threshold)
+    .sort((a, b) => (
+      a.max_dd_pct - b.max_dd_pct ||
+      b.days_underwater - a.days_underwater ||
+      a.peak_date.localeCompare(b.peak_date)
+    ));
+
+  const recoveredFiltered = filteredEpisodes.filter((ep) => ep.status === 'recovered');
+  const avgRecoveryDays = recoveredFiltered.length > 0
+    ? Number((recoveredFiltered.reduce((sum, ep) => sum + ep.days_underwater, 0) / recoveredFiltered.length).toFixed(1))
+    : null;
+
+  const currentDdPct = typeof lastPt.dd_pct === 'number' ? Number(lastPt.dd_pct.toFixed(4)) : 0;
+  const currentPeakDate = lastPt.peak_date || lastPt.date;
+  const currentDaysSincePeak = currentDdPct < -0.001
+    ? (typeof lastPt.days_since_peak === 'number'
+      ? Math.max(1, lastPt.days_since_peak)
+      : Math.max(1, diffCalendarDays(currentPeakDate, lastPt.date)))
+    : 0;
+
+  return {
+    kpis: {
+      current_dd_pct: currentDdPct,
+      current_days_since_peak: currentDaysSincePeak,
+      current_peak_date: currentPeakDate,
+      max_dd_pct: Number(maxDdPct.toFixed(4)),
+      max_dd_date: maxDdPct < -0.001 ? maxDdDate : null,
+      bench_max_dd_pct: benchMaxDdPct === null ? null : Number(benchMaxDdPct.toFixed(4)),
+      longest_underwater_days: longest ? longest.days_underwater : 0,
+      longest_underwater_status: longest ? longest.status : null,
+      longest_underwater_peak_date: longest ? longest.peak_date : null,
+      longest_underwater_end_date: longest ? (longest.recovery_date || lastPt.date) : null,
+      pct_days_underwater: Number(((underwaterDayCount / dailyPoints.length) * 100).toFixed(1)),
+      avg_recovery_days: avgRecoveryDays,
+      episode_count: filteredEpisodes.length
+    },
+    episodes: filteredEpisodes
+  };
 }
 
 // Binary search for latest item with item.date <= targetDate in an ascending sorted array.
@@ -173,10 +386,16 @@ export function buildDailyPerformanceSeries({
   usdtRate = 1,
   range = '1a',
   granularity = 'auto',
+  peakMode = 'window',
+  minDdPct = 2,
   today = todayISO()
 }) {
   const validRange = TRADE_RANGE_KEYS.includes(range) ? range : '1a';
   const requestedGranularity = resolveGranularity(granularity);
+  const effectivePeakMode = resolvePeakMode(peakMode);
+  const effectiveMinDdPct = Number.isFinite(Number(minDdPct))
+    ? Math.max(0, Math.min(50, Number(minDdPct)))
+    : 2;
   const brokerSet = new Set((brokerAccountIds || []).map(Number));
 
   // Filter events up to today
@@ -202,6 +421,7 @@ export function buildDailyPerformanceSeries({
 
   if (!simStart) {
     const emptyDown = downsamplePerformanceSeries([], requestedGranularity, validRange);
+    const emptyDd = computeDrawdowns([], { minThresholdPct: effectiveMinDdPct });
     return {
       range: validRange,
       from: null,
@@ -219,6 +439,12 @@ export function buildDailyPerformanceSeries({
         net_flows_range: 0,
         point_count: 0,
         daily_point_count: 0
+      },
+      drawdown: {
+        peak_mode: effectivePeakMode,
+        min_dd_pct: effectiveMinDdPct,
+        kpis: emptyDd.kpis,
+        episodes: emptyDd.episodes
       },
       coverage: {
         coverage_pct: 100,
@@ -496,6 +722,45 @@ export function buildDailyPerformanceSeries({
     baseBenchClose = firstBench ? firstBench.benchmark_close : null;
   }
 
+  // Initialize running peak for drawdown ('window' vs 'all_time')
+  let runningPeak = sliced.length > 0 ? sliced[0].cum_index : 1;
+  let runningPeakDate = sliced.length > 0 ? sliced[0].date : null;
+  let benchPeak = null;
+
+  if (sliced.length > 0) {
+    if (effectivePeakMode === 'all_time' && viewStartIdx >= 0) {
+      runningPeak = -Infinity;
+      for (let i = 0; i <= viewStartIdx; i++) {
+        const rec = dailyRecords[i];
+        if (rec.cum_index > runningPeak) {
+          runningPeak = rec.cum_index;
+          runningPeakDate = rec.date;
+        }
+        if (rec.benchmark_close !== null && rec.benchmark_close > 0) {
+          if (benchPeak === null || rec.benchmark_close > benchPeak) {
+            benchPeak = rec.benchmark_close;
+          }
+        }
+      }
+      if (!Number.isFinite(runningPeak) || runningPeak <= 0) {
+        runningPeak = sliced[0].cum_index;
+        runningPeakDate = sliced[0].date;
+      }
+    } else {
+      benchPeak = (sliced[0].benchmark_close !== null && sliced[0].benchmark_close > 0)
+        ? sliced[0].benchmark_close
+        : null;
+    }
+  }
+
+  // Benchmark close lookup across all history (needed for all_time peak_date -> trough_date return)
+  const benchCloseByDate = new Map();
+  for (const rec of dailyRecords) {
+    if (rec.benchmark_close !== null && rec.benchmark_close > 0) {
+      benchCloseByDate.set(rec.date, rec.benchmark_close);
+    }
+  }
+
   let netFlowsRange = 0;
   const rebasedDaily = sliced.map((r) => {
     netFlowsRange += r.cash_flow || 0;
@@ -503,6 +768,27 @@ export function buildDailyPerformanceSeries({
     const benchPct = (baseBenchClose && r.benchmark_close !== null)
       ? ((r.benchmark_close / baseBenchClose) - 1) * 100
       : null;
+
+    if (r.cum_index >= runningPeak) {
+      runningPeak = r.cum_index;
+      runningPeakDate = r.date;
+    }
+    const rawDd = runningPeak > 0 ? ((r.cum_index / runningPeak) - 1) * 100 : 0;
+    const ddPct = rawDd > -0.0001 ? 0 : Number(rawDd.toFixed(4));
+    if (ddPct === 0) {
+      runningPeakDate = r.date;
+    }
+
+    let benchDdPct = null;
+    if (r.benchmark_close !== null && r.benchmark_close > 0) {
+      if (benchPeak === null || r.benchmark_close >= benchPeak) {
+        benchPeak = r.benchmark_close;
+      }
+      const rawBenchDd = ((r.benchmark_close / benchPeak) - 1) * 100;
+      benchDdPct = rawBenchDd > -0.0001 ? 0 : Number(rawBenchDd.toFixed(4));
+    }
+
+    const daysSincePeak = ddPct === 0 ? 0 : Math.max(0, diffCalendarDays(runningPeakDate, r.date));
 
     return {
       date: r.date,
@@ -512,8 +798,18 @@ export function buildDailyPerformanceSeries({
       cash_value: r.cash_value,
       cash_flow: r.cash_flow,
       twr_pct: Number(twrPct.toFixed(4)),
-      benchmark_pct: benchPct === null ? null : Number(benchPct.toFixed(4))
+      benchmark_pct: benchPct === null ? null : Number(benchPct.toFixed(4)),
+      dd_pct: ddPct,
+      bench_dd_pct: benchDdPct,
+      peak_date: runningPeakDate,
+      days_since_peak: daysSincePeak
     };
+  });
+
+  // Always compute drawdowns on full daily resolution BEFORE downsampling
+  const ddResult = computeDrawdowns(rebasedDaily, {
+    minThresholdPct: effectiveMinDdPct,
+    benchCloseByDate
   });
 
   const downsampled = downsamplePerformanceSeries(rebasedDaily, requestedGranularity, validRange);
@@ -561,6 +857,12 @@ export function buildDailyPerformanceSeries({
       point_count: downsampled.points.length,
       daily_point_count: rebasedDaily.length
     },
+    drawdown: {
+      peak_mode: effectivePeakMode,
+      min_dd_pct: effectiveMinDdPct,
+      kpis: ddResult.kpis,
+      episodes: ddResult.episodes
+    },
     coverage: {
       coverage_pct: coveragePct,
       fallback_tickers: [...fallbackTickersSet].sort(),
@@ -581,6 +883,8 @@ export function loadPortfolioPerformance({
   benchmarkId = 'SP500',
   accountId = null,
   categoryId = null,
+  peakMode = 'window',
+  minDdPct = 2,
   today = todayISO()
 } = {}) {
   const benchmark = resolveBenchmark(benchmarkId);
@@ -731,6 +1035,8 @@ export function loadPortfolioPerformance({
     usdtRate,
     range,
     granularity,
+    peakMode,
+    minDdPct,
     today
   });
 

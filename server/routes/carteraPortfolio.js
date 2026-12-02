@@ -181,7 +181,7 @@ router.get('/snapshot', (req, res) => {
   }
 });
 
-// GET /api/cartera/portfolio/performance?base=USD|ARS&range=1s|2s|MTD|1m|3m|6m|YTD|1a|Todo&granularity=auto|daily|weekly|monthly&benchmark=SP500&account_id=&category_id=
+// GET /api/cartera/portfolio/performance?base=USD|ARS&range=1s..1a|2a..10a|DTD|Todo&granularity=auto|daily|weekly|monthly&benchmark=SP500&account_id=&category_id=&peak_mode=window|all_time&min_dd_pct=2
 router.get('/performance', (req, res) => {
   try {
     const base = req.query.base === 'ARS' ? 'ARS' : 'USD';
@@ -189,6 +189,11 @@ router.get('/performance', (req, res) => {
     const range = req.query.range || '1a';
     const granularity = req.query.granularity || 'auto';
     const benchmarkId = req.query.benchmark || 'SP500';
+    const peakMode = req.query.peak_mode || 'window';
+    const rawMinDd = req.query.min_dd_pct;
+    const minDdPct = rawMinDd !== undefined && rawMinDd !== '' && Number.isFinite(Number(rawMinDd))
+      ? Math.max(0, Math.min(50, Number(rawMinDd)))
+      : 2;
     const accountId = req.query.account_id !== undefined && req.query.account_id !== ''
       ? Number(req.query.account_id)
       : null;
@@ -207,7 +212,9 @@ router.get('/performance', (req, res) => {
       granularity,
       benchmarkId,
       accountId,
-      categoryId
+      categoryId,
+      peakMode,
+      minDdPct
     });
 
     // Available filter options (active brokers + strategic blocks/sub-blocks)

@@ -4,6 +4,7 @@ import { db, initDatabase } from '../db.js';
 import { getMarketDb, upsertMarketPriceHistory, getMarketPriceHistory, getLatestHistoryMeta } from '../marketDb.js';
 import {
   buildDailyPerformanceSeries,
+  computeDrawdowns,
   downsamplePerformanceSeries,
   generateDailyDates,
   syncPerformanceHistory,
@@ -334,4 +335,136 @@ test('market_price_history y syncPerformanceHistory: aislado en market_fundament
 
   // Cleanup
   mdb.prepare('DELETE FROM market_price_history WHERE symbol IN (?, ?)').run(sym, benchSym);
+});
+
+test('computeDrawdowns: episodios recuperados y en curso, orden por severidad, umbral y benchmark_dd_pct positivo/negativo', () => {
+  const daily = [
+    { date: '2026-01-01', dd_pct: 0, bench_dd_pct: 0, peak_date: '2026-01-01', days_since_peak: 0, benchmark_close: 100 },
+    // Episode 1: small -1.5% dip (filtered out when minThresholdPct = 2)
+    { date: '2026-01-02', dd_pct: -1.5, bench_dd_pct: -1, peak_date: '2026-01-01', days_since_peak: 1, benchmark_close: 99 },
+    { date: '2026-01-03', dd_pct: 0, bench_dd_pct: 0, peak_date: '2026-01-03', days_since_peak: 0, benchmark_close: 100 },
+    // Episode 2: -10% drop while benchmark RISES +4% (positive benchmark_dd_pct!) -> recovers on Jan 07
+    { date: '2026-01-04', dd_pct: -5, bench_dd_pct: 0, peak_date: '2026-01-03', days_since_peak: 1, benchmark_close: 102 },
+    { date: '2026-01-05', dd_pct: -10, bench_dd_pct: 0, peak_date: '2026-01-03', days_since_peak: 2, benchmark_close: 104 },
+    { date: '2026-01-06', dd_pct: -3, bench_dd_pct: -0.9615, peak_date: '2026-01-03', days_since_peak: 3, benchmark_close: 103 },
+    { date: '2026-01-07', dd_pct: 0, bench_dd_pct: 0, peak_date: '2026-01-07', days_since_peak: 0, benchmark_close: 105 },
+    // Episode 3: ongoing -15% drop while benchmark drops -4.7619% (105 -> 100)
+    { date: '2026-01-08', dd_pct: -8, bench_dd_pct: -2.8571, peak_date: '2026-01-07', days_since_peak: 1, benchmark_close: 102 },
+    { date: '2026-01-09', dd_pct: -15, bench_dd_pct: -4.7619, peak_date: '2026-01-07', days_since_peak: 2, benchmark_close: 100 },
+    { date: '2026-01-12', dd_pct: -12, bench_dd_pct: -3.8095, peak_date: '2026-01-07', days_since_peak: 5, benchmark_close: 101 }
+  ];
+
+  const res = computeDrawdowns(daily, { minThresholdPct: 2 });
+  assert.equal(res.episodes.length, 2, 'Episodio de -1.5% debe quedar filtrado con umbral 2%');
+  assert.equal(res.kpis.episode_count, 2);
+
+  // Worst first: Episode 3 (-15%, ongoing) then Episode 2 (-10%, recovered)
+  const [ep1, ep2] = res.episodes;
+  assert.equal(ep1.status, 'ongoing');
+  assert.equal(ep1.peak_date, '2026-01-07');
+  assert.equal(ep1.trough_date, '2026-01-09');
+  assert.equal(ep1.recovery_date, null);
+  assert.equal(ep1.max_dd_pct, -15);
+  close(ep1.benchmark_dd_pct, ((100 / 105) - 1) * 100, 0.01);
+  assert.equal(ep1.days_to_trough, 2);
+  assert.equal(ep1.days_underwater, 5);
+
+  assert.equal(ep2.status, 'recovered');
+  assert.equal(ep2.peak_date, '2026-01-03');
+  assert.equal(ep2.trough_date, '2026-01-05');
+  assert.equal(ep2.recovery_date, '2026-01-07');
+  assert.equal(ep2.max_dd_pct, -10);
+  close(ep2.benchmark_dd_pct, 4.0, 0.01); // Benchmark rose +4% while portfolio fell -10%
+  assert.equal(ep2.days_to_trough, 2);
+  assert.equal(ep2.days_underwater, 4);
+
+  // KPIs
+  assert.equal(res.kpis.current_dd_pct, -12);
+  assert.equal(res.kpis.current_days_since_peak, 5);
+  assert.equal(res.kpis.current_peak_date, '2026-01-07');
+  assert.equal(res.kpis.max_dd_pct, -15);
+  assert.equal(res.kpis.max_dd_date, '2026-01-09');
+  close(res.kpis.bench_max_dd_pct, -4.7619, 0.01);
+  assert.equal(res.kpis.longest_underwater_days, 5);
+  assert.equal(res.kpis.longest_underwater_status, 'ongoing');
+  assert.equal(res.kpis.pct_days_underwater, 70); // 7 of 10 days underwater
+  assert.equal(res.kpis.avg_recovery_days, 4); // Only ep2 recovered (4 days)
+});
+
+test('buildDailyPerformanceSeries: retiros externos no generan drawdown falso, peak_mode window vs all_time y downsampling preserva pisos', () => {
+  // Timeline:
+  // 2026-01-01: Buy 10 AAPL @ $100 with $1,500 opening cash ($1,000 AAPL + $500 cash = $1,500)
+  // 2026-01-10: AAPL rises to $150 -> Portfolio = $2,000 (ATH peak, cum_index = 1.3333)
+  // 2026-01-15: User withdraws $400 cash -> Value drops from $2,000 to $1,600, AAPL still $150 -> dd_pct MUST stay 0%!
+  // 2026-02-01: AAPL falls to $120 -> Portfolio = $1,200 + $100 = $1,300 (underwater vs Jan 10 ATH)
+  // 2026-02-15: AAPL at $120 (within 1s window: 2026-02-08..2026-02-15)
+  const priceHistory = new Map([
+    ['AAPL', [
+      { date: '2026-01-01', close: 100, currency: 'USD' },
+      { date: '2026-01-10', close: 150, currency: 'USD' },
+      { date: '2026-01-15', close: 150, currency: 'USD' },
+      { date: '2026-02-01', close: 120, currency: 'USD' },
+      { date: '2026-02-15', close: 120, currency: 'USD' }
+    ]]
+  ]);
+  const bench = [
+    { date: '2026-01-01', close: 5000 },
+    { date: '2026-01-10', close: 5500 },
+    { date: '2026-02-01', close: 5200 },
+    { date: '2026-02-15', close: 5300 }
+  ];
+
+  const baseArgs = {
+    trades: [
+      { id: 1, listing_id: 10, account_id: 1, trade_type: 'buy', quantity: '10', price: 100, fee: 0, date: '2026-01-01', currency: 'USD', ticker: 'AAPL', yahoo_symbol: 'AAPL' }
+    ],
+    brokerMovements: [
+      { id: 1, account_id: 1, currency: 'USD', amount: 1500, kind: 'opening', date: '2026-01-01' },
+      { id: 2, account_id: 1, currency: 'USD', amount: -1000, kind: 'trade', date: '2026-01-01' },
+      { id: 3, account_id: 1, currency: 'USD', amount: -400, kind: 'transfer_out', counterpart_account_id: 99, counterpart_account_type: 'bank', date: '2026-01-15' }
+    ],
+    brokerAccountIds: [1],
+    priceHistoryBySymbol: priceHistory,
+    benchmarkPoints: bench,
+    base: 'USD',
+    granularity: 'daily',
+    today: '2026-02-15'
+  };
+
+  // 1. Full window: withdrawal on Jan 15 must NOT create a drawdown!
+  const full = buildDailyPerformanceSeries({ ...baseArgs, range: 'Todo', peakMode: 'window' });
+  const jan15 = full.series.find((p) => p.date === '2026-01-15');
+  assert.equal(jan15.value, 1600);
+  assert.equal(jan15.dd_pct, 0, 'Retiro externo de cash no debe generar drawdown falso');
+
+  // 2. Short range '1s' (Feb 08..Feb 15) where price is flat at $120:
+  // - peak_mode='window': dd_pct stays 0%
+  // - peak_mode='all_time': still underwater vs Jan 10 peak!
+  const win1s = buildDailyPerformanceSeries({ ...baseArgs, range: '1s', peakMode: 'window' });
+  assert.equal(win1s.drawdown.peak_mode, 'window');
+  assert.equal(win1s.drawdown.kpis.current_dd_pct, 0);
+
+  const ath1s = buildDailyPerformanceSeries({ ...baseArgs, range: '1s', peakMode: 'all_time' });
+  assert.equal(ath1s.drawdown.peak_mode, 'all_time');
+  assert.ok(ath1s.drawdown.kpis.current_dd_pct < -15, `Expected deep underwater in all_time, got ${ath1s.drawdown.kpis.current_dd_pct}`);
+  assert.equal(ath1s.drawdown.episodes.length, 1);
+  assert.equal(ath1s.drawdown.episodes[0].peak_date, '2026-01-10'); // Jan 10 ATH before window
+  assert.equal(ath1s.drawdown.episodes[0].status, 'ongoing');
+
+  // 3. Downsampling floor preservation (weekly & monthly) + auto > 400 days on '2a'
+  const dates = generateDailyDates('2024-01-01', '2025-06-15');
+  const synth = dates.map((d, i) => ({
+    date: d,
+    value: 1000,
+    twr_pct: 0,
+    benchmark_pct: 0,
+    dd_pct: d === '2024-06-05' ? -22.5 : -2.0, // Mid-week trough!
+    bench_dd_pct: d === '2024-06-05' ? -11.2 : -1.0
+  }));
+  const auto2a = downsamplePerformanceSeries(synth, 'auto', '2a');
+  assert.equal(auto2a.effective_granularity, 'weekly', 'Auto debe pasar a weekly en 2a cuando > 400 días');
+  const minSampledDd = Math.min(...auto2a.points.map((p) => p.dd_pct));
+  const minSampledBenchDd = Math.min(...auto2a.points.map((p) => p.bench_dd_pct));
+  assert.equal(minSampledDd, -22.5, 'Downsampling weekly debe preservar el piso exacto dd_pct');
+  assert.equal(minSampledBenchDd, -11.2, 'Downsampling weekly debe preservar el piso exacto bench_dd_pct');
 });

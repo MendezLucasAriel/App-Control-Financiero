@@ -1,12 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  TRADE_RANGE_KEYS,
   resolveDateRange,
   computeExternalCapitalFlows,
   computeCapitalOrigin
 } from './carteraCapital.js';
 
-test('resolveDateRange handles all 9 IBKR ranges accurately', () => {
+test('resolveDateRange handles all 15 extended ranges accurately', () => {
+  assert.equal(TRADE_RANGE_KEYS.length, 15);
   const today = '2026-05-15';
   assert.deepEqual(resolveDateRange('1s', today), { key: '1s', from: '2026-05-08', to: '2026-05-15' });
   assert.deepEqual(resolveDateRange('2s', today), { key: '2s', from: '2026-05-01', to: '2026-05-15' });
@@ -16,10 +18,18 @@ test('resolveDateRange handles all 9 IBKR ranges accurately', () => {
   assert.deepEqual(resolveDateRange('6m', today), { key: '6m', from: '2025-11-15', to: '2026-05-15' });
   assert.deepEqual(resolveDateRange('YTD', today), { key: 'YTD', from: '2026-01-01', to: '2026-05-15' });
   assert.deepEqual(resolveDateRange('1a', today), { key: '1a', from: '2025-05-15', to: '2026-05-15' });
+  assert.deepEqual(resolveDateRange('2a', today), { key: '2a', from: '2024-05-15', to: '2026-05-15' });
+  assert.deepEqual(resolveDateRange('3a', today), { key: '3a', from: '2023-05-15', to: '2026-05-15' });
+  assert.deepEqual(resolveDateRange('5a', today), { key: '5a', from: '2021-05-15', to: '2026-05-15' });
+  assert.deepEqual(resolveDateRange('7a', today), { key: '7a', from: '2019-05-15', to: '2026-05-15' });
+  assert.deepEqual(resolveDateRange('10a', today), { key: '10a', from: '2016-05-15', to: '2026-05-15' });
+  assert.deepEqual(resolveDateRange('DTD', today), { key: 'DTD', from: '2020-01-01', to: '2026-05-15' });
+  assert.deepEqual(resolveDateRange('DTD', '2031-03-10'), { key: 'DTD', from: '2030-01-01', to: '2031-03-10' });
   assert.deepEqual(resolveDateRange('Todo', today), { key: 'Todo', from: null, to: '2026-05-15' });
 
-  // End-of-month clamping (March 31 -> 1m -> Feb 28)
+  // End-of-month clamping (March 31 -> 1m -> Feb 28; Leap day Feb 29 -> 2a -> Feb 28)
   assert.equal(resolveDateRange('1m', '2026-03-31').from, '2026-02-28');
+  assert.equal(resolveDateRange('2a', '2024-02-29').from, '2022-02-28');
 });
 
 test('computeExternalCapitalFlows counts external flows, ignores internal broker transfers and subtracts third-party cost', () => {
