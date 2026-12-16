@@ -57,7 +57,7 @@ Control-Financiero-AntiGravity/
 │   └── .gitkeep                    # Mantiene la carpeta en Git
 ├── server/                         # Backend en Node.js (ES Modules, Express, SQLite nativo)
 │   ├── index.js                    # Punto de entrada Express, middlewares, estáticos y health check
-│   ├── db.js                       # Configuración de SQLite (node:sqlite DatabaseSync), esquemas y semillas
+│   ├── db.js                       # Configuración de SQLite (node:sqlite DatabaseSync), esquemas, semillas base y creación inicial única de cuenta Efectivo + mapeo en clean install
 │   ├── marketDb.js                 # Data Lake SQLite secundario: inicialización y acceso a raw_api_responses y cartera_api_queue
 │   ├── scripts/
 │   │   ├── run-tests.js            # Runner de tests que ejecuta npm test sobre base SQLite temporal aislada
@@ -76,8 +76,8 @@ Control-Financiero-AntiGravity/
 │   │   ├── analytics.test.js       # Tests unitarios de invariancia de gastos variables, integración de saldo líquido con cuentas y FX, y aislamiento de transacciones huérfanas
 │   │   ├── ai.js                   # Extracción de comprobantes mediante Google Gemini Vision
 │   │   ├── settings.js             # Parámetros del sistema, exportación y restauración de backup JSON
-│   │   ├── accounts.js             # CRUD de cuentas, ordenamiento personalizado (display_order), movimientos (ledger), transferencias, FX y patrimonio
-│   │   ├── accounts.test.js        # Tests unitarios de ordenamiento masivo (display_order) y API de cuentas
+│   │   ├── accounts.js             # CRUD de cuentas (con conteo de uso líquido usage_count), ordenamiento personalizado (display_order), movimientos (ledger), transferencias, FX y patrimonio
+│   │   ├── accounts.test.js        # Tests unitarios de ordenamiento masivo (display_order), usage_count, clean install de Efectivo y API de cuentas
 │   │   ├── investments.js          # Catálogo de activos, operaciones (trades), rentas (yields) y resumen de cartera
 │   │   ├── strategies.js           # CRUD de estrategias, asignaciones, comparación cartera real vs modelo, overlap y rebalanceo
 │   │   ├── creditCards.js          # CRUD de tarjetas de crédito, ciclos de facturación, consolidación de resúmenes y pagos
@@ -186,8 +186,8 @@ Control-Financiero-AntiGravity/
         │   ├── TransactionsView.jsx# Vista de movimientos con filtros avanzados (incl. notas de crédito), sub-filas desplegables de reintegros, búsqueda, comprobantes y badge de cuenta
         │   ├── AccountsView.jsx    # Hub integral de Cuentas, liquidez multimoneda (ARS/USD/USDT), operaciones (crear, transferir, convertir FX, ajustar, vincular medios de pago), modo de ordenamiento interactivo (drag-and-drop / flechas con actualización optimista) e historial integrado
         │   ├── AccountsHistory.jsx # Historial operativo de Cuentas con 3 pestañas (Conversiones FX con Dólar Promedio, Transferencias y Movimientos) y filtro por cuenta
-        │   ├── FixedExpensesView.jsx # Vista de gastos fijos bimonetaria (ARS/USD) con versionado temporal de montos y medios de pago, pago a 1 clic y override mensual
-        │   ├── InstallmentsView.jsx # Vista de compras en cuotas con barras de progreso y cálculo de meses
+        │   ├── FixedExpensesView.jsx # Vista de gastos fijos bimonetaria (ARS/USD) con versionado temporal de montos y medios de pago, medio por defecto dinámico según uso/cuentas, pago a 1 clic sin pérdida de scroll y override mensual
+        │   ├── InstallmentsView.jsx # Vista de compras en cuotas con filtro segmentado Activos/Finalizados/Todos, barras de progreso y cálculo de meses
         │   ├── CreditCardsView.jsx # Vista de tarjetas de crédito con tarjetero visual, ciclos y resúmenes
         │   ├── CategoryAnalyticsView.jsx # Vista dedicada de Distribución & Porcentajes con selector bimonetario ARS/USD y aislamiento estricto (Sunburst / Pie)
         │   ├── CategoriesManager.jsx # Gestión de categorías y creación de subdivisiones
@@ -195,14 +195,14 @@ Control-Financiero-AntiGravity/
         │   ├── PacingCard.jsx          # Widget de ritmo de gasto mensual (termómetro visual de días vs variables, proyección y semáforo)
         │   ├── RunwayCard.jsx              # Tarjeta de Runway de Emergencia (supervivencia, semáforo de salud y desendeudamiento progresivo)
         │   ├── SmartUploadModal.jsx # Modal para subir/pegar imágenes y escanear comprobantes con IA (con selector opcional de cuenta)
-        │   ├── QuickExpenseModal.jsx # Modal de carga manual rápida para gastos normales, ingresos, hormiga o reintegros/notas de crédito (vinculados o por categoría)
+        │   ├── QuickExpenseModal.jsx # Modal de carga manual rápida para gastos normales, ingresos, hormiga o reintegros/notas de crédito (con preselección automática de cuenta líquida más usada y sugerencias reales)
         │   ├── CreditCardModal.jsx # Modal de creación y edición de tarjetas de crédito
         │   ├── ImportModal.jsx     # Modal guiado paso a paso para importación de extractos bancarios CSV
         │   ├── SettingsView.jsx    # Vista completa de configuración con grupos temáticos en menú lateral y guardado global
         │   ├── common/             # Primitivas comunes y componentes reutilizables
         │   │   └── ui.jsx          # Primitivas comunes de UI (ModalShell, Field, WarningBox, ErrorBox, SegmentedControl, clases de botones e inputs)
         │   ├── accounts/           # Componentes desacoplados del módulo de Cuentas
-        │   │   ├── labels.js       # Constantes y etiquetas de cuentas, tipos de cuenta, cotizaciones y monedas
+        │   │   ├── labels.js       # Constantes, etiquetas de cuentas/tipos/cotizaciones/monedas y resolución dinámica de medio de pago por defecto y sugerencias
         │   │   ├── AccountCard.jsx # Tarjeta individual de cuenta con saldos multimoneda, desglose Total / Reservado / Disponible ante metas vinculadas, manija de arrastre y flechas de orden
         │   │   ├── AccountSelect.jsx # Selector opcional de cuenta para modales de carga de movimientos
         │   │   ├── NetWorthStrip.jsx # Franja resumen de patrimonio neto en el Dashboard
