@@ -12,7 +12,8 @@ import {
   CreditCard,
   AlertTriangle,
   ChevronDown,
-  Check
+  Check,
+  Loader2
 } from 'lucide-react';
 import { 
   fetchFixedExpenses, 
@@ -33,6 +34,8 @@ import { formatCurrency, formatMoney, formatMonthName, getTodayLocalDate, getCur
 export default function FixedExpensesView({ currentMonth, categories, refreshKey, onRefreshNeeded }) {
   const [fixedExpenses, setFixedExpenses] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
+  const [togglingIds, setTogglingIds] = useState({});
   const [, setError] = useState(null);
 
   // Available Accounts & Cards for payment method selection
@@ -72,13 +75,16 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
   const [newAccountId, setNewAccountId] = useState('');
   const [isCreating, setIsCreating] = useState(false);
 
-  const loadFixedExpenses = useCallback(async () => {
-    setLoading(true);
+  const loadFixedExpenses = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) {
+      setLoading(true);
+    }
     setError(null);
     try {
       const res = await fetchFixedExpenses(currentMonth);
       if (res.success) {
         setFixedExpenses(res.data || []);
+        setHasLoaded(true);
       } else {
         throw new Error(res.error || 'Error al cargar gastos fijos');
       }
@@ -105,7 +111,9 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
 
   // Handle Payment Status Toggle (1-click default payment)
   const handleTogglePayment = async (item) => {
+    if (togglingIds[item.id]) return;
     const newStatus = item.payment_status === 'paid' ? 'pending' : 'paid';
+    setTogglingIds((prev) => ({ ...prev, [item.id]: true }));
     try {
       if (item.is_installment) {
         await updateInstallmentPayment(item.real_installment_id, {
@@ -127,16 +135,24 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
           time: getCurrentLocalTime()
         });
       }
-      await loadFixedExpenses();
+      await loadFixedExpenses({ silent: true });
       if (onRefreshNeeded) onRefreshNeeded();
     } catch (err) {
       alert('Error al actualizar estado de pago: ' + err.message);
+    } finally {
+      setTogglingIds((prev) => {
+        const next = { ...prev };
+        delete next[item.id];
+        return next;
+      });
     }
   };
 
   // Handle Override Payment for this specific month only
   const handlePayWithOverride = async (item, overridePm, overrideAccId = null) => {
+    if (togglingIds[item.id]) return;
     setOpenOverrideMenuId(null);
+    setTogglingIds((prev) => ({ ...prev, [item.id]: true }));
     try {
       await updateFixedExpensePayment(item.id, {
         month: currentMonth,
@@ -147,10 +163,16 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
         date: getTodayLocalDate(),
         time: getCurrentLocalTime()
       });
-      await loadFixedExpenses();
+      await loadFixedExpenses({ silent: true });
       if (onRefreshNeeded) onRefreshNeeded();
     } catch (err) {
       alert('Error al registrar pago con medio alternativo: ' + err.message);
+    } finally {
+      setTogglingIds((prev) => {
+        const next = { ...prev };
+        delete next[item.id];
+        return next;
+      });
     }
   };
 
@@ -431,7 +453,7 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
           </span>
         </div>
 
-        {loading ? (
+        {loading && !hasLoaded ? (
           <div className="p-12 text-center text-slate-400 text-sm">Cargando gastos fijos...</div>
         ) : fixedExpenses.length === 0 ? (
           <div className="p-12 text-center">
@@ -453,6 +475,7 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
               const isPaid = item.payment_status === 'paid';
               const isOverdue = item.payment_status === 'overdue';
               const isMenuOpen = openOverrideMenuId === item.id;
+              const isToggling = Boolean(togglingIds[item.id]);
               const effectivePm = item.payment_method || item.default_payment_method || 'Mercado Pago';
 
               return (
@@ -466,6 +489,8 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
                   <div className="flex items-start gap-3">
                     <div className="relative flex items-center shrink-0">
                       <button
+                        type="button"
+                        disabled={isToggling}
                         onClick={() => handleTogglePayment(item)}
                         title={
                           isPaid 
@@ -474,7 +499,7 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
                               ? `Vencida: Marcar como pagado (con ${effectivePm})` 
                               : `Marcar como pagado (con ${effectivePm})`
                         }
-                        className={`p-2 rounded-xl border transition mt-0.5 ${
+                        className={`p-2 rounded-xl border transition mt-0.5 disabled:opacity-60 disabled:cursor-wait ${
                           isPaid 
                             ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30' 
                             : isOverdue
@@ -482,7 +507,9 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
                               : 'bg-slate-800 text-slate-400 border-slate-700 hover:text-emerald-400 hover:border-emerald-500/30'
                         }`}
                       >
-                        {isPaid ? (
+                        {isToggling ? (
+                          <Loader2 className="w-5 h-5 animate-spin" />
+                        ) : isPaid ? (
                           <CheckCircle2 className="w-5 h-5" />
                         ) : isOverdue ? (
                           <AlertTriangle className="w-5 h-5" />
@@ -495,9 +522,10 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
                         <div className="relative ml-1">
                           <button
                             type="button"
+                            disabled={isToggling}
                             onClick={() => setOpenOverrideMenuId(openOverrideMenuId === item.id ? null : item.id)}
                             title="Pagar solo este mes con otro medio..."
-                            className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition border border-transparent hover:border-slate-700"
+                            className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition border border-transparent hover:border-slate-700 disabled:opacity-50 disabled:cursor-wait"
                           >
                             <ChevronDown className="w-3.5 h-3.5" />
                           </button>
