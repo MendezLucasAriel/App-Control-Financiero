@@ -960,7 +960,24 @@ router.get('/', (req, res) => {
     const rows = db.prepare(query).all();
     const balancesMap = getAllBalances();
     const reservedMap = getAccountReservedMap();
-    const data = rows.map((r) => accountWithBalances(r, balancesMap, reservedMap));
+    const usageRows = db.prepare(`
+      SELECT t.account_id, COUNT(t.id) AS cnt
+      FROM transactions t
+      WHERE t.account_id IS NOT NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM credit_cards cc
+          WHERE LOWER(TRIM(cc.name)) = LOWER(TRIM(t.payment_method))
+        )
+      GROUP BY t.account_id
+    `).all();
+    const usageMap = {};
+    for (const u of usageRows) {
+      usageMap[u.account_id] = Number(u.cnt) || 0;
+    }
+    const data = rows.map((r) => ({
+      ...accountWithBalances(r, balancesMap, reservedMap),
+      usage_count: usageMap[r.id] || 0
+    }));
     res.json({ success: true, data });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });

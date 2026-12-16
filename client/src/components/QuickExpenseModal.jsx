@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { 
   X, 
   Check, 
@@ -9,9 +9,10 @@ import {
   TrendingUp,
   AlertTriangle, AlertCircle
 } from 'lucide-react';
-import { createTransaction, createSubdivision, fetchCreditCards, fetchTransactions } from '../services/api';
+import { createTransaction, createSubdivision, fetchAccounts, fetchCreditCards, fetchTransactions } from '../services/api';
 import { getTodayLocalDate, getCurrentLocalTime, formatMoney, formatDate } from '../utils/format';
 import AccountSelect from './accounts/AccountSelect';
+import { resolveDefaultPaymentMethod, buildPaymentMethodSuggestions } from './accounts/labels';
 
 export default function QuickExpenseModal({ 
   isOpen, 
@@ -28,7 +29,7 @@ export default function QuickExpenseModal({
   const [date, setDate] = useState(getTodayLocalDate);
   const [time, setTime] = useState(getCurrentLocalTime);
   const [description, setDescription] = useState('');
-  const [paymentMethod, setPaymentMethod] = useState('Mercado Pago');
+  const [paymentMethod, setPaymentMethod] = useState('Efectivo');
   const [accountId, setAccountId] = useState('');
   const [categoryId, setCategoryId] = useState('');
   const [subdivisionId, setSubdivisionId] = useState('');
@@ -48,18 +49,31 @@ export default function QuickExpenseModal({
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState(null);
+  const [availableAccounts, setAvailableAccounts] = useState([]);
   const [availableCards, setAvailableCards] = useState([]);
+  const userEditedPaymentMethodRef = useRef(false);
 
   useEffect(() => {
     if (isOpen) {
+      userEditedPaymentMethodRef.current = false;
+      let active = true;
+      fetchAccounts(false).then((res) => {
+        if (!active || !res.success) return;
+        const accs = res.data || [];
+        setAvailableAccounts(accs);
+        if (!userEditedPaymentMethodRef.current) {
+          setPaymentMethod(resolveDefaultPaymentMethod(accs));
+        }
+      }).catch(() => {});
       fetchCreditCards().then((res) => {
-        if (res.success) setAvailableCards(res.data || []);
+        if (active && res.success) setAvailableCards(res.data || []);
       }).catch(() => {});
       // eslint-disable-next-line react/set-state-in-effect -- reset form state each time the modal opens
       setMode(initialMode);
       setAmount('');
       setCurrency(initialMode === 'nota_credito' && initialParentTx?.currency ? initialParentTx.currency : 'ARS');
       setDescription(initialMode === 'nota_credito' && initialParentTx?.description ? `Reintegro ${initialParentTx.description}` : '');
+      setPaymentMethod(resolveDefaultPaymentMethod(availableAccounts));
       setAccountId('');
       setError(null);
       setIsAddingSub(false);
@@ -98,7 +112,12 @@ export default function QuickExpenseModal({
           }
         }
       }
+
+      return () => {
+        active = false;
+      };
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, initialMode, initialParentTx, categories]);
 
   useEffect(() => {
@@ -213,6 +232,11 @@ export default function QuickExpenseModal({
 
   const currentCategory = categories.find(c => String(c.id) === String(categoryId));
   const availableSubdivisions = currentCategory?.subdivisions || [];
+  const paymentMethodSuggestions = buildPaymentMethodSuggestions(
+    availableAccounts,
+    availableCards,
+    { includeCards: mode !== 'ingreso' && mode !== 'nota_credito' }
+  );
 
   const handleCreateNewSubdivision = async () => {
     if (!newSubName.trim() || !categoryId) return;
@@ -758,16 +782,16 @@ export default function QuickExpenseModal({
                 type="text"
                 list="quick-payment-methods"
                 value={paymentMethod}
-                onChange={(e) => setPaymentMethod(e.target.value)}
-                placeholder="Mercado Pago, Efectivo..."
+                onChange={(e) => {
+                  userEditedPaymentMethodRef.current = true;
+                  setPaymentMethod(e.target.value);
+                }}
+                placeholder="Ej: Efectivo, Transferencia..."
                 className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
               />
               <datalist id="quick-payment-methods">
-                <option value="Mercado Pago" />
-                <option value="Efectivo" />
-                <option value="Transferencia" />
-                {availableCards.map((c) => (
-                  <option key={c.id} value={c.name} />
+                {paymentMethodSuggestions.map((method) => (
+                  <option key={method} value={method} />
                 ))}
               </datalist>
             </div>
@@ -782,7 +806,10 @@ export default function QuickExpenseModal({
                 onChange={(id, acc) => {
                   setAccountId(id);
                   setInvasionData(null);
-                  if (acc) setPaymentMethod(acc.name);
+                  if (acc) {
+                    userEditedPaymentMethodRef.current = true;
+                    setPaymentMethod(acc.name);
+                  }
                 }}
                 className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
               />

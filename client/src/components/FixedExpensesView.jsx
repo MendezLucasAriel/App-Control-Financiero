@@ -28,6 +28,7 @@ import {
   fetchCreditCards
 } from '../services/api';
 import AccountSelect from './accounts/AccountSelect';
+import { LIQUID_ACCOUNT_TYPES, resolveDefaultPaymentMethod, buildPaymentMethodSuggestions } from './accounts/labels';
 import { SegmentedControl } from './common/ui';
 import { formatCurrency, formatMoney, formatMonthName, getTodayLocalDate, getCurrentLocalTime } from '../utils/format';
 
@@ -52,7 +53,7 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
   const [editCategoryId, setEditCategoryId] = useState('');
   const [editSubdivisionId, setEditSubdivisionId] = useState('');
   const [editNotes, setEditNotes] = useState('');
-  const [editPaymentMethod, setEditPaymentMethod] = useState('Mercado Pago');
+  const [editPaymentMethod, setEditPaymentMethod] = useState('Efectivo');
   const [editAccountId, setEditAccountId] = useState('');
   const [editEffectiveFrom, setEditEffectiveFrom] = useState(currentMonth);
   const [isSavingEdit, setIsSavingEdit] = useState(false);
@@ -71,9 +72,18 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
   const [newCategoryId, setNewCategoryId] = useState('');
   const [newSubdivisionId, setNewSubdivisionId] = useState('');
   const [newNotes, setNewNotes] = useState('');
-  const [newPaymentMethod, setNewPaymentMethod] = useState('Mercado Pago');
+  const [newPaymentMethod, setNewPaymentMethod] = useState('Efectivo');
   const [newAccountId, setNewAccountId] = useState('');
   const [isCreating, setIsCreating] = useState(false);
+
+  const defaultFixedPm = resolveDefaultPaymentMethod(availableAccounts);
+  const fixedPaymentSuggestions = buildPaymentMethodSuggestions(availableAccounts, availableCards);
+
+  const handleOpenNewModal = () => {
+    setNewPaymentMethod(defaultFixedPm);
+    setNewAccountId('');
+    setIsNewModalOpen(true);
+  };
 
   const loadFixedExpenses = useCallback(async ({ silent = false } = {}) => {
     if (!silent) {
@@ -107,7 +117,7 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
     fetchCreditCards().then((res) => {
       if (res.success) setAvailableCards(res.data || []);
     }).catch(() => {});
-  }, []);
+  }, [refreshKey]);
 
   // Handle Payment Status Toggle (1-click default payment)
   const handleTogglePayment = async (item) => {
@@ -129,7 +139,7 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
           month: currentMonth,
           status: newStatus,
           create_transaction: true,
-          payment_method: item.payment_method || 'Mercado Pago',
+          payment_method: item.payment_method || defaultFixedPm,
           account_id: item.account_id || null,
           date: getTodayLocalDate(),
           time: getCurrentLocalTime()
@@ -158,7 +168,7 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
         month: currentMonth,
         status: 'paid',
         create_transaction: true,
-        payment_method: overridePm || 'Mercado Pago',
+        payment_method: overridePm || defaultFixedPm,
         account_id: overrideAccId,
         date: getTodayLocalDate(),
         time: getCurrentLocalTime()
@@ -186,7 +196,7 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
     setEditCategoryId(item.category_id ? String(item.category_id) : '');
     setEditSubdivisionId(item.subdivision_id ? String(item.subdivision_id) : '');
     setEditNotes(item.notes || '');
-    setEditPaymentMethod(item.default_payment_method || item.payment_method || 'Mercado Pago');
+    setEditPaymentMethod(item.default_payment_method || item.payment_method || defaultFixedPm);
     setEditAccountId(item.default_account_id ? String(item.default_account_id) : (item.account_id ? String(item.account_id) : ''));
     setEditEffectiveFrom(currentMonth);
   };
@@ -224,7 +234,7 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
       const versionRes = await updateFixedExpenseAmount(selectedExpenseForEdit.id, {
         new_amount: Number(editAmount),
         currency: editCurrency,
-        payment_method: editPaymentMethod.trim() || 'Mercado Pago',
+        payment_method: editPaymentMethod.trim() || defaultFixedPm,
         account_id: editAccountId ? Number(editAccountId) : null,
         effective_from: editEffectiveFrom
       });
@@ -272,7 +282,7 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
         category_id: newCategoryId ? Number(newCategoryId) : null,
         subdivision_id: newSubdivisionId ? Number(newSubdivisionId) : null,
         notes: newNotes.trim() || null,
-        payment_method: newPaymentMethod.trim() || 'Mercado Pago',
+        payment_method: newPaymentMethod.trim() || defaultFixedPm,
         account_id: newAccountId ? Number(newAccountId) : null
       });
 
@@ -283,7 +293,7 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
       setNewCurrency('ARS');
       setNewInitialAmount('');
       setNewNotes('');
-      setNewPaymentMethod('Mercado Pago');
+      setNewPaymentMethod(defaultFixedPm);
       setNewAccountId('');
       await loadFixedExpenses();
       if (onRefreshNeeded) onRefreshNeeded();
@@ -357,7 +367,7 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
 
         <div className="flex items-center gap-3">
           <button
-            onClick={() => setIsNewModalOpen(true)}
+            onClick={handleOpenNewModal}
             className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition shadow-md shadow-indigo-600/25 flex items-center gap-2"
           >
             <Plus className="w-4 h-4" />
@@ -463,7 +473,7 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
               Agrega tu alquiler, expensas, internet, servicios o suscripciones para controlarlos mes a mes.
             </p>
             <button
-              onClick={() => setIsNewModalOpen(true)}
+              onClick={handleOpenNewModal}
               className="mt-4 px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-500 transition inline-flex items-center gap-2"
             >
               <Plus className="w-4 h-4" /> Agregar primer gasto fijo
@@ -476,7 +486,7 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
               const isOverdue = item.payment_status === 'overdue';
               const isMenuOpen = openOverrideMenuId === item.id;
               const isToggling = Boolean(togglingIds[item.id]);
-              const effectivePm = item.payment_method || item.default_payment_method || 'Mercado Pago';
+              const effectivePm = item.payment_method || item.default_payment_method || defaultFixedPm;
 
               return (
                 <div 
@@ -550,21 +560,8 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
                                     <Check className="w-3 h-3 ml-1 shrink-0 text-indigo-400" />
                                   </button>
 
-                                  {['Mercado Pago', 'Efectivo', 'Transferencia']
-                                    .filter(m => m !== effectivePm)
-                                    .map(method => (
-                                      <button
-                                        key={method}
-                                        type="button"
-                                        onClick={() => handlePayWithOverride(item, method, null)}
-                                        className="w-full text-left px-2 py-1.5 rounded-lg text-xs text-slate-300 hover:text-white hover:bg-slate-800 transition"
-                                      >
-                                        {method}
-                                      </button>
-                                    ))}
-
                                   {availableAccounts
-                                    .filter(a => a.name !== effectivePm)
+                                    .filter(a => LIQUID_ACCOUNT_TYPES.includes(a.type) && a.name.toLowerCase() !== effectivePm.toLowerCase())
                                     .map(acc => (
                                       <button
                                         key={acc.id}
@@ -574,6 +571,22 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
                                       >
                                         <span className="truncate">{acc.name}</span>
                                         <span className="text-[10px] text-slate-500 font-mono shrink-0 ml-1">{acc.type}</span>
+                                      </button>
+                                    ))}
+
+                                  {['Efectivo', 'Transferencia']
+                                    .filter(m =>
+                                      m.toLowerCase() !== effectivePm.toLowerCase() &&
+                                      !availableAccounts.some(a => LIQUID_ACCOUNT_TYPES.includes(a.type) && a.name.toLowerCase() === m.toLowerCase())
+                                    )
+                                    .map(method => (
+                                      <button
+                                        key={method}
+                                        type="button"
+                                        onClick={() => handlePayWithOverride(item, method, null)}
+                                        className="w-full text-left px-2 py-1.5 rounded-lg text-xs text-slate-300 hover:text-white hover:bg-slate-800 transition"
+                                      >
+                                        {method}
                                       </button>
                                     ))}
                                 </div>
@@ -887,15 +900,13 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
                       list="edit-fe-payment-methods"
                       value={editPaymentMethod}
                       onChange={(e) => setEditPaymentMethod(e.target.value)}
-                      placeholder="Mercado Pago, Efectivo..."
+                      placeholder="Ej: Efectivo, Transferencia..."
                       className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
                     />
                     <datalist id="edit-fe-payment-methods">
-                      <option value="Mercado Pago" />
-                      <option value="Efectivo" />
-                      <option value="Transferencia" />
-                      {availableCards.map(c => <option key={c.id} value={c.name} />)}
-                      {availableAccounts.map(a => <option key={a.id} value={a.name} />)}
+                      {fixedPaymentSuggestions.map((method) => (
+                        <option key={method} value={method} />
+                      ))}
                     </datalist>
                   </div>
 
@@ -1153,15 +1164,13 @@ export default function FixedExpensesView({ currentMonth, categories, refreshKey
                     list="new-fe-payment-methods"
                     value={newPaymentMethod}
                     onChange={(e) => setNewPaymentMethod(e.target.value)}
-                    placeholder="Mercado Pago, Efectivo..."
+                    placeholder="Ej: Efectivo, Transferencia..."
                     className="w-full px-3 py-2 bg-slate-800 border border-slate-700 rounded-xl text-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   />
                   <datalist id="new-fe-payment-methods">
-                    <option value="Mercado Pago" />
-                    <option value="Efectivo" />
-                    <option value="Transferencia" />
-                    {availableCards.map(c => <option key={c.id} value={c.name} />)}
-                    {availableAccounts.map(a => <option key={a.id} value={a.name} />)}
+                    {fixedPaymentSuggestions.map((method) => (
+                      <option key={method} value={method} />
+                    ))}
                   </datalist>
                 </div>
 
