@@ -850,6 +850,51 @@ export function initDatabase() {
   addColumnIfMissing('cartera_watchlist_items', 'target_buy_price', 'REAL');
 
   seedInitialData();
+  seedDefaultCashAccount();
+}
+
+export function seedDefaultCashAccount(dbInstance = db) {
+  const seededRow = dbInstance
+    .prepare("SELECT value FROM settings WHERE key = 'default_accounts_seeded'")
+    .get();
+  if (seededRow) return false;
+
+  const accCount = dbInstance.prepare('SELECT COUNT(*) AS count FROM accounts').get()?.count || 0;
+  const txCount = dbInstance.prepare('SELECT COUNT(*) AS count FROM transactions').get()?.count || 0;
+
+  let created = false;
+  dbInstance.exec('BEGIN');
+  try {
+    if (accCount === 0 && txCount === 0) {
+      dbInstance.prepare(`
+        INSERT OR IGNORE INTO accounts (name, type, include_in_portfolio, color, is_active, display_order)
+        VALUES ('Efectivo', 'cash', 0, '#10b981', 1, 1)
+      `).run();
+
+      const efectivoAcc = dbInstance
+        .prepare("SELECT id FROM accounts WHERE name = 'Efectivo' COLLATE NOCASE")
+        .get();
+      if (efectivoAcc) {
+        dbInstance.prepare(`
+          INSERT OR IGNORE INTO payment_method_accounts (payment_method, account_id)
+          VALUES ('Efectivo', ?)
+        `).run(efectivoAcc.id);
+        created = true;
+      }
+    }
+
+    dbInstance.prepare(`
+      INSERT OR IGNORE INTO settings (key, value)
+      VALUES ('default_accounts_seeded', '1')
+    `).run();
+
+    dbInstance.exec('COMMIT');
+  } catch (err) {
+    dbInstance.exec('ROLLBACK');
+    throw err;
+  }
+
+  return created;
 }
 
 function seedInitialData() {

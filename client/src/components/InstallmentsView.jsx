@@ -10,7 +10,8 @@ import {
   Sparkles,
   X,
   Check,
-  AlertTriangle
+  AlertTriangle,
+  Loader2
 } from 'lucide-react';
 import { 
   ResponsiveContainer, 
@@ -36,11 +37,15 @@ import {
   getCurrentLocalTime,
   calculateInstallmentStartMonth
 } from '../utils/format';
+import { SegmentedControl } from './common/ui';
 
 export default function InstallmentsView({ currentMonth, refreshKey, onRefreshNeeded }) {
   const [installments, setInstallments] = useState([]);
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
+  const [togglingIds, setTogglingIds] = useState({});
+  const [statusFilter, setStatusFilter] = useState('active');
   const [, setError] = useState(null);
 
   // New Installment Modal State
@@ -59,8 +64,10 @@ export default function InstallmentsView({ currentMonth, refreshKey, onRefreshNe
   const [notes, setNotes] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
+  const loadData = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) {
+      setLoading(true);
+    }
     setError(null);
     try {
       const [listRes, summaryRes, cardsRes] = await Promise.all([
@@ -69,7 +76,10 @@ export default function InstallmentsView({ currentMonth, refreshKey, onRefreshNe
         fetchCreditCards().catch(() => ({ success: false }))
       ]);
 
-      if (listRes.success) setInstallments(listRes.data || []);
+      if (listRes.success) {
+        setInstallments(listRes.data || []);
+        setHasLoaded(true);
+      }
       if (summaryRes.success) setSummary(summaryRes.data || null);
       if (cardsRes.success && cardsRes.data) {
         setAvailableCards(cardsRes.data);
@@ -88,7 +98,9 @@ export default function InstallmentsView({ currentMonth, refreshKey, onRefreshNe
 
   // Handle marking installment as paid/pending for this month
   const handleTogglePayment = async (item) => {
+    if (togglingIds[item.id]) return;
     const newStatus = item.status_for_month === 'paid' ? 'pending' : 'paid';
+    setTogglingIds((prev) => ({ ...prev, [item.id]: true }));
     try {
       await updateInstallmentPayment(item.id, {
         month: currentMonth,
@@ -98,10 +110,16 @@ export default function InstallmentsView({ currentMonth, refreshKey, onRefreshNe
         date: getTodayLocalDate(),
         time: getCurrentLocalTime()
       });
-      await loadData();
+      await loadData({ silent: true });
       if (onRefreshNeeded) onRefreshNeeded();
     } catch (err) {
       alert('Error al actualizar pago: ' + err.message);
+    } finally {
+      setTogglingIds((prev) => {
+        const next = { ...prev };
+        delete next[item.id];
+        return next;
+      });
     }
   };
 
@@ -209,6 +227,25 @@ export default function InstallmentsView({ currentMonth, refreshKey, onRefreshNe
   };
 
   const cuotasPresets = [3, 6, 9, 12, 18, 24];
+
+  const isInstallmentFinished = (item) =>
+    item.status_for_month === 'completed' ||
+    (Number(item.total_installments) > 0 && Number(item.paid_installments_count) >= Number(item.total_installments));
+
+  const finishedInstallments = installments.filter(isInstallmentFinished);
+  const activeInstallments = installments.filter((item) => !isInstallmentFinished(item));
+  const filteredInstallments =
+    statusFilter === 'active'
+      ? activeInstallments
+      : statusFilter === 'completed'
+        ? finishedInstallments
+        : installments;
+
+  const filterOptions = [
+    { value: 'active', label: `Activos (${activeInstallments.length})` },
+    { value: 'completed', label: `Finalizados (${finishedInstallments.length})` },
+    { value: 'all', label: `Todos (${installments.length})` }
+  ];
 
   return (
     <div className="space-y-6">
@@ -381,16 +418,25 @@ export default function InstallmentsView({ currentMonth, refreshKey, onRefreshNe
 
       {/* List of Active & Completed Installments */}
       <div className="bg-slate-900/80 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
-        <div className="px-6 py-4 border-b border-slate-800 flex items-center justify-between">
-          <h3 className="text-sm font-bold text-slate-200">
-            Tus Compras Financiadas
-          </h3>
-          <span className="text-xs text-slate-400">
-            Mostrando estado para: <strong className="text-white">{formatMonthName(currentMonth)}</strong>
-          </span>
+        <div className="px-6 py-4 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-bold text-slate-200">
+              Tus Compras Financiadas
+            </h3>
+            <span className="text-xs text-slate-400">
+              Mostrando estado para: <strong className="text-white">{formatMonthName(currentMonth)}</strong>
+            </span>
+          </div>
+          {installments.length > 0 && (
+            <SegmentedControl
+              options={filterOptions}
+              value={statusFilter}
+              onChange={setStatusFilter}
+            />
+          )}
         </div>
 
-        {loading ? (
+        {loading && !hasLoaded ? (
           <div className="p-12 text-center text-slate-400 text-sm">Cargando planes en cuotas...</div>
         ) : installments.length === 0 ? (
           <div className="p-12 text-center">
@@ -406,14 +452,33 @@ export default function InstallmentsView({ currentMonth, refreshKey, onRefreshNe
               <Plus className="w-4 h-4" /> Cargar primera compra
             </button>
           </div>
+        ) : filteredInstallments.length === 0 ? (
+          <div className="p-10 text-center">
+            <CheckCircle2 className="w-9 h-9 text-emerald-500/70 mx-auto mb-2.5" />
+            <p className="text-sm font-semibold text-slate-300">
+              {statusFilter === 'active'
+                ? 'No tenés planes en cuotas activos'
+                : 'Todavía no tenés planes finalizados'}
+            </p>
+            {statusFilter === 'active' && finishedInstallments.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setStatusFilter('completed')}
+                className="mt-3 px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium border border-slate-700 transition"
+              >
+                Ver finalizados ({finishedInstallments.length})
+              </button>
+            )}
+          </div>
         ) : (
           <div className="divide-y divide-slate-800/60">
-            {installments.map(item => {
+            {filteredInstallments.map(item => {
               const isPaidThisMonth = item.status_for_month === 'paid';
               const isOverdue = item.status_for_month === 'overdue';
               const isDueThisMonth = item.is_due_this_month;
               const isCompleted = item.status_for_month === 'completed';
               const isUpcoming = item.status_for_month === 'upcoming';
+              const isToggling = Boolean(togglingIds[item.id]);
 
               return (
                 <div key={item.id} className={`p-5 sm:px-6 transition flex flex-col gap-4 ${
@@ -424,6 +489,8 @@ export default function InstallmentsView({ currentMonth, refreshKey, onRefreshNe
                     <div className="flex items-start gap-3">
                       {isDueThisMonth && (
                         <button
+                          type="button"
+                          disabled={isToggling}
                           onClick={() => handleTogglePayment(item)}
                           title={
                             isPaidThisMonth 
@@ -432,7 +499,7 @@ export default function InstallmentsView({ currentMonth, refreshKey, onRefreshNe
                                 ? 'Vencida: Marcar cuota del mes como pagada'
                                 : 'Marcar cuota del mes como pagada'
                           }
-                          className={`p-2 rounded-xl border transition mt-0.5 ${
+                          className={`p-2 rounded-xl border transition mt-0.5 disabled:opacity-60 disabled:cursor-wait ${
                             isPaidThisMonth
                               ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'
                               : isOverdue
@@ -440,7 +507,9 @@ export default function InstallmentsView({ currentMonth, refreshKey, onRefreshNe
                                 : 'bg-slate-800 text-slate-400 border-slate-700 hover:text-emerald-400'
                           }`}
                         >
-                          {isPaidThisMonth ? (
+                          {isToggling ? (
+                            <Loader2 className="w-5 h-5 animate-spin" />
+                          ) : isPaidThisMonth ? (
                             <CheckCircle2 className="w-5 h-5" />
                           ) : isOverdue ? (
                             <AlertTriangle className="w-5 h-5" />
