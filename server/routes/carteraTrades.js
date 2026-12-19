@@ -3,8 +3,15 @@ import { db, withTransaction } from '../db.js';
 import { isValidQuantity, normalizeQty, roundMoney, toNumber } from '../utils/decimal.js';
 import { CURRENCIES, todayISO, isValidDate, parseMoney, cleanText } from '../utils/validation.js';
 import { insertMovement, deleteMovementsFor, negativeBalanceWarnings } from '../utils/ledger.js';
-import { getActiveAccount } from '../services/accountQueries.js';
+import { getActiveAccount, resolveRateType } from '../services/accountQueries.js';
+import { toBase } from '../services/fx.js';
 import { tradeCashAmount, replayPositions } from '../services/positions.js';
+import {
+  resolveDateRange,
+  loadBrokerExternalMovements,
+  computeExternalCapitalFlows
+} from '../services/carteraCapital.js';
+import { buildPortfolioContext } from './carteraPortfolio.js';
 import {
   legacyTradesExist,
   getCarteraTrade,
@@ -216,6 +223,188 @@ router.post('/trades', (req, res) => {
       return res.status(400).json({
         success: false,
         error: `Tenencia insuficiente: el ${err.date} se venden ${err.requested} pero había ${err.available}.`
+      });
+    }
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// GET /trades/summary - Real KPIs for Operations (net contributions, realized PnL, capital origin, fees & activity)
+// Defined BEFORE /trades/:id to respect literal route precedence.
+router.get('/trades/summary', (req, res) => {
+  try {
+    const base = req.query.base === 'ARS' ? 'ARS' : 'USD';
+    const rateType = resolveRateType(req.query.rate_type);
+    const range = resolveDateRange(
+      req.query.range || 'Todo',
+      todayISO(),
+      req.query.from || null,
+      req.query.to || null
+    );
+
+    const accountId = req.query.account_id ? Number(req.query.account_id) : null;
+    const assetId = req.query.asset_id ? Number(req.query.asset_id) : null;
+    const tradeTypeFilter = req.query.trade_type === 'buy' || req.query.trade_type === 'sell' ? req.query.trade_type : null;
+    const sourceFilter = req.query.source ? String(req.query.source).trim().toLowerCase() : null;
+    const qFilter = req.query.q ? String(req.query.q).trim().toLowerCase() : null;
+
+    const { result: portfolio, arsPerUsd, usdtRate } = buildPortfolioContext(base, rateType);
+    const conv = (amount, currency) => toBase(amount, currency, base, arsPerUsd, usdtRate);
+
+    const allTrades = listCarteraTrades({ accountId, assetId });
+    const filteredTrades = allTrades.filter((t) => {
+      if (range.from && t.date < range.from) return false;
+      if (range.to && t.date > range.to) return false;
+      if (tradeTypeFilter && t.trade_type !== tradeTypeFilter) return false;
+      if (sourceFilter) {
+        const tSource = (t.source || 'manual').toLowerCase();
+        if (sourceFilter === 'ibkr' && !tSource.includes('ibkr')) return false;
+        if (sourceFilter === 'manual' && tSource !== 'manual') return false;
+        if (sourceFilter !== 'ibkr' && sourceFilter !== 'manual' && tSource !== sourceFilter) return false;
+      }
+      if (qFilter) {
+        const hay = `${t.ticker || ''} ${t.asset_name || ''} ${t.account_name || ''} ${t.notes || ''}`.toLowerCase();
+        if (!hay.includes(qFilter)) return false;
+      }
+      return true;
+    });
+
+    let buyCount = 0;
+    let sellCount = 0;
+    let winningSells = 0;
+    let losingSells = 0;
+    let realizedPnlRangeBase = 0;
+    let realizedMissingRate = false;
+    let totalFeesBase = 0;
+    let feesMissingRate = false;
+
+    for (const t of filteredTrades) {
+      if (t.trade_type === 'buy') {
+        buyCount += 1;
+      } else if (t.trade_type === 'sell') {
+        sellCount += 1;
+        const rp = Number(t.realized_pnl || 0);
+        if (rp > 0) winningSells += 1;
+        else if (rp < 0) losingSells += 1;
+        if (rp !== 0) {
+          const rpBase = conv(rp, t.currency);
+          if (rpBase === null) realizedMissingRate = true;
+          else realizedPnlRangeBase += rpBase;
+        }
+      }
+      const feeVal = Number(t.fee || 0);
+      if (feeVal > 0) {
+        const feeBase = conv(feeVal, t.currency);
+        if (feeBase === null) feesMissingRate = true;
+        else totalFeesBase += feeBase;
+      }
+    }
+
+    const capitalOrigin = portfolio.summary.capital_origin;
+    let netContributionsRangeBase = capitalOrigin.net_contributions_base;
+    let rangeHasExternalFlows = capitalOrigin.has_external_flows;
+
+    if (range.from || accountId) {
+      const { brokerAccountIds, movements } = loadBrokerExternalMovements({
+        fromDate: range.from,
+        toDate: range.to,
+        accountId
+      });
+      const rangeFlows = computeExternalCapitalFlows({
+        movements,
+        brokerAccountIds,
+        thirdPartyCostBase: 0,
+        base,
+        arsPerUsd,
+        usdtRate
+      });
+      rangeHasExternalFlows = rangeFlows.has_external_flows;
+      netContributionsRangeBase = rangeFlows.has_external_flows ? rangeFlows.net_contributions_base : 0;
+    }
+
+    return res.json({
+      success: true,
+      data: {
+        base,
+        range,
+        net_contributions_base: capitalOrigin.net_contributions_base,
+        net_contributions_range_base: netContributionsRangeBase,
+        range_has_external_flows: rangeHasExternalFlows,
+        realized_pnl_range_base: realizedMissingRate ? null : realizedPnlRangeBase,
+        realized_pnl_total_base: portfolio.summary.realized_pnl_total,
+        capital_origin: capitalOrigin,
+        activity: {
+          total_trades: filteredTrades.length,
+          buy_count: buyCount,
+          sell_count: sellCount,
+          winning_sells: winningSells,
+          losing_sells: losingSells,
+          win_rate_pct: sellCount > 0 ? (winningSells / sellCount) * 100 : null,
+          total_fees_base: feesMissingRate ? null : totalFeesBase
+        }
+      },
+      warnings: portfolio.warnings
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// POST /trades/bulk-delete - Atomic deletion of multiple trades with ledger reversal and position replay
+// Defined BEFORE /trades/:id to respect literal route precedence.
+router.post('/trades/bulk-delete', (req, res) => {
+  try {
+    if (legacyTradesExist()) {
+      return res.status(409).json({ success: false, error: LEGACY_TRADES_ERROR });
+    }
+
+    const rawIds = req.body?.trade_ids;
+    if (!Array.isArray(rawIds) || rawIds.length === 0) {
+      return res.status(400).json({ success: false, error: 'Seleccioná al menos una operación para eliminar.' });
+    }
+
+    const ids = [...new Set(rawIds.map((v) => Number(v)))];
+    if (ids.some((id) => !Number.isInteger(id) || id <= 0)) {
+      return res.status(400).json({ success: false, error: 'Lista de IDs de operaciones inválida.' });
+    }
+
+    let deletedIds = [];
+    withTransaction(() => {
+      const placeholders = ids.map(() => '?').join(', ');
+      const existingRows = db.prepare(`
+        SELECT id, listing_id, account_id
+        FROM cartera_trades
+        WHERE id IN (${placeholders})
+      `).all(...ids);
+
+      const affectedPairs = new Map();
+      for (const row of existingRows) {
+        db.prepare('DELETE FROM cartera_trades WHERE id = ?').run(row.id);
+        deleteMovementsFor('trade', row.id);
+        deletedIds.push(row.id);
+        affectedPairs.set(`${row.listing_id}:${row.account_id}`, {
+          listing_id: row.listing_id,
+          account_id: row.account_id
+        });
+      }
+
+      for (const pair of affectedPairs.values()) {
+        replayPositions(getCarteraPositionTrades(pair.listing_id, pair.account_id));
+      }
+    });
+
+    return res.json({
+      success: true,
+      data: {
+        deleted_ids: deletedIds,
+        deleted_count: deletedIds.length
+      }
+    });
+  } catch (err) {
+    if (err.code === 'INSUFFICIENT_QUANTITY') {
+      return res.status(400).json({
+        success: false,
+        error: 'No se pueden borrar las operaciones seleccionadas: dejarían ventas posteriores sin tenencia suficiente.'
       });
     }
     return res.status(500).json({ success: false, error: err.message });

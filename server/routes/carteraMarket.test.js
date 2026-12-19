@@ -7,6 +7,7 @@ import { getMarketDb } from '../marketDb.js';
 import carteraCatalogRouter from './carteraCatalog.js';
 import carteraWatchlistsRouter from './carteraWatchlists.js';
 import carteraMarketRouter from './carteraMarket.js';
+import { syncPerformanceHistory } from '../services/carteraPerformance.js';
 
 delete process.env.FINNHUB_API_KEY;
 delete process.env.ALPHAVANTAGE_API_KEY;
@@ -44,15 +45,18 @@ function getTestMarketDb() {
 }
 
 function cleanAll() {
-  db.prepare("DELETE FROM cartera_api_calls WHERE symbol IN ('AAPL', 'MSFT', 'VRSN')").run();
-  db.prepare("DELETE FROM cartera_fundamentals WHERE asset_id IN (SELECT asset_id FROM cartera_listings WHERE ticker IN ('AAPL', 'MSFT', 'VRSN'))").run();
-  db.prepare("DELETE FROM cartera_prices WHERE listing_id IN (SELECT id FROM cartera_listings WHERE ticker IN ('AAPL', 'MSFT', 'VRSN'))").run();
-  db.prepare("DELETE FROM cartera_assets WHERE id IN (SELECT asset_id FROM cartera_listings WHERE ticker IN ('AAPL', 'MSFT', 'VRSN'))").run();
-  db.prepare("DELETE FROM cartera_listings WHERE ticker IN ('AAPL', 'MSFT', 'VRSN')").run();
+  const tickers = "('AAPL', 'MSFT', 'VRSN', 'VWRA', 'IMID', 'SGLN', 'VWCE')";
+  db.prepare(`DELETE FROM cartera_api_calls WHERE symbol IN ${tickers}`).run();
+  db.prepare(`DELETE FROM cartera_trades WHERE listing_id IN (SELECT id FROM cartera_listings WHERE ticker IN ${tickers})`).run();
+  db.prepare(`DELETE FROM cartera_fundamentals WHERE asset_id IN (SELECT asset_id FROM cartera_listings WHERE ticker IN ${tickers})`).run();
+  db.prepare(`DELETE FROM cartera_prices WHERE listing_id IN (SELECT id FROM cartera_listings WHERE ticker IN ${tickers})`).run();
+  db.prepare(`DELETE FROM cartera_assets WHERE id IN (SELECT asset_id FROM cartera_listings WHERE ticker IN ${tickers})`).run();
+  db.prepare(`DELETE FROM cartera_listings WHERE ticker IN ${tickers}`).run();
   try {
     const mdb = getTestMarketDb();
-    mdb.prepare("DELETE FROM cartera_api_queue WHERE symbol IN ('AAPL', 'MSFT', 'VRSN')").run();
-    mdb.prepare("DELETE FROM raw_api_responses WHERE symbol IN ('AAPL', 'MSFT', 'VRSN')").run();
+    mdb.prepare(`DELETE FROM cartera_api_queue WHERE symbol IN ${tickers}`).run();
+    mdb.prepare("DELETE FROM raw_api_responses WHERE symbol IN ('AAPL', 'MSFT', 'VRSN', 'VWRA.L', 'IMID.L', 'SGLN.L', 'VWCE.DE')").run();
+    mdb.prepare("DELETE FROM market_price_history WHERE symbol IN ('VWRA.L', 'IMID.L', 'SGLN.L', 'VWCE.DE')").run();
   } catch {
     // Ignore if table not yet initialized
   }
@@ -393,6 +397,195 @@ test('deep-dive endpoint respects 7-day cache and recalculates DCF from raw payl
     assert.equal(stmts.fcf_ttm, 75000000000); // 110B - 35B
   } finally {
     yahooFinance.quoteSummary = origSummary;
+    cleanAll();
+    await srv.close();
+  }
+});
+
+test('UCITS Ireland ETFs route directly to Yahoo, normalize GBp, persist provider_symbol and sync history', async () => {
+  cleanAll();
+  const srv = await createTestServer();
+  const origQuote = yahooFinance.quote;
+  const origChart = yahooFinance.chart;
+  const origSearch = yahooFinance.search;
+  const quotedSymbols = [];
+
+  try {
+    yahooFinance.search = async () => ({ quotes: [] });
+    yahooFinance.quote = async (sym) => {
+      quotedSymbols.push(sym);
+      if (sym === 'VWRA.L') {
+        return {
+          regularMarketPrice: 142.5,
+          regularMarketPreviousClose: 141.0,
+          regularMarketChangePercent: 1.0638,
+          currency: 'USD',
+          regularMarketTime: 1760472000000
+        };
+      }
+      if (sym === 'IMID.L') {
+        return {
+          regularMarketPrice: 23.4,
+          regularMarketPreviousClose: 23.1,
+          regularMarketChangePercent: 1.2987,
+          currency: 'USD',
+          regularMarketTime: 1760472000000
+        };
+      }
+      if (sym === 'SGLN.L') {
+        return {
+          regularMarketPrice: 4650,
+          regularMarketPreviousClose: 4600,
+          regularMarketChangePercent: 1.087,
+          currency: 'GBp',
+          regularMarketTime: 1760472000000
+        };
+      }
+      throw new Error(`Not found: ${sym}`);
+    };
+
+    yahooFinance.chart = async (sym) => {
+      if (sym === 'VWRA.L') {
+        return {
+          meta: { symbol: 'VWRA.L', currency: 'USD' },
+          quotes: [
+            { date: new Date('2026-04-01T00:00:00Z'), close: 140.0 },
+            { date: new Date('2026-04-02T00:00:00Z'), close: 142.5 }
+          ]
+        };
+      }
+      if (sym === 'IMID.L') {
+        return {
+          meta: { symbol: 'IMID.L', currency: 'USD' },
+          quotes: [
+            { date: new Date('2026-04-01T00:00:00Z'), close: 23.0 },
+            { date: new Date('2026-04-02T00:00:00Z'), close: 23.4 }
+          ]
+        };
+      }
+      return { meta: { symbol: sym, currency: 'USD' }, quotes: [] };
+    };
+
+    // 1. VWRA on LSEETF
+    const vwraRes = await req(srv.baseUrl, 'POST', '/api/cartera/assets', {
+      ticker: 'VWRA',
+      exchange: 'LSEETF',
+      currency: 'USD',
+      name: 'Vanguard FTSE All-World UCITS ETF',
+      asset_class: 'etf',
+      isin: 'IE00BK5BQT80',
+      enrich: false
+    });
+    assert.equal(vwraRes.status, 201);
+    const vwraListingId = vwraRes.json.data.listings[0].id;
+
+    // 2. IMID imported from IBKR with exchange SMART and IE ISIN
+    const imidRes = await req(srv.baseUrl, 'POST', '/api/cartera/assets', {
+      ticker: 'IMID',
+      exchange: 'SMART',
+      currency: 'USD',
+      name: 'SPDR MSCI ACWI IMI UCITS ETF',
+      asset_class: 'etf',
+      isin: 'IE00B3YLTY66',
+      enrich: false
+    });
+    assert.equal(imidRes.status, 201);
+    const imidListingId = imidRes.json.data.listings[0].id;
+
+    // 3. SGLN quoted in GBp on LSEETF
+    const sglnRes = await req(srv.baseUrl, 'POST', '/api/cartera/assets', {
+      ticker: 'SGLN',
+      exchange: 'LSEETF',
+      currency: 'USD',
+      name: 'iShares Physical Gold ETC',
+      asset_class: 'etf',
+      isin: 'IE00B4ND3602',
+      enrich: false
+    });
+    assert.equal(sglnRes.status, 201);
+    const sglnListingId = sglnRes.json.data.listings[0].id;
+
+    // Trigger refresh (no Finnhub / AV keys configured)
+    const refRes = await req(srv.baseUrl, 'POST', '/api/cartera/market/refresh', {
+      force: true
+    });
+    assert.equal(refRes.status, 200);
+    assert.ok(refRes.json.data.prices.updated >= 3);
+    assert.ok(quotedSymbols.includes('VWRA.L'));
+    assert.ok(quotedSymbols.includes('IMID.L'));
+    assert.ok(quotedSymbols.includes('SGLN.L'));
+
+    // Verify all 3 UCITS ETFs were priced via Yahoo
+    const vwraPrice = db.prepare("SELECT price, prev_close, currency FROM cartera_prices WHERE listing_id = ? AND source = 'yahoo'").get(vwraListingId);
+    assert.equal(vwraPrice.price, 142.5);
+    assert.equal(vwraPrice.prev_close, 141.0);
+    assert.equal(vwraPrice.currency, 'USD');
+
+    const imidPrice = db.prepare("SELECT price, prev_close, currency FROM cartera_prices WHERE listing_id = ? AND source = 'yahoo'").get(imidListingId);
+    assert.equal(imidPrice.price, 23.4);
+    assert.equal(imidPrice.prev_close, 23.1);
+    assert.equal(imidPrice.currency, 'USD');
+
+    // Verify no Finnhub or Alpha Vantage calls were recorded
+    const nonYahooCalls = db.prepare(
+      "SELECT COUNT(*) AS n FROM cartera_api_calls WHERE symbol IN ('VWRA', 'IMID', 'SGLN') AND provider != 'yahoo'"
+    ).get().n;
+    assert.equal(nonYahooCalls, 0);
+
+    // Verify provider_symbol was persisted on listings
+    const imidListing = db.prepare('SELECT provider_symbol FROM cartera_listings WHERE id = ?').get(imidListingId);
+    assert.equal(imidListing.provider_symbol, 'IMID.L');
+
+    // Verify SGLN GBp price was divided by 100 and normalized to GBP
+    const sglnPrice = db.prepare("SELECT price, prev_close, currency FROM cartera_prices WHERE listing_id = ? AND source = 'yahoo'").get(sglnListingId);
+    assert.equal(sglnPrice.price, 46.5);
+    assert.equal(sglnPrice.prev_close, 46.0);
+    assert.equal(sglnPrice.currency, 'GBP');
+
+    // Verify syncPerformanceHistory resolves and stores history for IMID (SMART + IE ISIN)
+    const accInsert = db.prepare("INSERT INTO accounts (name, type) VALUES ('IBKR UCITS Test', 'broker')").run();
+    const accId = Number(accInsert.lastInsertRowid);
+    try {
+      db.prepare(`
+        INSERT INTO cartera_trades (listing_id, account_id, trade_type, quantity, price, fee, date, source)
+        VALUES (?, ?, 'buy', '10', 22.5, 1, '2026-04-01', 'manual')
+      `).run(imidListingId, accId);
+
+      // Reset provider_symbol to null to prove syncPerformanceHistory resolves SMART + IE ISIN on its own
+      db.prepare('UPDATE cartera_listings SET provider_symbol = NULL WHERE id = ?').run(imidListingId);
+
+      const syncRes = await syncPerformanceHistory({
+        benchmarkId: 'NONE',
+        force: true,
+        today: '2026-04-02'
+      });
+      assert.ok(syncRes.synced_symbols.some((s) => s.symbol === 'IMID.L' && s.points === 2));
+
+      const imidAfterSync = db.prepare('SELECT provider_symbol FROM cartera_listings WHERE id = ?').get(imidListingId);
+      assert.equal(imidAfterSync.provider_symbol, 'IMID.L');
+    } finally {
+      db.prepare('DELETE FROM cartera_trades WHERE account_id = ?').run(accId);
+      db.prepare('DELETE FROM accounts WHERE id = ?').run(accId);
+    }
+
+    // Verify backfill-profiles skips ETFs (never queries Yahoo assetProfile for VWRA/IMID/SGLN)
+    const origSummary = yahooFinance.quoteSummary;
+    const summarySymbols = [];
+    try {
+      yahooFinance.quoteSummary = async (sym) => {
+        summarySymbols.push(sym);
+        return null;
+      };
+      const bfRes = await req(srv.baseUrl, 'POST', '/api/cartera/market/backfill-profiles');
+      assert.equal(bfRes.status, 200);
+      assert.equal(summarySymbols.some((s) => ['VWRA', 'VWRA.L', 'IMID', 'IMID.L', 'SGLN', 'SGLN.L'].includes(s)), false);
+    } finally {
+      yahooFinance.quoteSummary = origSummary;
+    }
+  } finally {
+    yahooFinance.quote = origQuote;
+    yahooFinance.chart = origChart;
+    yahooFinance.search = origSearch;
     cleanAll();
     await srv.close();
   }

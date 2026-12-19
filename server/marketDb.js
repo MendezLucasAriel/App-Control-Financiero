@@ -47,6 +47,17 @@ export function initMarketSchema(db) {
       executed_at TEXT
     );
     CREATE INDEX IF NOT EXISTS idx_api_queue_status ON cartera_api_queue(status, priority DESC, id ASC);
+
+    CREATE TABLE IF NOT EXISTS market_price_history (
+      symbol TEXT NOT NULL,
+      date TEXT NOT NULL,
+      close REAL NOT NULL CHECK(close >= 0),
+      currency TEXT NOT NULL DEFAULT 'USD',
+      source TEXT NOT NULL DEFAULT 'yahoo',
+      fetched_at TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY (symbol, date)
+    );
+    CREATE INDEX IF NOT EXISTS idx_market_price_history_lookup ON market_price_history(symbol, date DESC);
   `);
 }
 
@@ -90,6 +101,107 @@ export function saveRawApiResponse(provider, endpoint, symbol, data, statusCode 
   `);
   const info = stmt.run(provider, endpoint, symbol, statusCode, payloadJson);
   return Number(info.lastInsertRowid);
+}
+
+/**
+ * Upserts daily historical closing prices for a public symbol into market_price_history.
+ *
+ * @param {string} symbol - Public ticker/index symbol (e.g. 'AAPL', '^GSPC', 'VWRA.L')
+ * @param {Array<{ date: string, close: number, currency?: string }>} rows
+ * @param {string} [source='yahoo']
+ * @returns {number} Number of rows upserted
+ */
+export function upsertMarketPriceHistory(symbol, rows, source = 'yahoo') {
+  if (!symbol || !Array.isArray(rows) || rows.length === 0) return 0;
+  const cleanSymbol = String(symbol).trim().toUpperCase();
+  if (!cleanSymbol) return 0;
+
+  const db = getMarketDb();
+  const stmt = db.prepare(`
+    INSERT INTO market_price_history (symbol, date, close, currency, source, fetched_at)
+    VALUES (?, ?, ?, ?, ?, datetime('now'))
+    ON CONFLICT(symbol, date) DO UPDATE SET
+      close = excluded.close,
+      currency = excluded.currency,
+      source = excluded.source,
+      fetched_at = datetime('now')
+  `);
+
+  let count = 0;
+  db.exec('BEGIN');
+  try {
+    for (const row of rows) {
+      if (!row || typeof row.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(row.date)) continue;
+      const closeVal = Number(row.close);
+      if (!Number.isFinite(closeVal) || closeVal < 0) continue;
+      const curr = typeof row.currency === 'string' && row.currency.trim() ? row.currency.trim().toUpperCase() : 'USD';
+      stmt.run(cleanSymbol, row.date, closeVal, curr, source);
+      count += 1;
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    try { db.exec('ROLLBACK'); } catch {}
+    throw err;
+  }
+  return count;
+}
+
+/**
+ * Returns the earliest/latest stored dates ('YYYY-MM-DD') and fetched_at for a symbol, or null if empty.
+ *
+ * @param {string} symbol
+ * @returns {{ min_date: string, max_date: string, last_fetched_at: string } | null}
+ */
+export function getLatestHistoryMeta(symbol) {
+  if (!symbol) return null;
+  const cleanSymbol = String(symbol).trim().toUpperCase();
+  const db = getMarketDb();
+  const row = db.prepare(`
+    SELECT MIN(date) AS min_date, MAX(date) AS max_date, MAX(fetched_at) AS last_fetched_at
+    FROM market_price_history
+    WHERE symbol = ?
+  `).get(cleanSymbol);
+  if (!row || !row.max_date) return null;
+  return { min_date: row.min_date, max_date: row.max_date, last_fetched_at: row.last_fetched_at };
+}
+
+/**
+ * Reads historical closing prices for a set of symbols, grouped by uppercase symbol.
+ *
+ * @param {string[]} symbols
+ * @param {string|null} [fromDate=null]
+ * @param {string|null} [toDate=null]
+ * @returns {Map<string, Array<{ date: string, close: number, currency: string }>>}
+ */
+export function getMarketPriceHistory(symbols, fromDate = null, toDate = null) {
+  const result = new Map();
+  const cleanSymbols = [...new Set((symbols || []).map((s) => String(s || '').trim().toUpperCase()).filter(Boolean))];
+  if (cleanSymbols.length === 0) return result;
+
+  const db = getMarketDb();
+  const where = [`symbol IN (${cleanSymbols.map(() => '?').join(', ')})`];
+  const params = [...cleanSymbols];
+  if (fromDate) {
+    where.push('date >= ?');
+    params.push(fromDate);
+  }
+  if (toDate) {
+    where.push('date <= ?');
+    params.push(toDate);
+  }
+
+  const rows = db.prepare(`
+    SELECT symbol, date, close, currency
+    FROM market_price_history
+    WHERE ${where.join(' AND ')}
+    ORDER BY symbol ASC, date ASC
+  `).all(...params);
+
+  for (const r of rows) {
+    if (!result.has(r.symbol)) result.set(r.symbol, []);
+    result.get(r.symbol).push({ date: r.date, close: Number(r.close), currency: r.currency });
+  }
+  return result;
 }
 
 /**

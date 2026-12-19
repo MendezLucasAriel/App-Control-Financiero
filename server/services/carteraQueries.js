@@ -16,17 +16,24 @@ function listingsByAsset(assetIds) {
   return result;
 }
 
-// Watchlists of several assets, grouped by asset id: [{ id, name, note }].
+// Watchlists of several assets, grouped by asset id: [{ id, name, note, target_buy_price }].
 function watchlistsByAsset(assetIds) {
   const result = {};
   if (assetIds.length === 0) return result;
   const rows = db.prepare(`
-    SELECT i.asset_id, w.id, w.name, i.note
+    SELECT i.asset_id, w.id, w.name, i.note, i.target_buy_price
     FROM cartera_watchlist_items i JOIN cartera_watchlists w ON w.id = i.watchlist_id
     WHERE i.asset_id IN (${assetIds.map(() => '?').join(', ')})
     ORDER BY w.name COLLATE NOCASE ASC
   `).all(...assetIds);
-  for (const r of rows) (result[r.asset_id] ||= []).push({ id: r.id, name: r.name, note: r.note });
+  for (const r of rows) {
+    (result[r.asset_id] ||= []).push({
+      id: r.id,
+      name: r.name,
+      note: r.note,
+      target_buy_price: r.target_buy_price ?? null
+    });
+  }
   return result;
 }
 
@@ -35,10 +42,25 @@ function pricesByListing(listingIds) {
   const result = {};
   if (listingIds.length === 0) return result;
   const rows = db.prepare(`
-    SELECT listing_id, source, price, currency, as_of, fetched_at
+    SELECT listing_id, source, price, currency, as_of, prev_close, change_pct, fetched_at
     FROM cartera_prices WHERE listing_id IN (${listingIds.map(() => '?').join(', ')})
   `).all(...listingIds);
   for (const r of rows) (result[r.listing_id] ||= []).push(r);
+  return result;
+}
+
+// Total trade count per asset id (across all its listings).
+function tradeCountsByAsset(assetIds) {
+  const result = {};
+  if (assetIds.length === 0) return result;
+  const rows = db.prepare(`
+    SELECT l.asset_id, COUNT(t.id) AS trade_count
+    FROM cartera_trades t
+    JOIN cartera_listings l ON l.id = t.listing_id
+    WHERE l.asset_id IN (${assetIds.map(() => '?').join(', ')})
+    GROUP BY l.asset_id
+  `).all(...assetIds);
+  for (const r of rows) result[r.asset_id] = r.trade_count;
   return result;
 }
 
@@ -83,6 +105,16 @@ function latestLlmSuggestionsByAsset(assetIds) {
   return result;
 }
 
+function safeParseJsonObj(raw) {
+  if (!raw || typeof raw !== 'string') return null;
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 function withRelations(rows) {
   const ids = rows.map((r) => r.id);
   const listings = listingsByAsset(ids);
@@ -91,7 +123,18 @@ function withRelations(rows) {
   const prices = pricesByListing(listingIds);
   const fundamentals = latestFundamentalsByAsset(ids);
   const llmSuggestions = latestLlmSuggestionsByAsset(ids);
-  return rows.map(({ category_name, category_color, ...a }) => {
+  const tradeCounts = tradeCountsByAsset(ids);
+  return rows.map(({
+    category_name,
+    category_color,
+    category_parent_id,
+    category_role_group,
+    category_sort_order,
+    parent_category_name,
+    parent_category_color,
+    parent_category_role_group,
+    ...a
+  }) => {
     const assetListings = (listings[a.id] || []).map((l) => ({ ...l, price: pickBestPrice(prices[l.id]) }));
     const primary = assetListings.find((l) => l.is_primary === 1) || assetListings[0] || null;
     const price = primary?.price || null;
@@ -106,20 +149,45 @@ function withRelations(rows) {
     };
     return {
       ...a,
-      category: a.category_id ? { id: a.category_id, name: category_name, color: category_color } : null,
+      sector_weights: safeParseJsonObj(a.sector_weights_json),
+      category: a.category_id ? {
+        id: a.category_id,
+        name: category_name,
+        color: category_color,
+        parent_id: category_parent_id ?? null,
+        role_group: category_role_group || 'risk',
+        sort_order: category_sort_order ?? 0,
+        parent: category_parent_id ? {
+          id: category_parent_id,
+          name: parent_category_name,
+          color: parent_category_color,
+          role_group: parent_category_role_group || category_role_group || 'risk'
+        } : null
+      } : null,
       listings: assetListings,
       watchlists: watchlists[a.id] || [],
       price,
       manual_price: (prices[primary?.id] || []).find((p) => p.source === 'manual') || null,
       fundamentals: buildFundamentals(f.overview || null, f.statements || null, price, assetMetadata),
-      llm_suggestion: llmSuggestions[a.id] || null
+      llm_suggestion: llmSuggestions[a.id] || null,
+      trade_count: tradeCounts[a.id] || 0
     };
   });
 }
 
 const ASSET_SELECT = `
-  SELECT a.*, c.name AS category_name, c.color AS category_color
-  FROM cartera_assets a LEFT JOIN cartera_categories c ON c.id = a.category_id
+  SELECT a.*,
+         c.name AS category_name,
+         c.color AS category_color,
+         c.parent_id AS category_parent_id,
+         c.role_group AS category_role_group,
+         c.sort_order AS category_sort_order,
+         pc.name AS parent_category_name,
+         pc.color AS parent_category_color,
+         pc.role_group AS parent_category_role_group
+  FROM cartera_assets a
+  LEFT JOIN cartera_categories c ON c.id = a.category_id
+  LEFT JOIN cartera_categories pc ON pc.id = c.parent_id
 `;
 
 // filters: { q, categoryId (number | 'none'), assetClass, includeInactive, watchlistId }
@@ -255,12 +323,37 @@ export function loadCarteraPositions({ accountId = null, includeClosed = false }
       realized_pnl: replay.realized_pnl,
       is_closed: replay.is_closed,
       opened_at: replay.opened_at,
+      buy_count: replay.buy_count,
+      min_buy_price: replay.min_buy_price,
+      max_buy_price: replay.max_buy_price,
+      first_buy_date: replay.first_buy_date,
+      last_buy_date: replay.last_buy_date,
       trade_count: trades.length,
       price,
       ...valuatePosition(replay, price)
     });
   }
   return positions.sort((a, b) => a.asset_name.localeCompare(b.asset_name, 'es') || a.account_id - b.account_id);
+}
+
+// Map<"listingId:accountId", { custody_group_id, group_name, group_color, notes }> for third-party positions.
+export function loadCustodyExclusionsMap() {
+  const rows = db.prepare(`
+    SELECT e.listing_id, e.account_id, e.custody_group_id, e.notes,
+           g.name AS group_name, g.color AS group_color
+    FROM cartera_position_exclusions e
+    JOIN cartera_custody_groups g ON g.id = e.custody_group_id
+  `).all();
+  const map = new Map();
+  for (const r of rows) {
+    map.set(`${r.listing_id}:${r.account_id}`, {
+      custody_group_id: r.custody_group_id,
+      group_name: r.group_name,
+      group_color: r.group_color,
+      notes: r.notes
+    });
+  }
+  return map;
 }
 
 

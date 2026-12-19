@@ -1,3 +1,5 @@
+> **⚠️ DOCUMENTO ARCHIVADO / REEMPLAZADO (2026-12-01):** Este plan inicial de C6 fue reemplazado por [`../C6_CORE_SATELLITE_PLAN.md`](../C6_CORE_SATELLITE_PLAN.md) (branch única `feat/cartera-c6-core-satellite`, arquitectura Core-Satellite en 3 etapas `E1..E3`). No implementar este documento.
+
 # C6 · Vistas: resumen, tabla de posiciones y watchlists con métricas
 
 **Branch:** `feat/cartera-c6-vistas`

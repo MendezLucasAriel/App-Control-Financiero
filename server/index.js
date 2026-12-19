@@ -24,13 +24,16 @@ import carteraCatalogRouter from './routes/carteraCatalog.js';
 import carteraWatchlistsRouter from './routes/carteraWatchlists.js';
 import carteraMarketRouter from './routes/carteraMarket.js';
 import carteraTradesRouter from './routes/carteraTrades.js';
+import carteraPortfolioRouter from './routes/carteraPortfolio.js';
+import carteraCustodyRouter from './routes/carteraCustody.js';
+import carteraStrategyRouter from './routes/carteraStrategy.js';
 import carteraLlmRouter from './routes/carteraLlm.js';
 import runwayRouter from './routes/runway.js';
 import pacingRouter from './routes/pacing.js';
 import savingsGoalsRouter from './routes/savingsGoals.js';
 import { startTelegramBot } from './services/telegramBot.js';
 import { registerAssetValuationProvider } from './services/assetValuation.js';
-import { loadCarteraPositions } from './services/carteraQueries.js';
+import { loadCarteraPositions, loadCustodyExclusionsMap } from './services/carteraQueries.js';
 import { backfillYahooAssetProfiles } from './services/carteraRefresh.js';
 
 
@@ -70,9 +73,21 @@ if (!fs.existsSync(uploadsDir)) {
 }
 app.use('/uploads', express.static(uploadsDir));
 
-// Cartera reports the market value of its open positions to Accounts net-worth (C3).
-registerAssetValuationProvider(() => loadCarteraPositions({ includeClosed: false })
-  .map((p) => ({ account_id: p.account_id, currency: p.currency, value: p.value })));
+// Cartera reports the market value of its open positions to Accounts net-worth (C3 / C6-E1).
+registerAssetValuationProvider(() => {
+  const exclusions = loadCustodyExclusionsMap();
+  return loadCarteraPositions({ includeClosed: false }).map((p) => {
+    const ex = exclusions.get(`${p.listing_id}:${p.account_id}`);
+    return {
+      account_id: p.account_id,
+      currency: p.currency,
+      value: p.value,
+      custody_group_id: ex ? ex.custody_group_id : null,
+      custody_group_name: ex ? ex.group_name : null,
+      custody_group_color: ex ? ex.group_color : null
+    };
+  });
+});
 
 // API Routes
 app.use('/api/categories', categoriesRouter);
@@ -91,6 +106,9 @@ app.use('/api/events', eventsRouter);
 app.use('/api/cartera/import', carteraImportRouter);
 app.use('/api/cartera/market', carteraMarketRouter);
 app.use('/api/cartera/watchlists', carteraWatchlistsRouter);
+app.use('/api/cartera/portfolio', carteraPortfolioRouter);
+app.use('/api/cartera/custody', carteraCustodyRouter);
+app.use('/api/cartera/strategy', carteraStrategyRouter);
 app.use('/api/cartera', carteraTradesRouter);
 app.use('/api/cartera', carteraCatalogRouter);
 app.use('/api/cartera/llm', carteraLlmRouter);

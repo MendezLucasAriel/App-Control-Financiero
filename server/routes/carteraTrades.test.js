@@ -909,3 +909,117 @@ test('11. Auto-desbloqueo a Libre: Si un trade se registra en una cuenta distint
   }
 });
 
+// 12. C6-E5: GET /trades/summary y POST /trades/bulk-delete (atomicidad y rollback)
+test('12. C6-E5: trades/summary (KPIs reales y capital_origin) y trades/bulk-delete con rollback ante venta huerfana', async () => {
+  let brokerId;
+  let assetId;
+  let buy1Id;
+  let buy2Id;
+  let sellId;
+  try {
+    const accRes = await req('POST', '/accounts', {
+      name: 'Broker E5 Summary',
+      type: 'broker',
+      opening_balances: [{ currency: 'USD', amount: 5000, date: '2026-01-01' }]
+    });
+    assert.equal(accRes.status, 200, JSON.stringify(accRes.data));
+    brokerId = accRes.data.data.id;
+
+    const assetRes = await req('POST', '/cartera/assets', {
+      ticker: 'E5SM',
+      asset_class: 'stock',
+      currency: 'USD',
+      name: 'E5 Summary Asset',
+      enrich: false
+    });
+    assert.equal(assetRes.status, 201, JSON.stringify(assetRes.data));
+    assetId = assetRes.data.data.id;
+    const listingId = assetRes.data.data.listings[0].id;
+
+    const b1 = await req('POST', '/cartera/trades', {
+      listing_id: listingId,
+      account_id: brokerId,
+      trade_type: 'buy',
+      quantity: '10',
+      price: 100,
+      fee: 2,
+      date: '2026-01-10'
+    });
+    assert.equal(b1.status, 201);
+    buy1Id = b1.data.data.id;
+
+    const b2 = await req('POST', '/cartera/trades', {
+      listing_id: listingId,
+      account_id: brokerId,
+      trade_type: 'buy',
+      quantity: '5',
+      price: 110,
+      fee: 1,
+      date: '2026-02-10'
+    });
+    assert.equal(b2.status, 201);
+    buy2Id = b2.data.data.id;
+
+    const s1 = await req('POST', '/cartera/trades', {
+      listing_id: listingId,
+      account_id: brokerId,
+      trade_type: 'sell',
+      quantity: '8',
+      price: 130,
+      fee: 2,
+      date: '2026-03-10'
+    });
+    assert.equal(s1.status, 201);
+    sellId = s1.data.data.id;
+
+    // GET /cartera/trades/summary
+    const sumRes = await req('GET', `/cartera/trades/summary?base=USD&range=Todo&account_id=${brokerId}`);
+    assert.equal(sumRes.status, 200, JSON.stringify(sumRes.data));
+    assert.equal(sumRes.data.success, true);
+    assert.equal(sumRes.data.data.activity.total_trades, 3);
+    assert.equal(sumRes.data.data.activity.buy_count, 2);
+    assert.equal(sumRes.data.data.activity.sell_count, 1);
+    assert.equal(sumRes.data.data.activity.winning_sells, 1);
+    assert.equal(sumRes.data.data.activity.win_rate_pct, 100);
+    assert.equal(sumRes.data.data.activity.total_fees_base, 5);
+    assert.ok(sumRes.data.data.realized_pnl_range_base > 0);
+    assert.ok(sumRes.data.data.capital_origin);
+    assert.equal(typeof sumRes.data.data.capital_origin.own_capital_pct, 'number');
+
+    // Attempt bulk-delete of buy1Id alone -> must rollback with 400 (remaining 5 < sell 8)
+    const badBulk = await req('POST', '/cartera/trades/bulk-delete', {
+      trade_ids: [buy1Id]
+    });
+    assert.equal(badBulk.status, 400, JSON.stringify(badBulk.data));
+    const stillExists = db.prepare('SELECT id FROM cartera_trades WHERE id = ?').get(buy1Id);
+    assert.ok(stillExists, 'buy1Id must still exist after rollback');
+
+    // Bulk-delete sellId and buy2Id -> succeeds atomically and reverts account movements
+    const okBulk = await req('POST', '/cartera/trades/bulk-delete', {
+      trade_ids: [sellId, buy2Id]
+    });
+    assert.equal(okBulk.status, 200, JSON.stringify(okBulk.data));
+    assert.equal(okBulk.data.data.deleted_count, 2);
+    sellId = null;
+    buy2Id = null;
+
+    const remMovements = db.prepare('SELECT id FROM account_movements WHERE ref_type = ? AND ref_id IN (?, ?)').all('trade', b2.data.data.id, s1.data.data.id);
+    assert.equal(remMovements.length, 0);
+  } finally {
+    for (const tid of [sellId, buy2Id, buy1Id]) {
+      if (tid) {
+        db.prepare('DELETE FROM account_movements WHERE ref_type = ? AND ref_id = ?').run('trade', tid);
+        db.prepare('DELETE FROM cartera_trades WHERE id = ?').run(tid);
+      }
+    }
+    if (assetId) {
+      db.prepare('DELETE FROM cartera_listings WHERE asset_id = ?').run(assetId);
+      db.prepare('DELETE FROM cartera_assets WHERE id = ?').run(assetId);
+    }
+    if (brokerId) {
+      db.prepare('DELETE FROM account_movements WHERE account_id = ?').run(brokerId);
+      db.prepare('DELETE FROM accounts WHERE id = ?').run(brokerId);
+    }
+  }
+});
+

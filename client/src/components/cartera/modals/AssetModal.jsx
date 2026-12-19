@@ -12,6 +12,7 @@ import {
 import {
   ASSET_CLASSES,
   CALLS,
+  CONVICTION_TIERS,
   PRICE_SOURCE_LABELS,
   VALUATION_SIGNAL_LABELS,
   REGIME_LABELS,
@@ -74,8 +75,19 @@ export default function AssetModal({ asset, categories = [], onClose, onSaved })
   const [description, setDescription] = useState(asset.description || '');
   const [myCall, setMyCall] = useState(asset.my_call || '');
   const [myThesis, setMyThesis] = useState(asset.my_thesis || '');
+  const [convictionTier, setConvictionTier] = useState(asset.conviction_tier || '');
+  const [exitRule, setExitRule] = useState(asset.exit_rule || '');
   const [notes, setNotes] = useState(asset.notes || '');
   const [isActive, setIsActive] = useState(Boolean(asset.is_active));
+
+  // Optional ETF sector look-through weights (C6-E2)
+  const [sectorWeightsRows, setSectorWeightsRows] = useState(() => {
+    const sw = asset.sector_weights;
+    if (sw && typeof sw === 'object') {
+      return Object.entries(sw).map(([s, p]) => ({ sector: s, pct: String(p) }));
+    }
+    return [];
+  });
 
   const [listings, setListings] = useState(asset.listings || []);
   const [deletingListingId, setDeletingListingId] = useState(null);
@@ -402,6 +414,32 @@ export default function AssetModal({ asset, categories = [], onClose, onSaved })
     setSaving(true);
     setError(null);
     try {
+      let sectorWeightsPayload = null;
+      if (assetClass === 'etf') {
+        const cleaned = {};
+        let sumSw = 0;
+        for (const row of sectorWeightsRows) {
+          const sec = (row.sector || '').trim();
+          const val = Number(normalizeDecimalInput(row.pct));
+          if (!sec) continue;
+          if (!Number.isFinite(val) || val < 0 || val > 100) {
+            setError(`Porcentaje sectorial inválido para "${sec}".`);
+            setSaving(false);
+            return;
+          }
+          if (val > 0) {
+            cleaned[sec] = Math.round(val * 100) / 100;
+            sumSw += cleaned[sec];
+          }
+        }
+        if (sumSw > 100.01) {
+          setError(`La suma del look-through sectorial (${sumSw.toFixed(1)}%) no puede superar 100%.`);
+          setSaving(false);
+          return;
+        }
+        sectorWeightsPayload = Object.keys(cleaned).length > 0 ? cleaned : null;
+      }
+
       const payload = {
         name: name.trim(),
         asset_class: assetClass,
@@ -413,8 +451,11 @@ export default function AssetModal({ asset, categories = [], onClose, onSaved })
         description: description.trim() || null,
         my_call: myCall || null,
         my_thesis: myThesis.trim() || null,
+        conviction_tier: convictionTier || null,
+        exit_rule: exitRule.trim() || null,
         notes: notes.trim() || null,
-        is_active: isActive ? 1 : 0
+        is_active: isActive ? 1 : 0,
+        ...(assetClass === 'etf' ? { sector_weights: sectorWeightsPayload } : {})
       };
 
       const res = await updateCarteraAsset(asset.id, payload);
@@ -615,18 +656,28 @@ export default function AssetModal({ asset, categories = [], onClose, onSaved })
             </select>
           </Field>
 
-          <Field label="Categoría">
+          <Field label="Bloque / Categoría">
             <select
               value={categoryId}
               onChange={(e) => setCategoryId(e.target.value)}
               className={inputClass}
             >
               <option value="">Sin categoría</option>
-              {categories.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
+              {categories
+                .filter((c) => !c.parent_id)
+                .map((parent) => {
+                  const kids = categories.filter((ch) => ch.parent_id === parent.id);
+                  return (
+                    <React.Fragment key={parent.id}>
+                      <option value={parent.id}>{parent.name}</option>
+                      {kids.map((ch) => (
+                        <option key={ch.id} value={ch.id}>
+                          &nbsp;&nbsp;↳ {parent.name} · {ch.name}
+                        </option>
+                      ))}
+                    </React.Fragment>
+                  );
+                })}
             </select>
           </Field>
 
@@ -671,6 +722,76 @@ export default function AssetModal({ asset, categories = [], onClose, onSaved })
             />
           </Field>
 
+          {assetClass === 'etf' && (
+            <div className="sm:col-span-2 rounded-xl border border-slate-800 bg-slate-900/60 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <span className="text-xs font-semibold text-slate-200">
+                    % sectorial del ETF (Look-through opcional)
+                  </span>
+                  <p className="text-[11px] text-slate-400">
+                    Se suma a tus acciones directas para estimar exposición sectorial real en Estrategia.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSectorWeightsRows((prev) => [...prev, { sector: '', pct: '' }])}
+                  className="text-xs px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-slate-700 transition"
+                >
+                  + Agregar sector
+                </button>
+              </div>
+              {sectorWeightsRows.length > 0 && (
+                <div className="space-y-1.5">
+                  {sectorWeightsRows.map((row, idx) => (
+                    <div key={idx} className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={row.sector}
+                        onChange={(e) =>
+                          setSectorWeightsRows((prev) =>
+                            prev.map((r, i) => (i === idx ? { ...r, sector: e.target.value } : r))
+                          )
+                        }
+                        className={`${inputClass} text-xs py-1.5 flex-1`}
+                        placeholder="Ej. Technology, Financials..."
+                        maxLength={80}
+                      />
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={row.pct}
+                        onChange={(e) =>
+                          setSectorWeightsRows((prev) =>
+                            prev.map((r, i) => (i === idx ? { ...r, pct: e.target.value } : r))
+                          )
+                        }
+                        className={`${inputClass} text-xs py-1.5 w-20 text-right font-mono`}
+                        placeholder="25"
+                      />
+                      <span className="text-xs text-slate-500">%</span>
+                      <button
+                        type="button"
+                        onClick={() => setSectorWeightsRows((prev) => prev.filter((_, i) => i !== idx))}
+                        className="p-1 text-slate-500 hover:text-rose-400"
+                        title="Quitar fila"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                  <div className="text-[11px] font-mono text-slate-400 text-right">
+                    Suma:{' '}
+                    {sectorWeightsRows
+                      .reduce((acc, r) => acc + (Number(normalizeDecimalInput(r.pct)) || 0), 0)
+                      .toFixed(1)}
+                    %
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           <Field label="Call propio">
             <div className="space-y-1">
               <select
@@ -692,6 +813,34 @@ export default function AssetModal({ asset, categories = [], onClose, onSaved })
               )}
             </div>
           </Field>
+
+          <Field label="Nivel de convicción" hint="Ortogonal a Tu Call">
+            <select
+              value={convictionTier}
+              onChange={(e) => setConvictionTier(e.target.value)}
+              className={inputClass}
+            >
+              <option value="">Sin definir</option>
+              {CONVICTION_TIERS.map((t) => (
+                <option key={t.value} value={t.value}>
+                  {t.label}
+                </option>
+              ))}
+            </select>
+          </Field>
+
+          <div className="sm:col-span-2">
+            <Field label="Regla de salida / recorte" hint="Criterio objetivo para reducir o cerrar la posición">
+              <input
+                type="text"
+                value={exitRule}
+                onChange={(e) => setExitRule(e.target.value)}
+                className={inputClass}
+                placeholder="Ej. Recortar si supera 15% de cartera o si el ROIC cae por debajo del 18%"
+                maxLength={1000}
+              />
+            </Field>
+          </div>
 
           <div className="sm:col-span-2">
             <Field label="Descripción de la empresa / activo">

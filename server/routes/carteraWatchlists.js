@@ -110,6 +110,16 @@ router.delete('/:id', (req, res) => {
   }
 });
 
+function parseTargetBuyPrice(raw) {
+  if (raw === undefined) return { omitted: true };
+  if (raw === null || raw === '') return { value: null };
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num <= 0) {
+    return { error: 'El precio objetivo debe ser un número mayor a cero.' };
+  }
+  return { value: num };
+}
+
 // POST /:id/items - Agregar activo a watchlist
 router.post('/:id/items', (req, res) => {
   try {
@@ -135,16 +145,25 @@ router.post('/:id/items', (req, res) => {
     }
 
     const note = cleanText(req.body?.note, 300);
+    const parsedTarget = parseTargetBuyPrice(req.body?.target_buy_price);
+    if (parsedTarget.error) {
+      return res.status(400).json({ success: false, error: parsedTarget.error });
+    }
+    const targetBuyPrice = parsedTarget.omitted ? null : parsedTarget.value;
 
-    db.prepare('INSERT INTO cartera_watchlist_items (watchlist_id, asset_id, note) VALUES (?, ?, ?)').run(watchlistId, assetId, note);
+    db.prepare('INSERT INTO cartera_watchlist_items (watchlist_id, asset_id, note, target_buy_price) VALUES (?, ?, ?, ?)')
+      .run(watchlistId, assetId, note, targetBuyPrice);
 
-    return res.status(201).json({ success: true, data: { watchlist_id: watchlistId, asset_id: assetId, note } });
+    return res.status(201).json({
+      success: true,
+      data: { watchlist_id: watchlistId, asset_id: assetId, note, target_buy_price: targetBuyPrice }
+    });
   } catch (err) {
     return res.status(500).json({ success: false, error: err.message });
   }
 });
 
-// PUT /:id/items/:assetId - Actualizar nota de un activo en la watchlist
+// PUT /:id/items/:assetId - Actualizar nota y/o target_buy_price de un activo en la watchlist
 router.put('/:id/items/:assetId', (req, res) => {
   try {
     const watchlistId = Number(req.params.id);
@@ -155,11 +174,20 @@ router.put('/:id/items/:assetId', (req, res) => {
       return res.status(404).json({ success: false, error: 'Activo no encontrado en la watchlist.' });
     }
 
-    const note = cleanText(req.body?.note, 300);
+    const note = req.body?.note !== undefined ? cleanText(req.body.note, 300) : item.note;
+    const parsedTarget = parseTargetBuyPrice(req.body?.target_buy_price);
+    if (parsedTarget.error) {
+      return res.status(400).json({ success: false, error: parsedTarget.error });
+    }
+    const targetBuyPrice = parsedTarget.omitted ? (item.target_buy_price ?? null) : parsedTarget.value;
 
-    db.prepare('UPDATE cartera_watchlist_items SET note = ? WHERE watchlist_id = ? AND asset_id = ?').run(note, watchlistId, assetId);
+    db.prepare('UPDATE cartera_watchlist_items SET note = ?, target_buy_price = ? WHERE watchlist_id = ? AND asset_id = ?')
+      .run(note, targetBuyPrice, watchlistId, assetId);
 
-    return res.json({ success: true, data: { watchlist_id: watchlistId, asset_id: assetId, note } });
+    return res.json({
+      success: true,
+      data: { watchlist_id: watchlistId, asset_id: assetId, note, target_buy_price: targetBuyPrice }
+    });
   } catch (err) {
     return res.status(500).json({ success: false, error: err.message });
   }

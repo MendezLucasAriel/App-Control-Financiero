@@ -70,6 +70,49 @@ export const YAHOO_EXCHANGE_SUFFIX_MAP = {
 
 const US_EXCHANGES_SET = new Set(['US', 'NASDAQ', 'NYSE', 'AMEX', 'BATS', 'NYSE ARCA', 'ARCA']);
 
+export const EUROPEAN_ETF_EXCHANGES = new Set([
+  'LSE', 'LON', 'LSEETF',
+  'XETRA', 'IBIS', 'IBIS2', 'FRA', 'FWB',
+  'SIX', 'SWX', 'EBS', 'VIRTX',
+  'AEB', 'AMS', 'ENXTAM',
+  'SBF', 'EPA', 'PAR', 'ENXTP',
+  'BRU', 'ENXTB',
+  'LIS', 'ENXTL',
+  'BVME', 'MIL', 'MTA',
+  'BME', 'MCE', 'BM'
+]);
+
+const UCITS_CURRENCY_SUFFIX_MAP = {
+  USD: '.L',
+  GBP: '.L',
+  EUR: '.DE',
+  CHF: '.SW'
+};
+
+export function isUcitsIsin(isin) {
+  if (typeof isin !== 'string') return false;
+  const clean = isin.trim().toUpperCase();
+  return clean.startsWith('IE') || clean.startsWith('LU');
+}
+
+export function isUcitsEuropeanEtf(listing) {
+  if (!listing) return false;
+  if (isUcitsIsin(listing.isin)) return true;
+  const assetClass = String(listing.asset_class || '').trim().toLowerCase();
+  const exchange = String(listing.exchange || '').trim().toUpperCase();
+  return assetClass === 'etf' && EUROPEAN_ETF_EXCHANGES.has(exchange);
+}
+
+/**
+ * Detects London pence currency codes ('GBp' with lowercase 'p' or 'GBX'/'gbx').
+ * Standard 'GBP' (all uppercase) represents pounds and must NOT be divided by 100.
+ */
+export function isLondonPenceCurrency(rawCurrency) {
+  if (typeof rawCurrency !== 'string') return false;
+  const trimmed = rawCurrency.trim();
+  return trimmed === 'GBp' || trimmed.toUpperCase() === 'GBX';
+}
+
 /**
  * Resuelve el símbolo canónico de Yahoo Finance para un listing determinado.
  */
@@ -79,6 +122,7 @@ export function resolveYahooSymbol(listing) {
   const rawProvider = String(listing.provider_symbol || '').trim().toUpperCase();
   const exchange = String(listing.exchange || '').trim().toUpperCase();
   const assetClass = String(listing.asset_class || '').trim().toLowerCase();
+  const currency = String(listing.currency || '').trim().toUpperCase();
 
   // 1. Si provider_symbol ya contiene un sufijo explícito (.L, .BA, .DE, etc.)
   if (rawProvider && rawProvider.includes('.')) {
@@ -103,18 +147,159 @@ export function resolveYahooSymbol(listing) {
     return `${rawTicker}.BA`;
   }
 
-  // 5. Mapeo por tabla de exchange
+  // 5. Mapeo por tabla de exchange (incluye LSEETF -> .L, IBIS/IBIS2/XETRA -> .DE, EBS -> .SW, AEB -> .AS, BVME -> .MI, SBF -> .PA)
   if (YAHOO_EXCHANGE_SUFFIX_MAP[exchange]) {
     return `${rawTicker}${YAHOO_EXCHANGE_SUFFIX_MAP[exchange]}`;
   }
 
-  // 6. Mercados estadounidenses no llevan sufijo en Yahoo Finance
+  // 6. ETFs UCITS domiciliados en Irlanda/Luxemburgo (ISIN IE.../LU...) con exchange SMART/OTHER/sin mapear
+  if (rawTicker && isUcitsIsin(listing.isin)) {
+    const suffix = UCITS_CURRENCY_SUFFIX_MAP[currency] || '.L';
+    return `${rawTicker}${suffix}`;
+  }
+
+  // 7. Mercados estadounidenses no llevan sufijo en Yahoo Finance
   if (US_EXCHANGES_SET.has(exchange)) {
     return rawTicker;
   }
 
-  // 7. Fallback seguro
+  // 8. Fallback seguro
   return rawProvider || rawTicker;
+}
+
+/**
+ * Returns an ordered, deduplicated list of Yahoo Finance candidate symbols for a listing.
+ * For UCITS European ETFs without an explicit suffix, includes currency-ordered exchange fallbacks.
+ */
+export function getYahooCandidateSymbols(listing) {
+  if (!listing) return [];
+  const candidates = [];
+  const add = (sym) => {
+    if (!sym) return;
+    const clean = String(sym).trim().toUpperCase();
+    if (clean && !candidates.includes(clean)) candidates.push(clean);
+  };
+
+  add(resolveYahooSymbol(listing));
+
+  const rawTicker = String(listing.ticker || '').trim().toUpperCase();
+  const currency = String(listing.currency || '').trim().toUpperCase();
+
+  if (rawTicker && !rawTicker.includes('.') && isUcitsEuropeanEtf(listing)) {
+    if (currency === 'EUR') {
+      add(`${rawTicker}.DE`);
+      add(`${rawTicker}.AS`);
+      add(`${rawTicker}.MI`);
+      add(`${rawTicker}.L`);
+    } else if (currency === 'USD') {
+      add(`${rawTicker}.L`);
+      add(`${rawTicker}.SW`);
+      add(`${rawTicker}.AS`);
+      add(`${rawTicker}.DE`);
+    } else if (currency === 'GBP') {
+      add(`${rawTicker}.L`);
+    } else if (currency === 'CHF') {
+      add(`${rawTicker}.SW`);
+      add(`${rawTicker}.L`);
+    } else {
+      add(`${rawTicker}.L`);
+      add(`${rawTicker}.DE`);
+      add(`${rawTicker}.AS`);
+    }
+  }
+
+  return candidates;
+}
+
+/**
+ * Searches Yahoo Finance by ISIN and selects the best matching ETF/equity symbol,
+ * prioritizing quotes whose currency/exchange suffix matches preferredCurrency.
+ */
+export async function searchYahooSymbolByIsin(isin, preferredCurrency = null) {
+  if (typeof isin !== 'string' || !isin.trim()) return null;
+  const cleanIsin = isin.trim().toUpperCase();
+  const prefCur = preferredCurrency ? String(preferredCurrency).trim().toUpperCase() : null;
+
+  try {
+    const res = await yahooFinance.search(cleanIsin, { quotesCount: 10, newsCount: 0 }, DEFAULT_FETCH_OPTIONS);
+    const quotes = Array.isArray(res?.quotes) ? res.quotes.filter((q) => q && typeof q.symbol === 'string' && q.symbol.trim()) : [];
+    if (quotes.length === 0) return null;
+
+    const scoreQuote = (q) => {
+      let score = 0;
+      const sym = q.symbol.trim().toUpperCase();
+      const rawCur = typeof q.currency === 'string' ? q.currency.trim() : '';
+      const normCur = isLondonPenceCurrency(rawCur) ? 'GBP' : rawCur.toUpperCase();
+      const qType = String(q.quoteType || '').toUpperCase();
+
+      if (qType === 'ETF') score += 10;
+      if (prefCur && normCur && normCur === prefCur) score += 20;
+      if (prefCur === 'USD' && sym.endsWith('.L')) score += 8;
+      if (prefCur === 'GBP' && sym.endsWith('.L')) score += 8;
+      if (prefCur === 'EUR' && (sym.endsWith('.DE') || sym.endsWith('.AS') || sym.endsWith('.MI'))) score += 8;
+      if (prefCur === 'CHF' && sym.endsWith('.SW')) score += 8;
+      if (sym.includes('.')) score += 2;
+      return score;
+    };
+
+    const ranked = [...quotes].sort((a, b) => scoreQuote(b) - scoreQuote(a));
+    return ranked[0].symbol.trim().toUpperCase();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Resolves and fetches a Yahoo Finance quote for a listing using ordered candidate symbols
+ * and ISIN search fallback (prioritizing listing.currency, e.g. USD over GBP for UCITS ETFs).
+ */
+export async function resolveYahooQuoteForListing(listing, {
+  quoteFn = getYahooQuote,
+  searchByIsinFn = searchYahooSymbolByIsin
+} = {}) {
+  const candidates = getYahooCandidateSymbols(listing);
+  const preferredCurrency = String(listing?.currency || '').trim().toUpperCase();
+  const ucits = isUcitsEuropeanEtf(listing);
+  const tried = new Set();
+  let fallbackMatch = null;
+  let lastError = null;
+
+  for (const sym of candidates) {
+    tried.add(sym);
+    try {
+      const quote = await quoteFn(sym);
+      if (quote && quote.price !== undefined && quote.price !== null) {
+        if (!ucits || !preferredCurrency || quote.currency === preferredCurrency) {
+          return { symbol: sym, quote };
+        }
+        if (!fallbackMatch) {
+          fallbackMatch = { symbol: sym, quote };
+        }
+      }
+    } catch (err) {
+      lastError = err;
+    }
+  }
+
+  if (isUcitsIsin(listing?.isin)) {
+    const searchedSym = await searchByIsinFn(listing.isin, preferredCurrency || null);
+    if (searchedSym && !tried.has(searchedSym)) {
+      try {
+        const quote = await quoteFn(searchedSym);
+        if (quote && quote.price !== undefined && quote.price !== null) {
+          if (!preferredCurrency || quote.currency === preferredCurrency || !fallbackMatch) {
+            return { symbol: searchedSym, quote };
+          }
+        }
+      } catch (err) {
+        lastError = err;
+      }
+    }
+  }
+
+  if (fallbackMatch) return fallbackMatch;
+  if (lastError) throw lastError;
+  return null;
 }
 
 /**
@@ -195,13 +380,28 @@ export async function getYahooQuote(symbol) {
       as_of = new Date().toISOString();
     }
 
+    const rawCurrency = String(rawQuote.currency || 'USD').trim();
+    const isPence = isLondonPenceCurrency(rawCurrency);
+    const divisor = isPence ? 100 : 1;
+    const currency = isPence ? 'GBP' : rawCurrency.toUpperCase();
+
+    const price = Number(rawQuote.regularMarketPrice) / divisor;
+    const rawPrevClose = rawQuote.regularMarketPreviousClose != null ? Number(rawQuote.regularMarketPreviousClose) : NaN;
+    const prev_close = Number.isFinite(rawPrevClose) && rawPrevClose > 0 ? rawPrevClose / divisor : null;
+    const rawChangePct = rawQuote.regularMarketChangePercent != null ? Number(rawQuote.regularMarketChangePercent) : NaN;
+    const change_pct = Number.isFinite(rawChangePct)
+      ? rawChangePct
+      : (prev_close ? ((price - prev_close) / prev_close) * 100 : null);
+
     return {
-      price: rawQuote.regularMarketPrice,
-      currency: rawQuote.currency || 'USD',
-      change: rawQuote.regularMarketChange ?? null,
-      change_percent: rawQuote.regularMarketChangePercent ?? null,
-      high: rawQuote.regularMarketDayHigh ?? null,
-      low: rawQuote.regularMarketDayLow ?? null,
+      price,
+      currency,
+      prev_close,
+      change: rawQuote.regularMarketChange != null ? Number(rawQuote.regularMarketChange) / divisor : null,
+      change_pct,
+      change_percent: change_pct,
+      high: rawQuote.regularMarketDayHigh != null ? Number(rawQuote.regularMarketDayHigh) / divisor : null,
+      low: rawQuote.regularMarketDayLow != null ? Number(rawQuote.regularMarketDayLow) / divisor : null,
       volume: rawQuote.regularMarketVolume ?? null,
       as_of
     };
@@ -442,6 +642,65 @@ export async function getYahooFundamentals(symbol) {
     }
 
     return { overview, statements };
+  } catch (err) {
+    throw mapYahooError(err);
+  }
+}
+
+/**
+ * Fetches daily historical closing prices from Yahoo Finance chart API for a public symbol.
+ *
+ * @param {string} symbol - Public ticker or index symbol (e.g. 'AAPL', 'VWRA.L', '^GSPC')
+ * @param {string|Date} period1 - Start date ('YYYY-MM-DD' or Date)
+ * @param {string|Date} period2 - End date ('YYYY-MM-DD' or Date)
+ * @returns {Promise<{ symbol: string, currency: string, points: Array<{ date: string, close: number, currency: string }> }>}
+ */
+export async function getHistoricalCloses(symbol, period1, period2) {
+  const cleanSymbol = normalizeSymbol(symbol);
+  if (!period1 || !period2) {
+    const err = new ProviderError('Yahoo Finance: period1 y period2 son requeridos para el histórico.', 400);
+    err.provider = 'yahoo';
+    err.statusCode = 400;
+    throw err;
+  }
+
+  try {
+    const rawChart = await yahooFinance.chart(cleanSymbol, {
+      period1,
+      period2,
+      interval: '1d'
+    }, DEFAULT_FETCH_OPTIONS);
+
+    const rawQuotes = Array.isArray(rawChart?.quotes) ? rawChart.quotes : [];
+    const rawCurrency = String(rawChart?.meta?.currency || 'USD').trim();
+    const isPence = isLondonPenceCurrency(rawCurrency);
+    const divisor = isPence ? 100 : 1;
+    const currency = isPence ? 'GBP' : rawCurrency.toUpperCase();
+
+    saveRawApiResponse('yahoo', 'chart.1d', cleanSymbol, {
+      meta: rawChart?.meta ? { symbol: rawChart.meta.symbol, currency } : null,
+      count: rawQuotes.length,
+      period1: String(period1),
+      period2: String(period2)
+    });
+
+    const byDate = new Map();
+    for (const q of rawQuotes) {
+      if (!q || q.date == null || q.close == null) continue;
+      const closeVal = Number(q.close) / divisor;
+      if (!Number.isFinite(closeVal) || closeVal < 0) continue;
+      let isoDate;
+      try {
+        isoDate = new Date(q.date).toISOString().slice(0, 10);
+      } catch {
+        continue;
+      }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) continue;
+      byDate.set(isoDate, { date: isoDate, close: closeVal, currency });
+    }
+
+    const points = [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
+    return { symbol: cleanSymbol, currency, points };
   } catch (err) {
     throw mapYahooError(err);
   }

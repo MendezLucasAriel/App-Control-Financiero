@@ -14,7 +14,15 @@ import {
   mergeOverviewSnapshots, mergeStatementsSnapshots
 } from './carteraFundamentals.js';
 import { getBinanceQuote } from './marketData/binance.js';
-import { getYahooQuote, getYahooAssetProfile, resolveYahooSymbol, getYahooFundamentals } from './marketData/yahooFinance.js';
+import {
+  getYahooQuote,
+  getYahooAssetProfile,
+  resolveYahooSymbol,
+  getYahooFundamentals,
+  isUcitsEuropeanEtf,
+  resolveYahooQuoteForListing,
+  YAHOO_EXCHANGE_SUFFIX_MAP
+} from './marketData/yahooFinance.js';
 import { getSecCompanyFacts } from './marketData/secEdgar.js';
 import { getStartOfEasternDay } from './carteraQueue.js';
 
@@ -61,12 +69,26 @@ async function avCall(endpoint, symbol, fn) {
 function upsertPrice(listing, source, quote) {
   const currency = quote?.currency || listing.currency;
   const asOf = quote?.as_of || new Date().toISOString().slice(0, 10);
+  const rawPrevClose = quote?.prev_close != null ? Number(quote.prev_close) : NaN;
+  const prevClose = Number.isFinite(rawPrevClose) && rawPrevClose > 0 ? rawPrevClose : null;
+  const rawChangePct = quote?.change_pct != null
+    ? Number(quote.change_pct)
+    : (quote?.change_percent != null ? Number(quote.change_percent) : NaN);
+  const changePct = Number.isFinite(rawChangePct)
+    ? rawChangePct
+    : (prevClose && quote?.price != null ? ((Number(quote.price) - prevClose) / prevClose) * 100 : null);
+
   db.prepare(`
-    INSERT INTO cartera_prices (listing_id, source, price, currency, as_of, fetched_at)
-    VALUES (?, ?, ?, ?, ?, datetime('now'))
+    INSERT INTO cartera_prices (listing_id, source, price, currency, as_of, prev_close, change_pct, fetched_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
     ON CONFLICT(listing_id, source) DO UPDATE SET
-      price = excluded.price, currency = excluded.currency, as_of = excluded.as_of, fetched_at = excluded.fetched_at
-  `).run(listing.id, source, quote.price, currency, asOf);
+      price = excluded.price,
+      currency = excluded.currency,
+      as_of = excluded.as_of,
+      prev_close = COALESCE(excluded.prev_close, cartera_prices.prev_close),
+      change_pct = COALESCE(excluded.change_pct, cartera_prices.change_pct),
+      fetched_at = excluded.fetched_at
+  `).run(listing.id, source, quote.price, currency, asOf, prevClose, changePct);
 }
 
 const KNOWN_CRYPTOS = new Set([
@@ -85,10 +107,23 @@ function isCryptoListing(listing) {
 function isYahooListing(listing) {
   const assetClass = String(listing.asset_class || '').toLowerCase();
   if (assetClass === 'cedear') return true;
+  if (isUcitsEuropeanEtf(listing)) return true;
   const ticker = String(listing.ticker || '').toUpperCase();
-  if (ticker.includes('.BA') || ticker.includes('.L') || ticker.endsWith('.BA') || ticker.endsWith('.L')) return true;
+  if (ticker.includes('.')) return true;
+  const providerSym = String(listing.provider_symbol || '').toUpperCase();
+  if (providerSym.includes('.')) return true;
   const exchange = String(listing.exchange || '').toUpperCase();
-  return ['BCBA', 'BYMA', 'LSE', 'LON'].includes(exchange);
+  return Boolean(YAHOO_EXCHANGE_SUFFIX_MAP[exchange]);
+}
+
+function persistResolvedProviderSymbol(listing, resolvedSym) {
+  if (!listing?.id || !resolvedSym) return;
+  const cleanResolved = String(resolvedSym).trim().toUpperCase();
+  const current = String(listing.provider_symbol || '').trim().toUpperCase();
+  if (cleanResolved && cleanResolved !== current) {
+    db.prepare('UPDATE cartera_listings SET provider_symbol = ? WHERE id = ?').run(cleanResolved, listing.id);
+    listing.provider_symbol = cleanResolved;
+  }
 }
 
 // Active listings (primary or traded) whose price is missing or older than the TTL.
@@ -97,7 +132,7 @@ function listingsToPrice(force, listingIds = null) {
     if (listingIds.length === 0) return [];
     const placeholders = listingIds.map(() => '?').join(', ');
     return db.prepare(`
-      SELECT l.id, l.ticker, l.exchange, l.provider_symbol, l.currency, a.asset_class,
+      SELECT l.id, l.ticker, l.exchange, l.provider_symbol, l.currency, a.asset_class, a.isin,
              p.last_fetched
       FROM cartera_listings l
       JOIN cartera_assets a ON a.id = l.asset_id
@@ -112,7 +147,7 @@ function listingsToPrice(force, listingIds = null) {
   }
 
   return db.prepare(`
-    SELECT l.id, l.ticker, l.exchange, l.provider_symbol, l.currency, a.asset_class,
+    SELECT l.id, l.ticker, l.exchange, l.provider_symbol, l.currency, a.asset_class, a.isin,
            p.last_fetched
     FROM cartera_listings l
     JOIN cartera_assets a ON a.id = l.asset_id
@@ -132,7 +167,7 @@ function listingsToPrice(force, listingIds = null) {
 // Non-US international listings (e.g. LSE, SIX, XETRA) eligible for Alpha Vantage GLOBAL_QUOTE when force=true.
 function nonUsListingsToPrice() {
   return db.prepare(`
-    SELECT l.id, l.ticker, l.exchange, l.provider_symbol, l.currency, a.asset_class
+    SELECT l.id, l.ticker, l.exchange, l.provider_symbol, l.currency, a.asset_class, a.isin
     FROM cartera_listings l
     JOIN cartera_assets a ON a.id = l.asset_id
     WHERE a.is_active = 1 AND l.is_primary = 1
@@ -203,14 +238,15 @@ export async function refreshPrices(arg = {}) {
       continue;
     }
 
-    // 2. Internacional / No-US / CEDEARs: Feeder 1 Yahoo Finance con resolveYahooSymbol
+    // 2. Internacional / No-US / CEDEARs / ETFs UCITS: Feeder 1 Yahoo Finance con resolución inteligente + ISIN fallback
     const isUs = US_EXCHANGES.includes(String(listing.exchange || '').trim().toUpperCase());
     if (!isUs || isYahooListing(listing)) {
       try {
-        const yahooSym = resolveYahooSymbol(listing);
-        const quote = await getYahooQuote(yahooSym);
+        const resolved = await resolveYahooQuoteForListing(listing);
+        const quote = resolved?.quote || null;
         recordApiCall('yahoo', 'quote', listing.ticker, quote ? 'ok' : 'empty');
         if (quote && quote.price !== undefined && quote.price !== null) {
+          persistResolvedProviderSymbol(listing, resolved.symbol);
           upsertPrice(listing, 'yahoo', quote);
           summary.updated++;
           continue;
@@ -220,7 +256,7 @@ export async function refreshPrices(arg = {}) {
         if (err instanceof ProviderError && err.status === 429) warnings.push(err.message);
       }
 
-      if (force) {
+      if (force && !isYahooListing(listing)) {
         missing.push(listing);
       } else {
         summary.failed++;
@@ -333,7 +369,7 @@ function lastSnapshot(assetId, kind) {
 // Active stocks/ETFs/CEDEARs whose overview is missing, older than TTL, or incomplete without cooldown.
 function assetsDueForOverview() {
   return db.prepare(`
-    SELECT a.id, a.asset_class, a.sector, a.industry, a.description, l.ticker, l.provider_symbol, l.exchange,
+    SELECT a.id, a.asset_class, a.isin, a.sector, a.industry, a.description, l.ticker, l.provider_symbol, l.exchange, l.currency,
            (SELECT MAX(f.fetched_at) FROM cartera_fundamentals f WHERE f.asset_id = a.id AND f.kind = 'overview') AS last_overview
     FROM cartera_assets a
     JOIN cartera_listings l ON l.asset_id = a.id AND l.is_primary = 1
@@ -408,7 +444,14 @@ export function saveStatements(asset, metrics, source = 'alphavantage') {
 async function runRotation() {
   for (const asset of assetsDueForOverview()) {
     const symbol = asset.provider_symbol || asset.ticker;
-    const listing = { ticker: asset.ticker, provider_symbol: asset.provider_symbol, exchange: asset.exchange, asset_class: asset.asset_class };
+    const listing = {
+      ticker: asset.ticker,
+      provider_symbol: asset.provider_symbol,
+      exchange: asset.exchange,
+      currency: asset.currency,
+      asset_class: asset.asset_class,
+      isin: asset.isin
+    };
     const yahooSym = resolveYahooSymbol(listing);
 
     // Feeder 1: Yahoo Finance quoteSummary
@@ -530,22 +573,26 @@ export function getRefreshStatus() {
   };
 }
 
-// Backfill qualitative descriptions for active assets missing Yahoo profile
+// Backfill qualitative descriptions for active stocks missing Yahoo profile (ETFs/crypto do not expose Yahoo assetProfile)
 export async function backfillYahooAssetProfiles() {
   try {
     const pending = db.prepare(`
-      SELECT a.id, l.ticker
+      SELECT a.id, a.asset_class, a.isin, l.ticker, l.exchange, l.currency, l.provider_symbol
       FROM cartera_assets a
       JOIN cartera_listings l ON l.asset_id = a.id AND l.is_primary = 1
-      WHERE a.is_active = 1 AND a.description_yahoo IS NULL
+      WHERE a.is_active = 1
+        AND a.asset_class = 'stock'
+        AND a.description_yahoo IS NULL
     `).all();
 
     if (pending.length === 0) return 0;
 
     let updatedCount = 0;
     for (const item of pending) {
+      const yahooSym = resolveYahooSymbol(item);
+      if (!yahooSym) continue;
       try {
-        const profile = await getYahooAssetProfile(item.ticker);
+        const profile = await getYahooAssetProfile(yahooSym);
         if (profile?.description && typeof profile.description === 'string' && profile.description.trim()) {
           const desc = profile.description.trim();
           const sectorVal = profile.sector && typeof profile.sector === 'string' ? profile.sector.trim() : null;
@@ -562,7 +609,7 @@ export async function backfillYahooAssetProfiles() {
           updatedCount++;
         }
       } catch (err) {
-        console.warn(`[backfillYahoo] No se pudo obtener perfil para ${item.ticker}:`, err?.message);
+        console.warn(`[backfillYahoo] No se pudo obtener perfil para ${yahooSym}:`, err?.message);
       }
     }
     return updatedCount;

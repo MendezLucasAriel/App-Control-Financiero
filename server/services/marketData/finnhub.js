@@ -56,8 +56,20 @@ export async function getCompanyProfile(symbol) {
 export function normalizeQuote(body) {
   const price = Number(body?.c);
   if (!Number.isFinite(price) || price <= 0) return null;
+  const rawPrevClose = Number(body?.pc);
+  const prev_close = Number.isFinite(rawPrevClose) && rawPrevClose > 0 ? rawPrevClose : null;
+  const rawChangePct = body?.dp !== undefined && body?.dp !== null ? Number(body.dp) : NaN;
+  const change_pct = Number.isFinite(rawChangePct)
+    ? rawChangePct
+    : (prev_close ? ((price - prev_close) / prev_close) * 100 : null);
   const t = Number(body?.t);
-  return { price, as_of: Number.isFinite(t) && t > 0 ? new Date(t * 1000).toISOString() : new Date().toISOString() };
+  const out = {
+    price,
+    as_of: Number.isFinite(t) && t > 0 ? new Date(t * 1000).toISOString() : new Date().toISOString()
+  };
+  if (prev_close !== null) out.prev_close = prev_close;
+  if (change_pct !== null) out.change_pct = change_pct;
+  return out;
 }
 
 export async function getQuote(symbol) {

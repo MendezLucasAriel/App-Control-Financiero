@@ -5,7 +5,7 @@ import { CURRENCIES, todayISO, isValidCurrency, isValidDate, parseMoney, parseBo
 import { insertMovement, deleteMovementsFor, getBalances, getAllBalances, negativeBalanceWarnings, mirrorIncomeExclusionSql } from '../utils/ledger.js';
 import { toBase, conversionRate, computeUsdAverage } from '../services/fx.js';
 import { RATE_TYPES, getUsdtUsdRate, resolveRateType, getLatestRate, getLatestRates, getAccount, getActiveAccount } from '../services/accountQueries.js';
-import { getAssetValuesByAccount } from '../services/assetValuation.js';
+import { getAssetValuesByAccount, getThirdPartyAssetValues } from '../services/assetValuation.js';
 import { guessAccountType } from '../utils/paymentMethods.js';
 import { getAccountReservedMap, getAccountReservedDetails, checkAndApplyReserveInvasion } from '../services/savingsGoalsService.js';
 
@@ -738,6 +738,39 @@ router.get('/net-worth', (req, res) => {
       };
     });
 
+    const thirdParty = getThirdPartyAssetValues();
+    const thirdPartyByGroup = thirdParty.byGroup.map((g) => {
+      let groupBaseSum = 0;
+      let groupMissingRate = false;
+      for (const cur of CURRENCIES) {
+        const amt = g.byCurrency[cur] || 0;
+        if (amt !== 0) {
+          const converted = toBase(amt, cur, base, rate?.ars_per_usd, usdtRate);
+          if (converted === null) {
+            groupMissingRate = true;
+          } else {
+            groupBaseSum += converted;
+          }
+        }
+      }
+      return {
+        id: g.id,
+        name: g.name,
+        color: g.color,
+        value_base: groupMissingRate ? null : roundMoney(groupBaseSum, base)
+      };
+    });
+
+    const thirdPartyTotal = thirdPartyByGroup.length === 0
+      ? 0
+      : (thirdPartyByGroup.some((g) => g.value_base === null)
+        ? null
+        : roundMoney(thirdPartyByGroup.reduce((acc, g) => acc + g.value_base, 0), base));
+
+    const grossTotalCustodied = (consolidated === null || thirdPartyTotal === null)
+      ? null
+      : roundMoney(consolidated + thirdPartyTotal, base);
+
     const warnings = [];
     if (!rate) {
       warnings.push(`No hay cotización ${rateType.toUpperCase()} cargada. Cargala para ver el consolidado.`);
@@ -755,6 +788,9 @@ router.get('/net-worth', (req, res) => {
         subtotal_ars: subtotalArs,
         subtotal_usd: subtotalUsd,
         consolidated,
+        third_party_total: thirdPartyTotal,
+        third_party_by_group: thirdPartyByGroup,
+        gross_total_custodied: grossTotalCustodied,
         by_account: byAccount
       },
       warnings

@@ -20,6 +20,35 @@ export const CALLS = [
 export const callLabel = (v) => CALLS.find((x) => x.value === v)?.label || '—';
 export const callClass = (v) => CALLS.find((x) => x.value === v)?.className || 'text-slate-500';
 
+export const CONVICTION_TIERS = [
+  {
+    value: 'tier_1',
+    shortLabel: 'T1',
+    label: 'Tier 1 · Alta convicción',
+    badgeClass: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+  },
+  {
+    value: 'tier_2',
+    shortLabel: 'T2',
+    label: 'Tier 2 · Convicción media',
+    badgeClass: 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+  },
+  {
+    value: 'tier_3',
+    shortLabel: 'T3',
+    label: 'Tier 3 · Especulativa / En prueba',
+    badgeClass: 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+  }
+];
+export const convictionMeta = (v) => CONVICTION_TIERS.find((x) => x.value === v) || null;
+
+export const ROADMAP_STATUSES = [
+  { value: 'pending', label: 'Pendiente', badgeClass: 'bg-slate-800 text-slate-300 border-slate-700' },
+  { value: 'in_progress', label: 'En curso', badgeClass: 'bg-sky-500/15 text-sky-300 border-sky-500/30' },
+  { value: 'done', label: 'Completado', badgeClass: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' }
+];
+export const roadmapStatusMeta = (v) => ROADMAP_STATUSES.find((x) => x.value === v) || ROADMAP_STATUSES[0];
+
 export const DEFAULT_CATEGORY_COLOR = '#6366f1';
 
 export const COMMON_EXCHANGES = [

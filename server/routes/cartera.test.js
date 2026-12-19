@@ -640,3 +640,170 @@ test('Asset Cascade Delete: deleting an asset unlinks it from watchlists and dec
     if (wlId) db.prepare('DELETE FROM cartera_watchlists WHERE id = ?').run(wlId);
   }
 });
+
+// 10. E4: Bulk update & bulk delete protecting assets with trades
+test('E4: bulk-update updates category/conviction/is_active and bulk-delete skips assets with trade history', async () => {
+  let catId;
+  let accId;
+  let assetFreeId;
+  let assetTradedId;
+  let tradeId;
+  try {
+    const catRes = await fetch(`${baseUrl}/categories`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Bulk Test Cat E4', color: '#10b981' })
+    });
+    assert.equal(catRes.status, 201);
+    catId = (await catRes.json()).data.id;
+
+    const a1Res = await fetch(`${baseUrl}/assets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ticker: 'ZZBLK1', asset_class: 'stock', name: 'Bulk Free Asset', enrich: false })
+    });
+    assert.equal(a1Res.status, 201);
+    assetFreeId = (await a1Res.json()).data.id;
+
+    const a2Res = await fetch(`${baseUrl}/assets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ticker: 'ZZBLK2', asset_class: 'stock', name: 'Bulk Traded Asset', enrich: false })
+    });
+    assert.equal(a2Res.status, 201);
+    const a2Data = (await a2Res.json()).data;
+    assetTradedId = a2Data.id;
+    const a2ListingId = a2Data.listings[0].id;
+
+    // Insert a broker account and a trade for assetTradedId
+    const accInfo = db.prepare("INSERT INTO accounts (name, type, is_active) VALUES (?, 'broker', 1)").run(`Bulk Broker ${Date.now()}`);
+    accId = Number(accInfo.lastInsertRowid);
+    const tradeInfo = db.prepare(`
+      INSERT INTO cartera_trades (listing_id, account_id, trade_type, quantity, price, fee, date)
+      VALUES (?, ?, 'buy', '1', 100, 0, '2026-01-10')
+    `).run(a2ListingId, accId);
+    tradeId = Number(tradeInfo.lastInsertRowid);
+
+    // Bulk update both assets
+    const updRes = await fetch(`${baseUrl}/assets/bulk-update`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        asset_ids: [assetFreeId, assetTradedId],
+        category_id: catId,
+        conviction_tier: 'tier_1'
+      })
+    });
+    assert.equal(updRes.status, 200);
+    const updData = await updRes.json();
+    assert.equal(updData.data.updated_count, 2);
+
+    const checkA2 = await (await fetch(`${baseUrl}/assets/${assetTradedId}`)).json();
+    assert.equal(checkA2.data.category_id, catId);
+    assert.equal(checkA2.data.conviction_tier, 'tier_1');
+    assert.equal(checkA2.data.trade_count, 1);
+
+    // Bulk delete both -> assetFreeId deleted, assetTradedId skipped with trade_count=1
+    const delRes = await fetch(`${baseUrl}/assets/bulk-delete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ asset_ids: [assetFreeId, assetTradedId] })
+    });
+    assert.equal(delRes.status, 200);
+    const delData = await delRes.json();
+    assert.deepEqual(delData.data.deleted_ids, [assetFreeId]);
+    assert.equal(delData.data.skipped_with_trades.length, 1);
+    assert.equal(delData.data.skipped_with_trades[0].id, assetTradedId);
+    assert.equal(delData.data.skipped_with_trades[0].trade_count, 1);
+    assetFreeId = null;
+
+    // Deactivate protected asset via bulk-update
+    const deactRes = await fetch(`${baseUrl}/assets/bulk-update`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ asset_ids: [assetTradedId], is_active: 0 })
+    });
+    assert.equal(deactRes.status, 200);
+    const afterDeact = db.prepare('SELECT is_active FROM cartera_assets WHERE id = ?').get(assetTradedId);
+    assert.equal(afterDeact.is_active, 0);
+  } finally {
+    if (tradeId) db.prepare('DELETE FROM cartera_trades WHERE id = ?').run(tradeId);
+    if (assetFreeId) db.prepare('DELETE FROM cartera_assets WHERE id = ?').run(assetFreeId);
+    if (assetTradedId) db.prepare('DELETE FROM cartera_assets WHERE id = ?').run(assetTradedId);
+    if (accId) db.prepare('DELETE FROM accounts WHERE id = ?').run(accId);
+    if (catId) db.prepare('DELETE FROM cartera_categories WHERE id = ?').run(catId);
+  }
+});
+
+// 11. Watchlists Radar target_buy_price (C6-E5)
+test('Watchlists Radar: target_buy_price CRUD, partial update preserving note, and validation', async () => {
+  let wlId;
+  let assetId;
+  try {
+    const wlRes = await fetch(`${baseUrl}/watchlists`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Radar E5 Target' })
+    });
+    assert.equal(wlRes.status, 201);
+    wlId = (await wlRes.json()).data.id;
+
+    const assetRes = await fetch(`${baseUrl}/assets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ticker: 'RDR5', asset_class: 'stock', name: 'Radar E5 Stock', enrich: false })
+    });
+    assert.equal(assetRes.status, 201);
+    assetId = (await assetRes.json()).data.id;
+
+    // Add with note and target_buy_price
+    const addRes = await fetch(`${baseUrl}/watchlists/${wlId}/items`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ asset_id: assetId, note: 'Esperar correccion', target_buy_price: 150.5 })
+    });
+    assert.equal(addRes.status, 201);
+    const addData = await addRes.json();
+    assert.equal(addData.data.target_buy_price, 150.5);
+
+    // Partial PUT updating only target_buy_price preserves note
+    const putRes = await fetch(`${baseUrl}/watchlists/${wlId}/items/${assetId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ target_buy_price: 142.25 })
+    });
+    assert.equal(putRes.status, 200);
+    const putData = await putRes.json();
+    assert.equal(putData.data.note, 'Esperar correccion');
+    assert.equal(putData.data.target_buy_price, 142.25);
+
+    // Invalid target_buy_price <= 0 -> 400
+    const badRes = await fetch(`${baseUrl}/watchlists/${wlId}/items/${assetId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ target_buy_price: -10 })
+    });
+    assert.equal(badRes.status, 400);
+
+    // GET /watchlists/items returns target_buy_price inside asset.watchlists
+    const itemsRes = await fetch(`${baseUrl}/watchlists/items?watchlist_id=${wlId}`);
+    assert.equal(itemsRes.status, 200);
+    const itemsData = await itemsRes.json();
+    const found = itemsData.data.find((a) => a.id === assetId);
+    assert.ok(found);
+    const wlEntry = found.watchlists.find((w) => w.id === wlId);
+    assert.equal(wlEntry.target_buy_price, 142.25);
+
+    // Clearing target_buy_price to null
+    const clearRes = await fetch(`${baseUrl}/watchlists/${wlId}/items/${assetId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ target_buy_price: null })
+    });
+    assert.equal(clearRes.status, 200);
+    assert.equal((await clearRes.json()).data.target_buy_price, null);
+  } finally {
+    if (assetId) db.prepare('DELETE FROM cartera_assets WHERE id = ?').run(assetId);
+    if (wlId) db.prepare('DELETE FROM cartera_watchlists WHERE id = ?').run(wlId);
+  }
+});
