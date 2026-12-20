@@ -21,16 +21,24 @@ El formato está basado en [Keep a Changelog](https://keepachangelog.com/es/1.1.
   - Bolsillos virtuales respaldados por cuentas reales con desglose **Total / Reservado / Disponible** en cada cuenta.
   - Pestaña dedicada con tarjetas de avance y ritmo de ahorro, aportes directos o con conversión FX en vivo, retiros parciales, imputación de gastos al objetivo, cancelación con reembolso e historial auditable.
   - Protección ante invasión de reservas (con confirmación explícita y reversión al deshacer), reordenamiento interactivo de objetivos y soporte desde Telegram (`/objetivos`, `/metas`).
-- **Notas de Crédito y Reintegros**:
-  - Carga de notas de crédito y reintegros vinculados al gasto original o por categoría, sub-filas desplegables en Movimientos, borrado en cascada, impacto correcto en saldos/analíticas/ritmo de gasto, importación CSV multimoneda (`ARS`/`USD`) y carga por imagen en Telegram.
-- **Ritmo de Gasto (Pacing) y Runway de Emergencia**:
+- **Notas de Crédito, Reintegros y Exportación CSV**:
+  - Carga de notas de crédito y reintegros vinculados al gasto original o por categoría (con tope reintegrable), sub-filas desplegables en Movimientos, borrado en cascada, impacto correcto en saldos/analíticas/ritmo de gasto, importación CSV multimoneda (`ARS`/`USD`), exportación completa de movimientos a CSV con fechas locales y carga por imagen en Telegram.
+- **Gastos Fijos bimonetarios, Tarjetas y Cuotas**:
+  - Soporte bimonetario (`ARS`/`USD`) y override mensual de medio de pago en gastos fijos.
+  - Categorización automática de compras en cuotas bajo `"Pago de obligaciones"` con subdivisiones dinámicas por tarjeta.
+- **Ritmo de Gasto (Pacing), Runway de Emergencia y Analítica Bimonetaria**:
   - Tarjeta de ritmo de gasto mensual contra el promedio de los últimos 3 meses con proyección a fin de mes, alertas proactivas por hitos en Telegram (`50%`, `75%`, `100%`, `125%+`) y consultas rápidas `/ritmo` y `/pacing`.
   - Tarjeta de **Runway de Emergencia** con simulación de meses de cobertura descontando compromisos pendientes y cubiertos.
-- **OCR local con LM Studio Vision y mejoras en Telegram**:
-  - Soporte para escanear comprobantes de forma local con **LM Studio Vision** (control de VRAM y descarga automática por inactividad) con respaldo bidireccional en **Google Gemini**, normalización automática de medios de pago/tarjetas registradas y script 1-clic para descargar Gemma 4 Vision.
-  - Registro de transferencias internas y reintegros mediante imagen en Telegram con selección de gasto origen y conversión de moneda.
+  - Selector bimonetario (`ARS`/`USD`) con aislamiento estricto en **Distribución & Porcentajes** y blindaje de liquidez del Dashboard ante transacciones huérfanas (`getLiquidBalance`).
+- **Personalización, Modos de Vista y Hub de Cuentas**:
+  - Vista de **Configuración** reorganizada por grupos temáticos con **Modos de Vista** (`Simple`, `Estándar`, `Pro`, `Personalizado`), selección granular de pestañas y vista previa interactiva en vivo de la barra superior.
+  - Pestaña **Cuentas** transformada en hub integral con reordenamiento interactivo (*drag-and-drop* / flechas) persistido con `display_order`.
+- **OCR local con LM Studio Vision, Whisper y Copiloto de Telegram**:
+  - Soporte para escanear comprobantes de forma local con **LM Studio Vision** (control de VRAM, diagnóstico desde Configuración y descarga automática por inactividad) con respaldo bidireccional en **Google Gemini**, normalización automática de medios de pago/tarjetas registradas y script 1-clic `descargar_modelo_vision_llamacpp.bat` para Gemma 4 12B Vision.
+  - Copiloto de Telegram ampliado con pago interactivo de gastos fijos en 2 toques, menú nativo sincronizado con la API de Telegram, resumen semanal dominical, alertas de presupuesto y vencimientos, registro de transferencias internas y reintegros mediante imagen con selección de gasto origen y sincronización en vivo vía SSE.
+  - Instalación automática de **FFmpeg** y **Whisper.cpp** (`C:\whisper` + `ggml-small.bin`) integrada en `instalar_todo.bat`.
 - **Cuentas en instalación limpia**:
-  - Creación automática inicial de la cuenta `Efectivo` en instalaciones nuevas y sugerencia del medio de pago predeterminado según el uso real.
+  - Creación automática inicial de la cuenta `Efectivo` (y su mapeo en `payment_method_accounts`) en instalaciones nuevas, y sugerencia del medio de pago predeterminado según el uso real.
 
 ### Changed
 - **Dashboard y Patrimonio**: Reemplazo de la tarjeta anterior de proyección de capital por **Runway de Emergencia**, incorporación de la tarjeta de **Ritmo de Gasto** y visualización separada del patrimonio propio frente a la custodia de terceros.
