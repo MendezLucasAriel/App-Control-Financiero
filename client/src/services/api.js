@@ -217,6 +217,12 @@ export async function fetchWhisperDiagnostics() {
   return res.json();
 }
 
+export async function fetchLmStudioDiagnostics(url = '') {
+  const query = url ? `?url=${encodeURIComponent(url)}` : '';
+  const res = await fetch(`${API_BASE}/settings/lmstudio/diagnostics${query}`);
+  return res.json();
+}
+
 export async function fetchCapitalProjection(params = {}) {
   const searchParams = new URLSearchParams();
   if (params.month) searchParams.append('month', params.month);
@@ -396,7 +402,12 @@ export async function fetchCardStatement(id, month) {
 }
 export const payCardStatement = (id, data) => sendJson('POST', `${API_BASE}/credit-cards/${id}/pay-statement`, data);
 
-// ---------- CSV Bulk Import ----------
+// ---------- CSV & PDF Bulk Import ----------
+export async function fetchImportFormats() {
+  const res = await fetch(`${API_BASE}/import/formats`);
+  return res.json();
+}
+
 export async function previewCsvImport(data) {
   if (data instanceof FormData) {
     const res = await fetch(`${API_BASE}/import/preview`, {
@@ -408,5 +419,319 @@ export async function previewCsvImport(data) {
   return sendJson('POST', `${API_BASE}/import/preview`, data);
 }
 
+export async function previewPdfImport(formData) {
+  const res = await fetch(`${API_BASE}/import/preview-pdf`, {
+    method: 'POST',
+    body: formData
+  });
+  return res.json();
+}
+
 export const classifyImportRowsWithAi = (items) => sendJson('POST', `${API_BASE}/import/classify-ai`, { items });
 export const confirmCsvImport = (transactions) => sendJson('POST', `${API_BASE}/import/confirm`, { transactions });
+
+// ---------------- Cartera (C1) ----------------
+export async function fetchCarteraCategories() {
+  const res = await fetch(`${API_BASE}/cartera/categories`);
+  return res.json();
+}
+export const createCarteraCategory = (data) => sendJson('POST', `${API_BASE}/cartera/categories`, data);
+export const updateCarteraCategory = (id, data) => sendJson('PUT', `${API_BASE}/cartera/categories/${id}`, data);
+export const deleteCarteraCategory = (id) => sendJson('DELETE', `${API_BASE}/cartera/categories/${id}`);
+
+export async function searchCarteraSymbols(q) {
+  const res = await fetch(`${API_BASE}/cartera/search${buildQuery({ q })}`);
+  return res.json();
+}
+
+export async function fetchCarteraAssets(filters = {}) {
+  const res = await fetch(`${API_BASE}/cartera/assets${buildQuery(filters)}`);
+  return res.json();
+}
+export async function fetchCarteraAsset(id) {
+  const res = await fetch(`${API_BASE}/cartera/assets/${id}`);
+  return res.json();
+}
+export const createCarteraAsset = (data) => sendJson('POST', `${API_BASE}/cartera/assets`, data);
+export const updateCarteraAsset = (id, data) => sendJson('PUT', `${API_BASE}/cartera/assets/${id}`, data);
+export const deleteCarteraAsset = (id) => sendJson('DELETE', `${API_BASE}/cartera/assets/${id}`);
+export const deleteCarteraListing = (id) => sendJson('DELETE', `${API_BASE}/cartera/listings/${id}`);
+export const updateCarteraListing = (id, data) => sendJson('PUT', `${API_BASE}/cartera/listings/${id}`, data);
+
+export async function fetchWatchlists() {
+  const res = await fetch(`${API_BASE}/cartera/watchlists`);
+  return res.json();
+}
+export async function fetchWatchlistItems(watchlistId = null) {
+  const res = await fetch(`${API_BASE}/cartera/watchlists/items${buildQuery({ watchlist_id: watchlistId })}`);
+  return res.json();
+}
+export const createWatchlist = (data) => sendJson('POST', `${API_BASE}/cartera/watchlists`, data);
+export const updateWatchlist = (id, data) => sendJson('PUT', `${API_BASE}/cartera/watchlists/${id}`, data);
+export const deleteWatchlist = (id) => sendJson('DELETE', `${API_BASE}/cartera/watchlists/${id}`);
+export const addWatchlistItem = (id, data) => sendJson('POST', `${API_BASE}/cartera/watchlists/${id}/items`, data);
+export const updateWatchlistItem = (id, assetId, data) => sendJson('PUT', `${API_BASE}/cartera/watchlists/${id}/items/${assetId}`, data);
+export const removeWatchlistItem = (id, assetId) => sendJson('DELETE', `${API_BASE}/cartera/watchlists/${id}/items/${assetId}`);
+
+// ---------------- Cartera: market data (C2) ----------------
+export const refreshCarteraMarket = (data = {}) => sendJson('POST', `${API_BASE}/cartera/market/refresh`, data);
+export async function fetchCarteraRefreshStatus() {
+  const res = await fetch(`${API_BASE}/cartera/market/refresh/status`);
+  return res.json();
+}
+export const setCarteraManualPrice = (listingId, data) => sendJson('PUT', `${API_BASE}/cartera/market/listings/${listingId}/price`, data);
+export const deleteCarteraManualPrice = (listingId) => sendJson('DELETE', `${API_BASE}/cartera/market/listings/${listingId}/price`);
+export async function requestAssetDeepDive(id) {
+  const res = await fetch(`${API_BASE}/cartera/market/assets/${id}/deep-dive`, { method: 'POST' });
+  return res.json();
+}
+export async function fetchCarteraQueueStatus() {
+  const res = await fetch(`${API_BASE}/cartera/market/queue/status`);
+  return res.json();
+}
+export async function retryCarteraQueue() {
+  const res = await fetch(`${API_BASE}/cartera/market/queue/retry`, { method: 'POST' });
+  return res.json();
+}
+
+
+// ---------------- Cartera: trades and positions (C3) ----------------
+export async function fetchCarteraPositions(filters = {}) {
+  const res = await fetch(`${API_BASE}/cartera/positions${buildQuery(filters)}`);
+  return res.json();
+}
+export async function fetchCarteraTrades(filters = {}) {
+  const res = await fetch(`${API_BASE}/cartera/trades${buildQuery(filters)}`);
+  return res.json();
+}
+export async function fetchCarteraTradesSummary(filters = {}) {
+  const res = await fetch(`${API_BASE}/cartera/trades/summary${buildQuery(filters)}`);
+  return res.json();
+}
+export const createCarteraTrade = (data) => sendJson('POST', `${API_BASE}/cartera/trades`, data);
+export const updateCarteraTrade = (id, data) => sendJson('PUT', `${API_BASE}/cartera/trades/${id}`, data);
+export const deleteCarteraTrade = (id) => sendJson('DELETE', `${API_BASE}/cartera/trades/${id}`);
+export const bulkDeleteCarteraTrades = (tradeIds) => sendJson('POST', `${API_BASE}/cartera/trades/bulk-delete`, { trade_ids: tradeIds });
+
+// ---------------- Cartera: importador IBKR (C4) ----------------
+export const previewIbkrImport = (data) => sendJson('POST', `${API_BASE}/cartera/import/ibkr/preview`, data);
+export const confirmIbkrImport = (data) => sendJson('POST', `${API_BASE}/cartera/import/ibkr/confirm`, data);
+export const fetchImportBatches = () => sendJson('GET', `${API_BASE}/cartera/import/batches`);
+export const undoImportBatch = (id) => sendJson('DELETE', `${API_BASE}/cartera/import/batches/${id}`);
+
+// ---------------- Cartera: Auditoría LLM de 3 Pasadas (C5) ----------------
+export const analyzeCarteraAssetLlm = (assetId, data = {}) => sendJson('POST', `${API_BASE}/cartera/llm/analyze/${assetId}`, data);
+export async function fetchCarteraLlmSuggestions(assetId) {
+  const res = await fetch(`${API_BASE}/cartera/llm/suggestions/${assetId}`);
+  return res.json();
+}
+export const decideCarteraLlmSuggestion = (data) => sendJson('POST', `${API_BASE}/cartera/llm/decision`, data);
+export async function fetchCarteraLlmFramework() {
+  const res = await fetch(`${API_BASE}/cartera/llm/framework`);
+  return res.json();
+}
+export const updateCarteraLlmFramework = (data) => sendJson('PUT', `${API_BASE}/cartera/llm/framework`, data);
+
+// ---------------- Cartera: Portfolio y Custodia de Terceros (C6-E1) ----------------
+export async function fetchCarteraPortfolio(params = {}) {
+  const res = await fetch(`${API_BASE}/cartera/portfolio${buildQuery(params)}`);
+  return res.json();
+}
+export async function fetchCustodyGroups() {
+  const res = await fetch(`${API_BASE}/cartera/custody/groups`);
+  return res.json();
+}
+export const createCustodyGroup = (data) => sendJson('POST', `${API_BASE}/cartera/custody/groups`, data);
+export const updateCustodyGroup = (id, data) => sendJson('PUT', `${API_BASE}/cartera/custody/groups/${id}`, data);
+export const deleteCustodyGroup = (id) => sendJson('DELETE', `${API_BASE}/cartera/custody/groups/${id}`);
+export async function fetchCustodyExclusions() {
+  const res = await fetch(`${API_BASE}/cartera/custody/exclusions`);
+  return res.json();
+}
+export const upsertCustodyExclusion = (data) => sendJson('PUT', `${API_BASE}/cartera/custody/exclusions`, data);
+export const deleteCustodyExclusion = (listingId, accountId) =>
+  sendJson('DELETE', `${API_BASE}/cartera/custody/exclusions/${listingId}/${accountId}`);
+
+// ---------------- Runway de Emergencia ----------------
+export async function fetchRunway(params = {}) {
+  const searchParams = new URLSearchParams();
+  if (params.mode) searchParams.append('mode', params.mode);
+  if (params.months_ahead) searchParams.append('months_ahead', params.months_ahead);
+  if (params.start_month) searchParams.append('start_month', params.start_month);
+  const qs = searchParams.toString();
+  const res = await fetch(`${API_BASE}/runway${qs ? `?${qs}` : ''}`);
+  return res.json();
+}
+
+// ---------------- Pacing de Gasto (Ritmo y Predicción) ----------------
+export async function fetchPacing(params = {}) {
+  const res = await fetch(`${API_BASE}/pacing${buildQuery(params)}`);
+  return res.json();
+}
+
+// ---------------- Objetivos de Ahorro (O1 / O2) ----------------
+export async function fetchSavingsGoals(params = {}) {
+  const res = await fetch(`${API_BASE}/savings-goals${buildQuery(params)}`);
+  return res.json();
+}
+export async function fetchSavingsGoal(id) {
+  const res = await fetch(`${API_BASE}/savings-goals/${id}`);
+  return res.json();
+}
+export const createSavingsGoal = (data) => sendJson('POST', `${API_BASE}/savings-goals`, data);
+export const updateSavingsGoal = (id, data) => sendJson('PUT', `${API_BASE}/savings-goals/${id}`, data);
+export const reorderSavingsGoals = (orderedIds) => sendJson('PUT', `${API_BASE}/savings-goals/reorder`, { ordered_ids: orderedIds });
+export const contributeToSavingsGoal = (id, data) => sendJson('POST', `${API_BASE}/savings-goals/${id}/contribute`, data);
+export const withdrawFromSavingsGoal = (id, data) => sendJson('POST', `${API_BASE}/savings-goals/${id}/withdraw`, data);
+export const spendFromSavingsGoal = (id, data) => sendJson('POST', `${API_BASE}/savings-goals/${id}/spend`, data);
+export const cancelSavingsGoal = (id, data) => sendJson('POST', `${API_BASE}/savings-goals/${id}/cancel`, data);
+export const deleteSavingsGoal = (id) => sendJson('DELETE', `${API_BASE}/savings-goals/${id}`);
+
+export const getSavingsGoals = fetchSavingsGoals;
+export const getSavingsGoal = fetchSavingsGoal;
+
+// --- Cartera C6-E2: Core-Satellite Strategy & Cash Reservations ---
+export async function fetchCarteraStrategyOverview(params = {}) {
+  const qs = new URLSearchParams();
+  if (params.base) qs.set('base', params.base);
+  if (params.rate_type) qs.set('rate_type', params.rate_type);
+  if (params.profile_id) qs.set('profile_id', String(params.profile_id));
+  if (params.template_id) qs.set('template_id', String(params.template_id));
+  if (params.exclude_tactical) qs.set('exclude_tactical', '1');
+  if (params.include_discarded) qs.set('include_discarded', '1');
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  const res = await fetch(`${API_BASE}/cartera/strategy/overview${suffix}`);
+  return res.json();
+}
+
+export async function fetchCarteraStrategyTemplates() {
+  const res = await fetch(`${API_BASE}/cartera/strategy/templates`);
+  return res.json();
+}
+
+export async function fetchCarteraStrategyRoles() {
+  const res = await fetch(`${API_BASE}/cartera/strategy/roles`);
+  return res.json();
+}
+export const createCarteraStrategyRole = (data) => sendJson('POST', `${API_BASE}/cartera/strategy/roles`, data);
+export const updateCarteraStrategyRole = (id, data) => sendJson('PUT', `${API_BASE}/cartera/strategy/roles/${id}`, data);
+export const deleteCarteraStrategyRole = (id, reassignTo = null) => {
+  const qs = reassignTo ? `?reassign_to=${encodeURIComponent(reassignTo)}` : '';
+  return sendJson('DELETE', `${API_BASE}/cartera/strategy/roles/${id}${qs}`);
+};
+
+export async function fetchCarteraStrategyProfiles() {
+  const res = await fetch(`${API_BASE}/cartera/strategy/profiles`);
+  return res.json();
+}
+export const createCarteraStrategyProfile = (data) => sendJson('POST', `${API_BASE}/cartera/strategy/profiles`, data);
+export const updateCarteraStrategyProfile = (id, data) => sendJson('PUT', `${API_BASE}/cartera/strategy/profiles/${id}`, data);
+export const deleteCarteraStrategyProfile = (id) => sendJson('DELETE', `${API_BASE}/cartera/strategy/profiles/${id}`);
+export const activateCarteraStrategyProfile = (id) => sendJson('POST', `${API_BASE}/cartera/strategy/profiles/${id}/activate`, {});
+export const updateCarteraStrategyTargets = (id, targets) => sendJson('PUT', `${API_BASE}/cartera/strategy/profiles/${id}/targets`, { targets });
+export const initCarteraStrategyTemplate = (templateId = 'core_satellite') =>
+  sendJson('POST', `${API_BASE}/cartera/strategy/init-template`, { template_id: templateId });
+
+// --- Cartera C6-E4: Catalog Bulk Actions ---
+export const bulkUpdateCarteraAssets = (data) => sendJson('POST', `${API_BASE}/cartera/assets/bulk-update`, data);
+export const bulkDeleteCarteraAssets = (assetIds) => sendJson('POST', `${API_BASE}/cartera/assets/bulk-delete`, { asset_ids: assetIds });
+
+export async function fetchCarteraCashReservations() {
+  const res = await fetch(`${API_BASE}/cartera/strategy/reservations`);
+  return res.json();
+}
+export const createCarteraCashReservation = (data) => sendJson('POST', `${API_BASE}/cartera/strategy/reservations`, data);
+export const updateCarteraCashReservation = (id, data) => sendJson('PUT', `${API_BASE}/cartera/strategy/reservations/${id}`, data);
+export const deleteCarteraCashReservation = (id) => sendJson('DELETE', `${API_BASE}/cartera/strategy/reservations/${id}`);
+
+// --- Cartera C6-E3: Playbook & Snapshot Exporter ---
+export async function fetchCarteraPlaybook() {
+  const res = await fetch(`${API_BASE}/cartera/strategy/playbook`);
+  return res.json();
+}
+export const updateCarteraPlaybook = (data) => sendJson('PUT', `${API_BASE}/cartera/strategy/playbook`, data);
+
+export async function fetchCarteraSnapshot(params = {}) {
+  const qs = new URLSearchParams();
+  if (params.base) qs.set('base', params.base);
+  if (params.rate_type) qs.set('rate_type', params.rate_type);
+  if (params.profile_id) qs.set('profile_id', String(params.profile_id));
+  if (params.exclude_tactical) qs.set('exclude_tactical', '1');
+  if (params.include_discarded) qs.set('include_discarded', '1');
+  if (params.include_amounts) qs.set('include_amounts', '1');
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  const res = await fetch(`${API_BASE}/cartera/portfolio/snapshot${suffix}`);
+  return res.json();
+}
+
+// --- Cartera C6-E6/E8/E10: Performance (Value, Daily Chained TWR vs Benchmark & Drawdown) ---
+export async function fetchCarteraPerformance(params = {}) {
+  const qs = new URLSearchParams();
+  if (params.base) qs.set('base', params.base);
+  if (params.rate_type) qs.set('rate_type', params.rate_type);
+  if (params.range) qs.set('range', params.range);
+  if (params.granularity) qs.set('granularity', params.granularity);
+  if (params.benchmark) qs.set('benchmark', params.benchmark);
+  if (params.account_id) qs.set('account_id', String(params.account_id));
+  if (params.category_id) qs.set('category_id', String(params.category_id));
+  if (params.watchlist_id) qs.set('watchlist_id', String(params.watchlist_id));
+  if (params.set_id) qs.set('set_id', String(params.set_id));
+  if (Array.isArray(params.asset_ids) && params.asset_ids.length > 0) {
+    qs.set('asset_ids', params.asset_ids.join(','));
+  } else if (typeof params.asset_ids === 'string' && params.asset_ids.trim()) {
+    qs.set('asset_ids', params.asset_ids.trim());
+  }
+  if (params.peak_mode) qs.set('peak_mode', params.peak_mode);
+  if (params.min_dd_pct !== undefined && params.min_dd_pct !== null && params.min_dd_pct !== '') {
+    qs.set('min_dd_pct', String(params.min_dd_pct));
+  }
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  const res = await fetch(`${API_BASE}/cartera/portfolio/performance${suffix}`);
+  return res.json();
+}
+
+export const syncCarteraPerformance = (data = {}) =>
+  sendJson('POST', `${API_BASE}/cartera/portfolio/performance/sync`, data);
+
+// --- Cartera C6-E9: Multi-Market Correlation Matrix & Saved Sets ---
+export async function fetchCarteraCorrelations(params = {}) {
+  const qs = new URLSearchParams();
+  if (params.base) qs.set('base', params.base);
+  if (params.rate_type) qs.set('rate_type', params.rate_type);
+  if (params.mode) qs.set('mode', params.mode);
+  if (params.window) qs.set('window', params.window);
+  if (params.frequency) qs.set('frequency', params.frequency);
+  if (params.benchmark) qs.set('benchmark', params.benchmark);
+  if (params.include_benchmark !== undefined) {
+    qs.set('include_benchmark', params.include_benchmark ? '1' : '0');
+  }
+  if (params.account_id) qs.set('account_id', String(params.account_id));
+  if (params.category_id) qs.set('category_id', String(params.category_id));
+  if (params.watchlist_id) qs.set('watchlist_id', String(params.watchlist_id));
+  if (params.set_id) qs.set('set_id', String(params.set_id));
+  if (Array.isArray(params.asset_ids) && params.asset_ids.length > 0) {
+    qs.set('asset_ids', params.asset_ids.join(','));
+  } else if (typeof params.asset_ids === 'string' && params.asset_ids.trim()) {
+    qs.set('asset_ids', params.asset_ids.trim());
+  }
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  const res = await fetch(`${API_BASE}/cartera/portfolio/correlations${suffix}`);
+  return res.json();
+}
+
+export const syncCarteraCorrelations = (data = {}) =>
+  sendJson('POST', `${API_BASE}/cartera/portfolio/correlations/sync`, data);
+
+export async function fetchCorrelationSets() {
+  const res = await fetch(`${API_BASE}/cartera/portfolio/correlation-sets`);
+  return res.json();
+}
+
+export const createCorrelationSet = (data) =>
+  sendJson('POST', `${API_BASE}/cartera/portfolio/correlation-sets`, data);
+
+export const updateCorrelationSet = (id, data) =>
+  sendJson('PUT', `${API_BASE}/cartera/portfolio/correlation-sets/${id}`, data);
+
+export const deleteCorrelationSet = (id) =>
+  sendJson('DELETE', `${API_BASE}/cartera/portfolio/correlation-sets/${id}`);

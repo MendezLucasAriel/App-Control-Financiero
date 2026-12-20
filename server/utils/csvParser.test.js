@@ -5,6 +5,8 @@ import {
   parseCSV,
   parseAmount,
   parseDate,
+  parseCurrency,
+  parseBoolCell,
   detectColumnMapping
 } from './csvParser.js';
 
@@ -261,6 +263,51 @@ describe('CSV Parser Utilities (Argentine bank extracts)', () => {
       assert.strictEqual(mapping.descCol, 1);
       assert.strictEqual(mapping.debitCol, 2);
       assert.strictEqual(mapping.creditCol, 3);
+    });
+
+    it('detects currency, credit note and parent ID columns including exported CSV layout', () => {
+      const headers = [
+        'ID', 'Fecha', 'Hora', 'Tipo', 'Moneda', 'Es Nota de Crédito',
+        'ID Gasto Origen', 'Concepto Gasto Origen', 'Categoría', 'Subdivisión',
+        'Descripción', 'Medio de Pago', 'Monto', 'Monto Neto', 'Gasto Hormiga'
+      ];
+      const mapping = detectColumnMapping(headers, [
+        ['15', '2026-11-12', '10:00', 'gasto', 'USD', 'No', '', '', 'Software', '', 'GitHub Copilot', 'Visa', '10.00', '10.00', 'No']
+      ]);
+      assert.strictEqual(mapping.dateCol, 1);
+      assert.strictEqual(mapping.typeCol, 3);
+      assert.strictEqual(mapping.currencyCol, 4);
+      assert.strictEqual(mapping.isCreditNoteCol, 5);
+      assert.strictEqual(mapping.parentIdCol, 6);
+      assert.strictEqual(mapping.descCol, 10);
+      assert.strictEqual(mapping.paymentMethodCol, 11);
+      assert.strictEqual(mapping.amountCol, 12);
+    });
+  });
+
+  describe('parseCurrency & parseBoolCell', () => {
+    it('detects USD variants and ARS tokens accurately', () => {
+      assert.strictEqual(parseCurrency('USD'), 'USD');
+      assert.strictEqual(parseCurrency('U$S 120.50'), 'USD');
+      assert.strictEqual(parseCurrency('US$ 45'), 'USD');
+      assert.strictEqual(parseCurrency('Dólares'), 'USD');
+      assert.strictEqual(parseCurrency('ARS'), 'ARS');
+      assert.strictEqual(parseCurrency('$', 'USD'), 'ARS');
+      assert.strictEqual(parseCurrency('$ 50.00', 'USD', { fromAmountCell: true }), 'USD');
+      assert.strictEqual(parseCurrency('US$ 50.00', 'ARS', { fromAmountCell: true }), 'USD');
+      assert.strictEqual(parseCurrency('', 'USD'), 'USD');
+    });
+
+    it('parses boolean-like CSV flag cells for credit notes', () => {
+      assert.strictEqual(parseBoolCell('Sí'), true);
+      assert.strictEqual(parseBoolCell('SI'), true);
+      assert.strictEqual(parseBoolCell('true'), true);
+      assert.strictEqual(parseBoolCell('1'), true);
+      assert.strictEqual(parseBoolCell('NC'), true);
+      assert.strictEqual(parseBoolCell('Reintegro'), true);
+      assert.strictEqual(parseBoolCell('No'), false);
+      assert.strictEqual(parseBoolCell(''), false);
+      assert.strictEqual(parseBoolCell(null), false);
     });
   });
 });

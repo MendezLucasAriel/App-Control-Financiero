@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import express from 'express';
 import installmentsRouter from './installments.js';
 import { db, initDatabase } from '../db.js';
+import { addMonths } from '../utils/dates.js';
 import { 
   getOrCreateObligationsCategory, 
   syncRenameCardSubdivision,
@@ -237,7 +238,16 @@ test('Installments Express API: CRUD, monthly status calculation, summary, and p
   });
   assert.equal(badPostRes.status, 400);
 
-  // 2. Create installment plan (6 cuotas de 10000, total 60000, de 2026-06 a 2026-11)
+  // Compute dynamic relative months so the test never expires as calendar advances
+  const todayMonthStr = new Date().toISOString().slice(0, 7);
+  const todayDayNum = parseInt(new Date().toISOString().slice(8, 10), 10);
+  const startMonth = addMonths(todayMonthStr, -2);
+  const endMonth = addMonths(startMonth, 5);
+  const beforeMonth = addMonths(startMonth, -1);
+  const afterMonth = addMonths(endMonth, 1);
+  const futurePlanMonth = addMonths(endMonth, 2);
+
+  // 2. Create installment plan (6 cuotas de 10000, total 60000, de startMonth a endMonth)
   const createRes = await fetch(baseUrl, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -245,7 +255,7 @@ test('Installments Express API: CRUD, monthly status calculation, summary, and p
       description: PLAN_NAME,
       total_amount: 60000,
       total_installments: 6,
-      start_month: '2026-06',
+      start_month: startMonth,
       due_day: 10,
       card_or_entity: 'Visa Test Inst'
     })
@@ -255,7 +265,7 @@ test('Installments Express API: CRUD, monthly status calculation, summary, and p
   assert.equal(createData.success, true);
   const planId = createData.data.id;
   assert.equal(createData.data.installment_amount, 10000);
-  assert.equal(createData.data.end_month, '2026-11');
+  assert.equal(createData.data.end_month, endMonth);
 
   // 3. GET / with no month query (defaults to current month)
   const defaultListRes = await fetch(baseUrl);
@@ -263,8 +273,8 @@ test('Installments Express API: CRUD, monthly status calculation, summary, and p
   const defaultListData = await defaultListRes.json();
   assert.equal(defaultListData.success, true);
 
-  // 4. GET / with month before start_month (2026-05) -> upcoming
-  const beforeRes = await fetch(`${baseUrl}?month=2026-05`);
+  // 4. GET / with month before start_month -> upcoming
+  const beforeRes = await fetch(`${baseUrl}?month=${beforeMonth}`);
   const beforeData = await beforeRes.json();
   const planBefore = beforeData.data.find(p => p.id === planId);
   assert.ok(planBefore);
@@ -272,8 +282,8 @@ test('Installments Express API: CRUD, monthly status calculation, summary, and p
   assert.equal(planBefore.status_for_month, 'upcoming');
   assert.equal(planBefore.current_installment_number, null);
 
-  // 5. GET / with month after end_month (2026-12) -> completed
-  const afterRes = await fetch(`${baseUrl}?month=2026-12`);
+  // 5. GET / with month after end_month -> completed
+  const afterRes = await fetch(`${baseUrl}?month=${afterMonth}`);
   const afterData = await afterRes.json();
   const planAfter = afterData.data.find(p => p.id === planId);
   assert.ok(planAfter);
@@ -281,8 +291,8 @@ test('Installments Express API: CRUD, monthly status calculation, summary, and p
   assert.equal(planAfter.status_for_month, 'completed');
   assert.equal(planAfter.current_installment_number, null);
 
-  // 6. GET / with past month (2026-06) unpaid -> overdue (uses historical due_day 10)
-  const pastRes = await fetch(`${baseUrl}?month=2026-06`);
+  // 6. GET / with past month (startMonth) unpaid -> overdue (uses historical due_day 10)
+  const pastRes = await fetch(`${baseUrl}?month=${startMonth}`);
   const pastData = await pastRes.json();
   const planPast = pastData.data.find(p => p.id === planId);
   assert.ok(planPast);
@@ -293,8 +303,8 @@ test('Installments Express API: CRUD, monthly status calculation, summary, and p
   assert.equal(planPast.is_overdue, true);
   assert.equal(planPast.status_for_month, 'overdue');
 
-  // 7. GET / with future month (2026-11) unpaid -> pending (uses card due_day 5)
-  const futureRes = await fetch(`${baseUrl}?month=2026-11`);
+  // 7. GET / with future month (endMonth) unpaid -> pending (uses card due_day 5)
+  const futureRes = await fetch(`${baseUrl}?month=${endMonth}`);
   const futureData = await futureRes.json();
   const planFuture = futureData.data.find(p => p.id === planId);
   assert.ok(planFuture);
@@ -306,8 +316,6 @@ test('Installments Express API: CRUD, monthly status calculation, summary, and p
   assert.equal(planFuture.status_for_month, 'pending');
 
   // Current month due day tests (overdue if past due_day, pending if before due_day)
-  const todayMonthStr = new Date().toISOString().slice(0, 7);
-  const todayDayNum = parseInt(new Date().toISOString().slice(8, 10), 10);
   const pPastDay = db.prepare(`
     INSERT INTO installments (description, total_amount, installment_amount, total_installments, start_month, end_month, due_day, card_or_entity)
     VALUES ('Plan Today Past Day', 1000, 1000, 1, ?, ?, 1, 'Efectivo')
@@ -326,15 +334,15 @@ test('Installments Express API: CRUD, monthly status calculation, summary, and p
   `).run(todayMonthStr, todayMonthStr, todayDayNum);
   const pExactDayId = Number(pExactDay.lastInsertRowid);
 
-  // Baseline commitment for 2026-06 before inserting future plan
-  const commBefore2027 = (await (await fetch(`${baseUrl}/summary?month=2026-06`)).json()).data.this_month_commitment;
+  // Baseline commitment for startMonth before inserting future plan
+  const commBeforeFuture = (await (await fetch(`${baseUrl}/summary?month=${startMonth}`)).json()).data.this_month_commitment;
 
-  // Future plan completely in 2027 to verify line 141 doesn't count it in 2026-06
-  const pFuture2027 = db.prepare(`
+  // Future plan completely after endMonth to verify it doesn't count in startMonth
+  const pFuturePlan = db.prepare(`
     INSERT INTO installments (description, total_amount, installment_amount, total_installments, start_month, end_month, due_day, card_or_entity)
-    VALUES ('Plan 2027', 50000, 50000, 1, '2027-01', '2027-01', 10, 'Efectivo')
-  `).run();
-  const pFuture2027Id = Number(pFuture2027.lastInsertRowid);
+    VALUES ('Plan Future', 50000, 50000, 1, ?, ?, 10, 'Efectivo')
+  `).run(futurePlanMonth, futurePlanMonth);
+  const pFuturePlanId = Number(pFuturePlan.lastInsertRowid);
 
   const todayListRes = await fetch(`${baseUrl}?month=${todayMonthStr}`);
   const todayListData = await todayListRes.json();
@@ -360,18 +368,18 @@ test('Installments Express API: CRUD, monthly status calculation, summary, and p
   assert.equal(itemExactDay.is_overdue, false);
   assert.equal(itemExactDay.status_for_month, 'pending');
 
-  // 8. GET /summary without query (default) and with month 2026-06
+  // 8. GET /summary without query (default) and with month startMonth
   const summaryDefaultRes = await fetch(`${baseUrl}/summary`);
   assert.equal(summaryDefaultRes.status, 200);
   const summaryDefaultData = await summaryDefaultRes.json();
   assert.equal(summaryDefaultData.success, true);
 
-  const summaryRes = await fetch(`${baseUrl}/summary?month=2026-06`);
+  const summaryRes = await fetch(`${baseUrl}/summary?month=${startMonth}`);
   assert.equal(summaryRes.status, 200);
   const summaryData = await summaryRes.json();
   assert.equal(summaryData.success, true);
   assert.ok(summaryData.data.total_financed >= 60000);
-  assert.equal(summaryData.data.this_month_commitment, commBefore2027);
+  assert.equal(summaryData.data.this_month_commitment, commBeforeFuture);
   assert.equal(summaryData.data.this_month_paid, 0);
   assert.ok(summaryData.data.this_month_overdue_count >= 1);
   assert.ok(summaryData.data.this_month_overdue_amount >= 10000);
@@ -398,16 +406,16 @@ test('Installments Express API: CRUD, monthly status calculation, summary, and p
   const notFoundPay = await fetch(`${baseUrl}/999999/payment`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ month: '2026-06', status: 'paid' })
+    body: JSON.stringify({ month: startMonth, status: 'paid' })
   });
   assert.equal(notFoundPay.status, 404);
 
-  // 10. Pay installment for month 2026-06 with create_transaction = true
+  // 10. Pay installment for startMonth with create_transaction = true
   const payRes = await fetch(`${baseUrl}/${planId}/payment`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      month: '2026-06',
+      month: startMonth,
       status: 'paid',
       create_transaction: true,
       payment_method: 'Visa Test Inst'
@@ -418,7 +426,7 @@ test('Installments Express API: CRUD, monthly status calculation, summary, and p
   assert.equal(payData.success, true);
 
   // Verify payment status is now 'paid' and not overdue
-  const paidCheckRes = await fetch(`${baseUrl}?month=2026-06`);
+  const paidCheckRes = await fetch(`${baseUrl}?month=${startMonth}`);
   const planPaidCheck = (await paidCheckRes.json()).data.find(p => p.id === planId);
   assert.equal(planPaidCheck.is_paid, true);
   assert.equal(planPaidCheck.status_for_month, 'paid');
@@ -426,7 +434,7 @@ test('Installments Express API: CRUD, monthly status calculation, summary, and p
   assert.ok(planPaidCheck.transaction_id > 0);
 
   // Verify summary now reflects the paid installment
-  const summaryAfterPay = await (await fetch(`${baseUrl}/summary?month=2026-06`)).json();
+  const summaryAfterPay = await (await fetch(`${baseUrl}/summary?month=${startMonth}`)).json();
   assert.ok(summaryAfterPay.data.this_month_paid >= 10000);
 
   // 11. Toggle payment back to pending (removes transaction)
@@ -434,17 +442,19 @@ test('Installments Express API: CRUD, monthly status calculation, summary, and p
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      month: '2026-06',
+      month: startMonth,
       status: 'pending'
     })
   });
   assert.equal(unpayRes.status, 200);
 
-  const unpayCheckRes = await fetch(`${baseUrl}?month=2026-06`);
+  const unpayCheckRes = await fetch(`${baseUrl}?month=${startMonth}`);
   const planUnpayCheck = (await unpayCheckRes.json()).data.find(p => p.id === planId);
   assert.equal(planUnpayCheck.is_paid, false);
   assert.equal(planUnpayCheck.status_for_month, 'overdue');
   assert.equal(planUnpayCheck.transaction_id, null);
+
+  assert.ok(pFuturePlanId > 0);
 
   } finally {
     cleanupAllTestItems();

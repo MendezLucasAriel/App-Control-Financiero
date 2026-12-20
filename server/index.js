@@ -1,9 +1,9 @@
+import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import dotenv from 'dotenv';
 
 import { initDatabase } from './db.js';
 import categoriesRouter from './routes/categories.js';
@@ -19,9 +19,23 @@ import strategiesRouter from './routes/strategies.js';
 import creditCardsRouter from './routes/creditCards.js';
 import importRouter from './routes/import.js';
 import eventsRouter from './routes/events.js';
+import carteraImportRouter from './routes/carteraImport.js';
+import carteraCatalogRouter from './routes/carteraCatalog.js';
+import carteraWatchlistsRouter from './routes/carteraWatchlists.js';
+import carteraMarketRouter from './routes/carteraMarket.js';
+import carteraTradesRouter from './routes/carteraTrades.js';
+import carteraPortfolioRouter from './routes/carteraPortfolio.js';
+import carteraCustodyRouter from './routes/carteraCustody.js';
+import carteraStrategyRouter from './routes/carteraStrategy.js';
+import carteraLlmRouter from './routes/carteraLlm.js';
+import runwayRouter from './routes/runway.js';
+import pacingRouter from './routes/pacing.js';
+import savingsGoalsRouter from './routes/savingsGoals.js';
 import { startTelegramBot } from './services/telegramBot.js';
+import { registerAssetValuationProvider } from './services/assetValuation.js';
+import { loadCarteraPositions, loadCustodyExclusionsMap } from './services/carteraQueries.js';
+import { backfillYahooAssetProfiles } from './services/carteraRefresh.js';
 
-dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -59,6 +73,22 @@ if (!fs.existsSync(uploadsDir)) {
 }
 app.use('/uploads', express.static(uploadsDir));
 
+// Cartera reports the market value of its open positions to Accounts net-worth (C3 / C6-E1).
+registerAssetValuationProvider(() => {
+  const exclusions = loadCustodyExclusionsMap();
+  return loadCarteraPositions({ includeClosed: false }).map((p) => {
+    const ex = exclusions.get(`${p.listing_id}:${p.account_id}`);
+    return {
+      account_id: p.account_id,
+      currency: p.currency,
+      value: p.value,
+      custody_group_id: ex ? ex.custody_group_id : null,
+      custody_group_name: ex ? ex.group_name : null,
+      custody_group_color: ex ? ex.group_color : null
+    };
+  });
+});
+
 // API Routes
 app.use('/api/categories', categoriesRouter);
 app.use('/api/fixed-expenses', fixedExpensesRouter);
@@ -73,6 +103,18 @@ app.use('/api/strategies', strategiesRouter);
 app.use('/api/credit-cards', creditCardsRouter);
 app.use('/api/import', importRouter);
 app.use('/api/events', eventsRouter);
+app.use('/api/cartera/import', carteraImportRouter);
+app.use('/api/cartera/market', carteraMarketRouter);
+app.use('/api/cartera/watchlists', carteraWatchlistsRouter);
+app.use('/api/cartera/portfolio', carteraPortfolioRouter);
+app.use('/api/cartera/custody', carteraCustodyRouter);
+app.use('/api/cartera/strategy', carteraStrategyRouter);
+app.use('/api/cartera', carteraTradesRouter);
+app.use('/api/cartera', carteraCatalogRouter);
+app.use('/api/cartera/llm', carteraLlmRouter);
+app.use('/api/runway', runwayRouter);
+app.use('/api/pacing', pacingRouter);
+app.use('/api/savings-goals', savingsGoalsRouter);
 
 // Health check
 app.get('/api/health', (req, res) => {
@@ -102,5 +144,12 @@ app.listen(PORT, HOST, () => {
     }
   }).catch((err) => {
     console.error('[TelegramBot] No se pudo inicializar:', err.message);
+  });
+  backfillYahooAssetProfiles().then((count) => {
+    if (count > 0) {
+      console.log(`[Cartera] Backfill de perfiles completado para ${count} activo(s).`);
+    }
+  }).catch((err) => {
+    console.error('[Cartera] Error en backfill inicial de perfiles:', err.message);
   });
 });

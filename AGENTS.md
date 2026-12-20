@@ -1,143 +1,133 @@
 # AGENTS.md: reglas obligatorias para agentes de IA
 
 > Este archivo se carga automáticamente en cada sesión. Sus reglas valen **siempre**, aunque el usuario no las mencione.
-> Proyecto: App de control financiero personal. Backend Node 22 + Express + `node:sqlite`; frontend React 19 + Vite + Tailwind 4. Proyecto compartido entre dos personas.
+> Proyecto: App de control financiero personal. Backend Node 22 + Express + `node:sqlite`; frontend React 19 + Vite + Tailwind 4. Compartido entre dos personas.
+> Módulo en curso: **Cartera** (`docs/plan-cartera/`), reemplaza a Inversiones (`docs/plan-inversiones/`, módulo viejo que se borra en C8).
 
 ---
 
 ## 1. Antes de escribir código (SIEMPRE)
 
-1. Leé `PROJECT_INDEX.md`: es el mapa de arquitectura. Después de cualquier cambio de estructura, endpoints, tablas o componentes, **actualizalo**.
-2. Si la tarea es del módulo **Patrimonio / Inversiones / Estrategias** (cuentas, transferencias, FX, activos, trades, rentas, estrategias o vinculación de medios de pago):
-   - Leé **completo** `docs/plan-inversiones/00_FLUJO_DE_TRABAJO.md` (decisiones cerradas, branches, contrato técnico).
-   - Identificá la fase (`F0`, `F1A`, …) y leé **completo** su archivo en `docs/plan-inversiones/`.
-   - Leé los archivos de la sección "Contexto a leer" de esa fase.
-   - Confirmá que la fase anterior ya está en `main`, revisando que existan sus archivos o tablas. Si no está, **detenete y avisá**.
-   - Si `docs/plan-inversiones/` y `docs/00_Implementation_Plan_Opus.md` (diseño y justificación) se contradicen, **manda `docs/plan-inversiones/`**. Cualquier plan anterior de Antigravity está **superado**: no lo implementes.
-3. Revisá `git status` y la branch actual. Nunca trabajes directo sobre `main`.
+1. Leé `PROJECT_INDEX.md` y actualizalo tras cualquier cambio de estructura, endpoints, tablas o componentes.
+2. Si la tarea es de **Cartera** o del **desacople de Cuentas**:
+   - Leé completo `docs/plan-cartera/00_FLUJO_DE_TRABAJO.md` y el archivo de la fase (`C0`, `C1`, …).
+   - Leé el "Contexto a leer" y confirmá "Prerrequisitos" (si no se cumplen, **detenete y avisá**).
+   - Si el archivo de fase y `docs/plan-cartera/01_DECISIONES_Y_MODELO.md` discrepan, **manda el archivo de fase**.
+   - Los planes de `docs/plan-inversiones/` pertenecen al módulo viejo: **no se implementan** para Cartera.
+3. Si la tarea es de **Patrimonio / Inversiones / Estrategias** (módulo viejo):
+   - Leé `docs/plan-inversiones/00_FLUJO_DE_TRABAJO.md` y el archivo de la fase (`F0`, `F1A`, …). Confirmá fase previa en `main`.
+4. Revisá `git status` y la branch actual. **Nunca trabajes directo sobre `main`.**
 
 ## 2. Cuándo DETENERSE y preguntar (no improvisar)
 
-- El plan es ambiguo o contradice el código real.
-- Necesitás tocar un archivo que no está en "Archivos permitidos" de la fase.
-- Un test o un check falla y no sabés exactamente por qué.
-- Harías falta una dependencia nueva, una tabla o columna no especificada, o un endpoint o pantalla que no está en el plan.
-- La tarea implicaría borrar datos, correr `seed_dummy_data.js`, restaurar un backup o tocar `data/`.
-- Pensás que el plan tiene un error. Reportalo con el motivo, **no lo "corrijas"** por tu cuenta.
+- Plan ambiguo o contradictorio con el código real.
+- Necesidad de tocar archivos fuera de "Archivos permitidos".
+- Tests o checks fallan sin causa clara.
+- Requiere dependencia nueva, columna/tabla no especificada o endpoint/pantalla no planificada.
+- Implicaría borrar datos, correr `seed_dummy_data.js`, restaurar backup o tocar `data/`.
+- Dudas de diseño o sospecha de error en el plan: reportar el motivo, **no "corregir" por cuenta propia**.
 
 ## 3. Alcance: hacé SOLO lo pedido
 
-- Nada de refactors, renombres, reformateos, "mejoras" o limpieza de código existente.
-- No cambies el comportamiento de endpoints ni pantallas existentes, salvo que la fase lo indique explícitamente.
-- **No tocar `server/routes/analytics.js`** (Dashboard, proyecciones) en ninguna fase del módulo.
-- No agregues placeholders de fases futuras (sub-pestañas vacías, endpoints stub, TODOs).
-- Usá los nombres **exactos** de tablas, columnas, rutas, funciones, props, archivos y textos de UI que da el plan.
-- Si el plan trae un bloque de código marcado "exacto" o "implementación de referencia", **copialo tal cual**.
+- Cero refactors, renombres, reformateos o "limpiezas" de código existente.
+- No alterar comportamiento de endpoints ni pantallas existentes salvo indicación explícita.
+- **PROHIBIDO tocar `server/routes/analytics.js`** en cualquier fase.
+- Sin placeholders de fases futuras (sub-pestañas vacías, endpoints stub, TODOs).
+- Usar nombres exactos de tablas, columnas, rutas, props y textos de UI del plan.
 
 ## 4. Entorno (Windows)
 
-- La shell por defecto es **PowerShell 5.1**: no existe `&&`, así que encadená con `;` o con `if ($?) { … }`. Para HTTP usá `Invoke-RestMethod` o `curl.exe` (no `curl`, que es un alias).
-- Si `node` o `npm` no se encuentran: `$env:Path = "C:\Program Files\nodejs;" + $env:Path`.
-- Comandos: `npm run dev` (server en 3001 + Vite en 5173), `npm run server`, `npm test`, `npm run build`, `npm --prefix client run lint`.
-- Desde F0 el server escucha solo en `127.0.0.1` y CORS solo acepta `localhost`/`127.0.0.1` en 5173 y 3001. No lo abras a `0.0.0.0`.
+- Shell: **PowerShell 5.1**. **PROHIBIDO usar `&&`**; encadenar con `;` o `if ($?) { … }`. HTTP por CLI con `Invoke-RestMethod` o `curl.exe` (no alias `curl`).
+- Si `node`/`npm` no responden: `$env:Path = "C:\Program Files\nodejs;" + $env:Path`.
+- Comandos: `npm run dev` (3001 + 5173), `npm test`, `npm run build`, `npm --prefix client run lint`.
+- Server escucha solo en `127.0.0.1` y CORS restringido a `localhost`/`127.0.0.1` en 5173 y 3001. No abrir a `0.0.0.0`.
 
 ## 5. Base de datos: letra chica
 
-- `data/finanzas.db` es la base **real y personal** de cada integrante. Está en `.gitignore`: **nunca** la commitees, borres ni reemplaces.
-- Antes de pruebas manuales que escriben datos, hacé un backup: `Copy-Item data\finanzas.db data\finanzas.pre-<fase>.db`. Al terminar, ofrecé restaurarlo.
-- `CREATE TABLE IF NOT EXISTS` **no modifica** tablas ya existentes. Por eso:
-  - **Nunca** edites el `CREATE TABLE` de una tabla que ya está en `main`. Los cambios de esquema se hacen con `addColumnIfMissing()` (en `server/db.js`) o con un plan nuevo.
-  - Los `CHECK` no se pueden cambiar después: respetá exactamente los del plan.
-- **No agregues seeds** en `db.js` (ni cuentas ni activos demo). El patrón "si la tabla está vacía, insertar" haría reaparecer datos que el usuario borró.
-- `node:sqlite` (`DatabaseSync`) es **síncrono** y **no tiene** `db.transaction()`. Para escribir en más de una tabla, usá `withTransaction(() => { … })` de `db.js`. Adentro **no** uses `await` ni callbacks asíncronos.
-- `info.lastInsertRowid` puede venir como BigInt: convertilo con `Number(...)`.
-- `POST /api/settings/restore` apaga las FKs y maneja su propia transacción: no uses `withTransaction` ahí.
-- Las tablas del módulo se exportan y restauran con la lista `PATRIMONIO_TABLES` de `settings.js`. Cada tabla nueva se agrega **en orden padre → hijo** y se sube la `version` del backup según la fase.
+- `data/finanzas.db` es personal y real (`.gitignore`): **nunca commitear, borrar ni reemplazar**. Backup previo si se prueba manual: `Copy-Item data\finanzas.db data\finanzas.pre-<fase>.db`.
+- `npm test` corre sobre base temporal (`FINANZAS_DB_PATH` en `server/scripts/run-tests.js`). No correr `node --test` directo.
+- `CREATE TABLE IF NOT EXISTS` no altera tablas ya existentes. Esquema existente solo evoluciona con `addColumnIfMissing()` en `server/db.js`.
+- Respetar constraints `CHECK`. `account_movements` tiene `CHECK` cerrados (`currency` ∈ ARS/USD/USDT; `ref_type` ∈ transfer/conversion/trade/yield o NULL; lista fija de `kind`). No agregar valores nuevos.
+- **Sin seeds** en `db.js`.
+- `node:sqlite` (`DatabaseSync`) es **síncrono**: transacciones con `withTransaction(() => { … })` (prohibido `async`/`await` adentro).
+- `info.lastInsertRowid` convertir siempre con `Number(...)`.
+- `POST /api/settings/restore` maneja su propia transacción (desactiva FKs; no usar `withTransaction`).
+- Tablas del módulo se exportan y restauran en `PATRIMONIO_TABLES` (`settings.js`) en orden padre $\rightarrow$ hijo.
 
 ## 6. Dinero, cantidades y cálculos
 
-- **Monedas**: solo `'ARS' | 'USD' | 'USDT'`.
-- **Montos de dinero**: `REAL` / `number`, redondeados al guardar con `roundMoney(value, currency)` (ARS y USD a 2 decimales, USDT a 6).
-- **Cantidades de activos**: `TEXT` / **string** (`"0.000045123987"`, hasta 12 decimales). **Prohibido** `Number()` / `parseFloat()` / `+x` sobre cantidades en el backend. Usá `dec`, `normalizeQty`, `isValidQuantity` y `isZero` de `server/utils/decimal.js` (big.js). El frontend envía la cantidad **como string**.
-- **Saldos**: **nunca** se guardan. Son `SUM(account_movements.amount)` con `date <= hoy` (y desde F4A, más las transacciones vinculadas en ARS).
-- Cada operación (transferencia, conversión, trade, renta) escribe sus filas en `account_movements` con `ref_type` + `ref_id`. Para **borrar** una operación: `deleteMovementsFor(ref_type, id)` + borrar la fila, dentro de `withTransaction`.
-- **Posiciones, PPP, costo y PnL**: **nunca** se guardan. Se calculan con `replayPositions()` (orden: `date`, `id`). Después de insertar, editar o borrar un trade, validá la posición con el replay. Si tira `INSUFFICIENT_QUANTITY`, respondé 400 y dejá que el rollback revierta.
-- **Liquidez insuficiente**: **no bloquea**. Se guarda y se devuelve `warnings: [...]`. Vender más de lo que se tiene **sí** bloquea.
-- **Cotización de referencia**: solo `ccl` (default) o `cripto` para consolidar. USDT → USD con el setting `usdt_usd_rate` (default 1).
-- **Dólar promedio**: solo lo calculan las conversiones FX (compras suben la tenencia, ventas la bajan al promedio). Sueldos o gastos en USD no participan.
-- Los ingresos espejo de rentas (`asset_yields.transaction_id`) **se excluyen** de los saldos, para no contarlos dos veces.
-- Las transacciones (`transactions`) son **siempre ARS**. No agregues moneda por transacción.
+- **Monedas**: `'ARS' | 'USD' | 'USDT'` en cuentas, ledger y saldos. En Cartera, activos y listings se validan contra `CARTERA_CURRENCIES`. Transacciones solo `'ARS' | 'USD'`.
+- **Montos**: `REAL` / `number`, redondeados al guardar con `roundMoney(value, currency)` (ARS/USD 2 dec, USDT 6 dec).
+- **Cantidades de activos**: `TEXT` / string (hasta 12 dec). **PROHIBIDO** `Number()`, `parseFloat()` o `+x` en backend. Usar `dec`, `normalizeQty`, `isValidQuantity`, `isZero` de `server/utils/decimal.js` (big.js). Frontend envía cantidad como string.
+- **Saldos**: **nunca se guardan**. Son `SUM(account_movements.amount)` (`date <= hoy`) + transacciones vinculadas a la cuenta.
+- Operaciones en `account_movements` llevan `ref_type` + `ref_id`. Borrado con `deleteMovementsFor(ref_type, id)` dentro de `withTransaction`.
+- **Posiciones, PPP, costo y PnL**: **nunca se guardan**. Calculados on-the-fly con `replayPositions()` (`date`, `id`). Venta mayor a tenencia (`INSUFFICIENT_QUANTITY`) bloquea con 400.
+- Liquidez insuficiente **no bloquea**: guarda con `warnings: [...]`.
+- Cotización de consolidación: `ccl` (default) o `cripto`. USDT $\rightarrow$ USD vía setting `usdt_usd_rate` (default 1).
+- Rentas espejo (`asset_yields.transaction_id`) se excluyen de saldos con `mirrorIncomeExclusionSql()` de `server/utils/ledger.js`.
 
 ## 7. Backend: convenciones
 
-- ES Modules. Un `Router()` por archivo en `server/routes/`, registrado en `server/index.js`.
-- Cada handler va en `try/catch` y en el catch responde `res.status(500).json({ success: false, error: err.message })`.
-- Respuestas: `{ success: true, data }`. Si el endpoint puede advertir: `{ success: true, data, warnings }` (con `warnings` **siempre** array). Errores: 400 (validación), 404, 409 (conflicto / no se puede borrar).
-- Rutas nuevas: clave **`error`** en los errores. **Excepción**: en `transactions.js`, `fixedExpenses.js` e `installments.js` usá **`message`**, porque el frontend existente lee `res.message`.
-- **Rutas literales antes que rutas con parámetro** (`/transfers` antes de `/:id`).
-- Validá con los helpers de `server/utils/validation.js` (`isValidDate`, `parseMoney`, `cleanText`, …). No reinventes validadores.
-- Lógica financiera **pura** en `server/services/portfolio.js` (sin `db`). Consultas en `server/services/portfolioQueries.js`. Ledger en `server/utils/ledger.js`.
-- Comentarios de código en **inglés**. Mensajes al usuario en **castellano rioplatense**.
-- Única llamada saliente permitida: `dolarapi.com` (fase F4C, desde el backend y sin enviar datos). No agregues otras APIs externas.
+- ES Modules (`.js` en imports). Un `Router()` por archivo en `server/routes/`, registrado en `server/index.js`.
+- Handlers en `try/catch`; en catch: `res.status(500).json({ success: false, error: err.message })`.
+- Respuestas: `{ success: true, data, warnings? }`. Errores: 400, 404, 409 con clave `error` (salvo legacy `transactions.js`, `fixedExpenses.js`, `installments.js` que usan `message`).
+- Rutas literales antes que parametrizadas (`/transfers` antes de `/:id`). Validar con `server/utils/validation.js`.
+- Separación de servicios: Cuentas (`fx.js`, `accountQueries.js`, `ledger.js`) no importa nada de Cartera/Inversiones. Valuación patrimonial entra vía `server/services/assetValuation.js`.
+- Comentarios en inglés; mensajes al usuario y errores en castellano rioplatense.
+- Salidas externas autorizadas solo desde backend: `dolarapi.com`, `finnhub.io`, `api.openfigi.com`, `yahoo-finance2` (C3B), Binance público (C3B), `alphavantage.co`, `federalreserve.gov` (C7) y Gemini (C5). **Nunca enviar montos, precios, cuentas ni datos personales.** Keys en `.env`.
 
 ## 8. Frontend: convenciones
 
-- Componentes funcionales + hooks. **Sin librerías nuevas**, sin `localStorage` y sin librerías de estado global.
-- HTTP **solo** mediante funciones de `client/src/services/api.js` (estilo `fetch` + `res.json()`).
-- Formateo **solo** con `formatMoney`, `formatQuantity`, `formatPct` y `formatDate` de `client/src/utils/format.js`. **No modifiques** `formatCurrency`.
-- El módulo vive en `client/src/components/investments/`. Reutilizá `ui.jsx` (`ModalShell`, `Field`, `WarningBox`, `ErrorBox`, `SegmentedControl`, clases de botones e inputs) y `labels.js`.
-- Tema oscuro del repo: tarjetas `bg-slate-900 border border-slate-800 rounded-2xl`; positivo `text-emerald-400`; negativo `text-rose-400`; avisos en ámbar.
-- **Íconos lucide permitidos** (ya existen en el repo): `AlertTriangle, ArrowDownLeft, ArrowRight, ArrowUpRight, BarChart3, Calculator, Check, ChevronDown, ChevronRight, DollarSign, Edit3, History, Info, Landmark, Layers, Loader2, Percent, PieChart, Plus, RotateCcw, Save, Tags, Target, Trash2, TrendingDown, TrendingUp, Wallet, X`. Otro ícono → preguntá.
-- Gráficos: `recharts`. Confirmaciones de borrado: `window.confirm(...)`.
-- Modales: si hay error, mostralo; si hay `warnings`, mostrá "Operación guardada con advertencias" + "Entendido"; si no, cerrar. Montos con `inputMode="decimal"`.
-- La pestaña del módulo es una **foto al día de hoy**: no depende del selector de mes del Header.
+- Componentes funcionales + hooks. **Sin librerías nuevas**, sin `localStorage` ni estado global ajeno.
+- HTTP solo vía `client/src/services/api.js`.
+- Formateo solo con `formatMoney`, `formatQuantity`, `formatPct`, `formatDate` de `client/src/utils/format.js`. **No tocar `formatCurrency`**.
+- Primitivas UI en `client/src/components/common/ui.jsx`. Tema oscuro: tarjetas `bg-slate-900 border border-slate-800 rounded-2xl`; positivo `text-emerald-400`; negativo `text-rose-400`; avisos ámbar.
+- Íconos Lucide permitidos: `AlertTriangle, ArrowDownLeft, ArrowRight, ArrowUpRight, BarChart3, Calculator, Check, ChevronDown, ChevronRight, DollarSign, Edit3, History, Info, Landmark, Layers, Loader2, Percent, PieChart, Plus, RotateCcw, Save, Tags, Target, Trash2, TrendingDown, TrendingUp, Wallet, X`. Otros requieren consulta previa.
+- Gráficos con `recharts`. Confirmaciones con `window.confirm(...)`. Modales: `inputMode="decimal"` para montos; alertar si hay `warnings`. Pestañas Cuentas y Cartera son foto al día de hoy (ignoran mes del Header).
 
 ## 9. Git y entrega
 
-- Una branch por fase, con el nombre exacto de la tabla de `00_FLUJO_DE_TRABAJO.md`, creada desde `main` actualizado.
-- **Un commit por tarea** con el mensaje exacto del plan (`feat(inv-fX): Tn …`). El último siempre es `docs(inv-fX): actualizar PROJECT_INDEX`.
-- `git add` con **rutas explícitas** (nunca `git add -A` ni `git add .`). Antes de cada commit, verificá con `git status` que solo tocaste archivos permitidos.
-- **No hagas push, merge, rebase ni force sin el consentimiento tácito o explícito del usuario.** Si el usuario te lo solicita expresamente, podés ejecutar el merge o push correspondiente. Nunca uses `--force` destructivo ni `--no-verify`. Por defecto, el push y el PR los hacen los humanos.
-- Nunca commitees `data/*.db`, `uploads/*`, `.env`, `node_modules/` ni backups.
+- Branch por fase (`00_FLUJO_DE_TRABAJO.md`) desde `main`. Un commit por tarea (`feat(scope): Tn …`). Último commit: `docs(scope): actualizar PROJECT_INDEX`.
+- `git add` con **rutas explícitas** (prohibido `git add .` o `git add -A`).
+- **PROHIBIDO push, merge o rebase sin autorización explícita del usuario.** Nunca usar `--force` ni `--no-verify`.
+- Nunca commitear `data/*.db`, `uploads/*`, `.env` ni `node_modules/`.
 
 ## 10. Verificación obligatoria antes de reportar
 
-1. `npm test`: todo en verde. **Nunca** modifiques ni borres un test para que pase. Si creés que el test está mal, detenete y reportalo.
+1. `npm test` en verde (nunca modificar ni borrar tests para forzar el paso).
 2. `npm run build` sin errores.
 3. `npm --prefix client run lint` sin errores nuevos.
-4. Checklist "Verificación manual" y smoke test de la fase, con backup previo de la base.
-5. La app existente (Dashboard, Transacciones, Gastos Fijos, Cuotas) sigue funcionando igual.
-6. Entregá el **"Reporte final"** con la plantilla de la sección 6 de `00_FLUJO_DE_TRABAJO.md`, incluyendo desvíos (idealmente "Ninguno") y dudas. No afirmes que algo funciona si no lo corriste.
+4. Reporte final con plantilla oficial de sección 6 de `00_FLUJO_DE_TRABAJO.md`.
 
 ## 11. Seguridad y privacidad
 
-- Son datos financieros reales: no los imprimas en logs, no los mandes a servicios externos y no los pegues en issues ni PRs.
-- No toques `.env` ni la API key de Gemini. No debilites CORS ni el bind a localhost.
-- No ejecutes comandos destructivos (`Remove-Item` sobre `data/`, `DELETE` masivos, restore, `seed_dummy_data.js`) sin confirmación explícita del usuario.
+- Datos financieros reales: no imprimir en logs ni compartir externamente.
+- No tocar `.env` ni credenciales. Mantener CORS y bind local.
+- Comandos destructivos (`Remove-Item` en `data/`, `DELETE` masivos, seeds) exigen confirmación humana explícita.
 
-## 12. Flujo por Tareas Atómicas y Subagentes (Claude Code & Antigravity)
+## 12. Flujo Lean de 2 Sesiones (`/atomic` v6 — Co-Diseño + Ejecución Continua por Bloques)
 
-> **Arquitectura de Tareas Atómicas con Aislamiento de Contexto**: Diseñada para minimizar el consumo de tokens y evitar degradación de contexto en sesiones largas, delegando cada etapa en subagentes efímeros con permisos acotados.
+> Arquitectura optimizada para *Prompt Caching* y cero burocracia de artefactos intermedios: **1 sesión de Co-Diseño (Chat 1)** + **1 sesión de Ejecución Continua por Bloques (Chat 2)** con validación determinista por consola.
 
-1. **Memoria Persistente (`MEMORY/`)**:
-   - `MEMORY/architecture.md`: Resumen ejecutivo de alta densidad del stack, puntos de entrada e invariantes de negocio. Todo agente o subagente debe leerlo antes de inspeccionar archivos fuente.
-   - `MEMORY/active_tasks.md`: Fuente de verdad del estado del plan atómico (`INACTIVO` | `PLANIFICADO` | `EN_PROGRESO` | `COMPLETADO`). Permite recuperar el progreso exacto tras limpiezas de contexto (`/clear` o `/compact`) sin re-escanear el repositorio.
+1. **Memoria Ligera (`.MEMORY/`):**
+   - `.MEMORY/architecture.md`: Invariantes de Dominio (Capa 1) y Stack (Capa 2) (< 60 líneas). Lectura obligatoria al iniciar cualquier sesión.
+   - `.MEMORY/templates.md`: Contiene solo **Template U1** (Plan por Bloques + Handoff) y **Template U2** (Reporte Final de Cierre).
+   - `.MEMORY/active_tasks.md`: Índice ligero de planes y su estado (`DISEÑO`, `EN_PROGRESO`, `COMPLETADO`).
+   - **Prohibido** generar carpetas `tasks/Ti.md`, archivos `00_CONTEXTO_FASE.md`, `plan_tasks.md` separados o recibos intermedios `M1..M4`.
 
-2. **Rol de Orquestador Puro y Tabla de Equivalencias de Subagentes**:
-   - El agente principal actúa como **Orquestador Puro** (`CLAUDE.md`): solo lee directamente `MEMORY/architecture.md`, `MEMORY/active_tasks.md` y documentos de plan (`docs/plan-*`). **Nunca** escanea ni edita `server/` o `client/` por su cuenta; delega en los 4 subagentes especializados:
+2. **Modelos y Exigencia Recomendados por Etapa:**
 
-| Subagente | Claude Code (`.claude/agents/`) | Antigravity / Gemini (`define_subagent` + `.agents/subagents/`) | Permisos y Rol |
-| :--- | :--- | :--- | :--- |
-| **Orquestador** | Claude `Opus` (`opus`) | Gemini `Pro` (`pro` / `Argon`) | Coordina el flujo `/atomic`, solicita aprobación humana del plan y ejecuta los commits atómicos. |
-| **`explorer`** | Claude `Haiku` (`haiku`, `Read, Grep, Glob`) | Gemini `flash` / `flash_lite` (`enable_write_tools: false` o `research`) | Explora `PROJECT_INDEX.md`, `server/` y `client/` en solo lectura; devuelve coordenadas exactas (`archivo` + `Lx-Ly`) en `< 40` líneas. |
-| **`planner`** | Claude `Opus` / `Sonnet` (`opus` / `sonnet`) | Gemini `pro` (`enable_write_tools: true`) | Diseña el plan de tareas atómicas `T1..Tn` (máx. 1–2 archivos por tarea) escribiendo únicamente en `MEMORY/active_tasks.md`. |
-| **`implementer`** | Claude `Sonnet` (`sonnet`, `Read, Edit, Write`) | Gemini `pro` / `flash` / `inherit` (`enable_write_tools: true`) | Ejecuta **una sola tarea atómica `Ti`** modificando exclusivamente los archivos y rangos permitidos para `Ti`. |
-| **`auditor`** | Claude `Sonnet` (`sonnet`, `Read, Grep, Bash`) | Gemini `flash` (`enable_write_tools: true` para `run_command`, sin editar archivos) | Verifica `git status`, `git diff`, `npm test`, `npm run build` y `npm --prefix client run lint`; emite `APPROVED` o `REJECTED`. |
+| Etapa | Sesión / Agente | Modelo Recomendado | Exigencia (*Effort*) | Responsabilidad |
+| :--- | :--- | :--- | :---: | :--- |
+| **1. Co-Diseño (`/atomic <ruta>`)** | **Chat 1** (Agente principal interactivo) | Gemini `Pro` / Claude `Opus` o `Sonnet` | **Alta (`High`)** | Lee `architecture.md`, `PROJECT_INDEX.md` y 3-6 archivos clave (sin scouts). Co-diseña con el usuario, define 2-4 Bloques Cohesivos (`B1..Bn`) en el documento del plan y emite el Handoff (**Template U1**). |
+| **2. Ejecución (`/atomic continue`)** | **Chat 2** (1 solo Agente Ejecutor continuo) | Claude `Sonnet` / Gemini `Pro` | **Media (`Medium`)** | Ejecuta todos los bloques `B1..Bn` en la misma sesión reutilizando el *Prompt Cache*. Valida cada bloque por consola (`npm test`, `build`, `lint`) y hace 1 commit por bloque. |
+| **Búsqueda Masiva (Opcional)** | Subagente `research` / `Explore` | Gemini `Flash` / Claude `Haiku` | **Baja (`Low`)** | Solo cuando se necesita localizar código en > 20 archivos sin ensuciar el Chat 1. |
+| **Delegación Background (Opcional)** | 1 subagente `implementer` (`.agents/subagents/implementer.md`) | Gemini `Pro` / Claude `Sonnet` | **Media (`Medium`)** | Solo si el usuario pide ejecutar toda la fase en background sin abrir un Chat 2. Se invoca **1 sola vez para toda la fase**, nunca por archivo. |
 
-   - **Nota sobre `.agents/subagents/` en Antigravity**: Los manifiestos para `define_subagent` se alojan en `.agents/subagents/` (evitando `.agents/agents/`) porque el cargador nativo de `.agents/agents/` bloquea `enable_write_tools` en subagentes que requieren editar archivos o correr tests.
+3. **Ciclo Operativo en 2 Etapas:**
+   - **Etapa 1 (Co-Diseño — Chat 1):** Exploración directa focalizada $\rightarrow$ resolución de dudas con el usuario $\rightarrow$ escritura de bloques `B1..Bn` (ej. *B1: Backend + Tests*, *B2: Frontend + Build/Lint*, *B3: Suite completa + `PROJECT_INDEX.md`*) $\rightarrow$ emisión del **Template U1 (Handoff Prompt)**.
+   - **Etapa 2 (Ejecución Continua — Chat 2):** Un único agente ejecuta `B1..Bn` en secuencia $\rightarrow$ valida cada bloque con comandos reales en consola (0 subagentes auditores) $\rightarrow$ si un bloque falla 2 veces por contradicción del plan, frena y consulta al usuario $\rightarrow$ commit explícito por bloque $\rightarrow$ cierra con suite oficial (`npm test ; npm run build ; npm --prefix client run lint`) y **Template U2**.
 
-3. **Ejecución de Una Sola Tarea Atómica por Turno (`/atomic`)**:
-   - Al activarse la skill `/atomic` (`.claude/skills/atomic/SKILL.md` o `.agents/skills/atomic/SKILL.md`):
-     1. **Exploración y Planificación con Freno Humano**: `explorer` releva coordenadas -> `planner` escribe `T1..Tn` en `MEMORY/active_tasks.md` -> el Orquestador **se detiene y espera aprobación explícita del usuario**.
-     2. **Ciclo Estricto por Tarea (`Ti`)**: Se ejecuta **una sola tarea atómica a la vez**: `implementer (Ti)` -> `auditor (Ti)` -> si `APPROVED`, marcar `[x]` en `MEMORY/active_tasks.md` -> `git add <rutas_explicitas_de_Ti>` + `git commit` con el mensaje previsto (sin incluir `MEMORY/active_tasks.md` en commits intermedios de código).
-
+4. **Variante Híbrida con LLMs Locales (`/atomic_local` — `.agents/skills/atomic_local/SKILL.md`):**
+   - Convive con `/atomic` sin reemplazarlo. En la Etapa 1 (Nube) el agente co-diseña, genera el arnés inmutable de tests (`*_test.go` / `*.test.js` / `golden.json`) y arma `local_tasks.json`.
+   - En la Etapa 2 (`/atomic_local continue`), `scripts/atomic_local_runner.py` levanta automáticamente `llama-server.exe` según la exigencia (`fast` $\rightarrow$ `Qwen3-8B`, `heavy` $\rightarrow$ `Qwen3-Coder-30B-A3B` MoE, o `cascade`), escribe los archivos en disco y ejecuta el bucle **Régimen C (`Single-Turn Reset & Inject`, $N^* = 3$)** en background (`BelowNormal`, `-t 5`, `GOMAXPROCS=5`). Guía de portabilidad a otros proyectos en `.agents/skills/atomic_local/PORTABILIDAD_PYTHON_GO.md`.

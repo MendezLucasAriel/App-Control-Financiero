@@ -5,10 +5,17 @@ const router = Router();
 
 // Tables of the "patrimonio" module in parent -> child order (insert order).
 // Later phases append their tables to this list.
-const PATRIMONIO_TABLES = ['accounts', 'fx_rates', 'account_transfers', 'currency_conversions', 'account_movements', 'investment_assets', 'asset_trades', 'asset_yields', 'investment_strategies', 'strategy_allocations', 'payment_method_accounts'];
+const PATRIMONIO_TABLES = ['accounts', 'fx_rates', 'account_transfers', 'currency_conversions', 'account_movements', 'investment_assets', 'asset_trades', 'asset_yields', 'investment_strategies', 'strategy_allocations', 'payment_method_accounts', 'cartera_role_groups', 'cartera_categories', 'cartera_assets', 'cartera_listings', 'cartera_watchlists', 'cartera_watchlist_items', 'cartera_prices', 'cartera_fundamentals', 'cartera_import_batches', 'cartera_trades', 'cartera_llm_suggestions', 'cartera_custody_groups', 'cartera_position_exclusions', 'cartera_strategy_profiles', 'cartera_strategy_targets', 'cartera_cash_reservations', 'cartera_correlation_sets', 'savings_goals', 'savings_goal_movements'];
 
 import { restartTelegramBot, getTelegramBotStatus, testTelegramToken } from '../services/telegramBot.js';
 import { diagnoseWhisper, getWhisperConfig } from '../services/whisperService.js';
+import {
+  diagnoseLmStudio,
+  normalizeLocalLmStudioUrl,
+  DEFAULT_LMSTUDIO_URL,
+  DEFAULT_LMSTUDIO_TTL_SECONDS
+} from '../services/lmStudioVision.js';
+import { DEFAULT_GEMINI_VISION_MODEL } from '../services/geminiParser.js';
 
 // Generic insert keeping the ids. Only uses columns present both in the table and in the row.
 function insertRows(table, rows) {
@@ -54,11 +61,35 @@ router.get('/', (req, res) => {
         whisper_backend: settings.whisper_backend || whisperCfg.backend,
         whisper_threads: settings.whisper_threads || whisperCfg.threads,
         whisper_enabled: settings.whisper_enabled !== undefined ? settings.whisper_enabled : (whisperCfg.enabled ? '1' : '0'),
-        whisper_custom_prompt: settings.whisper_custom_prompt || ''
+        whisper_custom_prompt: settings.whisper_custom_prompt || '',
+        vision_provider: settings.vision_provider || 'gemini',
+        lmstudio_url: settings.lmstudio_url || DEFAULT_LMSTUDIO_URL,
+        lmstudio_model: settings.lmstudio_model || '',
+        vision_fallback_enabled: settings.vision_fallback_enabled !== undefined ? settings.vision_fallback_enabled : '1',
+        lmstudio_auto_load: settings.lmstudio_auto_load !== undefined ? settings.lmstudio_auto_load : '1',
+        lmstudio_ttl_seconds: settings.lmstudio_ttl_seconds || String(DEFAULT_LMSTUDIO_TTL_SECONDS),
+        gemini_model: settings.gemini_model || DEFAULT_GEMINI_VISION_MODEL
       }
     });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// GET /api/settings/lmstudio/diagnostics
+router.get('/lmstudio/diagnostics', async (req, res) => {
+  try {
+    let targetUrl = req.query.url;
+    if (!targetUrl) {
+      const row = db.prepare("SELECT value FROM settings WHERE key = 'lmstudio_url'").get();
+      targetUrl = row?.value || DEFAULT_LMSTUDIO_URL;
+    }
+    const normalized = normalizeLocalLmStudioUrl(targetUrl);
+    const diag = await diagnoseLmStudio({ baseUrl: normalized });
+    res.json({ success: true, data: diag });
+  } catch (err) {
+    const status = err.message.includes('URL') || err.message.includes('localhost') ? 400 : 500;
+    res.status(status).json({ success: false, error: err.message });
   }
 });
 
@@ -114,6 +145,17 @@ router.post('/', (req, res) => {
 
     let telegramSettingsChanged = false;
 
+    if (updates.vision_provider !== undefined && !['gemini', 'lmstudio'].includes(String(updates.vision_provider))) {
+      return res.status(400).json({ success: false, error: 'Proveedor de visión inválido. Use gemini o lmstudio.' });
+    }
+    if (updates.lmstudio_url !== undefined && String(updates.lmstudio_url).trim() !== '') {
+      try {
+        updates.lmstudio_url = normalizeLocalLmStudioUrl(updates.lmstudio_url);
+      } catch (urlErr) {
+        return res.status(400).json({ success: false, error: urlErr.message });
+      }
+    }
+
     for (const [key, value] of Object.entries(updates)) {
       if (value !== undefined) {
         // If user submitted masked key, don't overwrite real key
@@ -157,7 +199,7 @@ router.get('/backup', (req, res) => {
     }
 
     const backupData = {
-      version: '1.5',
+      version: '1.13',
       exported_at: new Date().toISOString(),
       categories,
       subdivisions,
@@ -325,17 +367,19 @@ router.post('/restore', (req, res) => {
         }
       }
 
-      // 8. Transactions
+      // 8. Transactions (insert regular transactions before credit notes so parent_transaction_id FKs are valid)
       if (transactions.length > 0) {
+        const sortedTransactions = [...transactions].sort((a, b) => (a.is_credit_note ? 1 : 0) - (b.is_credit_note ? 1 : 0));
         const stmtTx = db.prepare(`
-          INSERT INTO transactions (id, type, amount, date, time, category_id, subdivision_id, description, payment_method, is_microexpense, fixed_expense_id, receipt_url, extracted_data_json, created_at, account_id)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          INSERT INTO transactions (id, type, amount, currency, date, time, category_id, subdivision_id, description, payment_method, is_microexpense, fixed_expense_id, receipt_url, extracted_data_json, created_at, account_id, is_credit_note, parent_transaction_id)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `);
-        for (const tx of transactions) {
+        for (const tx of sortedTransactions) {
           stmtTx.run(
             tx.id,
             tx.type,
             tx.amount,
+            tx.currency ?? 'ARS',
             tx.date,
             tx.time ?? null,
             tx.category_id ?? null,
@@ -347,7 +391,9 @@ router.post('/restore', (req, res) => {
             tx.receipt_url ?? null,
             tx.extracted_data_json ?? null,
             tx.created_at ?? new Date().toISOString(),
-            tx.account_id ?? null
+            tx.account_id ?? null,
+            tx.is_credit_note ? 1 : 0,
+            tx.parent_transaction_id ?? null
           );
         }
       }

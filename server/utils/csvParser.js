@@ -274,6 +274,44 @@ export function parseDate(rawDate) {
 }
 
 /**
+ * Parses a currency string or token into 'ARS' or 'USD' (or fallback).
+ * When fromAmountCell is true, plain '$' does not override a non-null fallback so a CSV
+ * whose amounts are formatted like '$ 50.00' can still honor a selected defaultCurrency='USD'.
+ * @param {string} rawValue
+ * @param {string|null} [fallback=null]
+ * @param {{ fromAmountCell?: boolean }} [options]
+ * @returns {'ARS'|'USD'|null}
+ */
+export function parseCurrency(rawValue, fallback = null, { fromAmountCell = false } = {}) {
+  if (!rawValue || typeof rawValue !== 'string') return fallback;
+  const s = rawValue.trim().toUpperCase();
+  if (!s) return fallback;
+
+  if (/(\bUSD\b|U\$S|US\$|U\$D|\bDOL\b|D[ÓO]LAR)/i.test(s)) {
+    return 'USD';
+  }
+  if (/(\bARS\b|ARG\$|\bPESO)/i.test(s)) {
+    return 'ARS';
+  }
+  if (!fromAmountCell && s === '$') {
+    return 'ARS';
+  }
+  return fallback;
+}
+
+/**
+ * Parses boolean-like CSV flag cells ('SI', '1', 'true', 'X', etc.).
+ * @param {string|number|boolean} rawValue
+ * @returns {boolean}
+ */
+export function parseBoolCell(rawValue) {
+  if (rawValue === true || rawValue === 1) return true;
+  if (!rawValue || typeof rawValue !== 'string') return false;
+  const norm = rawValue.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+  return ['si', 's', '1', 'true', 'yes', 'y', 'x', 'nc', 'reintegro', 'nota de credito'].includes(norm);
+}
+
+/**
  * Inspects header row and sample rows to auto-detect which column maps to which field.
  * @param {string[]} headers - CSV header column titles
  * @param {string[][]} [sampleRows=[]] - Sample rows for value heuristics
@@ -289,6 +327,9 @@ export function detectColumnMapping(headers, sampleRows = []) {
   let creditCol = -1;
   let typeCol = -1;
   let paymentMethodCol = -1;
+  let currencyCol = -1;
+  let isCreditNoteCol = -1;
+  let parentIdCol = -1;
 
   // 1. Detect Date Column
   dateCol = norm.findIndex(h => /^(fecha|date|dia|f\.?\s*operacion|fechavalor|fecha de proceso)$/i.test(h));
@@ -304,14 +345,14 @@ export function detectColumnMapping(headers, sampleRows = []) {
   if (debitCol === -1 || creditCol === -1) {
     amountCol = norm.findIndex(h => /^(monto|importe|amount|total|valor|importe pesos|monto total)$/i.test(h));
     if (amountCol === -1) {
-      amountCol = norm.findIndex(h => /monto|importe|amount/i.test(h) && !/saldo|balance/i.test(h));
+      amountCol = norm.findIndex(h => /monto|importe|amount/i.test(h) && !/saldo|balance|neto/i.test(h));
     }
   }
 
   // 4. Detect Description Column
   descCol = norm.findIndex(h => /^(descripcion|description|concepto|detalle|motivo|comercio|destinatario|establecimiento)$/i.test(h));
   if (descCol === -1) {
-    descCol = norm.findIndex(h => /descripcion|concepto|detalle|motivo|comercio/i.test(h));
+    descCol = norm.findIndex(h => (/descripcion|concepto|detalle|motivo|comercio/i.test(h)) && !/origen|padre/i.test(h));
   }
 
   // 5. Detect Type Column
@@ -319,6 +360,23 @@ export function detectColumnMapping(headers, sampleRows = []) {
 
   // 6. Detect Payment Method Column
   paymentMethodCol = norm.findIndex(h => /^(cuenta|medio|medio de pago|tarjeta|origen)$/i.test(h));
+
+  // 7. Detect Currency Column
+  currencyCol = norm.findIndex(h => /^(moneda|currency|divisa|coin|curr)$/i.test(h));
+  if (currencyCol === -1) {
+    currencyCol = norm.findIndex(h => /moneda|currency|divisa/i.test(h));
+  }
+
+  // 8. Detect Credit Note flag Column & Parent Expense ID Column
+  isCreditNoteCol = norm.findIndex(h => /^(es nota de credito|nota de credito|es reintegro|reintegro|is_credit_note)$/i.test(h));
+  if (isCreditNoteCol === -1) {
+    isCreditNoteCol = norm.findIndex(h => /nota\s*de\s*credito|is_credit_note/i.test(h));
+  }
+
+  parentIdCol = norm.findIndex(h => /^(id gasto origen|id gasto padre|parent_transaction_id|id padre|gasto origen)$/i.test(h));
+  if (parentIdCol === -1) {
+    parentIdCol = norm.findIndex(h => /gasto\s*origen|parent_transaction_id/i.test(h));
+  }
 
   // Value-based fallback heuristics on sample rows if headers were ambiguous
   if (dateCol === -1 && sampleRows.length > 0) {
@@ -331,8 +389,9 @@ export function detectColumnMapping(headers, sampleRows = []) {
   }
 
   if (amountCol === -1 && debitCol === -1 && sampleRows.length > 0) {
+    const excludedCols = new Set([dateCol, descCol, typeCol, paymentMethodCol, currencyCol, isCreditNoteCol, parentIdCol]);
     for (let c = 0; c < headers.length; c++) {
-      if (c !== dateCol && c !== descCol) {
+      if (!excludedCols.has(c) && norm[c] !== 'id') {
         if (sampleRows.some(row => {
           const res = parseAmount(row[c]);
           return res.amount > 0;
@@ -351,6 +410,9 @@ export function detectColumnMapping(headers, sampleRows = []) {
     debitCol,
     creditCol,
     typeCol,
-    paymentMethodCol
+    paymentMethodCol,
+    currencyCol,
+    isCreditNoteCol,
+    parentIdCol
   };
 }

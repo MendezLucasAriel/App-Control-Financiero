@@ -21,7 +21,7 @@ if errorlevel 1 (
 
 :: 1. Verificacion automatica de dependencias (npm install si hace falta)
 echo [1/2] Verificando dependencias...
-powershell -NoProfile -Command "if (-not (Test-Path 'node_modules') -or -not (Test-Path 'package-lock.json')) { exit 10 }; $lock = (Get-Item 'package-lock.json').LastWriteTime; if ((Get-Item 'package.json').LastWriteTime -gt $lock -or (Get-Item 'client/package.json').LastWriteTime -gt $lock) { exit 10 }; exit 0"
+powershell -NoProfile -Command "if (-not (Test-Path 'node_modules')) { exit 10 }; $curr = (Get-FileHash 'package.json', 'client/package.json' -Algorithm MD5 | Select-Object -ExpandProperty Hash) -join ''; if (-not (Test-Path 'node_modules\.deps_hash') -or ((Get-Content 'node_modules\.deps_hash' -Raw -ErrorAction SilentlyContinue).Trim() -ne $curr)) { exit 10 }; exit 0"
 if errorlevel 10 (
     echo       [ACTUALIZACION] Se detectaron dependencias pendientes o cambios en package.json.
     echo       Instalando paquetes con npm...
@@ -32,6 +32,7 @@ if errorlevel 10 (
         pause
         exit /b 1
     )
+    powershell -NoProfile -Command "((Get-FileHash 'package.json', 'client/package.json' -Algorithm MD5 | Select-Object -ExpandProperty Hash) -join '') | Set-Content 'node_modules\.deps_hash'" >nul 2>&1
 ) else (
     echo       Dependencias al dia.
 )
@@ -72,6 +73,6 @@ echo   Todo al dia! Iniciando servidor en http://localhost:3001
 echo ========================================================
 echo Presiona Ctrl+C para detener el servidor.
 echo.
-start "" /B cmd /c "timeout /t 3 /nobreak >nul & start http://localhost:3001"
+start "" /B powershell -NoProfile -WindowStyle Hidden -Command "for ($i=0; $i -lt 120; $i++) { if ((Get-NetTCPConnection -LocalPort 3001 -State Listen -ErrorAction SilentlyContinue) -or (netstat -ano 2>$null | Select-String ':3001 .*LISTENING')) { Start-Process 'http://localhost:3001'; break }; Start-Sleep -Milliseconds 250 }"
 node server/index.js
 pause

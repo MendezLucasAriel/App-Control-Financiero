@@ -24,8 +24,12 @@ import {
   canUndoInstallment,
   formatInstallmentReceipt,
   buildInstallmentInlineKeyboard,
+  buildInstallmentCardSelectorKeyboard,
   buildInstallmentPromptKeyboard,
   pendingInstallments,
+  pendingCardInputs,
+  normalizeDiacritics,
+  buildFlexibleDiacriticPattern,
   extractTransferInfo,
   resolveAccountFromSnippet,
   insertTransfer,
@@ -39,13 +43,23 @@ import {
   handleTelegramCallbackQuery,
   formatCuentasMessage,
   formatTarjetasMessage,
+  formatPacingMessage,
   formatHormigaMessage,
   getPendingFixedExpenses,
   buildFixedExpensesListMessage,
   syncTelegramBotCommands,
   isReceiptDocument,
-  handleTelegramMessage
+  handleTelegramMessage,
+  formatObjetivosMessage,
+  deleteTransactionById,
+  buildReceiptKeyboard,
+  extractCreditNoteInfo,
+  formatCreditNoteReceipt,
+  pendingReimbursementByChat
 } from './telegramBot.js';
+import { createSavingsGoal, getSavingsGoalById } from './savingsGoalsService.js';
+import { insertMovement } from '../utils/ledger.js';
+import { subscribeTransactionChanges, unsubscribeTransactionChanges } from './eventBus.js';
 
 test('TelegramBot: getTelegramBotStatus returns expected shape', () => {
   const status = getTelegramBotStatus();
@@ -823,6 +837,170 @@ test('TelegramBot: handleTelegramCallbackQuery handles inst_pick, inst_cancel an
   }
 });
 
+test('TelegramBot: diacritic-insensitive card matching against DB with accented names (Ualá vs Uala)', () => {
+  let ualaCardId = null;
+  try {
+    const cardInfo = db.prepare(`
+      INSERT INTO credit_cards (name, brand, closing_day, due_day, is_active)
+      VALUES ('Mastercard Ualá', 'mastercard', 24, 9, 1)
+    `).run();
+    ualaCardId = Number(cardInfo.lastInsertRowid);
+
+    // Test unaccented query against accented DB card: "Mastercard Uala" -> "Mastercard Ualá"
+    const res1 = extractInstallmentInfo('Queso cremoso 2 cuotas 10000 pesos Mastercard Uala');
+    assert.ok(res1);
+    assert.strictEqual(res1.card_or_entity, 'Mastercard Ualá');
+    assert.strictEqual(res1.description, 'Queso cremoso');
+    assert.strictEqual(res1.total_installments, 2);
+    assert.strictEqual(res1.total_amount, 10000);
+    assert.strictEqual(res1.installment_amount, 5000);
+
+    // Test accented query: "Mastercard Ualá" -> "Mastercard Ualá"
+    const res2 = extractInstallmentInfo('Queso cremoso 2 cuotas 10000 pesos Mastercard Ualá');
+    assert.ok(res2);
+    assert.strictEqual(res2.card_or_entity, 'Mastercard Ualá');
+    assert.strictEqual(res2.description, 'Queso cremoso');
+
+    // Test calculateInstallmentDates matches diacritic-insensitively
+    const dates = calculateInstallmentDates('Mastercard Uala', 2, new Date('2026-10-10'));
+    assert.strictEqual(dates.dueDay, 9);
+  } finally {
+    if (ualaCardId) {
+      db.prepare('DELETE FROM credit_cards WHERE id = ?').run(ualaCardId);
+    }
+  }
+});
+
+test('TelegramBot: installment card selector keyboard and interactive switching callback flow', async () => {
+  const originalFetch = globalThis.fetch;
+  let sentMessages = [];
+  globalThis.fetch = async (url, options) => {
+    let body = {};
+    try {
+      body = options?.body ? JSON.parse(options.body) : {};
+    } catch (_) {}
+    sentMessages.push({ url, body });
+    return {
+      ok: true,
+      json: async () => ({ ok: true, result: { message_id: 999 } })
+    };
+  };
+
+  let card1Id = null;
+  let card2Id = null;
+  let instId = null;
+
+  try {
+    const c1 = db.prepare(`
+      INSERT INTO credit_cards (name, brand, closing_day, due_day, is_active)
+      VALUES ('Mastercard Ualá', 'mastercard', 24, 9, 1)
+    `).run();
+    card1Id = Number(c1.lastInsertRowid);
+
+    const c2 = db.prepare(`
+      INSERT INTO credit_cards (name, brand, closing_day, due_day, is_active)
+      VALUES ('Mastercard Supervielle', 'mastercard', 20, 13, 1)
+    `).run();
+    card2Id = Number(c2.lastInsertRowid);
+
+    // Create initial installment with card 1
+    const inst = insertInstallment({
+      description: 'Zapatillas Running',
+      total_amount: 60000,
+      installment_amount: 10000,
+      total_installments: 6,
+      start_month: '2026-11',
+      end_month: '2027-04',
+      due_day: 9,
+      card_or_entity: 'Mastercard Ualá'
+    });
+    instId = inst.id;
+
+    // 1. Verify buildInstallmentInlineKeyboard has both Deshacer and Cambiar Tarjeta
+    const inlineKb = buildInstallmentInlineKeyboard(instId);
+    assert.strictEqual(inlineKb.inline_keyboard[0][0].text, '🗑️ Deshacer');
+    assert.strictEqual(inlineKb.inline_keyboard[0][0].callback_data, `inst_del:${instId}`);
+    assert.strictEqual(inlineKb.inline_keyboard[0][1].text, '💳 Cambiar Tarjeta');
+    assert.strictEqual(inlineKb.inline_keyboard[0][1].callback_data, `inst_card:${instId}`);
+
+    // 2. Verify buildInstallmentCardSelectorKeyboard
+    const selectorKb = buildInstallmentCardSelectorKeyboard(instId);
+    const flatButtons = selectorKb.inline_keyboard.flat();
+    assert.ok(flatButtons.some((b) => b.callback_data === `inst_setcard:${instId}:${card1Id}`));
+    assert.ok(flatButtons.some((b) => b.callback_data === `inst_setcard:${instId}:${card2Id}`));
+    assert.ok(flatButtons.some((b) => b.callback_data === `inst_newcard:${instId}`));
+    assert.ok(flatButtons.some((b) => b.callback_data === `inst_view:${instId}`));
+
+    // 3. Callback: inst_card -> presents keyboard
+    await handleTelegramCallbackQuery(
+      {
+        id: 'cb_card',
+        from: { id: 12345 },
+        data: `inst_card:${instId}`,
+        message: { chat: { id: 12345 }, message_id: 501 }
+      },
+      'fake_token',
+      '12345'
+    );
+    const cardMsg = sentMessages.find((m) => m.url.includes('editMessageText') && m.body.text?.includes('Seleccioná la tarjeta'));
+    assert.ok(cardMsg);
+
+    // 4. Callback: inst_setcard -> switches to card 2 (Supervielle, due_day 13)
+    await handleTelegramCallbackQuery(
+      {
+        id: 'cb_set',
+        from: { id: 12345 },
+        data: `inst_setcard:${instId}:${card2Id}`,
+        message: { chat: { id: 12345 }, message_id: 501 }
+      },
+      'fake_token',
+      '12345'
+    );
+    const updated = getInstallmentById(instId);
+    assert.strictEqual(updated.card_or_entity, 'Mastercard Supervielle');
+    assert.strictEqual(updated.due_day, 13);
+
+    // 5. Callback: inst_newcard -> sets pending state and prompts
+    await handleTelegramCallbackQuery(
+      {
+        id: 'cb_new',
+        from: { id: 12345 },
+        data: `inst_newcard:${instId}`,
+        message: { chat: { id: 12345 }, message_id: 501 }
+      },
+      'fake_token',
+      '12345'
+    );
+    assert.ok(pendingCardInputs.has('12345'));
+    assert.strictEqual(pendingCardInputs.get('12345').instId, instId);
+
+    // 6. Callback: inst_view -> cancels pending state and returns to receipt
+    await handleTelegramCallbackQuery(
+      {
+        id: 'cb_view',
+        from: { id: 12345 },
+        data: `inst_view:${instId}`,
+        message: { chat: { id: 12345 }, message_id: 501 }
+      },
+      'fake_token',
+      '12345'
+    );
+    assert.strictEqual(pendingCardInputs.has('12345'), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (instId) {
+      db.prepare('DELETE FROM installments WHERE id = ?').run(instId);
+    }
+    if (card1Id) {
+      db.prepare('DELETE FROM credit_cards WHERE id = ?').run(card1Id);
+    }
+    if (card2Id) {
+      db.prepare('DELETE FROM credit_cards WHERE id = ?').run(card2Id);
+    }
+  }
+});
+
+
 test('TelegramBot: extractTransferInfo parses full transfers, partial transfers and excludes 3rd-party expenses', () => {
   // 1. Both accounts identified
   const full1 = extractTransferInfo('Transferí 50 mil de Ualá a Supervielle');
@@ -1315,6 +1493,7 @@ test('TelegramBot: syncTelegramBotCommands registers all commands with Telegram 
     const commandNames = sentBody.commands.map(c => c.command);
     assert.ok(commandNames.includes('cuentas'));
     assert.ok(commandNames.includes('tarjetas'));
+    assert.ok(commandNames.includes('ritmo'));
     assert.ok(commandNames.includes('hormiga'));
     assert.ok(commandNames.includes('fijos'));
     assert.ok(commandNames.includes('resumen'));
@@ -1386,3 +1565,581 @@ test('TelegramBot: handleTelegramMessage rejects unsupported document types with
 
 
 
+
+test('TelegramBot: formatPacingMessage formats variables pacing and projection report', () => {
+  const msg = formatPacingMessage(db, '2026-10', new Date('2026-10-15T12:00:00Z'));
+  assert.ok(msg.includes('Ritmo de Gasto de Variables'));
+  assert.ok(msg.includes('2026-10'));
+  assert.ok(msg.includes('Gastado:'));
+  assert.ok(msg.includes('Mes restante:'));
+  assert.ok(msg.includes('Promedio diario:'));
+  assert.ok(msg.includes('Proyección'));
+  assert.ok(msg.includes('Diagnóstico:'));
+});
+
+test('TelegramBot: handleTelegramMessage responds to /ritmo and /pacing commands and lists /ritmo in /ayuda', async () => {
+  const originalFetch = globalThis.fetch;
+  let sentMessages = [];
+
+  globalThis.fetch = async (url, opts) => {
+    if (url.includes('sendMessage')) {
+      const body = JSON.parse(opts.body);
+      sentMessages.push(body);
+      return {
+        ok: true,
+        json: async () => ({ ok: true, result: { message_id: 1001 } })
+      };
+    }
+    return { ok: true, json: async () => ({ ok: true }) };
+  };
+
+  try {
+    // 1. /ritmo
+    await handleTelegramMessage({
+      message_id: 1,
+      chat: { id: '123456' },
+      from: { id: '123456' },
+      text: '/ritmo',
+      date: Math.floor(Date.now() / 1000)
+    }, 'fake_token', '123456');
+
+    assert.equal(sentMessages.length, 1);
+    assert.ok(sentMessages[0].text.includes('Ritmo de Gasto de Variables'));
+
+    // 2. /pacing alias
+    sentMessages = [];
+    await handleTelegramMessage({
+      message_id: 2,
+      chat: { id: '123456' },
+      from: { id: '123456' },
+      text: '/pacing',
+      date: Math.floor(Date.now() / 1000)
+    }, 'fake_token', '123456');
+
+    assert.equal(sentMessages.length, 1);
+    assert.ok(sentMessages[0].text.includes('Ritmo de Gasto de Variables'));
+
+    // 3. /ayuda includes /ritmo
+    sentMessages = [];
+    await handleTelegramMessage({
+      message_id: 3,
+      chat: { id: '123456' },
+      from: { id: '123456' },
+      text: '/ayuda',
+      date: Math.floor(Date.now() / 1000)
+    }, 'fake_token', '123456');
+
+    assert.equal(sentMessages.length, 1);
+    assert.ok(sentMessages[0].text.includes('/ritmo'));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+
+test('TelegramBot: formatObjetivosMessage returns friendly empty message when no active goals exist', () => {
+  // Clear any existing active goals from test db
+  db.prepare("UPDATE savings_goals SET status = 'completed' WHERE status = 'active'").run();
+
+  const msg = formatObjetivosMessage();
+  assert.ok(msg.includes('No tenés objetivos de ahorro activos'));
+  assert.ok(msg.includes('pestaña *Objetivos*'));
+});
+
+test('TelegramBot: formatObjetivosMessage formats active goals with pacing, progress and quota', () => {
+  const goalRes = createSavingsGoal({
+    name: 'Viaje a Japón Bot',
+    target_amount: 1000000,
+    currency: 'ARS',
+    target_date: '2028-12-31',
+    category: 'viajes',
+    priority: 'high'
+  });
+
+  const msg = formatObjetivosMessage();
+  assert.ok(msg.includes('Tus Objetivos de Ahorro Activos'));
+  assert.ok(msg.includes('Viaje a Japón Bot'));
+  assert.ok(msg.includes('Ahorrado:'));
+  assert.ok(msg.includes('1.000.000'));
+});
+
+test('TelegramBot: handleTelegramMessage responds to /objetivos, /metas and includes /objetivos in /ayuda', async () => {
+  const originalFetch = globalThis.fetch;
+  let sentMessages = [];
+  globalThis.fetch = async (url, opts) => {
+    if (url.includes('/sendMessage')) {
+      const payload = JSON.parse(opts.body);
+      sentMessages.push(payload);
+      return {
+        ok: true,
+        json: async () => ({ ok: true, result: { message_id: 2001 } })
+      };
+    }
+    return { ok: true, json: async () => ({ ok: true }) };
+  };
+
+  try {
+    // 1. /objetivos command
+    await handleTelegramMessage({
+      message_id: 101,
+      chat: { id: '654321' },
+      from: { id: '654321' },
+      text: '/objetivos',
+      date: Math.floor(Date.now() / 1000)
+    }, 'fake_token', '654321');
+
+    assert.equal(sentMessages.length, 1);
+    assert.ok(sentMessages[0].text.includes('Objetivos de Ahorro'));
+
+    // 2. /metas alias
+    sentMessages = [];
+    await handleTelegramMessage({
+      message_id: 102,
+      chat: { id: '654321' },
+      from: { id: '654321' },
+      text: '/metas',
+      date: Math.floor(Date.now() / 1000)
+    }, 'fake_token', '654321');
+
+    assert.equal(sentMessages.length, 1);
+    assert.ok(sentMessages[0].text.includes('Objetivos de Ahorro'));
+
+    // 3. /ayuda includes /objetivos
+    sentMessages = [];
+    await handleTelegramMessage({
+      message_id: 103,
+      chat: { id: '654321' },
+      from: { id: '654321' },
+      text: '/ayuda',
+      date: Math.floor(Date.now() / 1000)
+    }, 'fake_token', '654321');
+
+    assert.equal(sentMessages.length, 1);
+    assert.ok(sentMessages[0].text.includes('/objetivos'));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('TelegramBot: expense insertion invading reserves creates auto_deduct movement and notice, and undo restores reserve', async () => {
+  // 1. Setup account and goal
+  const accRes = db.prepare("INSERT INTO accounts (name, type, include_in_portfolio, is_active) VALUES ('Banco Meta Bot', 'bank', 0, 1)").run();
+  const accId = Number(accRes.lastInsertRowid);
+
+  const todayStr = new Date().toISOString().slice(0, 10);
+
+  // Credit 10,000 ARS initial balance
+  insertMovement({
+    account_id: accId,
+    currency: 'ARS',
+    amount: 10000,
+    kind: 'opening',
+    ref_type: null,
+    ref_id: null,
+    date: todayStr,
+    notes: 'Saldo inicial para test de reserva'
+  });
+
+  // Create goal with 8,000 ARS initial contribution in this account
+  const goalRes = createSavingsGoal({
+    name: 'Fondo Emergencia Bot',
+    target_amount: 50000,
+    currency: 'ARS',
+    target_date: '2029-01-01',
+    initial_contribution: {
+      account_id: accId,
+      amount: 8000
+    }
+  });
+  const goal = goalRes.goal;
+
+  // Available liquidity: 10,000 total - 8,000 reserved = 2,000 available
+  const goalBefore = getSavingsGoalById(goal.id);
+  assert.equal(goalBefore.reserved_current, 8000);
+
+  // 2. Register expense of 5,000 ARS from 'Banco Meta Bot' via Telegram message
+  const originalFetch = globalThis.fetch;
+  let sentMessages = [];
+  globalThis.fetch = async (url, opts) => {
+    if (url.includes('/sendMessage')) {
+      const payload = JSON.parse(opts.body);
+      sentMessages.push(payload);
+      return {
+        ok: true,
+        json: async () => ({ ok: true, result: { message_id: 3001 } })
+      };
+    }
+    return { ok: true, json: async () => ({ ok: true }) };
+  };
+
+  try {
+    await handleTelegramMessage({
+      message_id: 201,
+      chat: { id: '777888' },
+      from: { id: '777888' },
+      text: 'Gasto 5000 Farmacia con Banco Meta Bot',
+      date: Math.floor(Date.now() / 1000)
+    }, 'fake_token', '777888');
+
+    assert.equal(sentMessages.length, 1);
+    const receiptText = sentMessages[0].text;
+    assert.ok(receiptText.includes('Farmacia'));
+    assert.ok(receiptText.includes('5.000'));
+    // Must include invasion notice!
+    assert.ok(receiptText.includes('Aviso de Ahorros:'));
+    assert.ok(receiptText.includes('Fondo Emergencia Bot'));
+
+    // Check inline keyboard with undo button
+    const replyMarkup = sentMessages[0].reply_markup;
+    assert.ok(replyMarkup?.inline_keyboard?.[0]?.[0]?.callback_data?.startsWith('tx_del:'));
+    const txId = Number(replyMarkup.inline_keyboard[0][0].callback_data.split(':')[1]);
+
+    // Check that savings_goal_movements has an auto_deduct row for 3,000 ARS
+    const autoDeduct = db.prepare("SELECT * FROM savings_goal_movements WHERE transaction_id = ? AND kind = 'auto_deduct'").get(txId);
+    assert.ok(autoDeduct);
+    assert.equal(autoDeduct.amount, 3000);
+    assert.equal(autoDeduct.goal_id, goal.id);
+
+    // Goal reserved balance was reduced by 3,000 -> 5,000
+    const goalAfterExpense = getSavingsGoalById(goal.id);
+    assert.equal(goalAfterExpense.reserved_current, 5000);
+
+    // 3. User clicks [Deshacer] (tx_del)
+    let callbackAnswer = null;
+    let editedMessageText = null;
+    globalThis.fetch = async (url, opts) => {
+      if (url.includes('/answerCallbackQuery')) {
+        callbackAnswer = JSON.parse(opts.body);
+        return { ok: true, json: async () => ({ ok: true }) };
+      }
+      if (url.includes('/editMessageText')) {
+        editedMessageText = JSON.parse(opts.body);
+        return { ok: true, json: async () => ({ ok: true }) };
+      }
+      return { ok: true, json: async () => ({ ok: true }) };
+    };
+
+    await handleTelegramCallbackQuery({
+      id: 'cb_query_999',
+      from: { id: '777888' },
+      message: { message_id: 3001, chat: { id: '777888' } },
+      data: `tx_del:${txId}`
+    }, 'fake_token', '777888');
+
+    assert.ok(callbackAnswer);
+    assert.ok(editedMessageText);
+    assert.ok(editedMessageText.text.includes('Movimiento eliminado'));
+
+    // Verify transaction deleted from db
+    const txInDb = db.prepare("SELECT * FROM transactions WHERE id = ?").get(txId);
+    assert.equal(txInDb, undefined);
+
+    // Verify auto_deduct was deleted and goal reserve restored back to 8,000!
+    const remainingDeducts = db.prepare("SELECT * FROM savings_goal_movements WHERE transaction_id = ?").all(txId);
+    assert.equal(remainingDeducts.length, 0);
+
+    const goalRestored = getSavingsGoalById(goal.id);
+    assert.equal(goalRestored.reserved_current, 8000);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('TelegramBot: detects distinctive bank aliases (Supervielle, Superville typo, Ualá) and maps to DB card', () => {
+  let card1Id = null;
+  let card2Id = null;
+  try {
+    const c1 = db.prepare(`
+      INSERT INTO credit_cards (name, brand, closing_day, due_day, is_active)
+      VALUES ('Mastercard Supervielle', 'mastercard', 29, 11, 1)
+    `).run();
+    card1Id = Number(c1.lastInsertRowid);
+
+    const c2 = db.prepare(`
+      INSERT INTO credit_cards (name, brand, closing_day, due_day, is_active)
+      VALUES ('Mastercard Ualá', 'mastercard', 24, 11, 1)
+    `).run();
+    card2Id = Number(c2.lastInsertRowid);
+
+    // 1. "Supervielle" alias -> resolves to "Mastercard Supervielle"
+    const res1 = extractInstallmentInfo('Agua+ coca 1 cuota 3584 Supervielle');
+    assert.ok(res1);
+    assert.strictEqual(res1.card_or_entity, 'Mastercard Supervielle');
+
+    // 2. "Superville" typo -> resolves to "Mastercard Supervielle" and cleans description
+    const res2 = extractInstallmentInfo('Puma Pris Nafta Super sin interés Superville 1 cuota 27000');
+    assert.ok(res2);
+    assert.strictEqual(res2.card_or_entity, 'Mastercard Supervielle');
+    assert.ok(!res2.description.toLowerCase().includes('superville'));
+
+    // 3. "Uala" alias -> resolves to "Mastercard Ualá"
+    const res3 = extractInstallmentInfo('YPF GNC 1 cuota 9316 Uala');
+    assert.ok(res3);
+    assert.strictEqual(res3.card_or_entity, 'Mastercard Ualá');
+  } finally {
+    if (card1Id) db.prepare('DELETE FROM credit_cards WHERE id = ?').run(card1Id);
+    if (card2Id) db.prepare('DELETE FROM credit_cards WHERE id = ?').run(card2Id);
+  }
+});
+
+test('TelegramBot NC1: buildReceiptKeyboard includes Reintegro button only for expenses', () => {
+  const expKb = buildReceiptKeyboard(42, true);
+  assert.strictEqual(expKb.inline_keyboard.length, 2);
+  assert.deepStrictEqual(expKb.inline_keyboard[1][0], { text: '↩️ Reintegro', callback_data: 'rmb_42' });
+
+  const incKb = buildReceiptKeyboard(42, false);
+  assert.strictEqual(incKb.inline_keyboard.length, 1);
+});
+
+test('TelegramBot NC1: rmb_<txId> callback + follow-up reply creates credit note & enforces cap', async () => {
+  let parentId = null;
+  const createdIds = [];
+  const sentMessages = [];
+  const origFetch = global.fetch;
+
+  const gastoCat = db.prepare("SELECT id FROM categories WHERE type = 'gasto' LIMIT 1").get();
+  const today = new Date().toLocaleDateString('en-CA');
+  const pInfo = db.prepare(`
+    INSERT INTO transactions (type, amount, date, category_id, description, payment_method, account_id, currency, is_credit_note)
+    VALUES ('gasto', 50000, ?, ?, 'Compra Farmacity', 'Mercado Pago', 2, 'ARS', 0)
+  `).run(today, gastoCat ? gastoCat.id : null);
+  parentId = Number(pInfo.lastInsertRowid);
+
+  global.fetch = async (url, opts) => {
+    const body = opts?.body ? JSON.parse(opts.body) : {};
+    if (String(url).includes('sendMessage')) {
+      sentMessages.push(body);
+    }
+    return {
+      ok: true,
+      json: async () => ({ ok: true, result: { message_id: 901 } })
+    };
+  };
+
+  try {
+    pendingReimbursementByChat.clear();
+
+    // 1. Trigger callback rmb_<parentId>
+    await handleTelegramCallbackQuery({
+      id: 'cb-rmb-1',
+      data: `rmb_${parentId}`,
+      message: { message_id: 500, chat: { id: 12345 } }
+    }, 'fake-token', '12345');
+
+    assert.ok(pendingReimbursementByChat.has('12345'), 'Should arm pending reimbursement state');
+    assert.ok(sentMessages.some(m => m.text.includes('Restante reintegrable')));
+
+    // 2. Reply with amount + account exceeding cap -> blocked
+    await handleTelegramMessage({
+      message_id: 501,
+      chat: { id: 12345 },
+      text: '60000 Uala'
+    }, 'fake-token', '12345');
+
+    assert.ok(sentMessages.at(-1).text.includes('supera el monto restante reintegrable'));
+
+    // 3. Trigger again and reply valid partial reimbursement
+    await handleTelegramCallbackQuery({
+      id: 'cb-rmb-2',
+      data: `rmb_${parentId}`,
+      message: { message_id: 500, chat: { id: 12345 } }
+    }, 'fake-token', '12345');
+
+    await handleTelegramMessage({
+      message_id: 502,
+      chat: { id: 12345 },
+      text: '20000 Uala'
+    }, 'fake-token', '12345');
+
+    const children = db.prepare('SELECT * FROM transactions WHERE parent_transaction_id = ? AND is_credit_note = 1').all(parentId);
+    assert.strictEqual(children.length, 1);
+    createdIds.push(children[0].id);
+    assert.strictEqual(children[0].type, 'ingreso');
+    assert.strictEqual(children[0].amount, 20000);
+    assert.strictEqual(children[0].account_id, 3);
+    assert.strictEqual(children[0].category_id, gastoCat ? gastoCat.id : null);
+
+    const receiptMsg = sentMessages.at(-1);
+    assert.ok(receiptMsg.text.includes('Reintegro guardado exitosamente'));
+    assert.ok(receiptMsg.text.includes('Gasto Original'));
+    assert.ok(receiptMsg.text.includes('Nuevo Gasto Neto'));
+    assert.strictEqual(receiptMsg.reply_markup.inline_keyboard.length, 1, 'Credit note receipt should NOT show Reintegro button');
+  } finally {
+    global.fetch = origFetch;
+    pendingReimbursementByChat.clear();
+    for (const id of createdIds) db.prepare('DELETE FROM transactions WHERE id = ?').run(id);
+    if (parentId) db.prepare('DELETE FROM transactions WHERE id = ?').run(parentId);
+  }
+});
+
+test('TelegramBot NC1: extractCreditNoteInfo detects natural-language reimbursements and keeps regular transfer income', () => {
+  const today = new Date().toLocaleDateString('en-CA');
+  const gastoCat = db.prepare("SELECT id FROM categories WHERE type = 'gasto' LIMIT 1").get();
+  const pInfo = db.prepare(`
+    INSERT INTO transactions (type, amount, date, category_id, description, payment_method, account_id, currency, is_credit_note)
+    VALUES ('gasto', 40000, ?, ?, 'Cena Parrilla Palermo', 'Mercado Pago', 2, 'ARS', 0)
+  `).run(today, gastoCat ? gastoCat.id : null);
+  const parentId = Number(pInfo.lastInsertRowid);
+
+  try {
+    // 1. Linked reimbursement phrase matching recent expense
+    const cn1 = extractCreditNoteInfo('Me devolvieron 15000 de Cena Parrilla a Uala');
+    assert.ok(cn1);
+    assert.strictEqual(cn1.amount, 15000);
+    assert.strictEqual(cn1.targetAccount?.id, 3);
+    assert.strictEqual(cn1.parentTx?.id, parentId);
+
+    // 2. Explicit "Reintegro" without matching parent expense still detected as loose credit note
+    const cn2 = extractCreditNoteInfo('Reintegro promo MODO 5000 a Mercado Pago');
+    assert.ok(cn2);
+    assert.strictEqual(cn2.amount, 5000);
+    assert.strictEqual(cn2.targetAccount?.id, 2);
+    assert.strictEqual(cn2.parentTx, null);
+
+    // 3. Soft transfer phrase without expense/category match remains regular income
+    const cn3 = extractCreditNoteInfo('Juan me transfirió 25000 por mercado pago');
+    assert.strictEqual(cn3, null);
+  } finally {
+    db.prepare('DELETE FROM transactions WHERE id = ?').run(parentId);
+  }
+});
+
+test('TelegramBot NC1: deleteTransactionById cascades deletion to child credit notes', () => {
+  const today = new Date().toLocaleDateString('en-CA');
+  const gastoCat = db.prepare("SELECT id FROM categories WHERE type = 'gasto' LIMIT 1").get();
+  const pInfo = db.prepare(`
+    INSERT INTO transactions (type, amount, date, category_id, description, payment_method, account_id, currency, is_credit_note)
+    VALUES ('gasto', 30000, ?, ?, 'Compra Cascada Telegram', 'Mercado Pago', 2, 'ARS', 0)
+  `).run(today, gastoCat ? gastoCat.id : null);
+  const parentId = Number(pInfo.lastInsertRowid);
+
+  const cInfo = db.prepare(`
+    INSERT INTO transactions (type, amount, date, category_id, description, payment_method, account_id, currency, is_credit_note, parent_transaction_id)
+    VALUES ('ingreso', 10000, ?, ?, 'Reintegro Cascada Telegram', 'Ualá', 3, 'ARS', 1, ?)
+  `).run(today, gastoCat ? gastoCat.id : null, parentId);
+  const childId = Number(cInfo.lastInsertRowid);
+
+  try {
+    const deleted = deleteTransactionById(parentId);
+    assert.ok(deleted);
+    assert.strictEqual(db.prepare('SELECT id FROM transactions WHERE id = ?').get(parentId), undefined);
+    assert.strictEqual(db.prepare('SELECT id FROM transactions WHERE id = ?').get(childId), undefined);
+  } finally {
+    db.prepare('DELETE FROM transactions WHERE id = ?').run(childId);
+    db.prepare('DELETE FROM transactions WHERE id = ?').run(parentId);
+  }
+});
+
+test('TelegramBot O4: insertTransfer applies reserve invasion notice, emits SSE and deleteTransferById reverts reserves + emits SSE', () => {
+  const ts = Date.now();
+  const srcInfo = db.prepare(`
+    INSERT INTO accounts (name, type, is_active, color)
+    VALUES (?, 'bank', 1, '#6366f1')
+  `).run(`TG_O4_SRC_${ts}`);
+  const dstInfo = db.prepare(`
+    INSERT INTO accounts (name, type, is_active, color)
+    VALUES (?, 'wallet', 1, '#10b981')
+  `).run(`TG_O4_DST_${ts}`);
+  const srcId = Number(srcInfo.lastInsertRowid);
+  const dstId = Number(dstInfo.lastInsertRowid);
+  const today = new Date().toISOString().slice(0, 10);
+
+  let goalId = null;
+  let transferId = null;
+  const events = [];
+  const onEvent = (evt) => events.push(evt);
+  subscribeTransactionChanges(onEvent);
+
+  try {
+    insertMovement({
+      account_id: srcId,
+      currency: 'ARS',
+      amount: 100000,
+      kind: 'opening',
+      date: '2026-01-01',
+      notes: 'O4 TG test opening'
+    });
+
+    const createdGoal = createSavingsGoal({
+      name: `TG_O4_GOAL_${ts}`,
+      currency: 'ARS',
+      target_amount: 100000,
+      start_date: '2026-01-01',
+      initial_contribution: { account_id: srcId, amount: 75000, date: '2026-01-01' }
+    });
+    goalId = createdGoal.goal.id;
+
+    // Available is 25000. Transfer 40000 -> invades 15000.
+    const transfer = insertTransfer({
+      source_account_id: srcId,
+      target_account_id: dstId,
+      currency: 'ARS',
+      amount: 40000,
+      date: today,
+      notes: 'Transferencia O4'
+    });
+    assert.ok(transfer);
+    transferId = transfer.id;
+
+    // Verify invasion notice attached and rendered in receipt
+    assert.ok(transfer.invasion_notice && transfer.invasion_notice.includes('Aviso de Ahorros'));
+    const receipt = formatTransferReceipt(transfer);
+    assert.ok(receipt.includes('Aviso de Ahorros'));
+
+    // Verify exact single deduction (75000 - 15000 = 60000)
+    const goalAfter = getSavingsGoalById(goalId);
+    assert.strictEqual(goalAfter.reserved_current, 60000);
+
+    // Verify SSE create event
+    assert.ok(events.some((e) => e.action === 'create' && e.transaction?.id === transferId));
+
+    // Delete transfer -> reverts reserve to 75000 and emits SSE delete event
+    const deleted = deleteTransferById(transferId);
+    assert.ok(deleted);
+    transferId = null;
+
+    const goalReverted = getSavingsGoalById(goalId);
+    assert.strictEqual(goalReverted.reserved_current, 75000);
+    assert.ok(events.some((e) => e.action === 'delete' && e.transaction?.id === deleted.id));
+  } finally {
+    unsubscribeTransactionChanges(onEvent);
+    if (transferId) deleteTransferById(transferId);
+    if (goalId) {
+      db.prepare('DELETE FROM savings_goal_movements WHERE goal_id = ?').run(goalId);
+      db.prepare('DELETE FROM savings_goals WHERE id = ?').run(goalId);
+    }
+    db.prepare('DELETE FROM account_movements WHERE account_id IN (?, ?)').run(srcId, dstId);
+    db.prepare('DELETE FROM accounts WHERE id IN (?, ?)').run(srcId, dstId);
+  }
+});
+
+test('TelegramBot O4: insertInstallment and deleteInstallmentById emit SSE transaction_change events', () => {
+  const events = [];
+  const onEvent = (evt) => events.push(evt);
+  subscribeTransactionChanges(onEvent);
+
+  let instId = null;
+  try {
+    const inst = insertInstallment({
+      description: 'Auriculares O4 SSE',
+      total_amount: 60000,
+      installment_amount: 20000,
+      total_installments: 3,
+      start_month: '2026-11',
+      end_month: '2027-01',
+      due_day: 10,
+      card_or_entity: 'Visa'
+    });
+    assert.ok(inst);
+    instId = inst.id;
+    assert.ok(events.some((e) => e.action === 'create' && e.transaction?.id === instId));
+
+    const deleted = deleteInstallmentById(instId);
+    assert.ok(deleted);
+    instId = null;
+    assert.ok(events.some((e) => e.action === 'delete' && e.transaction?.id === deleted.id));
+  } finally {
+    unsubscribeTransactionChanges(onEvent);
+    if (instId) db.prepare('DELETE FROM installments WHERE id = ?').run(instId);
+  }
+});

@@ -26,8 +26,9 @@ import {
   Area
 } from 'recharts';
 import AntExpenseRadar from './AntExpenseRadar';
-import CapitalProjectionCard from './CapitalProjectionCard';
-import NetWorthStrip from './investments/NetWorthStrip';
+import RunwayCard from './RunwayCard';
+import NetWorthStrip from './accounts/NetWorthStrip';
+import PacingCard from './PacingCard.jsx';
 import { formatMoney, formatMonthName } from '../utils/format';
 
 const COLORS = [
@@ -310,15 +311,17 @@ export default function DashboardView({
         </div>
       </div>
 
-      <NetWorthStrip refreshKey={refreshKey} onNavigate={() => onNavigateToTab('investments')} />
+      <NetWorthStrip refreshKey={refreshKey} onNavigate={() => onNavigateToTab('accounts')} />
 
-      {/* Proyección Histórica y Balance a Futuro */}
-      <CapitalProjectionCard 
-        currentMonth={currentMonth} 
+      {/* Ritmo y Control de Gasto Mensual (Pacing) */}
+      <PacingCard
+        currentMonth={currentMonth}
         currency={currency}
-        onNavigateToTab={onNavigateToTab} 
         refreshKey={refreshKey}
       />
+
+      {/* Runway de Emergencia y Desendeudamiento */}
+      <RunwayCard refreshKey={refreshKey} />
 
       {/* Radar de Gastos Hormiga */}
       <AntExpenseRadar antMetrics={ant_metrics} currency={currency} onOpenAntModal={onOpenAntExpense} />

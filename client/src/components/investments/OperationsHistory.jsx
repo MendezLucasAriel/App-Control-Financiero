@@ -16,7 +16,7 @@ import {
 import { formatMoney, formatDate, formatQuantity } from '../../utils/format';
 import { MOVEMENT_KIND_LABELS, yieldTypeLabel, priceDecimals } from './labels';
 import { SegmentedControl, amountColor, inputClass, ErrorBox } from './ui';
-import UsdAveragePanel from './UsdAveragePanel';
+import UsdAveragePanel from '../accounts/UsdAveragePanel';
 
 const HISTORY_TABS = [
   { value: 'trades', label: 'Trades' },

@@ -2,17 +2,32 @@ import { db } from '../db.js';
 import { roundMoney } from './decimal.js';
 import { todayISO } from './validation.js';
 
+// True if a table exists in the current database.
+function tableExists(name) {
+  return Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name));
+}
+
+// SQL fragment that excludes mirror incomes of asset yields (the yield is already in the ledger).
+// Returns '' when the legacy asset_yields table does not exist, so Accounts works without it.
+// Expects the transactions table aliased as `t`.
+export function mirrorIncomeExclusionSql(hasAssetYields = tableExists('asset_yields')) {
+  return hasAssetYields
+    ? 'AND t.id NOT IN (SELECT transaction_id FROM asset_yields WHERE transaction_id IS NOT NULL)'
+    : '';
+}
+
 // Multi-currency balance impact of transactions linked to accounts.
-// Mirror incomes of asset yields are excluded (the yield is already in the ledger).
-const TX_IMPACT_SQL = `
+function txImpactSql() {
+  return `
   SELECT t.account_id,
          COALESCE(t.currency, 'ARS') AS currency,
          COALESCE(SUM(CASE WHEN t.type = 'ingreso' THEN t.amount ELSE -t.amount END), 0) AS total
   FROM transactions t
   WHERE t.account_id IS NOT NULL
     AND t.date <= ?
-    AND t.id NOT IN (SELECT transaction_id FROM asset_yields WHERE transaction_id IS NOT NULL)
+    ${mirrorIncomeExclusionSql()}
 `;
+}
 
 const EMPTY_BALANCES = () => ({ ARS: 0, USD: 0, USDT: 0 });
 export const FAR_FUTURE = '9999-12-31';
@@ -40,7 +55,7 @@ export function getBalances(accountId, until = todayISO()) {
   `).all(accountId, until);
   const balances = EMPTY_BALANCES();
   for (const r of rows) balances[r.currency] = roundMoney(r.total, r.currency);
-  const txRows = db.prepare(`${TX_IMPACT_SQL} AND t.account_id = ? GROUP BY t.account_id, COALESCE(t.currency, 'ARS')`).all(until, accountId);
+  const txRows = db.prepare(`${txImpactSql()} AND t.account_id = ? GROUP BY t.account_id, COALESCE(t.currency, 'ARS')`).all(until, accountId);
   for (const tx of txRows) {
     if (balances[tx.currency] !== undefined) {
       balances[tx.currency] = roundMoney(balances[tx.currency] + tx.total, tx.currency);
@@ -62,7 +77,7 @@ export function getAllBalances(until = todayISO()) {
     if (!result[r.account_id]) result[r.account_id] = EMPTY_BALANCES();
     result[r.account_id][r.currency] = roundMoney(r.total, r.currency);
   }
-  for (const tx of db.prepare(`${TX_IMPACT_SQL} GROUP BY t.account_id, COALESCE(t.currency, 'ARS')`).all(until)) {
+  for (const tx of db.prepare(`${txImpactSql()} GROUP BY t.account_id, COALESCE(t.currency, 'ARS')`).all(until)) {
     if (!result[tx.account_id]) result[tx.account_id] = EMPTY_BALANCES();
     if (result[tx.account_id][tx.currency] !== undefined) {
       result[tx.account_id][tx.currency] = roundMoney(result[tx.account_id][tx.currency] + tx.total, tx.currency);

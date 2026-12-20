@@ -3,20 +3,23 @@ import Header from './components/Header';
 import DashboardView from './components/DashboardView';
 import TransactionsView from './components/TransactionsView';
 import AccountsView from './components/AccountsView';
+import SavingsGoalsView from './components/savingsGoals/SavingsGoalsView';
 import FixedExpensesView from './components/FixedExpensesView';
 import InstallmentsView from './components/InstallmentsView';
 import CreditCardsView from './components/CreditCardsView';
 import InvestmentsView from './components/investments/InvestmentsView';
+import CarteraView from './components/cartera/CarteraView';
 import CategoryAnalyticsView from './components/CategoryAnalyticsView';
 import CategoriesManager from './components/CategoriesManager';
 import SmartUploadModal from './components/SmartUploadModal';
 import QuickExpenseModal from './components/QuickExpenseModal';
 import SettingsView from './components/SettingsView';
 import { fetchAnalytics, fetchCategories, fetchSettings } from './services/api';
+import { getTodayLocalDate } from './utils/format';
 import { resolveVisibleTabs } from './utils/viewModes';
 
 export default function App() {
-  const [currentMonth, setCurrentMonth] = useState(() => new Date().toISOString().slice(0, 7));
+  const [currentMonth, setCurrentMonth] = useState(() => getTodayLocalDate().slice(0, 7));
   const [dashboardCurrency, setDashboardCurrency] = useState('ARS');
   const [activeTab, setActiveTab] = useState('dashboard');
   const [viewProfile, setViewProfile] = useState('pro');
@@ -30,7 +33,14 @@ export default function App() {
   const [isSmartUploadOpen, setIsSmartUploadOpen] = useState(false);
   const [isQuickExpenseOpen, setIsQuickExpenseOpen] = useState(false);
   const [quickExpenseMode, setQuickExpenseMode] = useState('gasto');
+  const [quickExpenseParentTx, setQuickExpenseParentTx] = useState(null);
   const [refreshKey, setRefreshKey] = useState(0);
+
+  const handleOpenQuickExpense = (mode = 'gasto', parentTx = null) => {
+    setQuickExpenseMode(typeof mode === 'string' ? mode : 'gasto');
+    setQuickExpenseParentTx(parentTx || null);
+    setIsQuickExpenseOpen(true);
+  };
 
   const loadData = async (targetMonth = currentMonth, currency = dashboardCurrency) => {
     setLoading(true);
@@ -128,20 +138,14 @@ export default function App() {
         activeTab={activeTab}
         onTabChange={setActiveTab}
         onOpenSmartUpload={() => setIsSmartUploadOpen(true)}
-        onOpenQuickExpense={() => {
-          setQuickExpenseMode('gasto');
-          setIsQuickExpenseOpen(true);
-        }}
-        onOpenAntExpense={() => {
-          setQuickExpenseMode('hormiga');
-          setIsQuickExpenseOpen(true);
-        }}
+        onOpenQuickExpense={() => handleOpenQuickExpense('gasto')}
+        onOpenAntExpense={() => handleOpenQuickExpense('hormiga')}
         fixedPendingCount={pendingFixedCount}
         visibleTabs={visibleTabs}
       />
 
       {/* Main Container */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+      <main className={`flex-1 ${activeTab === 'cartera' ? 'max-w-[1600px]' : 'max-w-7xl'} w-full mx-auto px-4 sm:px-6 lg:px-8 py-6`}>
         {activeTab === 'dashboard' && (
           <DashboardView
             analytics={analytics}
@@ -150,14 +154,8 @@ export default function App() {
             onCurrencyChange={setDashboardCurrency}
             refreshKey={refreshKey}
             onOpenSmartUpload={() => setIsSmartUploadOpen(true)}
-            onOpenQuickExpense={() => {
-              setQuickExpenseMode('gasto');
-              setIsQuickExpenseOpen(true);
-            }}
-            onOpenAntExpense={() => {
-              setQuickExpenseMode('hormiga');
-              setIsQuickExpenseOpen(true);
-            }}
+            onOpenQuickExpense={() => handleOpenQuickExpense('gasto')}
+            onOpenAntExpense={() => handleOpenQuickExpense('hormiga')}
             onNavigateToTab={setActiveTab}
           />
         )}
@@ -168,16 +166,21 @@ export default function App() {
             categories={categories}
             refreshKey={refreshKey}
             onRefreshNeeded={handleRefreshNeeded}
-            onOpenQuickExpense={() => {
-              setQuickExpenseMode('gasto');
-              setIsQuickExpenseOpen(true);
-            }}
+            onOpenQuickExpense={handleOpenQuickExpense}
             onOpenSmartUpload={() => setIsSmartUploadOpen(true)}
           />
         )}
 
         {activeTab === 'accounts' && (
           <AccountsView
+            refreshKey={refreshKey}
+            onRefreshNeeded={handleRefreshNeeded}
+          />
+        )}
+
+        {activeTab === 'savings-goals' && (
+          <SavingsGoalsView
+            categories={categories}
             refreshKey={refreshKey}
             onRefreshNeeded={handleRefreshNeeded}
           />
@@ -211,6 +214,7 @@ export default function App() {
         {activeTab === 'credit-cards' && (
           <CreditCardsView
             currentMonth={currentMonth}
+            categories={categories}
             refreshKey={refreshKey}
             onRefreshNeeded={handleRefreshNeeded}
           />
@@ -218,6 +222,10 @@ export default function App() {
 
         {activeTab === 'investments' && (
           <InvestmentsView refreshKey={refreshKey} onRefreshNeeded={() => handleRefreshNeeded()} />
+        )}
+
+        {activeTab === 'cartera' && (
+          <CarteraView />
         )}
 
         {activeTab === 'categories' && (
@@ -252,9 +260,13 @@ export default function App() {
 
       <QuickExpenseModal
         isOpen={isQuickExpenseOpen}
-        onClose={() => setIsQuickExpenseOpen(false)}
+        onClose={() => {
+          setIsQuickExpenseOpen(false);
+          setQuickExpenseParentTx(null);
+        }}
         categories={categories}
         initialMode={quickExpenseMode}
+        initialParentTx={quickExpenseParentTx}
         onTransactionSaved={handleRefreshNeeded}
         onRefreshCategories={loadData}
       />

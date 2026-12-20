@@ -2,16 +2,35 @@ import { Router } from 'express';
 import { db, withTransaction } from '../db.js';
 import { roundMoney } from '../utils/decimal.js';
 import { CURRENCIES, todayISO, isValidCurrency, isValidDate, parseMoney, parseBoolInt, cleanText } from '../utils/validation.js';
-import { insertMovement, deleteMovementsFor, getBalances, getAllBalances, negativeBalanceWarnings } from '../utils/ledger.js';
-import { toBase, conversionRate, computeUsdAverage } from '../services/portfolio.js';
-import { RATE_TYPES, getUsdtUsdRate, resolveRateType, getLatestRate, getLatestRates, getAccount, getActiveAccount, loadPositions } from '../services/portfolioQueries.js';
+import { insertMovement, deleteMovementsFor, getBalances, getAllBalances, negativeBalanceWarnings, mirrorIncomeExclusionSql } from '../utils/ledger.js';
+import { toBase, conversionRate, computeUsdAverage } from '../services/fx.js';
+import { RATE_TYPES, getUsdtUsdRate, resolveRateType, getLatestRate, getLatestRates, getAccount, getActiveAccount } from '../services/accountQueries.js';
+import { getAssetValuesByAccount, getThirdPartyAssetValues } from '../services/assetValuation.js';
 import { guessAccountType } from '../utils/paymentMethods.js';
+import { getAccountReservedMap, getAccountReservedDetails, checkAndApplyReserveInvasion } from '../services/savingsGoalsService.js';
 
 const router = Router();
 const ACCOUNT_TYPES = ['bank', 'wallet', 'broker', 'exchange', 'cash'];
 
-function accountWithBalances(account, balancesMap) {
-  return { ...account, balances: balancesMap[account.id] || { ARS: 0, USD: 0, USDT: 0 } };
+function accountWithBalances(account, balancesMap, reservedMap = {}) {
+  const b = balancesMap[account.id] || { ARS: 0, USD: 0, USDT: 0 };
+  const r = reservedMap[account.id] || { ARS: 0, USD: 0, USDT: 0 };
+  const reserved_balances = {
+    ARS: roundMoney(r.ARS || 0, 'ARS'),
+    USD: roundMoney(r.USD || 0, 'USD'),
+    USDT: roundMoney(r.USDT || 0, 'USDT')
+  };
+  const available_balances = {
+    ARS: roundMoney(b.ARS - reserved_balances.ARS, 'ARS'),
+    USD: roundMoney(b.USD - reserved_balances.USD, 'USD'),
+    USDT: roundMoney(b.USDT - reserved_balances.USDT, 'USDT')
+  };
+  return {
+    ...account,
+    balances: b,
+    reserved_balances,
+    available_balances
+  };
 }
 
 // ---------------- 5.1 & 5.2 Movements ----------------
@@ -71,7 +90,7 @@ router.get('/movements', (req, res) => {
       FROM transactions t
       JOIN accounts a ON a.id = t.account_id
       WHERE t.account_id IS NOT NULL
-        AND t.id NOT IN (SELECT transaction_id FROM asset_yields WHERE transaction_id IS NOT NULL)
+        ${mirrorIncomeExclusionSql()}
     `;
     const txParams = [];
     if (account_id) {
@@ -172,7 +191,7 @@ router.get('/transfers', (req, res) => {
 // POST /api/accounts/transfers
 router.post('/transfers', (req, res) => {
   try {
-    const { source_account_id, target_account_id, currency, amount, fee, date, notes } = req.body;
+    const { source_account_id, target_account_id, currency, amount, fee, date, notes, allow_goal_deduction, goal_deductions } = req.body;
 
     const source = getActiveAccount(source_account_id);
     const target = getActiveAccount(target_account_id);
@@ -200,7 +219,26 @@ router.post('/transfers', (req, res) => {
     const amountCredited = roundMoney(credited, currency);
     const feeRounded = roundMoney(feeValue, currency);
     const amountDebited = roundMoney(amountCredited + feeRounded, currency);
+
+    const invasionCheck = checkAndApplyReserveInvasion({
+      account_id: source.id,
+      currency,
+      amount_needed: amountDebited,
+      allow_goal_deduction: false,
+      goal_deductions,
+      date
+    });
+
+    if (invasionCheck.requires_confirmation && !allow_goal_deduction) {
+      return res.status(409).json({
+        success: false,
+        code: 'GOAL_RESERVE_INVASION',
+        error: 'La transferencia invade fondos reservados en objetivos de ahorro. Se requiere confirmación.',
+        ...invasionCheck
+      });
+    }
     const cleanNotes = cleanText(notes);
+    let invasionResult = null;
 
     const transferId = withTransaction(() => {
       const info = db.prepare(`
@@ -214,6 +252,18 @@ router.post('/transfers', (req, res) => {
         insertMovement({ account_id: source.id, currency, amount: -feeRounded, kind: 'transfer_fee', ref_type: 'transfer', ref_id: id, date, notes: `Comisión transferencia a ${target.name}` });
       }
       insertMovement({ account_id: target.id, currency, amount: amountCredited, kind: 'transfer_in', ref_type: 'transfer', ref_id: id, date, notes: `Transferencia desde ${source.name}` });
+      if (allow_goal_deduction && invasionCheck.invaded) {
+        invasionResult = checkAndApplyReserveInvasion({
+          account_id: source.id,
+          currency,
+          amount_needed: amountDebited,
+          allow_goal_deduction: true,
+          goal_deductions,
+          date,
+          invasion_amount: invasionCheck.invasion_amount,
+          ref_info: { transfer_id: id, notes: `Invasión por transferencia a ${target.name}` }
+        });
+      }
       return id;
     });
 
@@ -226,7 +276,12 @@ router.post('/transfers', (req, res) => {
       WHERE t.id = ?
     `).get(transferId);
 
-    res.json({ success: true, data: created, warnings: negativeBalanceWarnings(source, [currency]) });
+    res.json({
+      success: true,
+      data: created,
+      warnings: [...negativeBalanceWarnings(source, [currency]), ...(invasionResult?.warnings || [])],
+      goal_deductions: invasionResult?.deductions || null
+    });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
@@ -242,6 +297,7 @@ router.delete('/transfers/:id', (req, res) => {
     }
     withTransaction(() => {
       deleteMovementsFor('transfer', id);
+      db.prepare('DELETE FROM savings_goal_movements WHERE transfer_id = ?').run(id);
       db.prepare('DELETE FROM account_transfers WHERE id = ?').run(id);
     });
     res.json({ success: true, message: 'Transferencia eliminada.' });
@@ -290,7 +346,7 @@ router.get('/conversions', (req, res) => {
 // POST /api/accounts/conversions
 router.post('/conversions', (req, res) => {
   try {
-    const { account_id, from_currency, from_amount, to_currency, to_amount, fee, fee_currency, date, notes } = req.body;
+    const { account_id, from_currency, from_amount, to_currency, to_amount, fee, fee_currency, date, notes, allow_goal_deduction, goal_deductions } = req.body;
 
     const account = getActiveAccount(account_id);
     if (!account) {
@@ -325,9 +381,29 @@ router.post('/conversions', (req, res) => {
     const rateArsPerUsd = rawRate !== null ? Math.round(rawRate * 10000) / 10000 : null;
 
     const fromAmtRounded = roundMoney(fromAmt, from_currency);
-    const toAmtRounded = roundMoney(toAmt, to_currency);
     const feeRounded = roundMoney(feeVal, feeCurr);
+    const fromAmtTotalNeeded = roundMoney(fromAmtRounded + (feeCurr === from_currency ? feeRounded : 0), from_currency);
+
+    const invasionCheck = checkAndApplyReserveInvasion({
+      account_id: account.id,
+      currency: from_currency,
+      amount_needed: fromAmtTotalNeeded,
+      allow_goal_deduction: false,
+      goal_deductions,
+      date
+    });
+
+    if (invasionCheck.requires_confirmation && !allow_goal_deduction) {
+      return res.status(409).json({
+        success: false,
+        code: 'GOAL_RESERVE_INVASION',
+        error: 'La conversión invade fondos reservados en objetivos de ahorro. Se requiere confirmación.',
+        ...invasionCheck
+      });
+    }
+    const toAmtRounded = roundMoney(toAmt, to_currency);
     const cleanNotes = cleanText(notes);
+    let invasionResult = null;
 
     const conversionId = withTransaction(() => {
       const info = db.prepare(`
@@ -371,6 +447,19 @@ router.post('/conversions', (req, res) => {
         });
       }
 
+      if (allow_goal_deduction && invasionCheck.invaded) {
+        invasionResult = checkAndApplyReserveInvasion({
+          account_id: account.id,
+          currency: from_currency,
+          amount_needed: fromAmtTotalNeeded,
+          allow_goal_deduction: true,
+          goal_deductions,
+          date,
+          invasion_amount: invasionCheck.invasion_amount,
+          ref_info: { conversion_id: id, notes: `Invasión por conversión ${from_currency} → ${to_currency}` }
+        });
+      }
+
       return id;
     });
 
@@ -386,7 +475,12 @@ router.post('/conversions', (req, res) => {
       direction: created.from_currency === 'ARS' ? 'buy_usd' : (created.to_currency === 'ARS' ? 'sell_usd' : 'swap')
     };
 
-    res.json({ success: true, data, warnings: negativeBalanceWarnings(account, [from_currency, feeCurr]) });
+    res.json({
+      success: true,
+      data,
+      warnings: [...negativeBalanceWarnings(account, [from_currency, feeCurr]), ...(invasionResult?.warnings || [])],
+      goal_deductions: invasionResult?.deductions || null
+    });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
@@ -402,6 +496,7 @@ router.delete('/conversions/:id', (req, res) => {
     }
     withTransaction(() => {
       deleteMovementsFor('conversion', id);
+      db.prepare('DELETE FROM savings_goal_movements WHERE conversion_id = ?').run(id);
       db.prepare('DELETE FROM currency_conversions WHERE id = ?').run(id);
     });
     res.json({ success: true, message: 'Conversión eliminada.' });
@@ -554,11 +649,7 @@ router.get('/net-worth', (req, res) => {
     const allAccounts = db.prepare('SELECT * FROM accounts ORDER BY is_active DESC, display_order ASC, name ASC').all();
     const balancesMap = getAllBalances();
 
-    const assetsByAccount = {};
-    for (const p of loadPositions({ includeClosed: false })) {
-      if (!assetsByAccount[p.account_id]) assetsByAccount[p.account_id] = { ARS: 0, USD: 0, USDT: 0 };
-      assetsByAccount[p.account_id][p.currency] += p.value;
-    }
+    const assetsByAccount = getAssetValuesByAccount();
 
     const includedAccounts = allAccounts.filter((a) => {
       const b = balancesMap[a.id] || { ARS: 0, USD: 0, USDT: 0 };
@@ -647,6 +738,39 @@ router.get('/net-worth', (req, res) => {
       };
     });
 
+    const thirdParty = getThirdPartyAssetValues();
+    const thirdPartyByGroup = thirdParty.byGroup.map((g) => {
+      let groupBaseSum = 0;
+      let groupMissingRate = false;
+      for (const cur of CURRENCIES) {
+        const amt = g.byCurrency[cur] || 0;
+        if (amt !== 0) {
+          const converted = toBase(amt, cur, base, rate?.ars_per_usd, usdtRate);
+          if (converted === null) {
+            groupMissingRate = true;
+          } else {
+            groupBaseSum += converted;
+          }
+        }
+      }
+      return {
+        id: g.id,
+        name: g.name,
+        color: g.color,
+        value_base: groupMissingRate ? null : roundMoney(groupBaseSum, base)
+      };
+    });
+
+    const thirdPartyTotal = thirdPartyByGroup.length === 0
+      ? 0
+      : (thirdPartyByGroup.some((g) => g.value_base === null)
+        ? null
+        : roundMoney(thirdPartyByGroup.reduce((acc, g) => acc + g.value_base, 0), base));
+
+    const grossTotalCustodied = (consolidated === null || thirdPartyTotal === null)
+      ? null
+      : roundMoney(consolidated + thirdPartyTotal, base);
+
     const warnings = [];
     if (!rate) {
       warnings.push(`No hay cotización ${rateType.toUpperCase()} cargada. Cargala para ver el consolidado.`);
@@ -664,6 +788,9 @@ router.get('/net-worth', (req, res) => {
         subtotal_ars: subtotalArs,
         subtotal_usd: subtotalUsd,
         consolidated,
+        third_party_total: thirdPartyTotal,
+        third_party_by_group: thirdPartyByGroup,
+        gross_total_custodied: grossTotalCustodied,
         by_account: byAccount
       },
       warnings
@@ -868,7 +995,25 @@ router.get('/', (req, res) => {
     `;
     const rows = db.prepare(query).all();
     const balancesMap = getAllBalances();
-    const data = rows.map((r) => accountWithBalances(r, balancesMap));
+    const reservedMap = getAccountReservedMap();
+    const usageRows = db.prepare(`
+      SELECT t.account_id, COUNT(t.id) AS cnt
+      FROM transactions t
+      WHERE t.account_id IS NOT NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM credit_cards cc
+          WHERE LOWER(TRIM(cc.name)) = LOWER(TRIM(t.payment_method))
+        )
+      GROUP BY t.account_id
+    `).all();
+    const usageMap = {};
+    for (const u of usageRows) {
+      usageMap[u.account_id] = Number(u.cnt) || 0;
+    }
+    const data = rows.map((r) => ({
+      ...accountWithBalances(r, balancesMap, reservedMap),
+      usage_count: usageMap[r.id] || 0
+    }));
     res.json({ success: true, data });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
@@ -960,7 +1105,7 @@ router.post('/:id/adjustments', (req, res) => {
       return res.status(404).json({ success: false, error: 'Cuenta no encontrada o inactiva.' });
     }
 
-    const { currency, amount, date, notes, kind } = req.body;
+    const { currency, amount, date, notes, kind, allow_goal_deduction, goal_deductions } = req.body;
 
     if (!isValidCurrency(currency)) {
       return res.status(400).json({ success: false, error: 'Moneda inválida.' });
@@ -978,22 +1123,60 @@ router.post('/:id/adjustments', (req, res) => {
 
     const adjDate = isValidDate(date) ? date : todayISO();
 
-    insertMovement({
-      account_id: account.id,
-      currency,
-      amount: parsedAmount,
-      kind: adjKind,
-      ref_type: null,
-      ref_id: null,
-      date: adjDate,
-      notes: cleanText(notes)
+    let invasionCheck = { invaded: false, warnings: [] };
+    if (parsedAmount < 0) {
+      invasionCheck = checkAndApplyReserveInvasion({
+        account_id: account.id,
+        currency,
+        amount_needed: Math.abs(parsedAmount),
+        allow_goal_deduction: false,
+        goal_deductions,
+        date: adjDate
+      });
+
+      if (invasionCheck.requires_confirmation && !allow_goal_deduction) {
+        return res.status(409).json({
+          success: false,
+          code: "GOAL_RESERVE_INVASION",
+          error: "El ajuste negativo invade fondos reservados en objetivos de ahorro. Se requiere confirmación.",
+          ...invasionCheck
+        });
+      }
+    }
+
+    let invasionResult = null;
+    withTransaction(() => {
+      insertMovement({
+        account_id: account.id,
+        currency,
+        amount: parsedAmount,
+        kind: adjKind,
+        ref_type: null,
+        ref_id: null,
+        date: adjDate,
+        notes: cleanText(notes)
+      });
+
+      if (parsedAmount < 0 && allow_goal_deduction && invasionCheck.invaded) {
+        invasionResult = checkAndApplyReserveInvasion({
+          account_id: account.id,
+          currency,
+          amount_needed: Math.abs(parsedAmount),
+          allow_goal_deduction: true,
+          goal_deductions,
+          date: adjDate,
+          invasion_amount: invasionCheck.invasion_amount,
+          ref_info: { notes: "Invasión por ajuste negativo de saldo" }
+        });
+      }
     });
 
     const balances = getBalances(account.id);
     res.json({
       success: true,
-      data: accountWithBalances(account, { [account.id]: balances }),
-      warnings: negativeBalanceWarnings(account, [currency])
+      data: accountWithBalances(account, { [account.id]: balances }, getAccountReservedMap()),
+      warnings: [...negativeBalanceWarnings(account, [currency]), ...(invasionResult?.warnings || [])],
+      goal_deductions: invasionResult?.deductions || null
     });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
@@ -1077,8 +1260,19 @@ router.put('/:id', (req, res) => {
     }
 
     if (is_active !== undefined) {
+      const parsedActive = parseBoolInt(is_active, account.is_active);
+      if (parsedActive === 0 && account.is_active === 1) {
+        const activeReserves = getAccountReservedDetails(id);
+        if (activeReserves.length > 0) {
+          return res.status(409).json({
+            success: false,
+            error: 'No podés desactivar esta cuenta porque tiene fondos reservados en objetivos de ahorro activos. Liberá o cancelá esos objetivos primero.',
+            affected_goals: activeReserves
+          });
+        }
+      }
       updates.push('is_active = ?');
-      params.push(parseBoolInt(is_active, account.is_active));
+      params.push(parsedActive);
     }
 
     if (updates.length > 0) {
@@ -1088,7 +1282,7 @@ router.put('/:id', (req, res) => {
 
     const updated = getAccount(id);
     const balances = getBalances(id);
-    res.json({ success: true, data: accountWithBalances(updated, { [id]: balances }) });
+    res.json({ success: true, data: accountWithBalances(updated, { [id]: balances }, getAccountReservedMap()) });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
@@ -1101,6 +1295,15 @@ router.delete('/:id', (req, res) => {
     const account = getAccount(id);
     if (!account) {
       return res.status(404).json({ success: false, error: 'Cuenta no encontrada.' });
+    }
+
+    const activeReserves = getAccountReservedDetails(id);
+    if (activeReserves.length > 0) {
+      return res.status(409).json({
+        success: false,
+        error: 'No podés eliminar esta cuenta porque tiene fondos reservados en objetivos de ahorro activos. Liberá o cancelá esos objetivos primero.',
+        affected_goals: activeReserves
+      });
     }
 
     const hasMovements = db.prepare('SELECT 1 FROM account_movements WHERE account_id = ? LIMIT 1').get(id);

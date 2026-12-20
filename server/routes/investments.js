@@ -496,6 +496,8 @@ router.get('/positions', (req, res) => {
 // POST /api/investments/trades
 router.post('/trades', (req, res) => {
   try {
+    // C3 (D18): trades moved to Cartera; this legacy module is read-only for trades.
+    return res.status(409).json({ success: false, error: 'Las operaciones ahora se registran en la pestaña Cartera. Este módulo quedó de solo lectura.' });
     const parsed = parseTrade(req.body, 'create');
     if (parsed.error) return res.status(400).json({ success: false, error: parsed.error });
     const t = parsed.value;
@@ -525,6 +527,8 @@ router.post('/trades', (req, res) => {
 // PUT /api/investments/trades/:id
 router.put('/trades/:id', (req, res) => {
   try {
+    // C3 (D18): trades moved to Cartera; this legacy module is read-only for trades.
+    return res.status(409).json({ success: false, error: 'Las operaciones ahora se registran en la pestaña Cartera. Este módulo quedó de solo lectura.' });
     const id = Number(req.params.id);
     const existing = db.prepare('SELECT * FROM asset_trades WHERE id = ?').get(id);
     if (!existing) {
@@ -577,6 +581,8 @@ router.put('/trades/:id', (req, res) => {
 // DELETE /api/investments/trades/:id
 router.delete('/trades/:id', (req, res) => {
   try {
+    // C3 (D18): trades moved to Cartera; this legacy module is read-only for trades.
+    return res.status(409).json({ success: false, error: 'Las operaciones ahora se registran en la pestaña Cartera. Este módulo quedó de solo lectura.' });
     const id = Number(req.params.id);
     const trade = db.prepare('SELECT * FROM asset_trades WHERE id = ?').get(id);
     if (!trade) {

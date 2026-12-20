@@ -1,98 +1,97 @@
 ---
 name: atomic
 description: >-
-  Ejecuta el flujo de trabajo por Tareas Atómicas con Aislamiento de Contexto
-  (MEMORY/, explorer, planner, implementer, auditor) para optimizar el consumo
-  de tokens y garantizar la calidad en cada paso.
+  Flujo Lean de 2 Sesiones (v6): Co-Diseño interactivo en Chat 1 (con Plan por Bloques Cohesivos y Handoff)
+  y Ejecución Continua en Chat 2 (1 solo ejecutor con Prompt Cache caliente y validación determinista por consola).
 ---
 
-# Flujo de Orquestación por Tareas Atómicas (`/atomic` — Antigravity / Gemini)
+# Flujo Lean de 2 Sesiones (`/atomic` v6 — Co-Diseño + Ejecución Continua por Bloques)
 
-Cuando el usuario invoca `/atomic <solicitud o ruta de fase>` (o `/atomic continue`), el agente principal actúa **exclusivamente como Orquestador de Estado**.
-
-> **Regla de Oro de Aislamiento de Contexto:** El Orquestador **NUNCA** lee archivos largos de `server/`, `client/` o `tests/`, ni edita código de negocio directamente. Toda exploración, planificación, implementación y auditoría se delega a subagentes con contexto aislado usando `MEMORY/architecture.md` y `MEMORY/active_tasks.md` como memoria compartida.
-
----
-
-## 1. Equivalencias de Modelos y Herramientas (Antigravity / Gemini ↔ Claude Code)
-
-| Rol | Antigravity / Gemini (`.agents/subagents/*.md`) | Claude Code (`.claude/agents/*.md`) | Permisos y Responsabilidad |
-| :--- | :--- | :--- | :--- |
-| **Orquestador** | Gemini **Pro / Argon** | Claude **Opus** | Registra subagentes con `define_subagent`, coordina las etapas, pide aprobación humana y ejecuta `git commit` por tarea aprobada. |
-| **`explorer`** | Gemini **`flash` / `flash_lite`** (`enable_write_tools: false` o subagente `research`, documentado en `.agents/subagents/explorer.md`) | Claude **Haiku** (`Read, Grep, Glob` en `.claude/agents/explorer.md`) | Solo lectura. Consulta `MEMORY/architecture.md` y `PROJECT_INDEX.md` y devuelve coordenadas exactas (`archivo:LíneaInicio-LíneaFin`) en `< 40` líneas. |
-| **`planner`** | Gemini **`pro`** (`enable_write_tools: true`, documentado en `.agents/subagents/planner.md`) | Claude **Opus / Sonnet** (`.claude/agents/planner.md`) | Diseña la cola de tareas atómicas (`T1..Tn`, máx 1–2 archivos por tarea) y escribe **únicamente** en `MEMORY/active_tasks.md`. |
-| **`implementer`** | Gemini **`pro` / `flash`** (`enable_write_tools: true`, documentado en `.agents/subagents/implementer.md`) | Claude **Sonnet** (`.claude/agents/implementer.md`) | Ejecuta **una única tarea `Ti`** por invocación, leyendo y modificando solo los archivos y rangos permitidos para `Ti`. |
-| **`auditor`** | Gemini **`flash`** (`enable_write_tools: true` en `.agents/subagents/auditor.md` para habilitar `run_command`, prohibido editar archivos) | Claude **Sonnet** (`Read, Grep, Bash` en `.claude/agents/auditor.md`) | Ejecuta `git status -sb`, `git diff`, tests/build/lint según corresponda y emite veredicto binario: `STATUS: APPROVED` o `STATUS: REJECTED`. |
-
-### Exigencias Clave en Antigravity (Lecciones Aprendidas en Producción)
-
-1. **Ubicación obligatoria en `.agents/subagents/*.md` (NUNCA `.agents/agents/*.md`)**:
-   - Los templates de subagentes para Antigravity se guardan en `.agents/subagents/*.md` y el Orquestador los registra dinámicamente en la sesión mediante `define_subagent`:
-     - `explorer`: `enable_write_tools: false`
-     - `planner`: `enable_write_tools: true` (para poder escribir en `MEMORY/active_tasks.md`)
-     - `implementer`: `enable_write_tools: true` (para editar los archivos de la tarea `Ti`)
-     - `auditor`: `enable_write_tools: true` (necesario en Antigravity para habilitar `run_command`, con prohibición por prompt de editar archivos)
-   - **Importante**: Nunca guardar archivos en `.agents/agents/*.md`, porque el cargador estático de `.agents/agents/` en Antigravity pisa los subagentes dinámicos en caché y los deja en modo solo lectura (sin `write_to_file`, `replace_file_content` ni `run_command`).
-2. **Parámetro `Model` en `invoke_subagent`**:
-   - Usar siempre `Model: 'inherit'` por defecto al llamar a `invoke_subagent`, salvo que el usuario autorice explícitamente en su prompt el uso de tiers específicos (`'flash_lite'`, `'flash'`, `'pro'`).
+> **Principio Rector (Eficiencia de Caché y Cero Burocracia):**
+> En lugar de lanzar decenas de micro-subagentes efímeros (que destruyen el *Prompt Cache* y multiplican por $\times 20$ el costo de *cold-start*), el trabajo se divide únicamente en **2 sesiones humanas limpias**:
+> 1. **Chat 1 (Co-Diseño):** Exploración directa puntual, acuerdo de diseño con el usuario y escritura de un único plan con **2 a 4 Bloques Cohesivos (`B1..Bn`)**.
+> 2. **Chat 2 (Ejecución Continua):** **Un único agente ejecutor** implementa todos los bloques en secuencia, manteniendo los archivos en el *Prompt Cache* (80%+ descuento), validando cada bloque con comandos deterministas (`npm test`, `npm run build`, `lint`) y realizando un commit por bloque.
 
 ---
 
-## 2. Las 4 Etapas del Ciclo `/atomic`
+## 1. Configuración Óptima de Modelos y Exigencia (*Thinking / Effort*)
 
-### Etapa 0 — Sincronización de Memoria y Continuación (`/atomic continue`)
-
-1. Leer `MEMORY/architecture.md` y `MEMORY/active_tasks.md`.
-2. Asegurar que los 4 subagentes (`explorer`, `planner`, `implementer`, `auditor`) estén registrados en la sesión vía `define_subagent` tomando sus instrucciones de `.agents/subagents/*.md`.
-3. **Modo Continuación (`/atomic continue` o estado `EN_PROGRESO`)**:
-   - Si `MEMORY/active_tasks.md` está en `EN_PROGRESO` con tareas pendientes (`[ ]`) o en curso (`[/]`), retomar directamente desde la primera tarea `[/]` o `[ ]` en la **Etapa 3**, sin re-explorar ni re-planificar (ideal tras `/compact` o al abrir una nueva conversación en Antigravity).
-4. Si `MEMORY/active_tasks.md` está en `INACTIVO` o se solicita un nuevo requerimiento, avanzar a la **Etapa 1**.
+| Etapa / Sesión | Agente que ejecuta | Modelo Recomendado | Nivel de Exigencia (*Effort*) | Justificación |
+| :--- | :--- | :--- | :---: | :--- |
+| **Etapa 1: Co-Diseño** (`/atomic <ruta_plan>` en Chat 1) | Agente Principal (directo con el usuario) | **Gemini Pro / Argon** o **Claude Opus / Sonnet** | **Alto (`High`)** | Define contratos SQL/API, invariantes (`decimal.js`, `withTransaction`) y casos borde. Evita errores estructurales. |
+| **Etapa 2: Ejecución Continua** (`/atomic continue <ruta_plan>` en Chat 2) | Agente Principal de Chat 2 *(o 1 único subagente `implementer` si se delega desde Chat 1)* | **Claude Sonnet** o **Gemini Pro** | **Medio (`Medium`)** | Con el plan ya cerrado, traduce especificaciones a código en secuencia, reutiliza el *Prompt Cache* y verifica con tests reales. |
+| **Búsqueda Masiva Opcional** | Subagente nativo `research` (solo si se desconoce dónde vive una lógica en > 20 archivos) | **Gemini Flash** o **Claude Haiku** | **Bajo (`Low`)** | Evita ensuciar el contexto del Chat 1 con lecturas exploratorias descartables. |
 
 ---
 
-### Etapa 1 — Reconocimiento Quirúrgico (`explorer`)
+## 2. Estructura de Memoria Ligera (`.MEMORY/`)
 
-1. **Prohibido** que el Orquestador lea archivos largos de `server/`, `client/` o `tests/`.
-2. Invocar a **`explorer`** vía `invoke_subagent` pasándole el requerimiento del usuario o el archivo de fase (`docs/plan-cartera/...` o `docs/plan-inversiones/...`).
-3. Recibir el mapa de coordenadas exactas (`< 40` líneas) con rutas y rangos de líneas (`L10-L85`).
-
----
-
-### Etapa 2 — Planificación Atómica (`planner`) + FRENO DE APROBACIÓN
-
-1. Invocar a **`planner`** vía `invoke_subagent` con el objetivo y el mapa de coordenadas entregado por `explorer`.
-2. `planner` escribe la cola de tareas atómicas (`T1..Tn`, máximo 1–2 archivos por tarea, cerrando siempre con la actualización de `PROJECT_INDEX.md`) en `MEMORY/active_tasks.md` con `Estado Global: PENDIENTE_APROBACION`.
-3. **FRENO OBLIGATORIO DE APROBACIÓN HUMANA**:
-   - Mostrar al usuario la tabla de tareas atómicas propuestas en `MEMORY/active_tasks.md` y **detener la ejecución inmediatamente** (terminar el turno sin llamar a más herramientas) hasta recibir confirmación humana.
+- `.MEMORY/architecture.md`: Invariantes de Dominio y Stack (< 60 líneas). Lectura obligatoria al iniciar Chat 1 o Chat 2.
+- `.MEMORY/active_tasks.md`: Índice ligero de planes activos y su estado (`DISEÑO`, `EN_PROGRESO`, `COMPLETADO`).
+- `.MEMORY/templates.md`: Contiene únicamente **2 plantillas**:
+  1. **Template U1:** Plan de Ejecución por Bloques + Prompt de Handoff (cierre de Chat 1).
+  2. **Template U2:** Reporte Final de Cierre de Fase (cierre de Chat 2).
+- **Cero Burocracia Intermedia:** **PROHIBIDO** crear carpetas `tasks/T1..Tn.md`, archivos `00_CONTEXTO_FASE.md`, `plan_tasks.md` separados o recibos `M1..M4`. El plan de bloques vive directamente dentro del documento maestro de la fase (o en `<CARPETA_PLAN>/PLAN_BLOQUES.md` si la carpeta no tiene documento maestro).
 
 ---
 
-### Etapa 3 — Bucle de Ejecución de Una Sola Tarea a la Vez (`implementer` → `auditor` → Commit)
+## 3. Ciclo Operativo en 2 Etapas
 
-Por cada tarea `Ti` pendiente (`[ ]`) en `MEMORY/active_tasks.md`:
-
-1. **Marcar en progreso**: Actualizar el estado de `Ti` a `[/]` en `MEMORY/active_tasks.md`.
-2. **Implementar `Ti` (`implementer`)**:
-   - Invocar a **`implementer`** vía `invoke_subagent` **exclusivamente** para ejecutar `Ti` (pasándole solo los `Archivos Permitidos` y rangos de líneas de `Ti` en un contexto limpio).
-3. **Auditar `Ti` (`auditor`)**:
-   - Invocar a **`auditor`** vía `invoke_subagent` para validar `Ti`.
-   - `auditor` ejecuta en PowerShell 5.1 (**sin usar `&&`**, encadenando con `;`):
-     - `git status -sb` y `git diff` (verifica que solo se modificaron los `Archivos Permitidos` de `Ti` y que jamás se tocaron `data/finanzas.db`, `.env` ni `server/routes/analytics.js`).
-     - Reglas de `AGENTS.md` (`decimal.js`, `roundMoney`, `withTransaction` síncrono, `formatCurrency` intacto, íconos permitidos, textos visibles en castellano rioplatense).
-     - `npm test` si `Ti` tocó `server/` o `tests/`.
-     - `npm run build ; npm --prefix client run lint` si `Ti` tocó `client/`.
-4. **Procesar veredicto de `auditor`**:
-   - **Si `REJECTED`**: Re-invocar a **`implementer`** con el error puntual (`FILE:LINE`) reportado por `auditor` y volver a auditar (máximo **2 reintentos**; si persiste, frenar y consultar al usuario).
-   - **Si `APPROVED`**:
-     1. Marcar `Ti` como `[x]` en `MEMORY/active_tasks.md`.
-     2. Hacer el commit de `Ti` con `git add <rutas_explicitas_de_Ti> ; git commit -m "<mensaje_previsto_de_Ti>"` (**sin incluir `MEMORY/active_tasks.md` en commits intermedios**).
+```mermaid
+flowchart LR
+    subgraph Chat1["Chat 1: Co-Diseño (Exigencia Alta)"]
+        A1["1. Lee architecture.md + PROJECT_INDEX + 3-6 archivos clave"] --> A2["2. Co-diseña con el usuario y resuelve dudas"]
+        A2 --> A3["3. Guarda Bloques B1..Bn en el doc del plan + Emite Handoff (Template U1)"]
+    end
+    subgraph Chat2["Chat 2: Ejecución Continua (Exigencia Media, 1 Agente)"]
+        B1["1. Lee architecture.md + Plan aprobado"] --> B2["2. Ejecuta Bloque Bi -> Corre test/lint en consola -> Commit Bi"]
+        B2 -->|Siguiente bloque| B2
+        B2 -->|Último bloque Bn| B3["3. Suite oficial completa + Actualiza PROJECT_INDEX + Template U2"]
+    end
+    Chat1 -. "Corte limpio de contexto" .-> Chat2
+```
 
 ---
 
-### Etapa 4 — Cierre y Limpieza de Memoria
+### Etapa 1 — Co-Diseño y Plan por Bloques (`/atomic <ruta_plan>` en Chat 1)
 
-Tras completar y auditar la última tarea `Tn` (`PROJECT_INDEX.md` actualizado y `MEMORY/architecture.md` actualizado si cambió la estructura base):
+1. **Lectura Focalizada (Sin Scouts):**
+   - Leer `.MEMORY/architecture.md`, `PROJECT_INDEX.md` y el documento de la fase en `<ruta_plan>`.
+   - Inspeccionar directamente con `read_file` / `grep` solo los **3 a 6 archivos de código** directamente involucrados.
+2. **Co-Diseño y Desambiguación:**
+   - Si hay decisiones abiertas o casos borde, consultarlas de forma concisa al usuario antes de fijar el plan.
+3. **Partición en Bloques Cohesivos (`B1..Bn`, máximo 2 a 4 bloques por fase):**
+   - Agrupar por capas que compartan contexto para maximizar el *Prompt Cache*:
+     - **Bloque 1 (Backend Core / Datos):** Migraciones `db.js` + servicios + rutas + tests unitarios/integración del bloque.
+     - **Bloque 2 (Frontend / Integración):** Cliente `api.js` + componentes/modales React + verificación de build y lint.
+     - **Bloque 3 (Cierre y Documentación):** Suite completa (`npm test`, `npm run build`, `lint`) + actualización de `PROJECT_INDEX.md` y `.MEMORY/active_tasks.md`.
+4. **Persistencia y Handoff (Template U1):**
+   - Guardar la tabla de bloques y criterios de aceptación al final del documento del plan y registrar el plan como `EN_PROGRESO` en `.MEMORY/active_tasks.md`.
+   - Emitir el **Template U1** con el bloque de texto listo para copiar y pegar en el **Chat 2**.
 
-1. Correr la verificación final completa en PowerShell 5.1:
-   - `npm test ; npm run build ; npm --prefix client run lint`
-2. Restablecer `MEMORY/active_tasks.md` a su plantilla limpia (`Estado Global: INACTIVO`), incluirlo en el commit final de `Tn` y entregar el **Reporte Final** al usuario.
+---
+
+### Etapa 2 — Ejecución Continua con Validación Determinista (`/atomic continue [ruta_plan]` en Chat 2)
+
+1. **Inicialización Única:**
+   - Leer `.MEMORY/architecture.md` y el plan en `<ruta_plan>` (si no se pasó ruta, resolver el plan `EN_PROGRESO` en `.MEMORY/active_tasks.md`).
+   - Verificar rama actual con `git status ; git branch --show-current` (nunca trabajar directo sobre `main`).
+2. **Bucle Continuo por Bloques (`B1..Bn`) en el Mismo Agente:**
+   - Para cada bloque pendiente `Bi`:
+     1. Leer los archivos del bloque (solo si aún no están en el contexto de la sesión) y aplicar los cambios respetando los invariantes de `.MEMORY/architecture.md`.
+     2. **Auditoría Determinista por Consola (0 tokens de subagentes auditores):**
+        - Si es bloque Backend: correr `npm test` (o el test focalizado con variables de entorno de test).
+        - Si es bloque Frontend: correr `npm run build ; npm --prefix client run lint`.
+     3. **Circuit Breaker Local:** Si un test o comando falla, corregir sobre el mismo contexto caliente. Si tras **2 intentos de corrección** persiste un bloqueo no previsto en el plan, **detenerse y preguntar al usuario** exponiendo el error exacto.
+     4. **Commit del Bloque:** Una vez en verde, hacer `git add <archivos_explicitos>` y `git commit -m "feat(<scope>): Bi <descripción>"`.
+3. **Cierre de Fase (`Bn`):**
+   - Ejecutar la verificación oficial obligatoria:
+     `npm test ; npm run build ; npm --prefix client run lint`
+   - Actualizar `PROJECT_INDEX.md` (con su commit `docs(<scope>): actualizar PROJECT_INDEX`) y marcar `COMPLETADO` en `.MEMORY/active_tasks.md`.
+   - Entregar al usuario el **Template U2 (Reporte Final de Cierre)**.
+
+---
+
+## 4. Delegación Opcional en Background (Subagente `implementer`)
+
+Si el usuario no desea abrir un Chat 2 y pide explícitamente *"delegá la implementación de toda la fase desde acá"*, invocar **1 única instancia** del subagente `implementer` (`Model: 'pro'`) pasándole el plan completo para que ejecute todos los bloques `B1..Bn` en una sola corrida continua. **Nunca invocar un subagente por archivo.**

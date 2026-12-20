@@ -7,6 +7,8 @@ import { getOrCreateObligationsCategory } from './utils/obligationsCategory.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+import os from 'node:os';
+
 // Ensure data directory exists
 const dataDir = path.resolve(__dirname, '../data');
 if (!fs.existsSync(dataDir)) {
@@ -19,7 +21,47 @@ if (!fs.existsSync(uploadsDir)) {
   fs.mkdirSync(uploadsDir, { recursive: true });
 }
 
-const dbPath = path.join(dataDir, 'finanzas.db');
+export function isTestRuntime() {
+  if (process.env.NODE_ENV === 'test') return true;
+  if (process.env.NODE_TEST_CONTEXT !== undefined) return true;
+  if (Array.isArray(process.execArgv) && process.execArgv.some((a) => typeof a === 'string' && a.startsWith('--test'))) return true;
+  if (Array.isArray(process.argv) && process.argv.some((a) => typeof a === 'string' && (/\.test\.[cm]?js$/i.test(a) || a.endsWith('run-tests.js')))) return true;
+  return false;
+}
+
+let isStandaloneTest = false;
+
+function resolveDbPath() {
+  const isTest = isTestRuntime();
+  const prodDbPath = path.resolve(dataDir, 'finanzas.db');
+
+  if (process.env.FINANZAS_DB_PATH) {
+    const resolvedPath = path.resolve(process.env.FINANZAS_DB_PATH);
+    if (isTest && resolvedPath === prodDbPath) {
+      throw new Error(`[SECURITY] Forbidden: Attempted to run tests against production database: ${prodDbPath}`);
+    }
+    return process.env.FINANZAS_DB_PATH;
+  }
+
+  if (isTest) {
+    // Safety guard: tests must NEVER touch data/finanzas.db.
+    // If FINANZAS_DB_PATH was not defined (e.g. node --test ran directly without run-tests.js),
+    // automatically redirect to an isolated throwaway test database in os.tmpdir().
+    const tmpTestDir = path.join(os.tmpdir(), 'finanzas-standalone-tests');
+    if (!fs.existsSync(tmpTestDir)) {
+      fs.mkdirSync(tmpTestDir, { recursive: true });
+    }
+    const fallbackTestPath = path.join(tmpTestDir, `finanzas.test-${process.pid}.db`);
+    process.env.FINANZAS_DB_PATH = fallbackTestPath;
+    isStandaloneTest = true;
+    return fallbackTestPath;
+  }
+
+  return prodDbPath;
+}
+
+// FINANZAS_DB_PATH is set by server/scripts/run-tests.js or auto-created in os.tmpdir() during tests.
+const dbPath = resolveDbPath();
 export const db = new DatabaseSync(dbPath);
 
 // Enable foreign keys
@@ -328,6 +370,9 @@ export function initDatabase() {
   db.exec('CREATE INDEX IF NOT EXISTS idx_transactions_account ON transactions(account_id, date);');
   addColumnIfMissing('transactions', 'currency', "TEXT NOT NULL DEFAULT 'ARS'");
   db.exec('CREATE INDEX IF NOT EXISTS idx_transactions_account_currency ON transactions(account_id, currency, date);');
+  addColumnIfMissing('transactions', 'is_credit_note', 'INTEGER NOT NULL DEFAULT 0');
+  addColumnIfMissing('transactions', 'parent_transaction_id', 'INTEGER REFERENCES transactions(id) ON DELETE SET NULL');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_tx_parent_id ON transactions(parent_transaction_id);');
 
   // --- Fixed expenses payment method and account versioning ---
   addColumnIfMissing('fixed_expense_versions', 'payment_method', "TEXT DEFAULT 'Mercado Pago'");
@@ -368,7 +413,488 @@ export function initDatabase() {
     });
   }
 
+  // --- Cartera: catalog and watchlists (C1) ---
+  // Safe runtime migration for cartera_fundamentals: drop if missing revenue_ttm to recreate clean schema
+  try {
+    const fundCols = db.prepare("PRAGMA table_info(cartera_fundamentals)").all();
+    const hasRevenueTtm = fundCols.some((c) => c.name === 'revenue_ttm');
+    if (fundCols.length > 0 && !hasRevenueTtm) {
+      db.exec("DROP TABLE IF EXISTS cartera_fundamentals;");
+    }
+  } catch {
+    // If table doesn't exist yet, proceed
+  }
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS cartera_role_groups (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      slug TEXT NOT NULL COLLATE NOCASE UNIQUE,
+      name TEXT NOT NULL,
+      color TEXT NOT NULL DEFAULT '#3b82f6',
+      behavior TEXT NOT NULL DEFAULT 'structural' CHECK(behavior IN ('structural', 'tactical', 'discarded')),
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS cartera_categories (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+      color TEXT NOT NULL DEFAULT '#6366f1',
+      created_at TEXT DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS cartera_assets (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      asset_class TEXT NOT NULL CHECK(asset_class IN ('stock', 'etf', 'crypto', 'cedear', 'bond', 'fund', 'other')),
+      category_id INTEGER,
+      isin TEXT UNIQUE,
+      share_class_figi TEXT UNIQUE,
+      cik TEXT,
+      country TEXT,
+      sector TEXT,
+      industry TEXT,
+      description TEXT,
+      description_yahoo TEXT,
+      description_alphavantage TEXT,
+      my_call TEXT CHECK(my_call IS NULL OR my_call IN ('BUY', 'HOLD', 'HOLD_ROTATE', 'SELL')),
+      my_thesis TEXT,
+      my_call_updated_at TEXT,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      notes TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (category_id) REFERENCES cartera_categories(id) ON DELETE SET NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS cartera_listings (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      asset_id INTEGER NOT NULL,
+      ticker TEXT NOT NULL,
+      exchange TEXT NOT NULL,
+      currency TEXT NOT NULL,
+      figi TEXT,
+      provider_symbol TEXT,
+      is_primary INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT DEFAULT (datetime('now')),
+      UNIQUE(ticker, exchange),
+      FOREIGN KEY (asset_id) REFERENCES cartera_assets(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_cartera_listings_asset ON cartera_listings(asset_id);
+
+    CREATE TABLE IF NOT EXISTS cartera_watchlists (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+      created_at TEXT DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS cartera_watchlist_items (
+      watchlist_id INTEGER NOT NULL,
+      asset_id INTEGER NOT NULL,
+      note TEXT,
+      added_at TEXT DEFAULT (datetime('now')),
+      PRIMARY KEY (watchlist_id, asset_id),
+      FOREIGN KEY (watchlist_id) REFERENCES cartera_watchlists(id) ON DELETE CASCADE,
+      FOREIGN KEY (asset_id) REFERENCES cartera_assets(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_cartera_watchlist_items_asset ON cartera_watchlist_items(asset_id);
+
+    CREATE TABLE IF NOT EXISTS cartera_prices (
+      listing_id INTEGER NOT NULL,
+      source TEXT NOT NULL,
+      price REAL NOT NULL CHECK(price >= 0),
+      currency TEXT NOT NULL,
+      as_of TEXT NOT NULL,
+      fetched_at TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY (listing_id, source),
+      FOREIGN KEY (listing_id) REFERENCES cartera_listings(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS cartera_fundamentals (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      asset_id INTEGER NOT NULL,
+      kind TEXT NOT NULL,
+      source TEXT NOT NULL,
+      fetched_at TEXT NOT NULL DEFAULT (datetime('now')),
+      pe_trailing REAL,
+      pe_forward REAL,
+      peg REAL,
+      eps_ttm REAL,
+      shares_outstanding REAL,
+      beta REAL,
+      ev_to_ebitda REAL,
+      roe REAL,
+      gross_margin REAL,
+      operating_margin REAL,
+      net_margin REAL,
+      revenue_growth_yoy REAL,
+      earnings_growth_yoy REAL,
+      dividend_yield REAL,
+      week_52_high REAL,
+      week_52_low REAL,
+      market_cap REAL,
+      analyst_target REAL,
+      target_currency TEXT,
+      rec_strong_buy INTEGER,
+      rec_buy INTEGER,
+      rec_hold INTEGER,
+      rec_sell INTEGER,
+      rec_strong_sell INTEGER,
+      latest_quarter TEXT,
+      description TEXT,
+      -- 16 Columnas Cuantitativas de STATEMENTS (SPEC_VALUACION_DCF.md §1 & SPEC_PROVEEDORES_FUNDAMENTALES_SEC_EDGAR.md):
+      roic REAL,
+      fcf_ttm REAL,
+      ebitda_ttm REAL,
+      total_cash REAL,
+      total_debt REAL,
+      interest_expense_ttm REAL,
+      effective_tax_rate REAL,
+      buyback_yield REAL,
+      statements_period TEXT,
+      revenue_ttm REAL,
+      nopat_ttm REAL,
+      depreciation_ttm REAL,
+      sbc_ttm REAL,
+      book_value_total REAL,
+      operating_cashflow_ttm REAL,
+      avg_operating_margin_5y REAL,
+      FOREIGN KEY (asset_id) REFERENCES cartera_assets(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_cartera_fundamentals_lookup ON cartera_fundamentals(asset_id, kind, fetched_at);
+
+    CREATE TABLE IF NOT EXISTS cartera_api_calls (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      provider TEXT NOT NULL,
+      endpoint TEXT NOT NULL,
+      symbol TEXT,
+      status TEXT NOT NULL,
+      called_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_cartera_api_calls_lookup ON cartera_api_calls(provider, called_at);
+
+    CREATE TABLE IF NOT EXISTS cartera_import_batches (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      source TEXT NOT NULL,
+      file_name TEXT,
+      rows_total INTEGER NOT NULL DEFAULT 0,
+      rows_new INTEGER NOT NULL DEFAULT 0,
+      rows_duplicate INTEGER NOT NULL DEFAULT 0,
+      rows_skipped INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS cartera_trades (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      listing_id INTEGER NOT NULL,
+      account_id INTEGER NOT NULL,
+      trade_type TEXT NOT NULL CHECK(trade_type IN ('buy', 'sell')),
+      quantity TEXT NOT NULL,
+      price REAL NOT NULL CHECK(price >= 0),
+      fee REAL NOT NULL DEFAULT 0 CHECK(fee >= 0),
+      date TEXT NOT NULL,
+      time TEXT,
+      notes TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (listing_id) REFERENCES cartera_listings(id) ON DELETE RESTRICT,
+      FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE RESTRICT
+    );
+    CREATE INDEX IF NOT EXISTS idx_cartera_trades_position ON cartera_trades(listing_id, account_id, date, id);
+
+    CREATE TABLE IF NOT EXISTS cartera_cedear_ratios (
+      ticker TEXT PRIMARY KEY,
+      underlying_ticker TEXT NOT NULL,
+      ratio_cedear INTEGER NOT NULL,
+      ratio_underlying INTEGER NOT NULL DEFAULT 1,
+      updated_at TEXT DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS cartera_llm_suggestions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      asset_id INTEGER NOT NULL,
+      provider TEXT NOT NULL,
+      model TEXT NOT NULL,
+      verdict TEXT NOT NULL CHECK(verdict IN ('BUY', 'HOLD', 'WAIT', 'SELL')),
+      target_horizon TEXT CHECK(target_horizon IS NULL OR target_horizon IN ('short', 'medium', 'long')),
+      confidence REAL,
+      suggested_target_price REAL,
+      suggested_action TEXT,
+      thesis_summary TEXT,
+      bull_points_json TEXT,
+      bear_points_json TEXT,
+      raw_response_json TEXT,
+      final_recommendation TEXT,
+      bull_case TEXT,
+      bear_case TEXT,
+      riesgos_ruina_json TEXT,
+      delta_g5y_bps INTEGER,
+      delta_wacc_bps INTEGER,
+      cap_years INTEGER,
+      adjustment_rationale TEXT,
+      base_intrinsic_value REAL,
+      stressed_intrinsic_value REAL,
+      reasoning_audit TEXT,
+      status TEXT DEFAULT 'pending' CHECK(status IN ('pending', 'accepted', 'edited', 'dismissed')),
+      decided_at TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (asset_id) REFERENCES cartera_assets(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_cartera_llm_suggestions_asset ON cartera_llm_suggestions(asset_id, created_at DESC);
+
+    CREATE TABLE IF NOT EXISTS cartera_custody_groups (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+      color TEXT NOT NULL DEFAULT '#f59e0b',
+      notes TEXT,
+      created_at TEXT DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS cartera_position_exclusions (
+      listing_id INTEGER NOT NULL,
+      account_id INTEGER NOT NULL,
+      custody_group_id INTEGER NOT NULL,
+      notes TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      PRIMARY KEY (listing_id, account_id),
+      FOREIGN KEY (listing_id) REFERENCES cartera_listings(id) ON DELETE CASCADE,
+      FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE,
+      FOREIGN KEY (custody_group_id) REFERENCES cartera_custody_groups(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS cartera_strategy_profiles (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+      is_active INTEGER NOT NULL DEFAULT 0,
+      band_margin_pct REAL NOT NULL DEFAULT 0.5 CHECK(band_margin_pct >= 0 AND band_margin_pct <= 10),
+      max_single_asset_block_pct REAL CHECK(max_single_asset_block_pct IS NULL OR (max_single_asset_block_pct > 0 AND max_single_asset_block_pct <= 100)),
+      max_single_asset_portfolio_pct REAL CHECK(max_single_asset_portfolio_pct IS NULL OR (max_single_asset_portfolio_pct > 0 AND max_single_asset_portfolio_pct <= 100)),
+      cash_min_pct REAL NOT NULL DEFAULT 0 CHECK(cash_min_pct >= 0 AND cash_min_pct <= 100),
+      cash_max_pct REAL NOT NULL DEFAULT 0 CHECK(cash_max_pct >= 0 AND cash_max_pct <= 100),
+      notes TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS cartera_strategy_targets (
+      profile_id INTEGER NOT NULL,
+      category_id INTEGER NOT NULL,
+      min_pct REAL NOT NULL DEFAULT 0 CHECK(min_pct >= 0 AND min_pct <= 100),
+      target_pct REAL NOT NULL DEFAULT 0 CHECK(target_pct >= 0 AND target_pct <= 100),
+      max_pct REAL NOT NULL DEFAULT 0 CHECK(max_pct >= 0 AND max_pct <= 100),
+      PRIMARY KEY (profile_id, category_id),
+      FOREIGN KEY (profile_id) REFERENCES cartera_strategy_profiles(id) ON DELETE CASCADE,
+      FOREIGN KEY (category_id) REFERENCES cartera_categories(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS cartera_cash_reservations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      account_id INTEGER NOT NULL,
+      currency TEXT NOT NULL,
+      amount REAL NOT NULL CHECK(amount > 0),
+      target_asset_id INTEGER,
+      target_category_id INTEGER,
+      note TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE,
+      FOREIGN KEY (target_asset_id) REFERENCES cartera_assets(id) ON DELETE SET NULL,
+      FOREIGN KEY (target_category_id) REFERENCES cartera_categories(id) ON DELETE SET NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS cartera_correlation_sets (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+      asset_ids_json TEXT NOT NULL DEFAULT '[]',
+      include_benchmark INTEGER NOT NULL DEFAULT 1,
+      default_window TEXT NOT NULL DEFAULT '6m',
+      default_frequency TEXT NOT NULL DEFAULT 'weekly',
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS savings_goals (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL COLLATE NOCASE,
+      currency TEXT NOT NULL CHECK(currency IN ('ARS', 'USD', 'USDT')),
+      target_amount REAL NOT NULL CHECK(target_amount > 0),
+      start_date TEXT NOT NULL,
+      target_date TEXT,
+      color TEXT NOT NULL DEFAULT '#6366f1',
+      icon TEXT NOT NULL DEFAULT 'target',
+      status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'completed', 'cancelled')),
+      notes TEXT,
+      cancelled_at TEXT,
+      cancel_resolution TEXT CHECK(cancel_resolution IS NULL OR cancel_resolution IN ('no_spent', 'total_loss', 'partial_refund', 'full_refund')),
+      completed_at TEXT,
+      display_order INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_savings_goals_status ON savings_goals(status, display_order, id);
+
+    CREATE TABLE IF NOT EXISTS savings_goal_movements (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      goal_id INTEGER NOT NULL,
+      account_id INTEGER NOT NULL,
+      currency TEXT NOT NULL CHECK(currency IN ('ARS', 'USD', 'USDT')),
+      amount REAL NOT NULL CHECK(amount > 0),
+      kind TEXT NOT NULL CHECK(kind IN (
+        'contribute',
+        'withdraw',
+        'spend',
+        'auto_deduct',
+        'cancel_release',
+        'refund'
+      )),
+      is_initial INTEGER NOT NULL DEFAULT 0,
+      transaction_id INTEGER,
+      conversion_id INTEGER,
+      transfer_id INTEGER,
+      date TEXT NOT NULL,
+      notes TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      FOREIGN KEY (goal_id) REFERENCES savings_goals(id) ON DELETE CASCADE,
+      FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE RESTRICT,
+      FOREIGN KEY (transaction_id) REFERENCES transactions(id) ON DELETE SET NULL,
+      FOREIGN KEY (conversion_id) REFERENCES currency_conversions(id) ON DELETE SET NULL,
+      FOREIGN KEY (transfer_id) REFERENCES account_transfers(id) ON DELETE SET NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_sg_movements_goal ON savings_goal_movements(goal_id, date, id);
+    CREATE INDEX IF NOT EXISTS idx_sg_movements_account ON savings_goal_movements(account_id, currency, kind);
+
+    INSERT OR IGNORE INTO cartera_cedear_ratios (ticker, underlying_ticker, ratio_cedear, ratio_underlying) VALUES
+      ('AAPL', 'AAPL', 10, 1),
+      ('SPY', 'SPY', 20, 1),
+      ('QQQ', 'QQQ', 20, 1),
+      ('MELI', 'MELI', 60, 1),
+      ('NVDA', 'NVDA', 8, 1),
+      ('MSFT', 'MSFT', 30, 1),
+      ('KO', 'KO', 5, 1),
+      ('AMZN', 'AMZN', 144, 1),
+      ('GOOGL', 'GOOGL', 58, 1),
+      ('TSLA', 'TSLA', 15, 1);
+  `);
+
+  // Cartera: default platform / account per listing (C3.1)
+  addColumnIfMissing('cartera_listings', 'default_account_id', 'INTEGER REFERENCES accounts(id) ON DELETE SET NULL');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_cartera_listings_default_account ON cartera_listings(default_account_id);');
+
+  // Cartera: multi-source qualitative profiles (Yahoo, Alpha Vantage, manual)
+  addColumnIfMissing('cartera_assets', 'description_yahoo', 'TEXT');
+  addColumnIfMissing('cartera_assets', 'description_alphavantage', 'TEXT');
+  addColumnIfMissing('cartera_fundamentals', 'description', 'TEXT');
+  db.exec('UPDATE cartera_assets SET description_yahoo = description WHERE description_yahoo IS NULL AND description IS NOT NULL;');
+  db.exec(`
+    UPDATE cartera_assets
+    SET description_alphavantage = (
+      SELECT description FROM cartera_fundamentals
+      WHERE asset_id = cartera_assets.id AND kind = 'overview' AND source = 'alphavantage' AND description IS NOT NULL
+      ORDER BY fetched_at DESC, id DESC LIMIT 1
+    )
+    WHERE description_alphavantage IS NULL
+      AND EXISTS (
+        SELECT 1 FROM cartera_fundamentals
+        WHERE asset_id = cartera_assets.id AND kind = 'overview' AND source = 'alphavantage' AND description IS NOT NULL
+      );
+  `);
+
+  // Cartera: IBKR importer batches & trade source tracking (C4)
+  addColumnIfMissing('cartera_listings', 'ibkr_conid', 'TEXT');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_cartera_listings_ibkr_conid ON cartera_listings(ibkr_conid) WHERE ibkr_conid IS NOT NULL;');
+  addColumnIfMissing('cartera_trades', 'source', "TEXT NOT NULL DEFAULT 'manual'");
+  addColumnIfMissing('cartera_trades', 'external_id', 'TEXT');
+  addColumnIfMissing('cartera_trades', 'batch_id', 'INTEGER REFERENCES cartera_import_batches(id) ON DELETE SET NULL');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_cartera_trades_external ON cartera_trades(source, external_id) WHERE external_id IS NOT NULL;');
+
+  // Cartera: SEC EDGAR CIK and 16 STATEMENTS columns (C5.2 B1)
+  addColumnIfMissing('cartera_assets', 'cik', 'TEXT');
+  addColumnIfMissing('cartera_fundamentals', 'revenue_ttm', 'REAL');
+  addColumnIfMissing('cartera_fundamentals', 'nopat_ttm', 'REAL');
+  addColumnIfMissing('cartera_fundamentals', 'depreciation_ttm', 'REAL');
+  addColumnIfMissing('cartera_fundamentals', 'sbc_ttm', 'REAL');
+  addColumnIfMissing('cartera_fundamentals', 'book_value_total', 'REAL');
+  addColumnIfMissing('cartera_fundamentals', 'operating_cashflow_ttm', 'REAL');
+  addColumnIfMissing('cartera_fundamentals', 'avg_operating_margin_5y', 'REAL');
+
+  // Cartera: 3-pass LLM suggestions columns
+  addColumnIfMissing('cartera_llm_suggestions', 'final_recommendation', 'TEXT');
+  addColumnIfMissing('cartera_llm_suggestions', 'bull_case', 'TEXT');
+  addColumnIfMissing('cartera_llm_suggestions', 'bear_case', 'TEXT');
+  addColumnIfMissing('cartera_llm_suggestions', 'riesgos_ruina_json', 'TEXT');
+  addColumnIfMissing('cartera_llm_suggestions', 'delta_g5y_bps', 'INTEGER');
+  addColumnIfMissing('cartera_llm_suggestions', 'delta_wacc_bps', 'INTEGER');
+  addColumnIfMissing('cartera_llm_suggestions', 'cap_years', 'INTEGER');
+  addColumnIfMissing('cartera_llm_suggestions', 'adjustment_rationale', 'TEXT');
+  addColumnIfMissing('cartera_llm_suggestions', 'base_intrinsic_value', 'REAL');
+  addColumnIfMissing('cartera_llm_suggestions', 'stressed_intrinsic_value', 'REAL');
+  addColumnIfMissing('cartera_llm_suggestions', 'reasoning_audit', 'TEXT');
+  addColumnIfMissing('cartera_llm_suggestions', 'status', "TEXT DEFAULT 'pending'");
+  addColumnIfMissing('cartera_llm_suggestions', 'decided_at', 'TEXT');
+
+  // Cartera: Core-Satellite 2-level categories & ETF sector look-through (C6-E2)
+  addColumnIfMissing('cartera_categories', 'parent_id', 'INTEGER REFERENCES cartera_categories(id) ON DELETE SET NULL');
+  addColumnIfMissing('cartera_categories', 'role_group', "TEXT NOT NULL DEFAULT 'risk'");
+  addColumnIfMissing('cartera_categories', 'sort_order', 'INTEGER NOT NULL DEFAULT 0');
+  addColumnIfMissing('cartera_categories', 'exit_rule', 'TEXT');
+  addColumnIfMissing('cartera_assets', 'sector_weights_json', 'TEXT');
+
+  // Cartera: Conviction tier & exit rule per asset (C6-E3)
+  addColumnIfMissing('cartera_assets', 'conviction_tier', 'TEXT');
+  addColumnIfMissing('cartera_assets', 'exit_rule', 'TEXT');
+
+  // Cartera: Daily price variation (C6-E4)
+  addColumnIfMissing('cartera_prices', 'prev_close', 'REAL');
+  addColumnIfMissing('cartera_prices', 'change_pct', 'REAL');
+
+  // Cartera: Watchlist radar target buy price (C6-E5)
+  addColumnIfMissing('cartera_watchlist_items', 'target_buy_price', 'REAL');
+
   seedInitialData();
+  seedDefaultCashAccount();
+}
+
+export function seedDefaultCashAccount(dbInstance = db) {
+  const seededRow = dbInstance
+    .prepare("SELECT value FROM settings WHERE key = 'default_accounts_seeded'")
+    .get();
+  if (seededRow) return false;
+
+  const accCount = dbInstance.prepare('SELECT COUNT(*) AS count FROM accounts').get()?.count || 0;
+  const txCount = dbInstance.prepare('SELECT COUNT(*) AS count FROM transactions').get()?.count || 0;
+
+  let created = false;
+  dbInstance.exec('BEGIN');
+  try {
+    if (accCount === 0 && txCount === 0) {
+      dbInstance.prepare(`
+        INSERT OR IGNORE INTO accounts (name, type, include_in_portfolio, color, is_active, display_order)
+        VALUES ('Efectivo', 'cash', 0, '#10b981', 1, 1)
+      `).run();
+
+      const efectivoAcc = dbInstance
+        .prepare("SELECT id FROM accounts WHERE name = 'Efectivo' COLLATE NOCASE")
+        .get();
+      if (efectivoAcc) {
+        dbInstance.prepare(`
+          INSERT OR IGNORE INTO payment_method_accounts (payment_method, account_id)
+          VALUES ('Efectivo', ?)
+        `).run(efectivoAcc.id);
+        created = true;
+      }
+    }
+
+    dbInstance.prepare(`
+      INSERT OR IGNORE INTO settings (key, value)
+      VALUES ('default_accounts_seeded', '1')
+    `).run();
+
+    dbInstance.exec('COMMIT');
+  } catch (err) {
+    dbInstance.exec('ROLLBACK');
+    throw err;
+  }
+
+  return created;
 }
 
 function seedInitialData() {
@@ -632,4 +1158,30 @@ export function addColumnIfMissing(table, column, definition) {
     db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
   }
 }
+
+// When a test file is executed standalone without run-tests.js, auto-initialize
+// the schema and minimal fixtures on the throwaway database.
+if (isStandaloneTest) {
+  initDatabase();
+  db.exec(`
+    INSERT OR IGNORE INTO accounts (id, name, type, include_in_portfolio, is_active) VALUES
+      (1, 'Efectivo', 'cash', 0, 1),
+      (2, 'Mercado Pago', 'wallet', 0, 1),
+      (3, 'Ualá', 'wallet', 0, 1),
+      (4, 'Supervielle', 'bank', 0, 1);
+
+    INSERT OR IGNORE INTO credit_cards (id, name, brand, closing_day, due_day, is_active) VALUES
+      (1, 'Visa Galicia', 'visa', 20, 5, 1);
+  `);
+  process.on('exit', () => {
+    try {
+      if (fs.existsSync(dbPath)) {
+        fs.unlinkSync(dbPath);
+      }
+    } catch {
+      // Ignore cleanup error on process exit
+    }
+  });
+}
+
 

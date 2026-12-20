@@ -9,6 +9,11 @@ data/*.db-journal
 data/*.sqlite
 data/*.sqlite-journal
 data/*.sqlite3
+data/*.csv
+data/*.json
+data/*.xlsx
+data/*.xls
+data/*.pdf
 !data/.gitkeep
 
 # Comprobantes y fotos de facturas subidas
@@ -39,8 +44,16 @@ Thumbs.db
 
 # Auditorías y reportes locales
 audit/
+benchmark/
+benchmark_runs/
+temp/
 
 # Kit Orquestador (experimental / local)
 docs/orquestador/
 PROMPT_RELEVO.md
+
+# Modelos locales LLM / GGUF
+models/
+*.gguf
+*.gguf.part
 
