@@ -13,6 +13,7 @@
 Control-Financiero-AntiGravity/
 ├── .gitignore                      # Reglas de exclusión de Git (protege data/*.db, uploads/*, .env, node_modules)
 ├── README.md                       # Documentación general para el usuario final
+├── CHANGELOG.md                    # Registro cronológico de cambios (Keep a Changelog)
 ├── PROJECT_INDEX.md                # [ESTE ARCHIVO] Mapa jerárquico técnico y contexto de arquitectura para IA
 ├── AGENTS.md                       # Reglas obligatorias para agentes de IA (Antigravity y Claude Code)
 ├── CLAUDE.md                       # Configuración del Orquestador Puro para Claude Code y flujo /atomic
