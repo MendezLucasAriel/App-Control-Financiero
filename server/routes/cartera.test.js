@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
 import { db, initDatabase } from '../db.js';
-import carteraCatalogRouter from './carteraCatalog.js';
+import carteraCatalogRouter, { setCatalogHooksForTests, resetCatalogHooksForTests } from './carteraCatalog.js';
 import carteraWatchlistsRouter from './carteraWatchlists.js';
 
 initDatabase();
@@ -164,21 +164,21 @@ test('Manual Asset Creation: validation, ticker normalization, unique constraint
     const noClassData = await noClassRes.json();
     assert.equal(noClassData.success, false);
 
-    // Moneda no soportada (EUR) -> 400
-    const eurRes = await fetch(`${baseUrl}/assets`, {
+    // Moneda no soportada (XYZ) -> 400 (EUR/GBP/CHF ahora son admitidas en catálogo)
+    const badCurRes = await fetch(`${baseUrl}/assets`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         ticker: 'ZZT1C',
         asset_class: 'stock',
-        name: 'Test EUR',
-        currency: 'EUR',
+        name: 'Test Unsupported Currency',
+        currency: 'XYZ',
         enrich: false
       })
     });
-    assert.equal(eurRes.status, 400);
-    const eurData = await eurRes.json();
-    assert.equal(eurData.success, false);
+    assert.equal(badCurRes.status, 400);
+    const badCurData = await badCurRes.json();
+    assert.equal(badCurData.success, false);
 
     // ISIN con dígito verificador inválido -> 400
     const isinRes = await fetch(`${baseUrl}/assets`, {
@@ -556,11 +556,14 @@ test('Watchlists: creation, duplication check, item association, querying, remov
   }
 });
 
-// 8. Search without Key
+// 8. Search without Key (fallback when Yahoo fails & FINNHUB_API_KEY is missing)
 test('Search without Key: returns empty array with warning when FINNHUB_API_KEY is missing, rejects empty query', async () => {
   const savedKey = process.env.FINNHUB_API_KEY;
   try {
     delete process.env.FINNHUB_API_KEY;
+    setCatalogHooksForTests({
+      searchYahooInstruments: async () => { throw new Error('Yahoo offline'); }
+    });
 
     // GET /search?q=apple -> 200 con data: [] y warning sobre la falta de clave
     const res = await fetch(`${baseUrl}/search?q=apple`);
@@ -569,7 +572,7 @@ test('Search without Key: returns empty array with warning when FINNHUB_API_KEY 
     assert.equal(body.success, true);
     assert.deepEqual(body.data, []);
     assert.ok(Array.isArray(body.warnings) && body.warnings.length > 0);
-    assert.ok(body.warnings[0].includes('No hay clave de Finnhub configurada'));
+    assert.ok(body.warnings[0].toLowerCase().includes('no hay clave de finnhub configurada'));
 
     // GET /search?q= -> 400
     const emptyRes = await fetch(`${baseUrl}/search?q=`);
@@ -577,6 +580,7 @@ test('Search without Key: returns empty array with warning when FINNHUB_API_KEY 
     const emptyBody = await emptyRes.json();
     assert.equal(emptyBody.success, false);
   } finally {
+    resetCatalogHooksForTests();
     if (savedKey !== undefined) {
       process.env.FINNHUB_API_KEY = savedKey;
     }
@@ -805,5 +809,221 @@ test('Watchlists Radar: target_buy_price CRUD, partial update preserving note, a
   } finally {
     if (assetId) db.prepare('DELETE FROM cartera_assets WHERE id = ?').run(assetId);
     if (wlId) db.prepare('DELETE FROM cartera_watchlists WHERE id = ?').run(wlId);
+  }
+});
+
+// 12. Plan 01 B2: Hybrid Search (Yahoo + AI verified + anti-hallucination + fallback), Multi-Listing, ETF look-through, Repair Metadata & CEDEAR ratios
+test('Plan 01 B2: GET /search annotates matching_existing_asset and POST /search/ai-assist verifies via Yahoo and discards hallucinations', async () => {
+  let existingAssetId;
+  try {
+    const createRes = await fetch(`${baseUrl}/assets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ticker: 'ZZML1',
+        exchange: 'NASDAQ',
+        currency: 'USD',
+        asset_class: 'stock',
+        name: 'MultiListing Corp',
+        enrich: false
+      })
+    });
+    assert.equal(createRes.status, 201);
+    existingAssetId = (await createRes.json()).data.id;
+
+    let llmPayloadSeen = null;
+    setCatalogHooksForTests({
+      searchYahooInstruments: async () => ([
+        { symbol: 'ZZML1', provider_symbol: 'ZZML1', ticker: 'ZZML1', name: 'MultiListing Corp', exchange: 'NASDAQ', currency: 'USD', price: 150, asset_class: 'stock', is_tradeable_currency: true, source: 'yahoo' },
+        { symbol: 'ZZML1.BA', provider_symbol: 'ZZML1.BA', ticker: 'ZZML1', name: 'MultiListing CEDEAR', exchange: 'BCBA', currency: 'ARS', price: 18000, asset_class: 'cedear', is_tradeable_currency: true, source: 'yahoo' }
+      ]),
+      callAiSearchLlm: async (query) => {
+        llmPayloadSeen = query;
+        return {
+          candidates: [
+            { yahoo_symbol: 'VWRA.L', clean_ticker: 'VWRA', asset_class_hint: 'etf', rationale: 'ETF UCITS global acumulativo en LSE en USD' },
+            { yahoo_symbol: 'FAKE_HALLUCINATED_999', clean_ticker: 'FAKE', asset_class_hint: 'stock', rationale: 'No existe' }
+          ]
+        };
+      },
+      getYahooQuote: async (sym) => {
+        if (sym === 'VWRA.L') return { price: 135.5, currency: 'USD', exchange: 'LSE', long_name: 'Vanguard FTSE All-World UCITS ETF' };
+        throw new Error('404 Not Found');
+      }
+    });
+
+    // Speed 1: GET /search annotates registered_asset_id and matching_existing_asset
+    const searchRes = await fetch(`${baseUrl}/search?q=ZZML1`);
+    assert.equal(searchRes.status, 200);
+    const searchBody = await searchRes.json();
+    assert.equal(searchBody.data.length, 2);
+    assert.equal(searchBody.data[0].registered_asset_id, existingAssetId);
+    assert.equal(searchBody.data[1].registered_asset_id, null);
+    assert.equal(searchBody.data[1].matching_existing_asset.id, existingAssetId);
+    assert.equal(searchBody.data[1].matching_existing_asset.match_reason, 'ticker_other_exchange');
+
+    // Explicit multi-listing attach_to_asset_id
+    const attachRes = await fetch(`${baseUrl}/assets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ticker: 'ZZML1',
+        exchange: 'BCBA',
+        currency: 'ARS',
+        asset_class: 'cedear',
+        name: 'MultiListing Corp',
+        attach_to_asset_id: existingAssetId,
+        enrich: false
+      })
+    });
+    assert.equal(attachRes.status, 201);
+    const attachBody = await attachRes.json();
+    assert.equal(attachBody.data.id, existingAssetId);
+    assert.equal(attachBody.data.listings.length, 2);
+
+    // Speed 2: POST /search/ai-assist verifies real symbols and discards hallucinations
+    const aiRes = await fetch(`${baseUrl}/search/ai-assist`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: 'ETF global acumulativo Irlanda USD' })
+    });
+    assert.equal(aiRes.status, 200);
+    const aiBody = await aiRes.json();
+    assert.equal(llmPayloadSeen, 'ETF global acumulativo Irlanda USD');
+    assert.equal(aiBody.ai_available, true);
+    assert.equal(aiBody.data.length, 1);
+    assert.equal(aiBody.data[0].symbol, 'VWRA.L');
+    assert.equal(aiBody.data[0].verified, true);
+    assert.equal(aiBody.data[0].price, 135.5);
+
+    // Speed 2 fallback when LLM fails -> returns 200 with ai_available: false + Yahoo results
+    setCatalogHooksForTests({
+      searchYahooInstruments: async () => ([
+        { symbol: 'VWRA.L', provider_symbol: 'VWRA.L', ticker: 'VWRA', name: 'Vanguard All-World', exchange: 'LSE', currency: 'USD', price: 135.5, asset_class: 'etf', is_tradeable_currency: true, source: 'yahoo' }
+      ]),
+      callAiSearchLlm: async () => { throw new Error('Timeout 4500ms'); }
+    });
+    const fallbackRes = await fetch(`${baseUrl}/search/ai-assist`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: 'VWRA' })
+    });
+    assert.equal(fallbackRes.status, 200);
+    const fallbackBody = await fallbackRes.json();
+    assert.equal(fallbackBody.ai_available, false);
+    assert.equal(fallbackBody.data.length, 1);
+    assert.ok(fallbackBody.warnings.length > 0);
+  } finally {
+    resetCatalogHooksForTests();
+    if (existingAssetId) db.prepare('DELETE FROM cartera_assets WHERE id = ?').run(existingAssetId);
+  }
+});
+
+test('Plan 01 B2: ETF auto sector look-through, repair-metadata (currency protection with trades), bulk-repair & CEDEAR ratios CRUD', async () => {
+  let etfId;
+  let stockId;
+  let accId;
+  try {
+    setCatalogHooksForTests({
+      getYahooAssetProfile: async () => ({
+        description: 'Tech ETF Description',
+        sector: 'Technology',
+        industry: 'Exchange Traded Fund',
+        country: 'United States',
+        sector_weights: { Technology: 82.5, 'Communication Services': 17.5 }
+      }),
+      resolveYahooQuoteForListing: async () => ({
+        symbol: 'ZZREP1',
+        quote: { price: 210.5, currency: 'EUR', exchange: 'NMS', as_of: '2026-10-15T10:00:00Z' }
+      }),
+      skipPriceRefresh: true
+    });
+
+    // 1. ETF creation auto-populates sector_weights from Yahoo topHoldings
+    const etfRes = await fetch(`${baseUrl}/assets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ticker: 'ZZETF1',
+        exchange: 'NYSE ARCA',
+        currency: 'USD',
+        asset_class: 'etf',
+        name: 'Tech Select ETF',
+        enrich: false
+      })
+    });
+    assert.equal(etfRes.status, 201);
+    const etfBody = await etfRes.json();
+    etfId = etfBody.data.id;
+    assert.deepEqual(etfBody.data.sector_weights, { Technology: 82.5, 'Communication Services': 17.5 });
+
+    // 2. Create stock with generic 'US' exchange + trade -> repair-metadata fixes exchange to NASDAQ but preserves USD currency
+    const stockRes = await fetch(`${baseUrl}/assets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ticker: 'ZZREP1',
+        exchange: 'US',
+        currency: 'USD',
+        asset_class: 'stock',
+        name: 'Repair Stock',
+        enrich: false
+      })
+    });
+    assert.equal(stockRes.status, 201);
+    const stockBody = await stockRes.json();
+    stockId = stockBody.data.id;
+    const stockListingId = stockBody.data.listings[0].id;
+
+    const accInfo = db.prepare("INSERT INTO accounts (name, type) VALUES ('Repair Broker', 'broker')").run();
+    accId = Number(accInfo.lastInsertRowid);
+    db.prepare(`
+      INSERT INTO cartera_trades (listing_id, account_id, trade_type, quantity, price, fee, date)
+      VALUES (?, ?, 'buy', '1', 200, 0, '2026-10-10')
+    `).run(stockListingId, accId);
+
+    const repairRes = await fetch(`${baseUrl}/assets/${stockId}/repair-metadata`, { method: 'POST' });
+    assert.equal(repairRes.status, 200);
+    const repairBody = await repairRes.json();
+    assert.equal(repairBody.data.listings[0].exchange, 'NASDAQ');
+    assert.equal(repairBody.data.listings[0].currency, 'USD');
+    assert.equal(repairBody.data.sector, 'Technology');
+    assert.ok(repairBody.warnings.some((w) => w.includes('operación(es) registrada(s)')));
+
+    // 3. Bulk repair endpoint
+    const bulkRes = await fetch(`${baseUrl}/assets/bulk-repair`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ asset_ids: [stockId, etfId] })
+    });
+    assert.equal(bulkRes.status, 200);
+    const bulkBody = await bulkRes.json();
+    assert.equal(bulkBody.data.repaired_count, 2);
+
+    // 4. CEDEAR ratios GET & PUT
+    const putRatio = await fetch(`${baseUrl}/cedear-ratios/ZZCED1`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ underlying_ticker: 'TSM', ratio_cedear: 9, ratio_underlying: 1 })
+    });
+    assert.equal(putRatio.status, 200);
+    const putRatioBody = await putRatio.json();
+    assert.equal(putRatioBody.data.ticker, 'ZZCED1');
+    assert.equal(putRatioBody.data.underlying_ticker, 'TSM');
+    assert.equal(putRatioBody.data.ratio_cedear, 9);
+
+    const listRatios = await fetch(`${baseUrl}/cedear-ratios`);
+    assert.equal(listRatios.status, 200);
+    const listRatiosBody = await listRatios.json();
+    assert.ok(listRatiosBody.data.some((r) => r.ticker === 'ZZCED1' && r.ratio_cedear === 9));
+  } finally {
+    resetCatalogHooksForTests();
+    if (accId) {
+      db.prepare('DELETE FROM cartera_trades WHERE account_id = ?').run(accId);
+      db.prepare('DELETE FROM accounts WHERE id = ?').run(accId);
+    }
+    if (etfId) db.prepare('DELETE FROM cartera_assets WHERE id = ?').run(etfId);
+    if (stockId) db.prepare('DELETE FROM cartera_assets WHERE id = ?').run(stockId);
+    db.prepare("DELETE FROM cartera_cedear_ratios WHERE ticker = 'ZZCED1'").run();
   }
 });

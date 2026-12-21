@@ -12,7 +12,9 @@ import {
   isOverviewIncomplete,
   isStatementsIncomplete,
   mergeOverviewSnapshots,
-  mergeStatementsSnapshots
+  mergeStatementsSnapshots,
+  convertStatementsCurrency,
+  buildRawAssetData
 } from './carteraFundamentals.js';
 import { resolveYahooSymbol } from './marketData/yahooFinance.js';
 import { parseSecFactsToMetrics } from './marketData/secEdgar.js';
@@ -658,4 +660,71 @@ test('buildFundamentals includes deterministic_dcf_base with reverse_dcf and len
   assert.ok(f.deterministic_dcf_base.reverse_dcf.implied_growth_rate_pct !== null);
   assert.ok(f.deterministic_dcf_base.lenses !== null);
   assert.ok(f.deterministic_dcf_base.lenses.primary_lens !== null);
+});
+
+test('convertStatementsCurrency scales monetary fields and leaves ratios untouched', () => {
+  const st = {
+    financial_currency: 'TWD',
+    revenue_ttm: 32000,
+    fcf_ttm: 6400,
+    ebitda_ttm: 16000,
+    total_cash: 9600,
+    total_debt: 3200,
+    roic: 0.25,
+    effective_tax_rate: 0.18,
+    shares_outstanding: 100
+  };
+  const conv = convertStatementsCurrency(st, 1 / 32, 'USD');
+  close(conv.revenue_ttm, 1000);
+  close(conv.fcf_ttm, 200);
+  close(conv.ebitda_ttm, 500);
+  close(conv.total_cash, 300);
+  close(conv.total_debt, 100);
+  assert.equal(conv.roic, 0.25);
+  assert.equal(conv.effective_tax_rate, 0.18);
+  assert.equal(conv.shares_outstanding, 100);
+  assert.equal(conv.financial_currency, 'TWD');
+  assert.equal(conv.converted_currency, 'USD');
+});
+
+test('buildFundamentals normalizes ADR statements reported in TWD to USD for DCF valuation', () => {
+  const overview = {
+    ...overviewToSnapshot(OVERVIEW),
+    target_currency: 'USD',
+    financial_currency: 'TWD',
+    fetched_at: '2026-10-14 10:00:00'
+  };
+  // Statements inflated 32x as if reported in TWD instead of USD
+  const baseSt = statementsToMetrics(INCOME, BALANCE, CASH);
+  const twdStatements = {
+    ...baseSt,
+    financial_currency: 'TWD',
+    revenue_ttm: 1000 * 32,
+    nopat_ttm: 320 * 32,
+    fcf_ttm: baseSt.fcf_ttm * 32,
+    ebitda_ttm: baseSt.ebitda_ttm * 32,
+    operating_cashflow_ttm: baseSt.operating_cashflow_ttm * 32,
+    total_debt: baseSt.total_debt * 32,
+    total_cash: baseSt.total_cash * 32,
+    book_value_total: baseSt.book_value_total * 32,
+    fetched_at: '2026-10-14 10:01:00'
+  };
+
+  const price = { price: 100, currency: 'USD' };
+  const f = buildFundamentals(overview, twdStatements, price, {
+    ticker: 'TSM',
+    asset_class: 'stock',
+    sector: 'Technology',
+    industry: 'Semiconductors',
+    statement_fx_rate: 1 / 32
+  });
+
+  close(f.fcf_ttm, baseSt.fcf_ttm);
+  close(f.fcf_yield, 0.05);
+  close(f.net_debt, 500);
+  assert.equal(f.financial_currency, 'TWD');
+  assert.ok(f.valuation && f.valuation.blended_fair_value > 0 && f.valuation.blended_fair_value < 500);
+
+  const raw = buildRawAssetData(overview, twdStatements, price, { statement_fx_rate: 1 / 32 });
+  close(raw.fcf_ttm, baseSt.fcf_ttm);
 });

@@ -20,7 +20,8 @@ console.error = function (...args) {
 };
 
 const { default: yahooFinance } = await import('yahoo-finance2');
-import { saveRawApiResponse } from '../../marketDb.js';
+import { saveRawApiResponse, getCachedRawApiResponse } from '../../marketDb.js';
+import { isValidIsin, isTradeableCurrency, parseSymbolMarket } from '../carteraCatalog.js';
 import { ProviderError } from './providerError.js';
 
 // Suppress unneeded telemetry notices from yahoo-finance2
@@ -342,6 +343,252 @@ function normalizeSymbol(symbol) {
   return clean;
 }
 
+export const YAHOO_EXCHANGE_CODE_MAP = {
+  NMS: 'NASDAQ', NGM: 'NASDAQ', NCM: 'NASDAQ', NAS: 'NASDAQ', NASDAQ: 'NASDAQ',
+  NYQ: 'NYSE', NYSE: 'NYSE',
+  PCX: 'NYSE ARCA', ARC: 'NYSE ARCA', ARCA: 'NYSE ARCA', 'NYSE ARCA': 'NYSE ARCA',
+  ASE: 'AMEX', AMEX: 'AMEX',
+  BTS: 'BATS', BATS: 'BATS', BZX: 'BATS',
+  LSE: 'LSE', LON: 'LSE', IOB: 'LSE', LSEETF: 'LSE',
+  GER: 'XETRA', ETR: 'XETRA', XETRA: 'XETRA', IBIS: 'XETRA', IBIS2: 'XETRA',
+  FRA: 'FRA', FWB: 'FRA',
+  EBS: 'SIX', SWX: 'SIX', SIX: 'SIX',
+  AMS: 'AMS', AEB: 'AMS', ENXTAM: 'AMS',
+  MIL: 'MIL', BVME: 'MIL', MTA: 'MIL',
+  PAR: 'EPA', EPA: 'EPA', SBF: 'EPA',
+  BRU: 'BRU',
+  MCE: 'BME', BME: 'BME',
+  TOR: 'TSX', TSX: 'TSX',
+  VAN: 'TSXV', TSXV: 'TSXV',
+  ASX: 'ASX',
+  HKG: 'HKEX', HKEX: 'HKEX',
+  BUE: 'BCBA', BCBA: 'BCBA', BYMA: 'BCBA',
+  SAO: 'B3', B3: 'B3',
+  CCC: 'CRYPTO', CRYPTO: 'CRYPTO'
+};
+
+export function mapYahooExchange(rawExchange, symbol = '') {
+  const code = typeof rawExchange === 'string' ? rawExchange.trim().toUpperCase() : '';
+  if (code && YAHOO_EXCHANGE_CODE_MAP[code]) {
+    return YAHOO_EXCHANGE_CODE_MAP[code];
+  }
+  const parsed = parseSymbolMarket(symbol);
+  if (parsed && parsed.exchange && parsed.exchange !== 'US') {
+    return parsed.exchange;
+  }
+  if (code) return code;
+  return 'US';
+}
+
+export function mapYahooQuoteType(quoteType, symbol = '', description = '', cedearTickers = null) {
+  const qt = typeof quoteType === 'string' ? quoteType.trim().toUpperCase() : '';
+  const cleanSym = typeof symbol === 'string' ? symbol.trim().toUpperCase() : '';
+  const desc = typeof description === 'string' ? description : '';
+
+  if (qt === 'ETF') return 'etf';
+  if (qt === 'CRYPTOCURRENCY') return 'crypto';
+  if (qt === 'MUTUALFUND') return 'fund';
+  if (qt === 'EQUITY') {
+    if (cleanSym.endsWith('.BA')) {
+      const baseTicker = cleanSym.slice(0, -3);
+      if (/\bCEDEAR\b/i.test(desc) || (cedearTickers instanceof Set && cedearTickers.has(baseTicker))) {
+        return 'cedear';
+      }
+    }
+    return 'stock';
+  }
+  return 'other';
+}
+
+const YAHOO_SECTOR_LABELS = {
+  realestate: 'Real Estate',
+  real_estate: 'Real Estate',
+  consumer_cyclical: 'Consumer Cyclical',
+  basic_materials: 'Basic Materials',
+  consumer_defensive: 'Consumer Defensive',
+  technology: 'Technology',
+  communication_services: 'Communication Services',
+  financial_services: 'Financial Services',
+  utilities: 'Utilities',
+  industrials: 'Industrials',
+  energy: 'Energy',
+  healthcare: 'Healthcare'
+};
+
+/**
+ * Normalizes Yahoo Finance topHoldings.sectorWeightings array into a clean
+ * { [SectorName]: percentage (0..100) } object, or null when empty.
+ */
+export function normalizeYahooSectorWeights(sectorWeightings) {
+  if (!Array.isArray(sectorWeightings) || sectorWeightings.length === 0) return null;
+  const rawEntries = [];
+  for (const item of sectorWeightings) {
+    if (!item || typeof item !== 'object') continue;
+    for (const [k, v] of Object.entries(item)) {
+      const val = Number(v);
+      if (!Number.isFinite(val) || val <= 0) continue;
+      const keyNorm = k.trim().toLowerCase();
+      const label = YAHOO_SECTOR_LABELS[keyNorm] || k.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+      rawEntries.push([label, val]);
+    }
+  }
+  if (rawEntries.length === 0) return null;
+
+  const rawSum = rawEntries.reduce((acc, [, v]) => acc + v, 0);
+  const scale = rawSum <= 1.5 ? 100 : 1;
+  const scaled = rawEntries.map(([label, v]) => [label, v * scale]);
+  const scaledSum = scaled.reduce((acc, [, v]) => acc + v, 0);
+  const normFactor = scaledSum > 100 ? 100 / scaledSum : 1;
+
+  const result = {};
+  for (const [label, v] of scaled) {
+    const pct = Math.round(v * normFactor * 100) / 100;
+    if (pct > 0) {
+      result[label] = (result[label] || 0) + pct;
+    }
+  }
+  return Object.keys(result).length > 0 ? result : null;
+}
+
+/**
+ * Deterministic instrument search via Yahoo Finance (Speed 1).
+ * Enriches the top candidates with real quote currency/price in parallel.
+ */
+export async function searchYahooInstruments(query, {
+  enrichTop = 6,
+  quoteFn = getYahooQuote,
+  cedearTickers = null
+} = {}) {
+  if (typeof query !== 'string' || !query.trim()) return [];
+  const cleanQuery = query.trim();
+  const upperQuery = cleanQuery.toUpperCase();
+  const queryIsIsin = isValidIsin(upperQuery);
+
+  try {
+    const res = await yahooFinance.search(cleanQuery, { quotesCount: 12, newsCount: 0 }, DEFAULT_FETCH_OPTIONS);
+    const rawQuotes = Array.isArray(res?.quotes) ? res.quotes : [];
+
+    const ALLOWED_TYPES = new Set(['EQUITY', 'ETF', 'CRYPTOCURRENCY', 'MUTUALFUND']);
+    const filtered = rawQuotes.filter((q) => {
+      if (!q || typeof q.symbol !== 'string' || !q.symbol.trim()) return false;
+      const qt = String(q.quoteType || '').toUpperCase();
+      return !qt || ALLOWED_TYPES.has(qt);
+    });
+
+    if (queryIsIsin) {
+      filtered.sort((a, b) => {
+        const aExact = String(a.isin || '').toUpperCase() === upperQuery ? 1 : 0;
+        const bExact = String(b.isin || '').toUpperCase() === upperQuery ? 1 : 0;
+        return bExact - aExact;
+      });
+    }
+
+    const toEnrich = filtered.slice(0, Math.max(0, enrichTop));
+    const quoteResults = await Promise.allSettled(
+      toEnrich.map((q) => quoteFn(q.symbol.trim().toUpperCase()))
+    );
+
+    const items = filtered.map((q, idx) => {
+      const cleanSym = q.symbol.trim().toUpperCase();
+      const settled = idx < quoteResults.length ? quoteResults[idx] : null;
+      const quote = settled && settled.status === 'fulfilled' ? settled.value : null;
+
+      const rawName = quote?.long_name || quote?.short_name || q.longname || q.shortname || cleanSym;
+      const rawExchange = quote?.exchange || q.exchange || '';
+      const exchange = mapYahooExchange(rawExchange, cleanSym);
+      const assetClass = mapYahooQuoteType(q.quoteType, cleanSym, rawName, cedearTickers);
+
+      let ticker;
+      if (assetClass === 'crypto' && cleanSym.includes('-')) {
+        ticker = cleanSym.split('-')[0];
+      } else {
+        const parsed = parseSymbolMarket(cleanSym);
+        ticker = parsed ? parsed.ticker : cleanSym;
+      }
+
+      const rawCur = quote?.currency || q.currency || (exchange === 'BCBA' ? 'ARS' : 'USD');
+      const currency = isLondonPenceCurrency(rawCur) ? 'GBP' : String(rawCur).trim().toUpperCase();
+
+      return {
+        symbol: cleanSym,
+        provider_symbol: cleanSym,
+        ticker,
+        name: rawName,
+        exchange,
+        currency,
+        price: quote?.price ?? null,
+        asset_class: assetClass,
+        quote_type: q.quoteType || null,
+        isin: q.isin ? String(q.isin).trim().toUpperCase() : (queryIsIsin ? upperQuery : null),
+        is_tradeable_currency: isTradeableCurrency(currency),
+        source: 'yahoo'
+      };
+    });
+
+    return items;
+  } catch (err) {
+    throw mapYahooError(err);
+  }
+}
+
+/**
+ * Fetches an FX conversion rate (fromCurrency -> toCurrency) via Yahoo Finance
+ * with a 12-hour SQLite cache in market_fundamentals.db.
+ */
+export async function getYahooFxRate(fromCurrency, toCurrency, { quoteFn = getYahooQuote } = {}) {
+  if (!fromCurrency || !toCurrency) return null;
+  const rawFrom = String(fromCurrency).trim();
+  const rawTo = String(toCurrency).trim();
+  const fromIsPence = isLondonPenceCurrency(rawFrom);
+  const toIsPence = isLondonPenceCurrency(rawTo);
+  const from = fromIsPence ? 'GBP' : rawFrom.toUpperCase();
+  const to = toIsPence ? 'GBP' : rawTo.toUpperCase();
+
+  let penceFactor = 1;
+  if (fromIsPence && !toIsPence) penceFactor = 0.01;
+  else if (!fromIsPence && toIsPence) penceFactor = 100;
+
+  if (from === to) return 1 * penceFactor;
+
+  const pairKey = `${from}_${to}`;
+  const cached = getCachedRawApiResponse('yahoo_fx', 'fx_rate', pairKey, 12);
+  if (cached && Number.isFinite(Number(cached.rate)) && Number(cached.rate) > 0) {
+    return Number(cached.rate) * penceFactor;
+  }
+
+  let baseRate = null;
+  try {
+    const direct = await quoteFn(`${from}${to}=X`);
+    if (direct && Number.isFinite(Number(direct.price)) && Number(direct.price) > 0) {
+      baseRate = Number(direct.price);
+    }
+  } catch {
+    // Fallback to inverse pair below
+  }
+
+  if (baseRate == null) {
+    try {
+      const inverse = await quoteFn(`${to}${from}=X`);
+      if (inverse && Number.isFinite(Number(inverse.price)) && Number(inverse.price) > 0) {
+        baseRate = 1 / Number(inverse.price);
+      }
+    } catch {
+      return null;
+    }
+  }
+
+  if (baseRate != null && Number.isFinite(baseRate) && baseRate > 0) {
+    try {
+      saveRawApiResponse('yahoo_fx', 'fx_rate', pairKey, { from, to, rate: baseRate });
+    } catch {
+      // Ignore cache write errors
+    }
+    return baseRate * penceFactor;
+  }
+
+  return null;
+}
+
 /**
  * Fetches current market quote from Yahoo Finance for a given symbol (e.g. 'VWRA.L', 'AAPL.BA').
  * Saves raw response to the Data Lake.
@@ -403,6 +650,9 @@ export async function getYahooQuote(symbol) {
       high: rawQuote.regularMarketDayHigh != null ? Number(rawQuote.regularMarketDayHigh) / divisor : null,
       low: rawQuote.regularMarketDayLow != null ? Number(rawQuote.regularMarketDayLow) / divisor : null,
       volume: rawQuote.regularMarketVolume ?? null,
+      short_name: rawQuote.shortName ?? null,
+      long_name: rawQuote.longName ?? null,
+      exchange: rawQuote.exchange ?? null,
       as_of
     };
   } catch (err) {
@@ -460,17 +710,41 @@ export async function getYahooAssetProfile(symbol) {
   const cleanSymbol = normalizeSymbol(symbol);
   try {
     const rawProfile = await yahooFinance.quoteSummary(cleanSymbol, {
-      modules: ['assetProfile']
+      modules: ['assetProfile', 'topHoldings']
     }, DEFAULT_FETCH_OPTIONS);
     saveRawApiResponse('yahoo', 'quoteSummary.assetProfile', cleanSymbol, rawProfile);
 
     const assetProfile = rawProfile?.assetProfile;
+    const sectorWeights = normalizeYahooSectorWeights(rawProfile?.topHoldings?.sectorWeightings);
 
     return {
       description: assetProfile?.longBusinessSummary ?? null,
       sector: assetProfile?.sector ?? null,
       industry: assetProfile?.industry ?? null,
-      website: assetProfile?.website ?? null
+      country: assetProfile?.country ?? null,
+      website: assetProfile?.website ?? null,
+      sector_weights: sectorWeights
+    };
+  } catch (err) {
+    throw mapYahooError(err);
+  }
+}
+
+/**
+ * Fetches ETF sector breakdown and top holdings from Yahoo Finance topHoldings module.
+ */
+export async function getYahooEtfBreakdown(symbol) {
+  const cleanSymbol = normalizeSymbol(symbol);
+  try {
+    const rawSummary = await yahooFinance.quoteSummary(cleanSymbol, {
+      modules: ['topHoldings', 'fundProfile']
+    }, DEFAULT_FETCH_OPTIONS);
+    saveRawApiResponse('yahoo', 'quoteSummary.etfBreakdown', cleanSymbol, rawSummary);
+
+    return {
+      sector_weights: normalizeYahooSectorWeights(rawSummary?.topHoldings?.sectorWeightings),
+      category: rawSummary?.fundProfile?.categoryName ?? null,
+      family: rawSummary?.fundProfile?.family ?? null
     };
   } catch (err) {
     throw mapYahooError(err);
@@ -506,6 +780,13 @@ export async function getYahooFundamentals(symbol) {
       ? rawSummary.recommendationTrend.trend[0]
       : null;
 
+    const financialCurrency = typeof fin.financialCurrency === 'string' && fin.financialCurrency.trim()
+      ? fin.financialCurrency.trim().toUpperCase()
+      : null;
+    const quoteCurrency = typeof sum.currency === 'string' && sum.currency.trim()
+      ? sum.currency.trim().toUpperCase()
+      : null;
+
     // 1. Armado de Overview Snapshot
     const overview = {
       pe_trailing: sum.trailingPE ?? stats.trailingPE ?? null,
@@ -526,7 +807,8 @@ export async function getYahooFundamentals(symbol) {
       week_52_low: sum.fiftyTwoWeekLow ?? null,
       market_cap: sum.marketCap ?? stats.enterpriseValue ?? null,
       analyst_target: fin.targetMedianPrice ?? fin.targetMeanPrice ?? null,
-      target_currency: fin.financialCurrency ?? 'USD',
+      target_currency: quoteCurrency ?? financialCurrency ?? 'USD',
+      financial_currency: financialCurrency,
       rec_strong_buy: recTrend?.strongBuy ?? null,
       rec_buy: recTrend?.buy ?? null,
       rec_hold: recTrend?.hold ?? null,
@@ -608,7 +890,8 @@ export async function getYahooFundamentals(symbol) {
         buyback_yield: null,
         roic,
         statements_period: incHistory[0]?.endDate ? new Date(incHistory[0].endDate).toISOString().slice(0, 10) : null,
-        shares_outstanding: stats.sharesOutstanding ?? null
+        shares_outstanding: stats.sharesOutstanding ?? null,
+        financial_currency: financialCurrency
       };
     } else if (fin.totalRevenue || fin.operatingCashflow || fin.freeCashflow) {
       // Fallback a financialData directo si no hay historias de 3+ trimestres
@@ -637,7 +920,8 @@ export async function getYahooFundamentals(symbol) {
         buyback_yield: null,
         roic: null,
         statements_period: null,
-        shares_outstanding: stats.sharesOutstanding ?? null
+        shares_outstanding: stats.sharesOutstanding ?? null,
+        financial_currency: financialCurrency
       };
     }
 
@@ -689,6 +973,8 @@ export async function getHistoricalCloses(symbol, period1, period2) {
       if (!q || q.date == null || q.close == null) continue;
       const closeVal = Number(q.close) / divisor;
       if (!Number.isFinite(closeVal) || closeVal < 0) continue;
+      const rawAdj = q.adjclose != null ? Number(q.adjclose) / divisor : NaN;
+      const adjCloseVal = Number.isFinite(rawAdj) && rawAdj >= 0 ? rawAdj : closeVal;
       let isoDate;
       try {
         isoDate = new Date(q.date).toISOString().slice(0, 10);
@@ -696,7 +982,7 @@ export async function getHistoricalCloses(symbol, period1, period2) {
         continue;
       }
       if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) continue;
-      byDate.set(isoDate, { date: isoDate, close: closeVal, currency });
+      byDate.set(isoDate, { date: isoDate, close: closeVal, adj_close: adjCloseVal, currency });
     }
 
     const points = [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));

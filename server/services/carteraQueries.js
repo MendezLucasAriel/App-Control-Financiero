@@ -1,6 +1,7 @@
 import { db } from '../db.js';
 import { pickBestPrice, buildFundamentals } from './carteraFundamentals.js';
 import { replayPositions, valuatePosition } from './positions.js';
+import { getLatestRate } from './accountQueries.js';
 
 // Listings of several assets, grouped by asset id.
 function listingsByAsset(assetIds) {
@@ -115,6 +116,15 @@ function safeParseJsonObj(raw) {
   }
 }
 
+function cedearRatiosMap() {
+  const rows = db.prepare('SELECT ticker, underlying_ticker, ratio_cedear, ratio_underlying, updated_at FROM cartera_cedear_ratios').all();
+  const map = new Map();
+  for (const r of rows) {
+    map.set(String(r.ticker).trim().toUpperCase(), r);
+  }
+  return map;
+}
+
 function withRelations(rows) {
   const ids = rows.map((r) => r.id);
   const listings = listingsByAsset(ids);
@@ -124,6 +134,11 @@ function withRelations(rows) {
   const fundamentals = latestFundamentalsByAsset(ids);
   const llmSuggestions = latestLlmSuggestionsByAsset(ids);
   const tradeCounts = tradeCountsByAsset(ids);
+  const hasAnyCedear = rows.some((r) => r.asset_class === 'cedear');
+  const cedearMap = hasAnyCedear ? cedearRatiosMap() : null;
+  const cclRow = hasAnyCedear ? getLatestRate('ccl') : null;
+  const cclRate = cclRow && Number(cclRow.ars_per_usd) > 0 ? Number(cclRow.ars_per_usd) : null;
+
   return rows.map(({
     category_name,
     category_color,
@@ -139,16 +154,44 @@ function withRelations(rows) {
     const primary = assetListings.find((l) => l.is_primary === 1) || assetListings[0] || null;
     const price = primary?.price || null;
     const f = fundamentals[a.id] || {};
+    const cedearRatio = a.asset_class === 'cedear' && primary?.ticker && cedearMap
+      ? (cedearMap.get(String(primary.ticker).trim().toUpperCase()) || null)
+      : null;
+
+    let effectivePriceForDcf = price;
+    if (cedearRatio && price && price.price > 0 && price.currency === 'ARS' && cclRate) {
+      const ratioFactor = cedearRatio.ratio_cedear / (cedearRatio.ratio_underlying || 1);
+      const impliedUnderlyingUsd = (price.price * ratioFactor) / cclRate;
+      if (Number.isFinite(impliedUnderlyingUsd) && impliedUnderlyingUsd > 0) {
+        effectivePriceForDcf = { ...price, price: impliedUnderlyingUsd, currency: 'USD' };
+      }
+    }
+
     const assetMetadata = {
-      ticker: primary?.ticker || a.name,
-      asset_class: a.asset_class,
+      ticker: cedearRatio?.underlying_ticker || primary?.ticker || a.name,
+      asset_class: cedearRatio ? 'stock' : a.asset_class,
       sector: a.sector,
       industry: a.industry,
       country: a.country,
       description: a.description
     };
+    const builtFundamentals = buildFundamentals(f.overview || null, f.statements || null, effectivePriceForDcf, assetMetadata);
+    if (builtFundamentals && cedearRatio && builtFundamentals.valuation?.blended_fair_value > 0) {
+      const ratioFactor = cedearRatio.ratio_cedear / (cedearRatio.ratio_underlying || 1);
+      const underlyingFairUsd = builtFundamentals.valuation.blended_fair_value;
+      builtFundamentals.cedear_valuation = {
+        underlying_ticker: cedearRatio.underlying_ticker,
+        ratio_cedear: cedearRatio.ratio_cedear,
+        ratio_underlying: cedearRatio.ratio_underlying || 1,
+        ccl_rate: cclRate,
+        underlying_fair_value_usd: underlyingFairUsd,
+        cedear_fair_value_ars: cclRate ? Math.round(((underlyingFairUsd * cclRate) / ratioFactor) * 100) / 100 : null
+      };
+    }
+
     return {
       ...a,
+      cedear_ratio: cedearRatio,
       sector_weights: safeParseJsonObj(a.sector_weights_json),
       category: a.category_id ? {
         id: a.category_id,
@@ -168,7 +211,7 @@ function withRelations(rows) {
       watchlists: watchlists[a.id] || [],
       price,
       manual_price: (prices[primary?.id] || []).find((p) => p.source === 'manual') || null,
-      fundamentals: buildFundamentals(f.overview || null, f.statements || null, price, assetMetadata),
+      fundamentals: builtFundamentals,
       llm_suggestion: llmSuggestions[a.id] || null,
       trade_count: tradeCounts[a.id] || 0
     };

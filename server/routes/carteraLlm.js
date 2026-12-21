@@ -2,6 +2,7 @@ import express from 'express';
 import { db } from '../db.js';
 import { todayISO } from '../utils/validation.js';
 import { getCarteraAsset, latestFundamentalsByAsset, listLlmSuggestions, saveLlmSuggestion, updateLlmSuggestionStatus } from '../services/carteraQueries.js';
+import { getLatestRate } from '../services/accountQueries.js';
 import { buildRawAssetData } from '../services/carteraFundamentals.js';
 import { DEFAULT_CONFIG, orchestrateThreePassAnalysis } from '../services/llmAdapter.js';
 
@@ -41,17 +42,30 @@ export async function handleAnalyzeAsset(req, res) {
     const overview = f.overview || null;
     const statements = f.statements || null;
 
+    let effectivePrice = price;
+    if (asset.asset_class === 'cedear' && asset.cedear_ratio && price.currency === 'ARS') {
+      const cclRow = getLatestRate('ccl');
+      const cclRate = cclRow && Number(cclRow.ars_per_usd) > 0 ? Number(cclRow.ars_per_usd) : null;
+      if (cclRate) {
+        const ratioFactor = asset.cedear_ratio.ratio_cedear / (asset.cedear_ratio.ratio_underlying || 1);
+        const impliedUsd = (price.price * ratioFactor) / cclRate;
+        if (Number.isFinite(impliedUsd) && impliedUsd > 0) {
+          effectivePrice = { ...price, price: impliedUsd, currency: 'USD' };
+        }
+      }
+    }
+
     const assetMetadata = {
-      ticker: asset.ticker || asset.listings?.[0]?.ticker || asset.name,
+      ticker: asset.cedear_ratio?.underlying_ticker || asset.ticker || asset.listings?.[0]?.ticker || asset.name,
       name: asset.name,
-      asset_class: asset.asset_class,
+      asset_class: asset.cedear_ratio ? 'stock' : asset.asset_class,
       sector: asset.sector,
       industry: asset.industry,
       country: asset.country,
       description: asset.description
     };
 
-    const rawAssetData = buildRawAssetData(overview, statements, price, assetMetadata);
+    const rawAssetData = buildRawAssetData(overview, statements, effectivePrice, assetMetadata);
     if (!rawAssetData) {
       return res.status(400).json({
         success: false,

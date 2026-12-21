@@ -1,4 +1,7 @@
-export const CARTERA_CURRENCIES = ['USD', 'ARS', 'USDT'];
+export const LEDGER_TRADE_CURRENCIES = ['USD', 'ARS', 'USDT'];
+export const CARTERA_CURRENCIES = ['USD', 'ARS', 'USDT', 'EUR', 'GBP', 'CHF', 'CAD', 'BRL', 'JPY', 'HKD'];
+export const isTradeableCurrency = (curr) =>
+  typeof curr === 'string' && LEDGER_TRADE_CURRENCIES.includes(curr.trim().toUpperCase());
 
 export const ASSET_CLASSES = [
   { value: 'stock', label: 'Acción' },
@@ -52,17 +55,27 @@ export const roadmapStatusMeta = (v) => ROADMAP_STATUSES.find((x) => x.value ===
 export const DEFAULT_CATEGORY_COLOR = '#6366f1';
 
 export const COMMON_EXCHANGES = [
-  { id: 'US', label: 'US (EE.UU. genérico)' },
   { id: 'NASDAQ', label: 'NASDAQ (EE.UU.)' },
   { id: 'NYSE', label: 'NYSE (EE.UU.)' },
+  { id: 'NYSE ARCA', label: 'NYSE ARCA (EE.UU.)' },
+  { id: 'US', label: 'US (EE.UU. genérico)' },
   { id: 'LSE', label: 'LSE (Londres, UK)' },
-  { id: 'SIX', label: 'SIX (Suiza)' },
   { id: 'XETRA', label: 'XETRA (Alemania)' },
+  { id: 'SIX', label: 'SIX (Suiza)' },
+  { id: 'AMS', label: 'AMS (Ámsterdam)' },
+  { id: 'EPA', label: 'EPA (París)' },
+  { id: 'MIL', label: 'MIL (Milán)' },
   { id: 'BCBA', label: 'BCBA / BYMA (Argentina)' },
   { id: 'OTHER', label: 'Otro mercado...' }
 ];
 
-export const PRICE_SOURCE_LABELS = { finnhub: 'Finnhub', alphavantage: 'Alpha Vantage', manual: 'Manual' };
+export const PRICE_SOURCE_LABELS = {
+  finnhub: 'Finnhub',
+  yahoo: 'Yahoo Finance',
+  binance: 'Binance',
+  alphavantage: 'Alpha Vantage',
+  manual: 'Manual'
+};
 
 // "hace 5 min" style age from an ISO or SQLite UTC datetime.
 export function ageLabel(value, now = Date.now()) {

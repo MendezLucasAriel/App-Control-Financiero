@@ -448,4 +448,19 @@ describe('ibkrFlex Service Unit Tests', () => {
       assert.ok(res.error.includes('encabezados obligatorios'));
     });
   });
+
+  describe('inferAssetClass (word boundaries and UCITS abbreviations)', () => {
+    it('does not misclassify NETFLIX INC as ETF due to substring ETF', () => {
+      assert.strictEqual(inferAssetClass('NETFLIX INC', 'NFLX', 'NASDAQ'), 'stock');
+      assert.strictEqual(inferAssetClass('APPLE INC', 'AAPL', 'NASDAQ'), 'stock');
+    });
+
+    it('detects abbreviated IBKR UCITS ETFs (VANG, ISHR, MSCI, FTSE, LSEETF)', () => {
+      assert.strictEqual(inferAssetClass('VANG FTSE AW USDA', 'VWRA', 'LSE'), 'etf');
+      assert.strictEqual(inferAssetClass('ISHR EDGE MSCI WRLD MOMENTUM', 'IWMO', 'LSE'), 'etf');
+      assert.strictEqual(inferAssetClass('ISHR EDGE MSCI WRLD QLY FCTR', 'IWQU', 'LSE'), 'etf');
+      assert.strictEqual(inferAssetClass('ISHARES MSCI WLD SMALL CAP', 'WSML', 'LSE'), 'etf');
+      assert.strictEqual(inferAssetClass('SOME FUND', 'CSPX', 'LSEETF'), 'etf');
+    });
+  });
 });

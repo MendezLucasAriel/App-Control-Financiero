@@ -8,6 +8,13 @@ const __dirname = path.dirname(__filename);
 
 let marketDbInstance = null;
 
+function addMarketColumnIfMissing(db, table, column, definition) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all();
+  if (!cols.some((c) => c.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition};`);
+  }
+}
+
 /**
  * Initializes the schema for the market fundamentals data lake and API queue.
  * @param {DatabaseSync} db
@@ -52,6 +59,7 @@ export function initMarketSchema(db) {
       symbol TEXT NOT NULL,
       date TEXT NOT NULL,
       close REAL NOT NULL CHECK(close >= 0),
+      adj_close REAL,
       currency TEXT NOT NULL DEFAULT 'USD',
       source TEXT NOT NULL DEFAULT 'yahoo',
       fetched_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -59,6 +67,8 @@ export function initMarketSchema(db) {
     );
     CREATE INDEX IF NOT EXISTS idx_market_price_history_lookup ON market_price_history(symbol, date DESC);
   `);
+
+  addMarketColumnIfMissing(db, 'market_price_history', 'adj_close', 'REAL');
 }
 
 /**
@@ -104,6 +114,29 @@ export function saveRawApiResponse(provider, endpoint, symbol, data, statusCode 
 }
 
 /**
+ * Returns the latest cached JSON payload from raw_api_responses within maxAgeHours, or null.
+ */
+export function getCachedRawApiResponse(provider, endpoint, symbol, maxAgeHours = 12) {
+  if (!provider || !endpoint || !symbol) return null;
+  const db = getMarketDb();
+  const hours = Number.isFinite(Number(maxAgeHours)) && Number(maxAgeHours) > 0 ? Number(maxAgeHours) : 12;
+  const row = db.prepare(`
+    SELECT payload_json, fetched_at
+    FROM raw_api_responses
+    WHERE provider = ? AND endpoint = ? AND symbol = ?
+      AND fetched_at >= datetime('now', ?)
+    ORDER BY id DESC
+    LIMIT 1
+  `).get(provider, endpoint, symbol, `-${hours} hours`);
+  if (!row || !row.payload_json) return null;
+  try {
+    return JSON.parse(row.payload_json);
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Upserts daily historical closing prices for a public symbol into market_price_history.
  *
  * @param {string} symbol - Public ticker/index symbol (e.g. 'AAPL', '^GSPC', 'VWRA.L')
@@ -118,10 +151,11 @@ export function upsertMarketPriceHistory(symbol, rows, source = 'yahoo') {
 
   const db = getMarketDb();
   const stmt = db.prepare(`
-    INSERT INTO market_price_history (symbol, date, close, currency, source, fetched_at)
-    VALUES (?, ?, ?, ?, ?, datetime('now'))
+    INSERT INTO market_price_history (symbol, date, close, adj_close, currency, source, fetched_at)
+    VALUES (?, ?, ?, ?, ?, ?, datetime('now'))
     ON CONFLICT(symbol, date) DO UPDATE SET
       close = excluded.close,
+      adj_close = excluded.adj_close,
       currency = excluded.currency,
       source = excluded.source,
       fetched_at = datetime('now')
@@ -134,8 +168,10 @@ export function upsertMarketPriceHistory(symbol, rows, source = 'yahoo') {
       if (!row || typeof row.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(row.date)) continue;
       const closeVal = Number(row.close);
       if (!Number.isFinite(closeVal) || closeVal < 0) continue;
+      const rawAdj = row.adj_close != null ? Number(row.adj_close) : NaN;
+      const adjCloseVal = Number.isFinite(rawAdj) && rawAdj >= 0 ? rawAdj : closeVal;
       const curr = typeof row.currency === 'string' && row.currency.trim() ? row.currency.trim().toUpperCase() : 'USD';
-      stmt.run(cleanSymbol, row.date, closeVal, curr, source);
+      stmt.run(cleanSymbol, row.date, closeVal, adjCloseVal, curr, source);
       count += 1;
     }
     db.exec('COMMIT');
@@ -191,7 +227,7 @@ export function getMarketPriceHistory(symbols, fromDate = null, toDate = null) {
   }
 
   const rows = db.prepare(`
-    SELECT symbol, date, close, currency
+    SELECT symbol, date, close, adj_close, currency
     FROM market_price_history
     WHERE ${where.join(' AND ')}
     ORDER BY symbol ASC, date ASC
@@ -199,7 +235,9 @@ export function getMarketPriceHistory(symbols, fromDate = null, toDate = null) {
 
   for (const r of rows) {
     if (!result.has(r.symbol)) result.set(r.symbol, []);
-    result.get(r.symbol).push({ date: r.date, close: Number(r.close), currency: r.currency });
+    const closeVal = Number(r.close);
+    const adjCloseVal = r.adj_close != null ? Number(r.adj_close) : closeVal;
+    result.get(r.symbol).push({ date: r.date, close: closeVal, adj_close: adjCloseVal, currency: r.currency });
   }
   return result;
 }

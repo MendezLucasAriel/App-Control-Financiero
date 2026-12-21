@@ -559,6 +559,7 @@ export function initDatabase() {
       book_value_total REAL,
       operating_cashflow_ttm REAL,
       avg_operating_margin_5y REAL,
+      financial_currency TEXT,
       FOREIGN KEY (asset_id) REFERENCES cartera_assets(id) ON DELETE CASCADE
     );
     CREATE INDEX IF NOT EXISTS idx_cartera_fundamentals_lookup ON cartera_fundamentals(asset_id, kind, fetched_at);
@@ -848,6 +849,9 @@ export function initDatabase() {
 
   // Cartera: Watchlist radar target buy price (C6-E5)
   addColumnIfMissing('cartera_watchlist_items', 'target_buy_price', 'REAL');
+
+  // Cartera: Financial reporting currency for ADR/non-US DCF FX normalization
+  addColumnIfMissing('cartera_fundamentals', 'financial_currency', 'TEXT');
 
   seedInitialData();
   seedDefaultCashAccount();

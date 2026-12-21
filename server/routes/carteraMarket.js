@@ -29,11 +29,7 @@ router.post('/refresh', async (req, res) => {
     let fundamentalsStarted = false;
 
     if (fundamentals) {
-      if (!hasAlphaVantageKey()) {
-        warnings.push('No hay clave de Alpha Vantage configurada (ALPHAVANTAGE_API_KEY en .env): no se actualizan fundamentales.');
-      } else {
-        fundamentalsStarted = startFundamentalsRotation();
-      }
+      fundamentalsStarted = startFundamentalsRotation();
     }
 
     res.json({

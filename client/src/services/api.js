@@ -443,6 +443,7 @@ export async function searchCarteraSymbols(q) {
   const res = await fetch(`${API_BASE}/cartera/search${buildQuery({ q })}`);
   return res.json();
 }
+export const searchCarteraSymbolsAi = (query) => sendJson('POST', `${API_BASE}/cartera/search/ai-assist`, { query });
 
 export async function fetchCarteraAssets(filters = {}) {
   const res = await fetch(`${API_BASE}/cartera/assets${buildQuery(filters)}`);
@@ -455,8 +456,16 @@ export async function fetchCarteraAsset(id) {
 export const createCarteraAsset = (data) => sendJson('POST', `${API_BASE}/cartera/assets`, data);
 export const updateCarteraAsset = (id, data) => sendJson('PUT', `${API_BASE}/cartera/assets/${id}`, data);
 export const deleteCarteraAsset = (id) => sendJson('DELETE', `${API_BASE}/cartera/assets/${id}`);
+export const repairCarteraAssetMetadata = (id, data = {}) => sendJson('POST', `${API_BASE}/cartera/assets/${id}/repair-metadata`, data);
+export const bulkRepairCarteraAssets = (data = {}) => sendJson('POST', `${API_BASE}/cartera/assets/bulk-repair`, data);
 export const deleteCarteraListing = (id) => sendJson('DELETE', `${API_BASE}/cartera/listings/${id}`);
 export const updateCarteraListing = (id, data) => sendJson('PUT', `${API_BASE}/cartera/listings/${id}`, data);
+
+export async function fetchCedearRatios() {
+  const res = await fetch(`${API_BASE}/cartera/cedear-ratios`);
+  return res.json();
+}
+export const upsertCedearRatio = (ticker, data) => sendJson('PUT', `${API_BASE}/cartera/cedear-ratios/${encodeURIComponent(ticker)}`, data);
 
 export async function fetchWatchlists() {
   const res = await fetch(`${API_BASE}/cartera/watchlists`);

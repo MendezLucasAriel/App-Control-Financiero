@@ -35,6 +35,8 @@ import {
   deleteCarteraAsset,
   deleteCarteraListing,
   updateCarteraListing,
+  repairCarteraAssetMetadata,
+  upsertCedearRatio,
   setCarteraManualPrice,
   deleteCarteraManualPrice,
   fetchCarteraAsset,
@@ -98,10 +100,23 @@ export default function AssetModal({ asset, categories = [], onClose, onSaved })
 
   const [activeTab, setActiveTab] = useState('general');
   const [deepDiveLoading, setDeepDiveLoading] = useState(false);
+  const [repairLoading, setRepairLoading] = useState(false);
   const [deepDiveFeedback, setDeepDiveFeedback] = useState(null);
   const [queueStatus, setQueueStatus] = useState(null);
   const [cclRate, setCclRate] = useState(null);
   const [copiedSource, setCopiedSource] = useState(null);
+
+  // Editable CEDEAR ratio state
+  const [cedearUnderlyingInput, setCedearUnderlyingInput] = useState(
+    asset.cedear_ratio?.underlying_ticker || asset.listings?.[0]?.ticker || ''
+  );
+  const [cedearRatioNumInput, setCedearRatioNumInput] = useState(
+    asset.cedear_ratio?.ratio_cedear ? String(asset.cedear_ratio.ratio_cedear) : ''
+  );
+  const [cedearRatioDenInput, setCedearRatioDenInput] = useState(
+    asset.cedear_ratio?.ratio_underlying ? String(asset.cedear_ratio.ratio_underlying) : '1'
+  );
+  const [savingCedearRatio, setSavingCedearRatio] = useState(false);
 
   // Estados y handlers para IA / LLM (C5 Bloque B4)
   const [llmSuggestion, setLlmSuggestion] = useState(asset.llm_suggestion || null);
@@ -201,6 +216,80 @@ export default function AssetModal({ asset, categories = [], onClose, onSaved })
       })
       .catch(() => {});
   }, []);
+
+  const handleRepairMetadata = async () => {
+    setRepairLoading(true);
+    setDeepDiveFeedback(null);
+    try {
+      const res = await repairCarteraAssetMetadata(assetData.id);
+      if (res?.success && res.data) {
+        const updated = res.data;
+        setAssetData(updated);
+        if (updated.sector) setSector(updated.sector);
+        if (updated.industry) setIndustry(updated.industry);
+        if (updated.country) setCountry(updated.country);
+        if (updated.description) setDescription(updated.description);
+        if (updated.listings) setListings(updated.listings);
+        if (updated.sector_weights && typeof updated.sector_weights === 'object') {
+          setSectorWeightsRows(Object.entries(updated.sector_weights).map(([s, p]) => ({ sector: s, pct: String(p) })));
+        }
+        const changesList = Array.isArray(res.changes) && res.changes.length > 0
+          ? ` (${res.changes.join(', ')})`
+          : '';
+        const warnsText = Array.isArray(res.warnings) && res.warnings.length > 0
+          ? ` · Avisos: ${res.warnings.join(' ')}`
+          : '';
+        setDeepDiveFeedback({
+          type: 'success',
+          message: `Ficha reparada y sincronizada con Yahoo Finance${changesList}.${warnsText}`
+        });
+        onSaved?.();
+      } else {
+        setDeepDiveFeedback({
+          type: 'error',
+          message: res?.error || 'No se pudo reparar la ficha del activo.'
+        });
+      }
+    } catch (err) {
+      setDeepDiveFeedback({
+        type: 'error',
+        message: err.message || 'Error de conexión al reparar la ficha.'
+      });
+    } finally {
+      setRepairLoading(false);
+    }
+  };
+
+  const handleSaveCedearRatio = async () => {
+    if (!primaryListing?.ticker) return;
+    if (!cedearUnderlyingInput.trim() || !(Number(cedearRatioNumInput) > 0)) {
+      setDeepDiveFeedback({ type: 'error', message: 'Completá ticker subyacente y ratio CEDEAR entero positivo.' });
+      return;
+    }
+    setSavingCedearRatio(true);
+    setDeepDiveFeedback(null);
+    try {
+      const res = await upsertCedearRatio(primaryListing.ticker, {
+        underlying_ticker: cedearUnderlyingInput.trim().toUpperCase(),
+        ratio_cedear: Number(cedearRatioNumInput),
+        ratio_underlying: Number(cedearRatioDenInput) > 0 ? Number(cedearRatioDenInput) : 1
+      });
+      if (res?.success) {
+        const refreshed = await fetchCarteraAsset(assetData.id);
+        if (refreshed?.success && refreshed.data) {
+          setAssetData(refreshed.data);
+        }
+        setDeepDiveFeedback({ type: 'success', message: `Ratio CEDEAR guardado (${res.data.ratio_cedear}:${res.data.ratio_underlying} vs ${res.data.underlying_ticker}).` });
+        onSaved?.();
+      } else {
+        setDeepDiveFeedback({ type: 'error', message: res?.error || 'No se pudo guardar el ratio CEDEAR.' });
+      }
+    } catch (err) {
+      setDeepDiveFeedback({ type: 'error', message: err.message || 'Error de conexión.' });
+    } finally {
+      setSavingCedearRatio(false);
+    }
+  };
 
   const handleDeepDive = async () => {
     setDeepDiveLoading(true);
@@ -566,20 +655,37 @@ export default function AssetModal({ asset, categories = [], onClose, onSaved })
             onChange={setActiveTab}
           />
 
-          <button
-            type="button"
-            onClick={handleDeepDive}
-            disabled={deepDiveLoading}
-            className={`${secondaryButtonClass} text-xs font-medium text-sky-300 hover:text-sky-200 hover:border-sky-500/40`}
-            title="Obtener resumen cualitativo de Yahoo Finance y encolar balances contables"
-          >
-            {deepDiveLoading ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5 inline" />
-            ) : (
-              <Layers className="w-3.5 h-3.5 mr-1.5 inline text-sky-400" />
-            )}
-            Investigación exhaustiva
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={handleRepairMetadata}
+              disabled={repairLoading || deepDiveLoading}
+              className={`${secondaryButtonClass} text-xs font-medium text-emerald-300 hover:text-emerald-200 hover:border-emerald-500/40`}
+              title="Re-sincronizar bolsa, símbolo proveedor, sector, país, pesos ETF y cotización con Yahoo Finance"
+            >
+              {repairLoading ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5 inline" />
+              ) : (
+                <RotateCcw className="w-3.5 h-3.5 mr-1.5 inline text-emerald-400" />
+              )}
+              Reparar ficha
+            </button>
+
+            <button
+              type="button"
+              onClick={handleDeepDive}
+              disabled={deepDiveLoading || repairLoading}
+              className={`${secondaryButtonClass} text-xs font-medium text-sky-300 hover:text-sky-200 hover:border-sky-500/40`}
+              title="Obtener resumen cualitativo de Yahoo Finance y encolar balances contables"
+            >
+              {deepDiveLoading ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin mr-1.5 inline" />
+              ) : (
+                <Layers className="w-3.5 h-3.5 mr-1.5 inline text-sky-400" />
+              )}
+              Investigación exhaustiva
+            </button>
+          </div>
         </div>
 
         {/* Feedback de Deep Dive */}
@@ -722,6 +828,81 @@ export default function AssetModal({ asset, categories = [], onClose, onSaved })
             />
           </Field>
 
+          {assetClass === 'cedear' && (
+            <div className="sm:col-span-2 rounded-xl border border-slate-800 bg-slate-900/60 p-3 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <span className="text-xs font-semibold text-slate-200">
+                    Ratio CEDEAR y subyacente USD
+                  </span>
+                  <p className="text-[11px] text-slate-400">
+                    Permite heredar fundamentales y valuación DCF desde el subyacente en USD.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleSaveCedearRatio}
+                  disabled={savingCedearRatio}
+                  className={`${secondaryButtonClass} text-xs`}
+                >
+                  {savingCedearRatio ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
+                  Guardar ratio
+                </button>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <Field label="Ticker subyacente">
+                  <input
+                    type="text"
+                    value={cedearUnderlyingInput}
+                    onChange={(e) => setCedearUnderlyingInput(e.target.value.toUpperCase())}
+                    className={`${inputClass} font-mono`}
+                    placeholder="AAPL"
+                  />
+                </Field>
+                <Field label="Ratio CEDEARs">
+                  <input
+                    type="number"
+                    min="1"
+                    step="1"
+                    value={cedearRatioNumInput}
+                    onChange={(e) => setCedearRatioNumInput(e.target.value)}
+                    className={`${inputClass} font-mono`}
+                    placeholder="10"
+                  />
+                </Field>
+                <Field label="Subyacente">
+                  <input
+                    type="number"
+                    min="1"
+                    step="1"
+                    value={cedearRatioDenInput}
+                    onChange={(e) => setCedearRatioDenInput(e.target.value)}
+                    className={`${inputClass} font-mono`}
+                    placeholder="1"
+                  />
+                </Field>
+              </div>
+              {assetData.fundamentals?.cedear_valuation && (
+                <div className="text-[11px] text-emerald-300 bg-emerald-950/40 border border-emerald-800/40 rounded-lg px-2.5 py-1.5 flex flex-wrap items-center gap-3">
+                  <span>
+                    Fair Value {assetData.fundamentals.cedear_valuation.underlying_ticker}:{' '}
+                    <strong className="font-mono">
+                      {formatMoney(assetData.fundamentals.cedear_valuation.underlying_fair_value_usd, 'USD')}
+                    </strong>
+                  </span>
+                  {assetData.fundamentals.cedear_valuation.cedear_fair_value_ars != null && (
+                    <span>
+                      Equivalente CEDEAR:{' '}
+                      <strong className="font-mono">
+                        {formatMoney(assetData.fundamentals.cedear_valuation.cedear_fair_value_ars, 'ARS')}
+                      </strong>
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
           {assetClass === 'etf' && (
             <div className="sm:col-span-2 rounded-xl border border-slate-800 bg-slate-900/60 p-3 space-y-2">
               <div className="flex items-center justify-between gap-2">
@@ -753,7 +934,7 @@ export default function AssetModal({ asset, categories = [], onClose, onSaved })
                             prev.map((r, i) => (i === idx ? { ...r, sector: e.target.value } : r))
                           )
                         }
-                        className={`${inputClass} text-xs py-1.5 flex-1`}
+                        className={`${inputClass} text-xs py-1.5 flex-1 min-w-0`}
                         placeholder="Ej. Technology, Financials..."
                         maxLength={80}
                       />
@@ -766,7 +947,7 @@ export default function AssetModal({ asset, categories = [], onClose, onSaved })
                             prev.map((r, i) => (i === idx ? { ...r, pct: e.target.value } : r))
                           )
                         }
-                        className={`${inputClass} text-xs py-1.5 w-20 text-right font-mono`}
+                        className={`${inputClass} text-xs py-1.5 !w-24 shrink-0 text-right font-mono`}
                         placeholder="25"
                       />
                       <span className="text-xs text-slate-500">%</span>

@@ -1,9 +1,14 @@
 // Pure helpers for the Cartera catalog (no db, no network).
 
-export const CARTERA_CURRENCIES = ['USD', 'ARS', 'USDT'];
+export const LEDGER_TRADE_CURRENCIES = ['USD', 'ARS', 'USDT'];
+export const CARTERA_CURRENCIES = ['USD', 'ARS', 'USDT', 'EUR', 'GBP', 'CHF', 'CAD', 'BRL', 'JPY', 'HKD'];
 export const ASSET_CLASSES = ['stock', 'etf', 'crypto', 'cedear', 'bond', 'fund', 'other'];
 export const CALLS = ['BUY', 'HOLD', 'HOLD_ROTATE', 'SELL'];
 export const US_EXCHANGES = ['US', 'NASDAQ', 'NYSE', 'AMEX', 'NYSE ARCA', 'BATS'];
+
+export function isTradeableCurrency(currency) {
+  return typeof currency === 'string' && LEDGER_TRADE_CURRENCIES.includes(currency.trim().toUpperCase());
+}
 
 const TICKER_REGEX = /^[A-Z0-9][A-Z0-9.\-]{0,19}$/;
 const ISIN_REGEX = /^[A-Z]{2}[A-Z0-9]{9}[0-9]$/;
@@ -105,4 +110,44 @@ export const normalizeExchangeCode = normalizeExchangeName;
 
 export function isUsExchange(exchange) {
   return typeof exchange === 'string' && US_EXCHANGES.includes(exchange.trim().toUpperCase());
+}
+
+const IBKR_EXCHANGE_NORMALIZATION_MAP = {
+  NMS: 'NASDAQ',
+  NASDAQ: 'NASDAQ',
+  ISLAND: 'NASDAQ',
+  NYSE: 'NYSE',
+  NYQ: 'NYSE',
+  ARCA: 'NYSE ARCA',
+  'NYSE ARCA': 'NYSE ARCA',
+  AMEX: 'AMEX',
+  BATS: 'BATS',
+  LSEETF: 'LSE',
+  LSE: 'LSE',
+  LON: 'LSE',
+  IBIS: 'XETRA',
+  IBIS2: 'XETRA',
+  XETRA: 'XETRA',
+  AEB: 'AMS',
+  AMS: 'AMS',
+  SBF: 'EPA',
+  EPA: 'EPA',
+  EBS: 'SIX',
+  SWX: 'SIX',
+  SIX: 'SIX',
+  BVME: 'MIL',
+  MIL: 'MIL',
+  BM: 'BME',
+  BME: 'BME',
+  TSX: 'TSX',
+  TSE: 'TSX',
+  BCBA: 'BCBA',
+  BYMA: 'BCBA'
+};
+
+export function normalizeIbkrExchange(rawExchange) {
+  if (typeof rawExchange !== 'string') return null;
+  const upper = rawExchange.trim().toUpperCase();
+  if (!upper) return null;
+  return IBKR_EXCHANGE_NORMALIZATION_MAP[upper] || upper;
 }

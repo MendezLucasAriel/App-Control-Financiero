@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Loader2 } from 'lucide-react';
+import { Loader2, Layers, Check, Info } from 'lucide-react';
 import {
   ModalShell,
   Field,
@@ -13,12 +13,16 @@ import {
   CARTERA_CURRENCIES,
   ASSET_CLASSES,
   COMMON_EXCHANGES,
-  assetClassLabel
+  assetClassLabel,
+  isTradeableCurrency
 } from '../labels';
+import { formatMoney } from '../../../utils/format';
 import {
   searchCarteraSymbols,
+  searchCarteraSymbolsAi,
   createCarteraAsset,
-  fetchAccounts
+  fetchAccounts,
+  fetchCedearRatios
 } from '../../../services/api';
 
 const selectClass = inputClass;
@@ -42,8 +46,9 @@ function getExchangeBadgeClass(ex) {
 export default function AssetSearchModal({ isOpen = true, categories = [], onClose, onSaved, initialQuery = '' }) {
   const [step, setStep] = useState(1);
 
-  // Cuentas broker/exchange y plataforma preferida
+  // Cuentas broker/exchange, plataforma preferida y ratios CEDEAR
   const [brokerAccounts, setBrokerAccounts] = useState([]);
+  const [cedearRatiosMap, setCedearRatiosMap] = useState({});
   const [defaultAccountId, setDefaultAccountId] = useState('');
 
   useEffect(() => {
@@ -54,7 +59,19 @@ export default function AssetSearchModal({ isOpen = true, categories = [], onClo
           setBrokerAccounts(res.data.filter((a) => a.is_active && (a.type === 'broker' || a.type === 'exchange')));
         }
       })
-      .catch(() => {});
+      .catch(() => { });
+
+    fetchCedearRatios()
+      .then((res) => {
+        if (res?.success && Array.isArray(res.data)) {
+          const map = {};
+          for (const r of res.data) {
+            map[String(r.ticker).toUpperCase()] = r;
+          }
+          setCedearRatiosMap(map);
+        }
+      })
+      .catch(() => { });
   }, [isOpen]);
 
   const handleClose = () => {
@@ -62,9 +79,10 @@ export default function AssetSearchModal({ isOpen = true, categories = [], onClo
     onClose?.();
   };
 
-  // Paso 1: Búsqueda
+  // Paso 1: Búsqueda en 2 velocidades (Yahoo determinista + IA verificada)
   const [query, setQuery] = useState(initialQuery || '');
   const [searching, setSearching] = useState(false);
+  const [aiSearching, setAiSearching] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
   const [results, setResults] = useState([]);
   const [searchWarnings, setSearchWarnings] = useState([]);
@@ -74,7 +92,7 @@ export default function AssetSearchModal({ isOpen = true, categories = [], onClo
   const [isManual, setIsManual] = useState(false);
   const [providerSymbol, setProviderSymbol] = useState(null);
   const [ticker, setTicker] = useState('');
-  const [exchange, setExchange] = useState('US');
+  const [exchange, setExchange] = useState('NASDAQ');
   const [isCustomExchange, setIsCustomExchange] = useState(false);
   const [currency, setCurrency] = useState('USD');
   const [name, setName] = useState('');
@@ -82,6 +100,12 @@ export default function AssetSearchModal({ isOpen = true, categories = [], onClo
   const [categoryId, setCategoryId] = useState('');
   const [isin, setIsin] = useState('');
   const [notes, setNotes] = useState('');
+  const [matchingAsset, setMatchingAsset] = useState(null);
+  const [attachToExisting, setAttachToExisting] = useState(false);
+  const [selectedPrice, setSelectedPrice] = useState(null);
+  const [cedearUnderlying, setCedearUnderlying] = useState('');
+  const [cedearRatioNum, setCedearRatioNum] = useState('');
+  const [cedearRatioDen, setCedearRatioDen] = useState('1');
 
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState(null);
@@ -113,6 +137,32 @@ export default function AssetSearchModal({ isOpen = true, categories = [], onClo
     }
   };
 
+  const handleAiSearch = async () => {
+    const q = query.trim();
+    if (!q) return;
+
+    setAiSearching(true);
+    setSearchError(null);
+    setSearchWarnings([]);
+    try {
+      const res = await searchCarteraSymbolsAi(q);
+      setHasSearched(true);
+      if (res.success) {
+        setResults(res.data || []);
+        if (res.warnings && res.warnings.length > 0) {
+          setSearchWarnings(res.warnings);
+        }
+      } else {
+        setSearchError(res.error || 'Error al desambiguar con IA.');
+      }
+    } catch (err) {
+      setHasSearched(true);
+      setSearchError(err.message || 'Error de conexión.');
+    } finally {
+      setAiSearching(false);
+    }
+  };
+
   useEffect(() => {
     if (!isOpen) return;
     const trimmed = (initialQuery || '').trim();
@@ -122,29 +172,52 @@ export default function AssetSearchModal({ isOpen = true, categories = [], onClo
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, initialQuery]);
 
-  const handleSelectSymbol = (item) => {
+  const prefillCedearFields = (cleanTkr) => {
+    const known = cedearRatiosMap[(cleanTkr || '').toUpperCase()];
+    if (known) {
+      setCedearUnderlying(known.underlying_ticker || cleanTkr);
+      setCedearRatioNum(String(known.ratio_cedear || ''));
+      setCedearRatioDen(String(known.ratio_underlying || 1));
+    } else {
+      setCedearUnderlying(cleanTkr || '');
+      setCedearRatioNum('');
+      setCedearRatioDen('1');
+    }
+  };
+
+  const handleSelectSymbol = (item, linkExisting = false) => {
+    const cleanTkr = (item.ticker || item.clean_ticker || item.display_symbol || item.symbol || '').toUpperCase();
+    const detectedCur = (item.currency || 'USD').toUpperCase();
+    const resolvedCur = CARTERA_CURRENCIES.includes(detectedCur) ? detectedCur : 'USD';
+    const nextClass = item.asset_class || item.suggested_asset_class || 'stock';
+
     setIsManual(false);
     setIsCustomExchange(false);
-    setTicker((item.clean_ticker || item.display_symbol || item.symbol || '').toUpperCase());
+    setTicker(cleanTkr);
     setProviderSymbol(item.provider_symbol || item.symbol || null);
-    setExchange((item.detected_exchange || 'US').toUpperCase());
-    setCurrency('USD');
-    setName(item.description || item.clean_ticker || item.symbol || '');
-    setAssetClass(item.suggested_asset_class || 'stock');
+    setExchange((item.exchange || item.detected_exchange || 'NASDAQ').toUpperCase());
+    setCurrency(resolvedCur);
+    setName(item.name || item.description || cleanTkr || item.symbol || '');
+    setAssetClass(nextClass);
     setCategoryId('');
-    setIsin(item.detected_isin || (isIsinFormat(query) ? query.trim().toUpperCase() : ''));
+    setIsin(item.isin || item.detected_isin || (isIsinFormat(query) ? query.trim().toUpperCase() : ''));
     setNotes('');
     setDefaultAccountId('');
+    setMatchingAsset(item.matching_existing_asset || null);
+    setAttachToExisting(Boolean(linkExisting && item.matching_existing_asset));
+    setSelectedPrice(item.price != null && Number.isFinite(Number(item.price)) && Number(item.price) > 0 ? Number(item.price) : null);
+    prefillCedearFields(cleanTkr);
     setFormError(null);
     setStep(2);
   };
 
   const handleManualEntry = () => {
+    const cleanTkr = isIsinFormat(query) ? '' : query.trim().toUpperCase();
     setIsManual(true);
     setIsCustomExchange(false);
     setProviderSymbol(null);
-    setTicker(isIsinFormat(query) ? '' : query.trim().toUpperCase());
-    setExchange('US');
+    setTicker(cleanTkr);
+    setExchange('NASDAQ');
     setCurrency('USD');
     setName('');
     setAssetClass('stock');
@@ -152,6 +225,10 @@ export default function AssetSearchModal({ isOpen = true, categories = [], onClo
     setIsin(isIsinFormat(query) ? query.trim().toUpperCase() : '');
     setNotes('');
     setDefaultAccountId('');
+    setMatchingAsset(null);
+    setAttachToExisting(false);
+    setSelectedPrice(null);
+    prefillCedearFields(cleanTkr);
     setFormError(null);
     setStep(2);
   };
@@ -195,6 +272,15 @@ export default function AssetSearchModal({ isOpen = true, categories = [], onClo
         currency,
         provider_symbol: finalProviderSymbol,
         default_account_id: defaultAccId,
+        initial_price: !isManual && selectedPrice ? selectedPrice : undefined,
+        attach_to_asset_id: attachToExisting && matchingAsset ? matchingAsset.id : null,
+        cedear_ratio: assetClass === 'cedear' && cedearUnderlying.trim() && Number(cedearRatioNum) > 0
+          ? {
+            underlying_ticker: cedearUnderlying.trim().toUpperCase(),
+            ratio_cedear: Number(cedearRatioNum),
+            ratio_underlying: Number(cedearRatioDen) > 0 ? Number(cedearRatioDen) : 1
+          }
+          : undefined,
         initial_listing: {
           ticker: finalTicker,
           exchange: finalExchange,
@@ -248,10 +334,10 @@ export default function AssetSearchModal({ isOpen = true, categories = [], onClo
       {step === 1 ? (
         <div className="space-y-4">
           <p className="text-xs text-slate-400">
-            Buscá un activo en los mercados globales por ticker, nombre de empresa o código ISIN.
+            Buscá por ticker, nombre o ISIN en Yahoo Finance, o usá <span className="text-sky-300 font-medium">Desambiguar con IA</span> para consultas conceptuales o simples (ej. «ETF S&amp;P 500 acumulativo Irlanda USD» o «cocacola»).
           </p>
 
-          <div className="flex gap-2">
+          <div className="flex flex-wrap sm:flex-nowrap gap-2">
             <input
               type="text"
               value={query}
@@ -262,44 +348,57 @@ export default function AssetSearchModal({ isOpen = true, categories = [], onClo
                   handleSearch();
                 }
               }}
-              placeholder="Buscar por ticker, nombre o ISIN (ej: AAPL, MercadoLibre, US0378331005)..."
-              className={`${inputClass} flex-1`}
+              placeholder="Ej: VWRA, AAPL, TSMC, ETF S&P 500 acumulativo Irlanda USD..."
+              className={`${inputClass} flex-1 min-w-[200px]`}
               autoFocus
             />
             <button
               type="button"
-              onClick={handleSearch}
-              disabled={searching || !query.trim()}
+              onClick={() => handleSearch()}
+              disabled={searching || aiSearching || !query.trim()}
               className={primaryButtonClass}
             >
               {searching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
               Buscar
+            </button>
+            <button
+              type="button"
+              onClick={handleAiSearch}
+              disabled={searching || aiSearching || !query.trim()}
+              className={`${secondaryButtonClass} text-sky-300 border-sky-500/40 hover:border-sky-400/60`}
+              title="Desambiguar con IA (solo envía el texto buscado y verifica cada ticker en Yahoo Finance)"
+            >
+              {aiSearching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Layers className="w-3.5 h-3.5 text-sky-400" />}
+              Desambiguar con IA
             </button>
           </div>
 
           {searchError && <ErrorBox message={searchError} />}
           {searchWarnings.length > 0 && <WarningBox items={searchWarnings} />}
 
-          {searching && (
-            <div className="flex items-center justify-center py-8">
-              <Loader2 className="w-6 h-6 text-emerald-500 animate-spin" />
+          {(searching || aiSearching) && (
+            <div className="flex items-center justify-center gap-2 py-8 text-xs text-slate-400">
+              <Loader2 className="w-5 h-5 text-emerald-500 animate-spin" />
+              <span>{aiSearching ? 'Desambiguando con IA y verificando cotizaciones en Yahoo...' : 'Buscando en Yahoo Finance...'}</span>
             </div>
           )}
 
-          {!searching && hasSearched && results.length === 0 && (
+          {!searching && !aiSearching && hasSearched && results.length === 0 && (
             <div className="text-center py-6 text-xs text-slate-400 bg-slate-800/30 rounded-xl border border-slate-800">
               No se encontraron resultados para «{query}».
             </div>
           )}
 
-          {!searching && results.length > 0 && (
-            <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+          {!searching && !aiSearching && results.length > 0 && (
+            <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
               {results.map((r, idx) => {
-                const cleanTicker = r.clean_ticker || r.display_symbol || r.symbol;
+                const cleanTicker = r.ticker || r.clean_ticker || r.display_symbol || r.symbol;
                 const showProviderSymbol = r.symbol && cleanTicker && r.symbol !== cleanTicker;
-                const detectedEx = r.detected_exchange || 'US';
-                const classLabel = r.suggested_asset_class
-                  ? assetClassLabel(r.suggested_asset_class)
+                const detectedEx = r.exchange || r.detected_exchange || 'US';
+                const itemCur = (r.currency || 'USD').toUpperCase();
+                const tradeable = r.is_tradeable_currency !== undefined ? r.is_tradeable_currency : isTradeableCurrency(itemCur);
+                const classLabel = r.asset_class || r.suggested_asset_class
+                  ? assetClassLabel(r.asset_class || r.suggested_asset_class)
                   : (r.type || null);
 
                 return (
@@ -308,40 +407,85 @@ export default function AssetSearchModal({ isOpen = true, categories = [], onClo
                     className="flex items-center justify-between p-3 bg-slate-800/50 hover:bg-slate-800 rounded-xl border border-slate-700/50 transition gap-3"
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2 flex-wrap">
+                      <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="font-bold text-white text-sm font-mono">
                           {cleanTicker}
                         </span>
                         <span
-                          className={`text-xs px-2 py-0.5 rounded font-mono font-medium ${getExchangeBadgeClass(detectedEx)}`}
+                          className={`text-[11px] px-1.5 py-0.5 rounded font-mono font-medium ${getExchangeBadgeClass(detectedEx)}`}
                         >
                           {detectedEx}
+                        </span>
+                        <span
+                          className={`text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded border ${tradeable
+                            ? 'bg-emerald-950/60 text-emerald-300 border-emerald-800/60'
+                            : 'bg-amber-950/60 text-amber-300 border-amber-800/60'
+                            }`}
+                        >
+                          {itemCur} · {tradeable ? 'Operable' : 'Solo seguimiento / Backtest'}
                         </span>
                         {classLabel && (
                           <span className="text-[10px] font-semibold bg-slate-700 text-slate-300 px-1.5 py-0.5 rounded border border-slate-600/50">
                             {classLabel}
                           </span>
                         )}
-                        {showProviderSymbol && (
-                          <span className="text-xs text-slate-500">
-                            (Símbolo proveedor: {r.symbol})
+                        {r.source === 'ai_verified' && (
+                          <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold bg-sky-950/70 text-sky-300 px-1.5 py-0.5 rounded border border-sky-700/60">
+                            <Check className="w-2.5 h-2.5" />
+                            IA verificada
+                          </span>
+                        )}
+                        {r.price != null && (
+                          <span className="text-xs font-mono text-slate-200 ml-auto">
+                            {formatMoney(r.price, itemCur)}
                           </span>
                         )}
                       </div>
                       <p className="text-xs text-slate-300 truncate mt-0.5">
-                        {r.description || 'Sin descripción'}
+                        {r.name || r.description || 'Sin descripción'}
+                        {showProviderSymbol && (
+                          <span className="text-slate-500 ml-1.5 font-mono text-[11px]">({r.symbol})</span>
+                        )}
                       </p>
+                      {r.ai_rationale && (
+                        <p className="text-[11px] text-sky-300/90 mt-0.5 flex items-start gap-1">
+                          <Info className="w-3 h-3 shrink-0 mt-0.5 text-sky-400" />
+                          <span>{r.ai_rationale}</span>
+                        </p>
+                      )}
+                      {r.matching_existing_asset && !r.registered_asset_id && (
+                        <p className="text-[11px] text-emerald-300/90 mt-0.5">
+                          Ya tenés «{r.matching_existing_asset.name}» en otra bolsa: podés vincularlo como otra cotización.
+                        </p>
+                      )}
                     </div>
 
-                    <div>
+                    <div className="flex flex-col gap-1 shrink-0">
                       {r.registered_asset_id ? (
                         <span className="text-xs text-slate-500 font-medium px-2.5 py-1 bg-slate-800 rounded-lg border border-slate-700/40 select-none">
                           Ya en catálogo
                         </span>
+                      ) : r.matching_existing_asset ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleSelectSymbol(r, true)}
+                            className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 border border-emerald-500/40 transition"
+                          >
+                            Vincular plaza
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleSelectSymbol(r, false)}
+                            className="text-[11px] text-slate-400 hover:text-white underline"
+                          >
+                            Crear aparte
+                          </button>
+                        </>
                       ) : (
                         <button
                           type="button"
-                          onClick={() => handleSelectSymbol(r)}
+                          onClick={() => handleSelectSymbol(r, false)}
                           className={secondaryButtonClass}
                         >
                           Elegir
@@ -370,6 +514,26 @@ export default function AssetSearchModal({ isOpen = true, categories = [], onClo
       ) : (
         <form onSubmit={handleSubmit} className="space-y-4">
           {formError && <ErrorBox message={formError} />}
+
+          {matchingAsset && (
+            <label className="flex items-start gap-2.5 p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={attachToExisting}
+                onChange={(e) => setAttachToExisting(e.target.checked)}
+                className="mt-0.5 rounded border-emerald-500/50 bg-slate-900 text-emerald-500"
+              />
+              <span>
+                Vincular como otra cotización de <strong>«{matchingAsset.name}»</strong> (agrupa ambos mercados bajo el mismo activo).
+              </span>
+            </label>
+          )}
+
+          {!isTradeableCurrency(currency) && (
+            <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200">
+              Esta plaza cotiza en <strong>{currency}</strong>: quedará disponible para seguimiento, watchlist y análisis (las operaciones en cuentas operan en USD, ARS o USDT).
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <Field label="Ticker" hint={isManual ? 'Símbolo del activo' : 'Ticker limpio'}>
@@ -513,6 +677,48 @@ export default function AssetSearchModal({ isOpen = true, categories = [], onClo
                 <p className="text-[11px] text-slate-400 mt-1">
                   Identificador utilizado por el proveedor de datos para cotizar en tiempo real.
                 </p>
+              </div>
+            )}
+
+            {assetClass === 'cedear' && (
+              <div className="sm:col-span-2 p-3 bg-slate-800/40 rounded-xl border border-slate-700/50 space-y-2.5">
+                <div className="text-xs font-semibold text-slate-200">
+                  Paridad y Fundamentales de CEDEAR (opcional)
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <Field label="Ticker subyacente (USD)">
+                    <input
+                      type="text"
+                      value={cedearUnderlying}
+                      onChange={(e) => setCedearUnderlying(e.target.value.toUpperCase())}
+                      className={`${inputClass} font-mono`}
+                      placeholder="Ej: AAPL"
+                      maxLength={20}
+                    />
+                  </Field>
+                  <Field label="Ratio CEDEARs">
+                    <input
+                      type="number"
+                      min="1"
+                      step="1"
+                      value={cedearRatioNum}
+                      onChange={(e) => setCedearRatioNum(e.target.value)}
+                      className={`${inputClass} font-mono`}
+                      placeholder="Ej: 10"
+                    />
+                  </Field>
+                  <Field label="Por acciones subyacentes">
+                    <input
+                      type="number"
+                      min="1"
+                      step="1"
+                      value={cedearRatioDen}
+                      onChange={(e) => setCedearRatioDen(e.target.value)}
+                      className={`${inputClass} font-mono`}
+                      placeholder="1"
+                    />
+                  </Field>
+                </div>
               </div>
             )}
 

@@ -565,4 +565,87 @@ describe('carteraImport HTTP Integration Tests', () => {
     assert.equal(createdTrade.quantity, '15');
     assert.equal(createdTrade.price, 250);
   });
+
+  it('T10: autoRegisterAssetFromIbkr normalizes IBKR exchanges (LSEETF -> LSE, IBIS -> XETRA) and precomputes provider_symbol', async () => {
+    const csv = makeIbkrCsv([
+      {
+        account: 'U9999991',
+        symbol: 'ZZUCITS',
+        tradeDate: '20261018',
+        dateTime: '20261018;110000',
+        buySell: 'BUY',
+        quantity: '5',
+        price: '120.00',
+        commission: '-1.50',
+        currency: 'USD',
+        assetClass: 'STK',
+        description: 'Synthetic UCITS ETF',
+        conid: '999010',
+        isin: 'IE0099901000',
+        exchange: 'LSEETF',
+        execId: 'EXEC_T10_UCITS_1'
+      }
+    ]);
+
+    const resConfirm = await fetch(`${baseUrl}/ibkr/confirm`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        csv_text: csv,
+        file_name: 'test_ucits_norm.csv',
+        account_map: { U9999991: testAccountId }
+      })
+    });
+    assert.equal(resConfirm.status, 201);
+    const bodyConfirm = await resConfirm.json();
+    const dataConfirm = extractData(bodyConfirm);
+    createdBatchIds.push(dataConfirm.batch_id);
+
+    const listing = db.prepare('SELECT exchange, provider_symbol FROM cartera_listings WHERE ticker = ?').get('ZZUCITS');
+    assert.ok(listing);
+    assert.equal(listing.exchange, 'LSE');
+    assert.equal(listing.provider_symbol, 'ZZUCITS.L');
+  });
+
+  it('T11: POST /ibkr/confirm respects user-confirmed asset_overrides and reports assets_created', async () => {
+    const csv = makeIbkrCsv([
+      {
+        account: 'U9999991',
+        symbol: 'ZZOVRD',
+        tradeDate: '20261019',
+        dateTime: '20261019;120000',
+        buySell: 'BUY',
+        quantity: '2',
+        price: '90.00',
+        commission: '-1.00',
+        currency: 'USD',
+        assetClass: 'STK',
+        description: 'SYNTHETIC OVERRIDE CORP',
+        conid: '999011',
+        isin: 'US9990111000',
+        exchange: 'NASDAQ',
+        execId: 'EXEC_T11_OVRD_1'
+      }
+    ]);
+
+    const resConfirm = await fetch(`${baseUrl}/ibkr/confirm`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        csv_text: csv,
+        file_name: 'test_overrides.csv',
+        account_map: { U9999991: testAccountId },
+        asset_overrides: { ZZOVRD: 'etf' }
+      })
+    });
+    assert.equal(resConfirm.status, 201);
+    const bodyConfirm = await resConfirm.json();
+    const dataConfirm = extractData(bodyConfirm);
+    createdBatchIds.push(dataConfirm.batch_id);
+    assert.equal(dataConfirm.assets_created, 1);
+
+    const createdAsset = db.prepare('SELECT asset_class FROM cartera_assets WHERE isin = ?').get('US9990111000');
+    assert.ok(createdAsset);
+    assert.equal(createdAsset.asset_class, 'etf');
+  });
 });

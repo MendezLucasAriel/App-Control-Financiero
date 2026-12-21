@@ -8,17 +8,22 @@ import yahooFinance, {
   getYahooQuote,
   getYahooEtfProfile,
   getYahooAssetProfile,
+  getYahooFundamentals,
   getHistoricalCloses,
   resolveYahooSymbol,
   getYahooCandidateSymbols,
   isUcitsEuropeanEtf,
   isLondonPenceCurrency,
   searchYahooSymbolByIsin,
-  resolveYahooQuoteForListing
+  resolveYahooQuoteForListing,
+  searchYahooInstruments,
+  normalizeYahooSectorWeights,
+  getYahooFxRate,
+  mapYahooExchange
 } from './yahooFinance.js';
 import { calculateCedearParity, getCedearRatio } from '../cedearValuation.js';
 import { enqueueStatements, enqueueDeepDive, DEEP_DIVE_ENDPOINTS, getQueueStatus, processQueue, getStartOfEasternDay } from '../carteraQueue.js';
-import { getMarketDb } from '../../marketDb.js';
+import { getMarketDb, upsertMarketPriceHistory, getMarketPriceHistory } from '../../marketDb.js';
 import { db } from '../../db.js';
 
 function getTestMarketDb() {
@@ -635,6 +640,198 @@ test('processQueue with statements endpoints processes statements and updates qu
     db.prepare('DELETE FROM cartera_fundamentals WHERE asset_id = ?').run(assetId);
     db.prepare('DELETE FROM cartera_listings WHERE asset_id = ?').run(assetId);
     db.prepare('DELETE FROM cartera_assets WHERE id = ?').run(assetId);
+  }
+});
+
+/* -------------------------------------------------------------------------- */
+/*                     Plan 01 B1: Yahoo Search, ETF, FX, adj_close           */
+/* -------------------------------------------------------------------------- */
+
+test('market_price_history persists and returns adj_close with fallback to close', () => {
+  const mdb = getTestMarketDb();
+  mdb.prepare("DELETE FROM market_price_history WHERE symbol = 'ADJ_TEST'").run();
+  try {
+    const count = upsertMarketPriceHistory('ADJ_TEST', [
+      { date: '2026-01-02', close: 100, adj_close: 95.5, currency: 'USD' },
+      { date: '2026-01-03', close: 102, currency: 'USD' }
+    ]);
+    assert.equal(count, 2);
+    const map = getMarketPriceHistory(['ADJ_TEST']);
+    const rows = map.get('ADJ_TEST');
+    assert.equal(rows.length, 2);
+    assert.equal(rows[0].close, 100);
+    assert.equal(rows[0].adj_close, 95.5);
+    assert.equal(rows[1].close, 102);
+    assert.equal(rows[1].adj_close, 102);
+  } finally {
+    mdb.prepare("DELETE FROM market_price_history WHERE symbol = 'ADJ_TEST'").run();
+  }
+});
+
+test('getHistoricalCloses extracts adj_close with GBp guard and fallback', async () => {
+  const origChart = yahooFinance.chart;
+  try {
+    yahooFinance.chart = async () => ({
+      meta: { symbol: 'TEST.L', currency: 'GBp' },
+      quotes: [
+        { date: '2026-01-02T00:00:00Z', close: 10000, adjclose: 9850 },
+        { date: '2026-01-03T00:00:00Z', close: 10200 }
+      ]
+    });
+    const res = await getHistoricalCloses('TEST.L', '2026-01-01', '2026-01-05');
+    assert.equal(res.currency, 'GBP');
+    assert.equal(res.points.length, 2);
+    assert.equal(res.points[0].close, 100);
+    assert.equal(res.points[0].adj_close, 98.5);
+    assert.equal(res.points[1].close, 102);
+    assert.equal(res.points[1].adj_close, 102);
+  } finally {
+    yahooFinance.chart = origChart;
+  }
+});
+
+test('searchYahooInstruments maps exchanges, real quote currencies, GBp guard, and tradeable flag', async () => {
+  const origSearch = yahooFinance.search;
+  try {
+    yahooFinance.search = async () => ({
+      quotes: [
+        { symbol: 'VWRA.L', shortname: 'Vanguard FTSE All-World USD', exchange: 'LSE', quoteType: 'ETF' },
+        { symbol: 'VWCE.DE', shortname: 'Vanguard FTSE All-World EUR', exchange: 'GER', quoteType: 'ETF' },
+        { symbol: 'AAPL.BA', shortname: 'Apple Inc CEDEAR', exchange: 'BUE', quoteType: 'EQUITY' },
+        { symbol: 'VWRP.L', shortname: 'Vanguard FTSE All-World GBP', exchange: 'LSE', quoteType: 'ETF' }
+      ]
+    });
+
+    const mockQuotes = {
+      'VWRA.L': { price: 135.2, currency: 'USD', exchange: 'LSE', long_name: 'Vanguard FTSE All-World UCITS ETF USD' },
+      'VWCE.DE': { price: 124.5, currency: 'EUR', exchange: 'GER', long_name: 'Vanguard FTSE All-World UCITS ETF EUR' },
+      'AAPL.BA': { price: 24500, currency: 'ARS', exchange: 'BUE', long_name: 'Apple Inc CEDEAR' },
+      'VWRP.L': { price: 106.4, currency: 'GBP', exchange: 'LSE', long_name: 'Vanguard FTSE All-World UCITS ETF GBP' }
+    };
+
+    const items = await searchYahooInstruments('VWRA', {
+      quoteFn: async (sym) => mockQuotes[sym] || null
+    });
+
+    assert.equal(items.length, 4);
+    assert.equal(items[0].ticker, 'VWRA');
+    assert.equal(items[0].exchange, 'LSE');
+    assert.equal(items[0].currency, 'USD');
+    assert.equal(items[0].is_tradeable_currency, true);
+    assert.equal(items[0].asset_class, 'etf');
+    assert.equal(items[0].price, 135.2);
+
+    assert.equal(items[1].exchange, 'XETRA');
+    assert.equal(items[1].currency, 'EUR');
+    assert.equal(items[1].is_tradeable_currency, false);
+
+    assert.equal(items[2].ticker, 'AAPL');
+    assert.equal(items[2].exchange, 'BCBA');
+    assert.equal(items[2].asset_class, 'cedear');
+    assert.equal(items[2].is_tradeable_currency, true);
+
+    assert.equal(items[3].currency, 'GBP');
+    assert.equal(items[3].is_tradeable_currency, false);
+
+    assert.deepEqual(await searchYahooInstruments('   '), []);
+    assert.equal(mapYahooExchange('NMS', 'AAPL'), 'NASDAQ');
+    assert.equal(mapYahooExchange('NYQ', 'KO'), 'NYSE');
+  } finally {
+    yahooFinance.search = origSearch;
+  }
+});
+
+test('normalizeYahooSectorWeights converts fractions to percentages and normalizes >100%', () => {
+  assert.equal(normalizeYahooSectorWeights([]), null);
+  assert.equal(normalizeYahooSectorWeights(null), null);
+
+  const weights = normalizeYahooSectorWeights([
+    { technology: 0.284 },
+    { financial_services: 0.152 },
+    { healthcare: 0.12 },
+    { energy: 0 }
+  ]);
+  assert.deepEqual(weights, {
+    Technology: 28.4,
+    'Financial Services': 15.2,
+    Healthcare: 12
+  });
+
+  const over = normalizeYahooSectorWeights([
+    { technology: 0.6 },
+    { healthcare: 0.5 }
+  ]);
+  const sum = Object.values(over).reduce((a, b) => a + b, 0);
+  assert.ok(sum <= 100.01 && sum >= 99.99);
+});
+
+test('getYahooFxRate handles same currency, direct pair, inverse fallback and 12h cache', async () => {
+  const mdb = getTestMarketDb();
+  mdb.prepare("DELETE FROM raw_api_responses WHERE provider = 'yahoo_fx'").run();
+  try {
+    assert.equal(await getYahooFxRate('USD', 'USD'), 1);
+    assert.equal(await getYahooFxRate(null, 'USD'), null);
+
+    let calls = 0;
+    const rate1 = await getYahooFxRate('TWD', 'USD', {
+      quoteFn: async (sym) => {
+        calls++;
+        if (sym === 'TWDUSD=X') return { price: 0.03125 };
+        throw new Error('not found');
+      }
+    });
+    assert.equal(rate1, 0.03125);
+    assert.equal(calls, 1);
+
+    // Second call hits 12h cache
+    const rate2 = await getYahooFxRate('TWD', 'USD', {
+      quoteFn: async () => {
+        calls++;
+        return { price: 999 };
+      }
+    });
+    assert.equal(rate2, 0.03125);
+    assert.equal(calls, 1);
+
+    // Inverse fallback when direct fails
+    const rateInv = await getYahooFxRate('DKK', 'USD', {
+      quoteFn: async (sym) => {
+        if (sym === 'DKKUSD=X') throw new Error('404');
+        if (sym === 'USDDKK=X') return { price: 7.0 };
+        throw new Error('404');
+      }
+    });
+    assert.ok(Math.abs(rateInv - 1 / 7) < 1e-9);
+  } finally {
+    mdb.prepare("DELETE FROM raw_api_responses WHERE provider = 'yahoo_fx'").run();
+  }
+});
+
+test('getYahooFundamentals extracts financial_currency into overview and statements', async () => {
+  const origSummary = yahooFinance.quoteSummary;
+  try {
+    yahooFinance.quoteSummary = async () => ({
+      defaultKeyStatistics: { sharesOutstanding: 5180000000, beta: 1.15 },
+      financialData: {
+        financialCurrency: 'TWD',
+        totalRevenue: 2500000000000,
+        operatingCashflow: 1400000000000,
+        freeCashflow: 600000000000,
+        ebitda: 1600000000000,
+        totalCash: 1800000000000,
+        totalDebt: 900000000000,
+        operatingMargins: 0.42
+      },
+      summaryDetail: { currency: 'USD', marketCap: 900000000000 },
+      assetProfile: { sector: 'Technology', industry: 'Semiconductors' }
+    });
+
+    const res = await getYahooFundamentals('TSM');
+    assert.equal(res.overview.financial_currency, 'TWD');
+    assert.equal(res.overview.target_currency, 'USD');
+    assert.equal(res.statements.financial_currency, 'TWD');
+  } finally {
+    yahooFinance.quoteSummary = origSummary;
   }
 });
 

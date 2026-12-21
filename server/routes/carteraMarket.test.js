@@ -8,6 +8,7 @@ import carteraCatalogRouter from './carteraCatalog.js';
 import carteraWatchlistsRouter from './carteraWatchlists.js';
 import carteraMarketRouter from './carteraMarket.js';
 import { syncPerformanceHistory } from '../services/carteraPerformance.js';
+import { startFundamentalsRotation, getRefreshStatus } from '../services/carteraRefresh.js';
 
 delete process.env.FINNHUB_API_KEY;
 delete process.env.ALPHAVANTAGE_API_KEY;
@@ -119,10 +120,20 @@ test('manual price lifecycle: set, read in asset, validate and delete', async ()
   }
 });
 
-test('refresh without keys and status endpoint', async () => {
+test('refresh without keys uses Yahoo Finance for US prices and starts fundamentals rotation', async () => {
   cleanAll();
   const srv = await createTestServer();
+  const origQuote = yahooFinance.quote;
+  const origSummary = yahooFinance.quoteSummary;
   try {
+    yahooFinance.quote = async (sym) => {
+      if (sym === 'MSFT') {
+        return { regularMarketPrice: 410.5, currency: 'USD', regularMarketPreviousClose: 405.0 };
+      }
+      return null;
+    };
+    yahooFinance.quoteSummary = async () => null;
+
     await req(srv.baseUrl, 'POST', '/api/cartera/assets', {
       ticker: 'MSFT',
       exchange: 'NASDAQ',
@@ -134,10 +145,14 @@ test('refresh without keys and status endpoint', async () => {
 
     const refRes = await req(srv.baseUrl, 'POST', '/api/cartera/market/refresh', { force: true });
     assert.equal(refRes.status, 200);
-    assert.equal(refRes.json.data.prices.updated, 0);
-    assert.equal(refRes.json.data.fundamentals_started, false);
-    assert.ok(refRes.json.warnings.some((w) => w.includes('FINNHUB_API_KEY')));
-    assert.ok(refRes.json.warnings.some((w) => w.includes('ALPHAVANTAGE_API_KEY')));
+    assert.equal(refRes.json.data.prices.updated, 1);
+    assert.equal(refRes.json.data.fundamentals_started, true);
+
+    for (let i = 0; i < 30; i++) {
+      const s = await req(srv.baseUrl, 'GET', '/api/cartera/market/refresh/status');
+      if (!s.json.data.running) break;
+      await new Promise((r) => setTimeout(r, 25));
+    }
 
     const statusRes = await req(srv.baseUrl, 'GET', '/api/cartera/market/refresh/status');
     assert.equal(statusRes.status, 200);
@@ -145,6 +160,8 @@ test('refresh without keys and status endpoint', async () => {
     assert.equal(statusRes.json.data.alphavantage_budget, 25);
     assert.equal(statusRes.json.data.has_finnhub_key, false);
   } finally {
+    yahooFinance.quote = origQuote;
+    yahooFinance.quoteSummary = origSummary;
     cleanAll();
     await srv.close();
   }
@@ -588,6 +605,31 @@ test('UCITS Ireland ETFs route directly to Yahoo, normalize GBp, persist provide
     yahooFinance.search = origSearch;
     cleanAll();
     await srv.close();
+  }
+});
+
+test('Plan 01 B2: startFundamentalsRotation runs without ALPHAVANTAGE_API_KEY using Yahoo Finance', async () => {
+  cleanAll();
+  const savedAv = process.env.ALPHAVANTAGE_API_KEY;
+  delete process.env.ALPHAVANTAGE_API_KEY;
+  const origSummary = yahooFinance.quoteSummary;
+  try {
+    yahooFinance.quoteSummary = async () => null;
+    for (let i = 0; i < 40 && getRefreshStatus().running; i++) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    const started = startFundamentalsRotation();
+    assert.equal(started, true);
+    // Wait briefly for background rotation to finish on empty/mocked assets
+    for (let i = 0; i < 30; i++) {
+      if (!getRefreshStatus().running) break;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    assert.equal(getRefreshStatus().running, false);
+  } finally {
+    yahooFinance.quoteSummary = origSummary;
+    if (savedAv !== undefined) process.env.ALPHAVANTAGE_API_KEY = savedAv;
+    cleanAll();
   }
 });
 

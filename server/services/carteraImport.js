@@ -15,7 +15,8 @@ import { insertMovement, deleteMovementsFor, negativeBalanceWarnings } from '../
 import { parseCSV } from '../utils/csvParser.js';
 import { replayPositions, tradeCashAmount, InsufficientQuantityError } from './positions.js';
 import { getCarteraPositionTrades } from './carteraQueries.js';
-import { normalizeTicker } from './carteraCatalog.js';
+import { normalizeTicker, normalizeIbkrExchange } from './carteraCatalog.js';
+import { resolveYahooSymbol } from './marketData/yahooFinance.js';
 import { parseFlexCsv } from './ibkrFlex.js';
 import { getActiveAccount } from './accountQueries.js';
 
@@ -122,7 +123,7 @@ export function findListingForIbkrRow(row) {
  * @param {object} [database=db] - DatabaseSync instance
  * @returns {{ asset_id: number, listing_id: number, ticker: string, is_new_asset: boolean }}
  */
-export function autoRegisterAssetFromIbkr(row, targetAccountId, database = db) {
+export function autoRegisterAssetFromIbkr(row, targetAccountId, database = db, assetOverrides = null) {
   if (!row || typeof row !== 'object') {
     throw new Error('Fila de IBKR inválida para auto-registro');
   }
@@ -133,12 +134,29 @@ export function autoRegisterAssetFromIbkr(row, targetAccountId, database = db) {
   const symbol = rawSymbol.replace(/\s+/g, '.');
   const description = row.description && String(row.description).trim() ? String(row.description).trim() : null;
   const name = description || symbol || 'Activo IBKR';
-  const inferredClass = (row.inferred_asset_class || 'stock').toLowerCase();
+
+  let overrideClass = null;
+  if (assetOverrides && typeof assetOverrides === 'object') {
+    const rawOv = assetOverrides[symbol] ?? assetOverrides[rawSymbol] ?? (isin ? assetOverrides[isin] : null);
+    if (typeof rawOv === 'string') overrideClass = rawOv.trim().toLowerCase();
+    else if (rawOv && typeof rawOv === 'object' && typeof rawOv.asset_class === 'string') {
+      overrideClass = rawOv.asset_class.trim().toLowerCase();
+    }
+  }
+
+  const inferredClass = (overrideClass || row.inferred_asset_class || 'stock').toLowerCase();
   const assetClass = ['stock', 'etf', 'crypto', 'cedear', 'bond', 'fund', 'other'].includes(inferredClass)
     ? inferredClass
     : 'stock';
-  const exchange = (row.listing_exchange && String(row.listing_exchange).trim()) || 'US';
+  const exchange = normalizeIbkrExchange(row.listing_exchange) || 'US';
   const currency = (row.currency && String(row.currency).trim().toUpperCase()) || 'USD';
+  const providerSymbol = resolveYahooSymbol({
+    ticker: symbol,
+    exchange,
+    currency,
+    asset_class: assetClass,
+    isin
+  }) || symbol;
   const conid = row.conid && String(row.conid).trim() ? String(row.conid).trim() : null;
   const accountId = targetAccountId ? Number(targetAccountId) : null;
 
@@ -147,7 +165,7 @@ export function autoRegisterAssetFromIbkr(row, targetAccountId, database = db) {
 
   // 1. Check existing listing first by ticker and exchange to reuse asset_id if repeated in same batch
   const stmtFindListing = database.prepare(`
-    SELECT id, asset_id, ibkr_conid, default_account_id
+    SELECT id, asset_id, ibkr_conid, default_account_id, provider_symbol
     FROM cartera_listings
     WHERE ticker = ? AND exchange = ?
     LIMIT 1
@@ -188,8 +206,8 @@ export function autoRegisterAssetFromIbkr(row, targetAccountId, database = db) {
   if (!existingListing) {
     const stmtInsertListing = database.prepare(`
       INSERT INTO cartera_listings (
-        asset_id, ticker, exchange, currency, figi, ibkr_conid, default_account_id, is_primary
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, 1)
+        asset_id, ticker, exchange, currency, figi, provider_symbol, ibkr_conid, default_account_id, is_primary
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)
     `);
     const infoListing = stmtInsertListing.run(
       assetId,
@@ -197,6 +215,7 @@ export function autoRegisterAssetFromIbkr(row, targetAccountId, database = db) {
       exchange,
       currency,
       figi,
+      providerSymbol,
       conid,
       accountId
     );
@@ -212,6 +231,10 @@ export function autoRegisterAssetFromIbkr(row, targetAccountId, database = db) {
     if (!existingListing.default_account_id && accountId) {
       updates.push('default_account_id = ?');
       params.push(accountId);
+    }
+    if (!existingListing.provider_symbol && providerSymbol) {
+      updates.push('provider_symbol = ?');
+      params.push(providerSymbol);
     }
     if (updates.length > 0) {
       params.push(listingId);
@@ -376,7 +399,7 @@ export function classifyIbkrFile(text, accountMap = {}, options = {}) {
                 conid: v.conid || null,
                 isin: v.isin || null,
                 figi: v.figi || null,
-                listing_exchange: v.listing_exchange || 'US',
+                listing_exchange: normalizeIbkrExchange(v.listing_exchange) || 'US',
                 currency: v.currency || '',
                 inferred_asset_class: v.inferred_asset_class || 'stock'
               });
@@ -466,6 +489,9 @@ export function confirmIbkrImport(text, fileName = null, accountMap = {}, option
   const autoRegisterOpt = (typeof options === 'boolean')
     ? options
     : (options?.autoRegister ?? accountMap?.autoRegister ?? accountMap?.auto_register ?? true);
+  const assetOverrides = (options && typeof options === 'object' && options.assetOverrides && typeof options.assetOverrides === 'object')
+    ? options.assetOverrides
+    : null;
 
   const classified = classifyIbkrFile(text, accountMap, { autoRegister: autoRegisterOpt });
   if (!classified.success) {
@@ -531,6 +557,7 @@ export function confirmIbkrImport(text, fileName = null, accountMap = {}, option
 
     const affectedPairs = new Map();
     const affectedAccountCurrencies = new Map();
+    const createdAssetIds = new Set();
 
     for (const row of newRows) {
       const targetAccId = resolveDestinationAccountId(row.account || 'DEFAULT', accountMap);
@@ -543,9 +570,10 @@ export function confirmIbkrImport(text, fileName = null, accountMap = {}, option
       let assetId = row.asset_id;
 
       if (row.auto_create_asset || !listingId) {
-        const reg = autoRegisterAssetFromIbkr(row, targetAccId, db);
+        const reg = autoRegisterAssetFromIbkr(row, targetAccId, db, assetOverrides);
         listingId = reg.listing_id;
         assetId = reg.asset_id;
+        if (reg.is_new_asset) createdAssetIds.add(assetId);
         row.listing_id = listingId;
         row.asset_id = assetId;
       }
@@ -630,6 +658,8 @@ export function confirmIbkrImport(text, fileName = null, accountMap = {}, option
     return {
       batch_id: batchId,
       imported: newRows.length,
+      assets_created: createdAssetIds.size,
+      created_asset_ids: Array.from(createdAssetIds),
       warnings: allWarnings
     };
   });

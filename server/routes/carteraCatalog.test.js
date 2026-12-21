@@ -30,11 +30,14 @@ test.after(async () => {
 test('GET /api/cartera/search enriches results with clean ticker, detected exchange, provider symbol, registered_asset_id, and ISIN detection', async () => {
   const origKey = process.env.FINNHUB_API_KEY;
   const origFetch = globalThis.fetch;
+  const origYahooSearch = yahooFinance.search;
   process.env.FINNHUB_API_KEY = 'mock_finnhub_key';
 
   let testAssetId = null;
 
   try {
+    // Force fallback to Finnhub mock so test stays deterministic without live Yahoo calls
+    yahooFinance.search = async () => { throw new Error('Yahoo mocked offline'); };
     // Insert an asset in DB to verify registered_asset_id mapping with specific exchange
     const info = db.prepare(`
       INSERT INTO cartera_assets (name, asset_class)
@@ -121,6 +124,7 @@ test('GET /api/cartera/search enriches results with clean ticker, detected excha
     const resTooLong = await fetch(`${baseUrl}/search?q=${'A'.repeat(51)}`);
     assert.equal(resTooLong.status, 400);
   } finally {
+    yahooFinance.search = origYahooSearch;
     globalThis.fetch = origFetch;
     if (origKey !== undefined) process.env.FINNHUB_API_KEY = origKey;
     else delete process.env.FINNHUB_API_KEY;

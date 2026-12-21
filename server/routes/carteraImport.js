@@ -66,7 +66,7 @@ router.post('/ibkr/confirm', (req, res) => {
       });
     }
 
-    const { csv_text, file_name, account_map } = req.body || {};
+    const { csv_text, file_name, account_map, asset_overrides } = req.body || {};
 
     if (typeof csv_text !== 'string' || !csv_text.trim() || csv_text.length > MAX_CSV_SIZE) {
       return res.status(400).json({
@@ -85,7 +85,11 @@ router.post('/ibkr/confirm', (req, res) => {
     const cleanedFileName = cleanText(file_name) || 'ibkr_import.csv';
 
     try {
-      const result = confirmIbkrImport(csv_text, cleanedFileName, account_map);
+      const result = confirmIbkrImport(csv_text, cleanedFileName, account_map, {
+        assetOverrides: asset_overrides && typeof asset_overrides === 'object' && !Array.isArray(asset_overrides)
+          ? asset_overrides
+          : null
+      });
       return res.status(201).json({
         success: true,
         data: result

@@ -1,11 +1,13 @@
 import { Router } from 'express';
 import { db, withTransaction } from '../db.js';
+import { getMarketDb } from '../marketDb.js';
 import { cleanText, parseBoolInt } from '../utils/validation.js';
 import {
   CARTERA_CURRENCIES,
   ASSET_CLASSES,
   CALLS,
   isUsExchange,
+  isTradeableCurrency,
   normalizeTicker,
   isValidIsin,
   isValidHexColor,
@@ -20,11 +22,156 @@ import {
 } from '../services/carteraQueries.js';
 import { hasFinnhubKey, searchSymbols, getCompanyProfile } from '../services/marketData/finnhub.js';
 import { mapUsTicker } from '../services/marketData/openfigi.js';
-import { getYahooAssetProfile } from '../services/marketData/yahooFinance.js';
+import {
+  getYahooAssetProfile,
+  getYahooQuote,
+  searchYahooInstruments,
+  resolveYahooSymbol,
+  resolveYahooQuoteForListing,
+  mapYahooExchange,
+  mapYahooQuoteType
+} from '../services/marketData/yahooFinance.js';
+import {
+  DEFAULT_CONFIG,
+  callOpenAICompatible,
+  callGeminiRest,
+  getEffectiveGeminiApiKey,
+  parseReasoningAndJson
+} from '../services/llmAdapter.js';
+import { refreshPrices } from '../services/carteraRefresh.js';
 import { ProviderError } from '../services/marketData/providerError.js';
 import { handleAnalyzeAsset } from './carteraLlm.js';
 
 const router = Router();
+
+let testHooks = null;
+export function setCatalogHooksForTests(hooks) {
+  testHooks = hooks;
+}
+export function resetCatalogHooksForTests() {
+  testHooks = null;
+}
+
+function getCedearTickersSet() {
+  const rows = db.prepare('SELECT ticker FROM cartera_cedear_ratios').all();
+  return new Set(rows.map((r) => String(r.ticker).trim().toUpperCase()));
+}
+
+function annotateSearchCandidates(items, detectedIsin = null) {
+  const findAssetByIsin = db.prepare('SELECT id, name FROM cartera_assets WHERE isin = ? LIMIT 1');
+  const findOtherListingByTicker = db.prepare(`
+    SELECT l.asset_id AS id, a.name
+    FROM cartera_listings l
+    JOIN cartera_assets a ON a.id = l.asset_id
+    WHERE l.ticker = ? AND l.exchange != ?
+    ORDER BY l.is_primary DESC, l.id ASC
+    LIMIT 1
+  `);
+
+  return (items || []).map((item) => {
+    const cleanTicker = normalizeTicker(item.ticker || item.clean_ticker || '') || String(item.ticker || item.symbol || '').trim().toUpperCase();
+    const exchange = String(item.exchange || item.detected_exchange || 'US').trim().toUpperCase();
+    const currency = String(item.currency || 'USD').trim().toUpperCase();
+    const isin = item.isin || detectedIsin || null;
+
+    let registeredAssetId = null;
+    let registeredListingId = null;
+    let matchingExistingAsset = null;
+
+    if (cleanTicker) {
+      const exact = getListingByTicker(cleanTicker, exchange);
+      if (exact) {
+        registeredAssetId = exact.asset_id;
+        registeredListingId = exact.id;
+      } else {
+        if (isin) {
+          const byIsin = findAssetByIsin.get(isin);
+          if (byIsin) {
+            matchingExistingAsset = { id: byIsin.id, name: byIsin.name, match_reason: 'isin' };
+          }
+        }
+        if (!matchingExistingAsset) {
+          const byTicker = findOtherListingByTicker.get(cleanTicker, exchange);
+          if (byTicker) {
+            matchingExistingAsset = { id: byTicker.id, name: byTicker.name, match_reason: 'ticker_other_exchange' };
+          }
+        }
+      }
+    }
+
+    const name = item.name || item.description || item.symbol;
+    const assetClass = item.asset_class || item.suggested_asset_class || 'other';
+    const providerSymbol = item.provider_symbol || item.symbol;
+
+    return {
+      symbol: item.symbol,
+      display_symbol: item.display_symbol || item.symbol,
+      provider_symbol: providerSymbol,
+      ticker: cleanTicker,
+      clean_ticker: cleanTicker,
+      name,
+      description: name,
+      exchange,
+      detected_exchange: exchange,
+      currency,
+      price: item.price ?? null,
+      asset_class: assetClass,
+      suggested_asset_class: assetClass,
+      isin,
+      detected_isin: isin,
+      is_tradeable_currency: isTradeableCurrency(currency),
+      registered_asset_id: registeredAssetId,
+      registered_listing_id: registeredListingId,
+      matching_existing_asset: matchingExistingAsset,
+      verified: item.verified ?? true,
+      ai_rationale: item.ai_rationale ?? null,
+      source: item.source || 'yahoo'
+    };
+  });
+}
+
+const AI_SEARCH_SYSTEM_PROMPT = `Sos un asistente financiero experto en identificación de instrumentos bursátiles (acciones, ETFs UCITS/US, ADRs, CEDEARs, criptomonedas).
+Tu única tarea es desambiguar la consulta del usuario y devolver hasta 6 candidatos reales con su símbolo exacto de Yahoo Finance.
+REGLAS ESTRICTAS:
+1. Respondé EXCLUSIVAMENTE con un objeto JSON válido con la forma:
+   {"candidates":[{"yahoo_symbol":"VWRA.L","clean_ticker":"VWRA","asset_class_hint":"etf","rationale":"ETF UCITS global acumulativo en LSE que cotiza en USD"}]}
+2. Cada "rationale" debe ser 1 frase breve en castellano rioplatense explicando plaza, moneda, si es acumulativo/distributivo o ADR/CEDEAR.
+3. No inventes símbolos. Usá sufijos reales de Yahoo Finance (.L, .DE, .AS, .SW, .MI, .BA, -USD) cuando corresponda.
+4. Máximo 6 candidatos ordenados por relevancia.`;
+
+async function invokeAiSearchLlm(query, timeoutMs = 4500) {
+  if (testHooks?.callAiSearchLlm) {
+    return testHooks.callAiSearchLlm(query, timeoutMs);
+  }
+
+  let primaryProvider = DEFAULT_CONFIG.primaryProvider;
+  try {
+    const cfgRow = db.prepare("SELECT value FROM settings WHERE key = 'cartera_llm_config'").get();
+    if (cfgRow?.value) {
+      const parsed = JSON.parse(cfgRow.value);
+      if (parsed.primary_provider) primaryProvider = parsed.primary_provider;
+    }
+  } catch {}
+
+  const payload = { query };
+
+  // Prefer configured provider; if gemini key is present and primary fails, fallback to gemini
+  if (primaryProvider === 'gemini') {
+    const res = await callGeminiRest(AI_SEARCH_SYSTEM_PROMPT, payload, { timeoutMs });
+    return parseReasoningAndJson(res.rawText).parsed;
+  }
+
+  try {
+    const res = await callOpenAICompatible(primaryProvider, AI_SEARCH_SYSTEM_PROMPT, payload, { timeoutMs });
+    return parseReasoningAndJson(res.rawText).parsed;
+  } catch (primaryErr) {
+    if (DEFAULT_CONFIG.enableGeminiFallback && getEffectiveGeminiApiKey()) {
+      const res = await callGeminiRest(AI_SEARCH_SYSTEM_PROMPT, payload, { timeoutMs });
+      return parseReasoningAndJson(res.rawText).parsed;
+    }
+    throw primaryErr;
+  }
+}
 
 const DEFAULT_ROLE_SLUGS = ['risk', 'defense', 'tactical', 'discarded'];
 const CONVICTION_TIERS = ['tier_1', 'tier_2', 'tier_3'];
@@ -288,10 +435,10 @@ router.delete('/categories/:id', (req, res) => {
 });
 
 // -------------------------------------------------------------
-// Buscador de símbolos (literal)
+// Buscador de símbolos en 2 velocidades (Yahoo Determinista + IA Verificada)
 // -------------------------------------------------------------
 
-// GET /search?q= - Búsqueda en Finnhub con sugerencias y estado de registro
+// GET /search?q= - Velocidad 1: Yahoo Finance determinista con moneda/precio real y fallback Finnhub
 router.get('/search', async (req, res) => {
   try {
     const rawQ = typeof req.query.q === 'string' ? req.query.q.trim() : '';
@@ -299,58 +446,218 @@ router.get('/search', async (req, res) => {
       return res.status(400).json({ success: false, error: 'Término de búsqueda inválido (debe tener entre 1 y 50 caracteres).' });
     }
 
-    if (!hasFinnhubKey()) {
-      return res.json({
-        success: true,
-        data: [],
-        warnings: ['No hay clave de Finnhub configurada (FINNHUB_API_KEY en .env). Podés registrar el activo a mano.']
-      });
-    }
-
-    let rawResults = [];
     const warnings = [];
+    const detectedIsin = isValidIsin(rawQ.toUpperCase()) ? rawQ.toUpperCase() : null;
+    const cedearTickers = getCedearTickersSet();
+    const yahooSearchFn = testHooks?.searchYahooInstruments || searchYahooInstruments;
+    const finnhubSearchFn = testHooks?.searchSymbols || searchSymbols;
+
     try {
-      rawResults = await searchSymbols(rawQ);
-    } catch (err) {
-      if (err instanceof ProviderError) {
+      const yahooItems = await yahooSearchFn(rawQ, { cedearTickers });
+      const data = annotateSearchCandidates(yahooItems, detectedIsin);
+      return res.json({ success: true, data, warnings, source: 'yahoo' });
+    } catch (yahooErr) {
+      warnings.push('Yahoo Finance no respondió; intentando respaldo con Finnhub.');
+      if (!hasFinnhubKey() && !testHooks?.searchSymbols) {
         return res.json({
           success: true,
           data: [],
-          warnings: [err.message + ' Podés registrar el activo a mano.']
+          warnings: ['No se pudo consultar Yahoo Finance y no hay clave de Finnhub configurada (FINNHUB_API_KEY en .env). Podés registrar el activo a mano.']
         });
       }
-      throw err;
+
+      try {
+        const rawResults = await finnhubSearchFn(rawQ);
+        const mapped = (rawResults || []).map((r) => {
+          const parsed = parseSymbolMarket(r.symbol) || { ticker: r.symbol, exchange: 'US', provider_symbol: r.symbol };
+          return {
+            symbol: r.symbol,
+            display_symbol: r.display_symbol,
+            provider_symbol: parsed.provider_symbol,
+            ticker: parsed.ticker,
+            name: r.description,
+            exchange: parsed.exchange,
+            currency: parsed.exchange === 'BCBA' ? 'ARS' : 'USD',
+            price: null,
+            asset_class: suggestAssetClass(r.type),
+            isin: detectedIsin,
+            source: 'finnhub'
+          };
+        });
+        return res.json({ success: true, data: annotateSearchCandidates(mapped, detectedIsin), warnings, source: 'finnhub' });
+      } catch (fhErr) {
+        if (fhErr instanceof ProviderError) {
+          return res.json({
+            success: true,
+            data: [],
+            warnings: [...warnings, fhErr.message + ' Podés registrar el activo a mano.']
+          });
+        }
+        return res.json({
+          success: true,
+          data: [],
+          warnings: [...warnings, 'Tampoco se pudo consultar Finnhub. Podés registrar el activo a mano.']
+        });
+      }
+    }
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// POST /search/ai-assist - Velocidad 2: Desambiguación IA con privacidad estricta y verificación determinista Yahoo
+router.post('/search/ai-assist', async (req, res) => {
+  try {
+    const rawQ = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
+    if (!rawQ || rawQ.length > 160) {
+      return res.status(400).json({ success: false, error: 'La consulta debe tener entre 1 y 160 caracteres.' });
     }
 
-    const detectedIsin = isValidIsin(rawQ) ? rawQ.toUpperCase() : null;
+    const warnings = [];
+    const detectedIsin = isValidIsin(rawQ.toUpperCase()) ? rawQ.toUpperCase() : null;
+    const cedearTickers = getCedearTickersSet();
+    const yahooSearchFn = testHooks?.searchYahooInstruments || searchYahooInstruments;
+    const yahooQuoteFn = testHooks?.getYahooQuote || getYahooQuote;
 
-    const data = rawResults.map((r) => {
-      const parsed = parseSymbolMarket(r.symbol) || {
-        ticker: r.symbol,
-        exchange: 'US',
-        provider_symbol: r.symbol
-      };
-      const normTicker = normalizeTicker(parsed.ticker);
-      let registeredAssetId = null;
-      if (normTicker) {
-        const listing = getListingByTicker(normTicker, parsed.exchange);
-        if (listing) registeredAssetId = listing.asset_id;
+    let aiCandidates = null;
+    let aiAvailable = true;
+
+    try {
+      const parsed = await invokeAiSearchLlm(rawQ, 4500);
+      if (parsed && Array.isArray(parsed.candidates) && parsed.candidates.length > 0) {
+        aiCandidates = parsed.candidates.slice(0, 6);
+      } else {
+        aiAvailable = false;
+        warnings.push('La IA no devolvió candidatos estructurados; mostrando búsqueda directa de Yahoo Finance.');
       }
-      return {
-        symbol: r.symbol,
-        display_symbol: r.display_symbol,
-        clean_ticker: parsed.ticker,
-        detected_exchange: parsed.exchange,
-        provider_symbol: parsed.provider_symbol,
-        description: r.description,
-        type: r.type,
-        suggested_asset_class: suggestAssetClass(r.type),
-        registered_asset_id: registeredAssetId,
-        detected_isin: detectedIsin
-      };
-    });
+    } catch {
+      aiAvailable = false;
+      warnings.push('El asistente IA no está disponible o superó el tiempo límite (4,5 s); mostrando resultados directos de Yahoo Finance.');
+    }
 
-    return res.json({ success: true, data, warnings });
+    if (aiAvailable && aiCandidates) {
+      const settled = await Promise.allSettled(
+        aiCandidates.map(async (cand) => {
+          const sym = typeof cand?.yahoo_symbol === 'string' ? cand.yahoo_symbol.trim().toUpperCase() : '';
+          if (!sym) return null;
+          const quote = await yahooQuoteFn(sym);
+          if (!quote || quote.price == null) return null;
+
+          const exchange = mapYahooExchange(quote.exchange || '', sym);
+          const name = quote.long_name || quote.short_name || sym;
+          const parsedSym = parseSymbolMarket(sym);
+          const cleanTicker = normalizeTicker(cand.clean_ticker || '')
+            || (sym.includes('-') ? sym.split('-')[0] : (parsedSym?.ticker || sym));
+          const hintClass = ASSET_CLASSES.includes(cand.asset_class_hint) ? cand.asset_class_hint : null;
+          const inferredClass = hintClass || mapYahooQuoteType('EQUITY', sym, name, cedearTickers);
+
+          return {
+            symbol: sym,
+            provider_symbol: sym,
+            ticker: cleanTicker,
+            name,
+            exchange,
+            currency: quote.currency || (exchange === 'BCBA' ? 'ARS' : 'USD'),
+            price: quote.price,
+            asset_class: inferredClass,
+            isin: detectedIsin,
+            verified: true,
+            ai_rationale: cleanText(cand.rationale, 240),
+            source: 'ai_verified'
+          };
+        })
+      );
+
+      const verified = settled
+        .filter((r) => r.status === 'fulfilled' && r.value !== null)
+        .map((r) => r.value);
+
+      if (verified.length > 0) {
+        return res.json({
+          success: true,
+          data: annotateSearchCandidates(verified, detectedIsin),
+          ai_available: true,
+          warnings
+        });
+      }
+
+      warnings.push('Ningún símbolo sugerido por la IA pudo verificarse en Yahoo Finance; mostrando búsqueda directa.');
+    }
+
+    // Fallback determinista a Yahoo Finance
+    try {
+      const fallbackItems = await yahooSearchFn(rawQ, { cedearTickers });
+      return res.json({
+        success: true,
+        data: annotateSearchCandidates(fallbackItems, detectedIsin),
+        ai_available: false,
+        warnings
+      });
+    } catch {
+      return res.json({
+        success: true,
+        data: [],
+        ai_available: false,
+        warnings: [...warnings, 'No se pudo consultar Yahoo Finance. Podés registrar el activo manualmente.']
+      });
+    }
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// -------------------------------------------------------------
+// Ratios de CEDEARs (dinámicos)
+// -------------------------------------------------------------
+
+// GET /cedear-ratios - Lista todos los ratios de CEDEARs configurados
+router.get('/cedear-ratios', (req, res) => {
+  try {
+    const rows = db.prepare(`
+      SELECT ticker, underlying_ticker, ratio_cedear, ratio_underlying, updated_at
+      FROM cartera_cedear_ratios
+      ORDER BY ticker COLLATE NOCASE ASC
+    `).all();
+    return res.json({ success: true, data: rows });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// PUT /cedear-ratios/:ticker - Crea o actualiza el ratio de un CEDEAR
+router.put('/cedear-ratios/:ticker', (req, res) => {
+  try {
+    const ticker = normalizeTicker(req.params.ticker);
+    if (!ticker) {
+      return res.status(400).json({ success: false, error: 'Ticker de CEDEAR inválido.' });
+    }
+    const underlyingTicker = normalizeTicker(req.body?.underlying_ticker);
+    if (!underlyingTicker) {
+      return res.status(400).json({ success: false, error: 'Ticker subyacente inválido.' });
+    }
+    const ratioCedear = Number(req.body?.ratio_cedear);
+    const ratioUnderlying = req.body?.ratio_underlying !== undefined && req.body.ratio_underlying !== null && req.body.ratio_underlying !== ''
+      ? Number(req.body.ratio_underlying)
+      : 1;
+    if (!Number.isInteger(ratioCedear) || ratioCedear <= 0) {
+      return res.status(400).json({ success: false, error: 'El ratio de CEDEARs debe ser un entero positivo.' });
+    }
+    if (!Number.isInteger(ratioUnderlying) || ratioUnderlying <= 0) {
+      return res.status(400).json({ success: false, error: 'El ratio del subyacente debe ser un entero positivo.' });
+    }
+
+    db.prepare(`
+      INSERT INTO cartera_cedear_ratios (ticker, underlying_ticker, ratio_cedear, ratio_underlying, updated_at)
+      VALUES (?, ?, ?, ?, datetime('now'))
+      ON CONFLICT(ticker) DO UPDATE SET
+        underlying_ticker = excluded.underlying_ticker,
+        ratio_cedear = excluded.ratio_cedear,
+        ratio_underlying = excluded.ratio_underlying,
+        updated_at = datetime('now')
+    `).run(ticker, underlyingTicker, ratioCedear, ratioUnderlying);
+
+    const saved = db.prepare('SELECT ticker, underlying_ticker, ratio_cedear, ratio_underlying, updated_at FROM cartera_cedear_ratios WHERE ticker = ?').get(ticker);
+    return res.json({ success: true, data: saved });
   } catch (err) {
     return res.status(500).json({ success: false, error: err.message });
   }
@@ -473,6 +780,45 @@ router.post('/assets', async (req, res) => {
     const enrich = parseBoolInt(req.body?.enrich, providerSymbol ? 1 : 0) === 1;
     const notes = cleanText(req.body?.notes, 500);
     const cleanName = cleanText(req.body?.name, 120);
+    const rawInitialPrice = req.body?.initial_price != null ? Number(req.body.initial_price) : NaN;
+    const initialPrice = Number.isFinite(rawInitialPrice) && rawInitialPrice > 0 ? rawInitialPrice : null;
+
+    // Optional explicit multi-listing attachment
+    let attachToAsset = null;
+    if (req.body?.attach_to_asset_id !== undefined && req.body.attach_to_asset_id !== null && req.body.attach_to_asset_id !== '') {
+      const attachId = Number(req.body.attach_to_asset_id);
+      if (!Number.isInteger(attachId) || attachId <= 0) {
+        return res.status(400).json({ success: false, error: 'ID de activo a vincular inválido.' });
+      }
+      attachToAsset = db.prepare('SELECT * FROM cartera_assets WHERE id = ?').get(attachId);
+      if (!attachToAsset) {
+        return res.status(404).json({ success: false, error: 'El activo destino para vincular la cotización no existe.' });
+      }
+    }
+
+    // Optional manual sector weights
+    let manualSectorWeightsJson = null;
+    let hasManualSectorWeights = false;
+    if (req.body?.sector_weights !== undefined || req.body?.sector_weights_json !== undefined) {
+      const rawSw = req.body.sector_weights !== undefined ? req.body.sector_weights : req.body.sector_weights_json;
+      const parsedSw = parseSectorWeightsInput(rawSw);
+      if (!parsedSw.ok) {
+        return res.status(400).json({ success: false, error: parsedSw.error });
+      }
+      manualSectorWeightsJson = parsedSw.value;
+      hasManualSectorWeights = true;
+    }
+
+    // Optional CEDEAR ratio payload
+    let cedearRatioInput = null;
+    if (assetClass === 'cedear' && req.body?.cedear_ratio && typeof req.body.cedear_ratio === 'object') {
+      const uTicker = normalizeTicker(req.body.cedear_ratio.underlying_ticker);
+      const rCedear = Number(req.body.cedear_ratio.ratio_cedear);
+      const rUnderlying = req.body.cedear_ratio.ratio_underlying ? Number(req.body.cedear_ratio.ratio_underlying) : 1;
+      if (uTicker && Number.isInteger(rCedear) && rCedear > 0 && Number.isInteger(rUnderlying) && rUnderlying > 0) {
+        cedearRatioInput = { underlying_ticker: uTicker, ratio_cedear: rCedear, ratio_underlying: rUnderlying };
+      }
+    }
 
     // Verificar si el listing ya existe
     const existingListing = getListingByTicker(ticker, exchange);
@@ -512,11 +858,19 @@ router.post('/assets', async (req, res) => {
       }
     }
 
-    // Perfil cualitativo de Yahoo Finance (descripción, sector, industria)
+    // Perfil cualitativo de Yahoo Finance (descripción, sector, industria, país y look-through sectorial ETF)
     let yahooProfile = null;
-    if (enrich) {
+    const yahooProfileFn = testHooks?.getYahooAssetProfile || getYahooAssetProfile;
+    if (enrich || assetClass === 'etf') {
       try {
-        yahooProfile = await getYahooAssetProfile(providerSymbol || ticker);
+        const ySym = providerSymbol || resolveYahooSymbol({ ticker, exchange, currency, asset_class: assetClass, isin }) || ticker;
+        yahooProfile = await yahooProfileFn(ySym);
+        if (ySym !== ticker && (!yahooProfile || (!yahooProfile.description && !yahooProfile.sector_weights))) {
+          const fallbackProfile = await yahooProfileFn(ticker).catch(() => null);
+          if (fallbackProfile && (fallbackProfile.description || fallbackProfile.sector_weights)) {
+            yahooProfile = fallbackProfile;
+          }
+        }
       } catch (err) {
         // Non-blocking warning: failure in Yahoo qualitative profile should not prevent asset registration
       }
@@ -531,6 +885,13 @@ router.post('/assets', async (req, res) => {
     const yahooIndustry = yahooProfile?.industry && typeof yahooProfile.industry === 'string'
       ? cleanText(yahooProfile.industry, 80)
       : null;
+    const yahooCountry = yahooProfile?.country && typeof yahooProfile.country === 'string'
+      ? cleanText(yahooProfile.country, 80)
+      : null;
+    const autoSectorWeightsJson = !hasManualSectorWeights && assetClass === 'etf' && yahooProfile?.sector_weights
+      ? JSON.stringify(yahooProfile.sector_weights)
+      : null;
+    const finalSectorWeightsJson = hasManualSectorWeights ? manualSectorWeightsJson : autoSectorWeightsJson;
 
     const userDescription = cleanText(req.body?.description, 4000);
     const userSector = cleanText(req.body?.sector, 80);
@@ -539,16 +900,17 @@ router.post('/assets', async (req, res) => {
     const finalDescription = userDescription || yahooDescription || null;
     const finalSector = userSector || yahooSector || null;
     const finalIndustry = userIndustry || yahooIndustry || (profile?.finnhubIndustry ? cleanText(profile.finnhubIndustry, 80) : null);
+    const finalCountry = cleanText(req.body?.country, 80) || yahooCountry || (profile?.country ? cleanText(profile.country, 80) : null);
 
     // 3. Resolución de nombre
-    const finalName = cleanName || (profile?.name ? cleanText(profile.name, 120) : null);
+    const finalName = cleanName || (profile?.name ? cleanText(profile.name, 120) : null) || (attachToAsset ? attachToAsset.name : null);
     if (!finalName) {
       return res.status(400).json({ success: false, error: 'Falta el nombre del activo.' });
     }
 
-    // 4. Búsqueda de activo existente para agrupar cotización
-    let existingAsset = null;
-    if (isin) {
+    // 4. Búsqueda de activo existente para agrupar cotización (explícita o por ISIN/FIGI)
+    let existingAsset = attachToAsset;
+    if (!existingAsset && isin) {
       existingAsset = db.prepare('SELECT * FROM cartera_assets WHERE isin = ?').get(isin);
     }
     if (!existingAsset && figis?.shareClassFIGI) {
@@ -557,6 +919,7 @@ router.post('/assets', async (req, res) => {
 
     // 5. Escritura atómica en base de datos
     let targetAssetId = existingAsset ? existingAsset.id : null;
+    let createdListingId = null;
 
     try {
       withTransaction(() => {
@@ -565,43 +928,71 @@ router.post('/assets', async (req, res) => {
           if (isin && !existingAsset.isin) {
             db.prepare("UPDATE cartera_assets SET isin = ?, updated_at = datetime('now') WHERE id = ?").run(isin, existingAsset.id);
           }
-          if (yahooDescription || finalSector || finalIndustry) {
+          if (yahooDescription || finalSector || finalIndustry || finalSectorWeightsJson) {
             db.prepare(`
               UPDATE cartera_assets SET
                 description_yahoo = COALESCE(description_yahoo, ?),
                 description = COALESCE(description, ?),
                 sector = COALESCE(sector, ?),
                 industry = COALESCE(industry, ?),
+                sector_weights_json = COALESCE(sector_weights_json, ?),
                 updated_at = datetime('now')
               WHERE id = ?
-            `).run(yahooDescription, finalDescription, finalSector, finalIndustry, existingAsset.id);
+            `).run(yahooDescription, finalDescription, finalSector, finalIndustry, finalSectorWeightsJson, existingAsset.id);
           }
-          db.prepare(`
+          const lInfo = db.prepare(`
             INSERT INTO cartera_listings (asset_id, ticker, exchange, currency, figi, provider_symbol, is_primary, default_account_id)
             VALUES (?, ?, ?, ?, ?, ?, 0, ?)
           `).run(existingAsset.id, ticker, exchange, currency, figis?.figi ?? null, providerSymbol, validatedDefaultAccountId);
+          createdListingId = Number(lInfo.lastInsertRowid);
         } else {
           const info = db.prepare(`
-            INSERT INTO cartera_assets (name, asset_class, category_id, isin, share_class_figi, country, sector, industry, description, description_yahoo, notes)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO cartera_assets (name, asset_class, category_id, isin, share_class_figi, country, sector, industry, description, description_yahoo, sector_weights_json, notes)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           `).run(
             finalName,
             assetClass,
             categoryId,
             isin,
             figis?.shareClassFIGI ?? null,
-            profile?.country ? cleanText(profile.country, 80) : null,
+            finalCountry,
             finalSector,
             finalIndustry,
             finalDescription,
             yahooDescription,
+            finalSectorWeightsJson,
             notes
           );
           targetAssetId = Number(info.lastInsertRowid);
-          db.prepare(`
+          const lInfo = db.prepare(`
             INSERT INTO cartera_listings (asset_id, ticker, exchange, currency, figi, provider_symbol, is_primary, default_account_id)
             VALUES (?, ?, ?, ?, ?, ?, 1, ?)
           `).run(targetAssetId, ticker, exchange, currency, figis?.figi ?? null, providerSymbol, validatedDefaultAccountId);
+          createdListingId = Number(lInfo.lastInsertRowid);
+        }
+
+        if (initialPrice && createdListingId) {
+          db.prepare(`
+            INSERT INTO cartera_prices (listing_id, source, price, currency, as_of, fetched_at)
+            VALUES (?, 'yahoo', ?, ?, ?, datetime('now'))
+            ON CONFLICT(listing_id, source) DO UPDATE SET
+              price = excluded.price,
+              currency = excluded.currency,
+              as_of = excluded.as_of,
+              fetched_at = excluded.fetched_at
+          `).run(createdListingId, initialPrice, currency, new Date().toISOString());
+        }
+
+        if (cedearRatioInput) {
+          db.prepare(`
+            INSERT INTO cartera_cedear_ratios (ticker, underlying_ticker, ratio_cedear, ratio_underlying, updated_at)
+            VALUES (?, ?, ?, ?, datetime('now'))
+            ON CONFLICT(ticker) DO UPDATE SET
+              underlying_ticker = excluded.underlying_ticker,
+              ratio_cedear = excluded.ratio_cedear,
+              ratio_underlying = excluded.ratio_underlying,
+              updated_at = datetime('now')
+          `).run(ticker, cedearRatioInput.underlying_ticker, cedearRatioInput.ratio_cedear, cedearRatioInput.ratio_underlying);
         }
       });
     } catch (err) {
@@ -826,6 +1217,251 @@ router.post('/assets/bulk-delete', (req, res) => {
         deleted_ids: deletedIds,
         skipped_with_trades: skippedWithTrades
       }
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// Helper: repairs metadata for a single asset without touching listing.id or cartera_trades
+async function repairSingleAssetMetadata(assetId, { overwriteSectors = false } = {}) {
+  const asset = db.prepare('SELECT * FROM cartera_assets WHERE id = ?').get(Number(assetId));
+  if (!asset) return { notFound: true };
+
+  const primary = db.prepare(`
+    SELECT * FROM cartera_listings
+    WHERE asset_id = ?
+    ORDER BY is_primary DESC, id ASC
+    LIMIT 1
+  `).get(asset.id);
+  if (!primary) return { notFound: true };
+
+  const warnings = [];
+  const changes = [];
+  const resolveQuoteFn = testHooks?.resolveYahooQuoteForListing || resolveYahooQuoteForListing;
+  const yahooProfileFn = testHooks?.getYahooAssetProfile || getYahooAssetProfile;
+  const refreshPricesFn = testHooks?.refreshPrices || refreshPrices;
+
+  let resolvedSymbol = primary.provider_symbol || resolveYahooSymbol({
+    ticker: primary.ticker,
+    exchange: primary.exchange,
+    currency: primary.currency,
+    asset_class: asset.asset_class,
+    isin: asset.isin
+  }) || primary.ticker;
+  let quote = null;
+
+  try {
+    const resolved = await resolveQuoteFn({
+      ticker: primary.ticker,
+      provider_symbol: primary.provider_symbol,
+      exchange: primary.exchange,
+      currency: primary.currency,
+      asset_class: asset.asset_class,
+      isin: asset.isin
+    });
+    if (resolved?.symbol) resolvedSymbol = resolved.symbol;
+    if (resolved?.quote) quote = resolved.quote;
+  } catch {
+    warnings.push(`No se pudo obtener cotización en Yahoo Finance para ${primary.ticker}.`);
+  }
+
+  let yahooProfile = null;
+  try {
+    yahooProfile = await yahooProfileFn(resolvedSymbol);
+  } catch {
+    // Non-blocking
+  }
+
+  // Lookup CIK from local sec_cik_map if missing
+  let resolvedCik = asset.cik || null;
+  if (!resolvedCik) {
+    try {
+      const mdb = getMarketDb();
+      const cikRow = mdb.prepare('SELECT cik10 FROM sec_cik_map WHERE ticker = ? COLLATE NOCASE').get(primary.ticker);
+      if (cikRow?.cik10) resolvedCik = cikRow.cik10;
+    } catch {}
+  }
+
+  // Determine new listing fields
+  let newExchange = primary.exchange;
+  if (primary.exchange === 'US' && quote?.exchange) {
+    const mapped = mapYahooExchange(quote.exchange, resolvedSymbol);
+    if (mapped && mapped !== 'US') {
+      const collision = db.prepare('SELECT id FROM cartera_listings WHERE ticker = ? AND exchange = ? AND id != ?')
+        .get(primary.ticker, mapped, primary.id);
+      if (!collision) {
+        newExchange = mapped;
+        changes.push(`exchange: US → ${mapped}`);
+      }
+    }
+  }
+
+  const newProviderSymbol = resolvedSymbol || primary.provider_symbol;
+  if (newProviderSymbol && newProviderSymbol !== primary.provider_symbol) {
+    changes.push(`provider_symbol: ${newProviderSymbol}`);
+  }
+
+  // Currency protection: NEVER alter listing.currency if it already has trades
+  const tradeCount = Number(
+    db.prepare('SELECT COUNT(*) AS c FROM cartera_trades WHERE listing_id = ?').get(primary.id)?.c || 0
+  );
+  let newCurrency = primary.currency;
+  const detectedCurrency = quote?.currency ? String(quote.currency).trim().toUpperCase() : null;
+  if (detectedCurrency && detectedCurrency !== primary.currency && CARTERA_CURRENCIES.includes(detectedCurrency)) {
+    if (tradeCount === 0) {
+      newCurrency = detectedCurrency;
+      changes.push(`currency: ${primary.currency} → ${detectedCurrency}`);
+    } else {
+      warnings.push(`La cotización en Yahoo indica ${detectedCurrency}, pero se conservó ${primary.currency} porque el activo ya tiene ${tradeCount} operación(es) registrada(s).`);
+    }
+  }
+
+  const yahooDesc = yahooProfile?.description ? cleanText(yahooProfile.description, 4000) : null;
+  const yahooSector = yahooProfile?.sector ? cleanText(yahooProfile.sector, 80) : null;
+  const yahooIndustry = yahooProfile?.industry ? cleanText(yahooProfile.industry, 80) : null;
+  const yahooCountry = yahooProfile?.country ? cleanText(yahooProfile.country, 80) : null;
+  const yahooSectorWeightsJson = asset.asset_class === 'etf' && yahooProfile?.sector_weights
+    ? JSON.stringify(yahooProfile.sector_weights)
+    : null;
+
+  withTransaction(() => {
+    if (newExchange !== primary.exchange || newProviderSymbol !== primary.provider_symbol || newCurrency !== primary.currency) {
+      db.prepare(`
+        UPDATE cartera_listings
+        SET exchange = ?, provider_symbol = ?, currency = ?
+        WHERE id = ?
+      `).run(newExchange, newProviderSymbol, newCurrency, primary.id);
+    }
+
+    const nextSectorWeights = yahooSectorWeightsJson
+      ? (overwriteSectors || !asset.sector_weights_json ? yahooSectorWeightsJson : asset.sector_weights_json)
+      : asset.sector_weights_json;
+
+    db.prepare(`
+      UPDATE cartera_assets
+      SET sector = COALESCE(sector, ?),
+          industry = COALESCE(industry, ?),
+          country = COALESCE(country, ?),
+          description_yahoo = COALESCE(?, description_yahoo),
+          description = COALESCE(description, ?),
+          cik = COALESCE(cik, ?),
+          sector_weights_json = ?,
+          updated_at = datetime('now')
+      WHERE id = ?
+    `).run(
+      yahooSector,
+      yahooIndustry,
+      yahooCountry,
+      yahooDesc,
+      yahooDesc,
+      resolvedCik,
+      nextSectorWeights,
+      asset.id
+    );
+  });
+
+  // Trigger immediate price refresh for the primary listing
+  try {
+    if (quote && quote.price != null) {
+      const asOf = quote.as_of || new Date().toISOString().slice(0, 10);
+      db.prepare(`
+        INSERT INTO cartera_prices (listing_id, source, price, currency, as_of, prev_close, change_pct, fetched_at)
+        VALUES (?, 'yahoo', ?, ?, ?, ?, ?, datetime('now'))
+        ON CONFLICT(listing_id, source) DO UPDATE SET
+          price = excluded.price,
+          currency = excluded.currency,
+          as_of = excluded.as_of,
+          prev_close = COALESCE(excluded.prev_close, cartera_prices.prev_close),
+          change_pct = COALESCE(excluded.change_pct, cartera_prices.change_pct),
+          fetched_at = excluded.fetched_at
+      `).run(primary.id, quote.price, quote.currency || newCurrency, asOf, quote.prev_close ?? null, quote.change_pct ?? null);
+    } else if (!testHooks?.skipPriceRefresh) {
+      await refreshPricesFn([primary.id]);
+    }
+  } catch {
+    // Non-blocking
+  }
+
+  return {
+    notFound: false,
+    asset: getCarteraAsset(asset.id),
+    changes,
+    warnings
+  };
+}
+
+// POST /assets/bulk-repair - Reparación de metadata en lote (literal antes que /:id)
+router.post('/assets/bulk-repair', async (req, res) => {
+  try {
+    const overwriteSectors = Boolean(req.body?.overwrite_sectors);
+    let assetIds = [];
+
+    if (Array.isArray(req.body?.asset_ids) && req.body.asset_ids.length > 0) {
+      assetIds = [...new Set(req.body.asset_ids.map((v) => Number(v)))];
+      if (assetIds.some((id) => !Number.isInteger(id) || id <= 0)) {
+        return res.status(400).json({ success: false, error: 'Lista de IDs de activos inválida.' });
+      }
+    } else {
+      const rows = db.prepare(`
+        SELECT DISTINCT a.id
+        FROM cartera_assets a
+        JOIN cartera_listings l ON l.asset_id = a.id AND l.is_primary = 1
+        WHERE a.is_active = 1
+          AND (l.exchange = 'US' OR l.provider_symbol IS NULL OR a.sector IS NULL OR (a.asset_class = 'etf' AND a.sector_weights_json IS NULL))
+        ORDER BY a.id ASC
+        LIMIT 50
+      `).all();
+      assetIds = rows.map((r) => r.id);
+    }
+
+    const updatedIds = [];
+    const warnings = [];
+    const errors = [];
+
+    for (const id of assetIds.slice(0, 50)) {
+      try {
+        const result = await repairSingleAssetMetadata(id, { overwriteSectors });
+        if (!result.notFound) {
+          updatedIds.push(id);
+          if (result.warnings.length > 0) warnings.push(...result.warnings);
+        }
+      } catch (err) {
+        errors.push({ asset_id: id, error: err.message });
+      }
+    }
+
+    return res.json({
+      success: true,
+      data: {
+        repaired_count: updatedIds.length,
+        updated_ids: updatedIds,
+        errors
+      },
+      warnings
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// POST /assets/:id/repair-metadata - Re-sincronizar / reparar ficha de un activo
+router.post('/assets/:id/repair-metadata', async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ success: false, error: 'ID de activo inválido.' });
+    }
+    const overwriteSectors = Boolean(req.body?.overwrite_sectors);
+    const result = await repairSingleAssetMetadata(id, { overwriteSectors });
+    if (result.notFound) {
+      return res.status(404).json({ success: false, error: 'Activo no encontrado.' });
+    }
+    return res.json({
+      success: true,
+      data: result.asset,
+      changes: result.changes,
+      warnings: result.warnings
     });
   } catch (err) {
     return res.status(500).json({ success: false, error: err.message });

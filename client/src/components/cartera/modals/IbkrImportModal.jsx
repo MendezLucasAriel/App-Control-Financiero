@@ -25,6 +25,7 @@ import {
   formatQuantity,
   formatDate
 } from '../../../utils/format';
+import { ASSET_CLASSES } from '../labels';
 import {
   previewIbkrImport,
   confirmIbkrImport,
@@ -64,6 +65,7 @@ export default function IbkrImportModal({
   const [isDragging, setIsDragging] = useState(false);
   const [preview, setPreview] = useState(null);
   const [accountMap, setAccountMap] = useState({});
+  const [assetClassOverrides, setAssetClassOverrides] = useState({});
   const [filterStatus, setFilterStatus] = useState('all');
 
   // Sub-modal for registering unmapped assets
@@ -135,6 +137,7 @@ export default function IbkrImportModal({
     setIsDragging(false);
     setPreview(null);
     setAccountMap({});
+    setAssetClassOverrides({});
     setFilterStatus('all');
     setSearchModalAsset(null);
     setImportResult(null);
@@ -157,6 +160,16 @@ export default function IbkrImportModal({
       }
       const data = res.data;
       setPreview(data);
+
+      // Initialize editable class map for new assets to confirm before importing
+      const initialOverrides = {};
+      if (Array.isArray(data.assets_to_create)) {
+        for (const a of data.assets_to_create) {
+          const key = a.ticker || a.symbol;
+          if (key) initialOverrides[key] = a.inferred_asset_class || a.asset_class || 'stock';
+        }
+      }
+      setAssetClassOverrides(initialOverrides);
 
       // Auto-assign if exactly one broker account is active
       const nextMap = { ...currentMap };
@@ -279,7 +292,8 @@ export default function IbkrImportModal({
         csv_text: csvText,
         file_name: fileName,
         account_map: { ...accountMap, auto_register: true },
-        auto_register: true
+        auto_register: true,
+        asset_overrides: assetClassOverrides
       });
       if (!res.success) {
         setError(res.error || 'Error al importar las operaciones');
@@ -294,6 +308,27 @@ export default function IbkrImportModal({
       setLoading(false);
     }
   };
+
+  const groupedNewAssets = useMemo(() => {
+    const list = preview?.assets_to_create || [];
+    const groups = [
+      { key: 'stock', label: 'Acciones', items: [] },
+      { key: 'etf', label: 'ETFs', items: [] },
+      { key: 'crypto', label: 'Cripto', items: [] },
+      { key: 'bond', label: 'Bonos', items: [] },
+      { key: 'cedear', label: 'CEDEARs', items: [] },
+      { key: 'fund', label: 'Fondos', items: [] },
+      { key: 'other', label: 'Otros', items: [] }
+    ];
+    const byKey = new Map(groups.map((g) => [g.key, g]));
+    for (const a of list) {
+      const sym = a.ticker || a.symbol;
+      const cls = assetClassOverrides[sym] || a.inferred_asset_class || a.asset_class || 'stock';
+      const target = byKey.get(cls) || byKey.get('other');
+      target.items.push({ ...a, _sym: sym, _cls: cls });
+    }
+    return groups.filter((g) => g.items.length > 0);
+  }, [preview, assetClassOverrides]);
 
   const filteredRows = useMemo(() => {
     if (!preview?.rows) return [];
@@ -515,7 +550,7 @@ export default function IbkrImportModal({
                           <option value="">Seleccionar cuenta destino...</option>
                           {brokerAccounts.map((acc) => (
                             <option key={acc.id} value={acc.id}>
-                              {acc.name} ({acc.currency})
+                              {acc.name}
                             </option>
                           ))}
                         </select>
@@ -525,33 +560,68 @@ export default function IbkrImportModal({
                 )}
               </div>
 
-              {/* Activos a registrar automáticamente */}
+              {/* Activos a registrar automáticamente — agrupados por tipo para revisión previa */}
               {preview.assets_to_create && preview.assets_to_create.length > 0 && (
-                <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 space-y-2">
-                  <div className="flex items-center justify-between">
+                <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 text-xs font-semibold text-emerald-300">
                       <Check className="w-4 h-4 text-emerald-400 shrink-0" />
-                      <span>Activos a registrar automáticamente ({preview.assets_to_create.length})</span>
+                      <span>Confirmá el tipo de los {preview.assets_to_create.length} activo(s) nuevos antes de importar</span>
                     </div>
                     <span className="text-[11px] text-emerald-400/80">
-                      Se incorporarán al catálogo y asignarán a la cuenta seleccionada
+                      Podés corregir Acción / ETF / Otro antes de guardar las operaciones
                     </span>
                   </div>
-                  <div className="flex flex-wrap gap-2 pt-1">
-                    {preview.assets_to_create.map((asset, idx) => (
-                      <div
-                        key={asset.ticker || asset.symbol || idx}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-950/60 border border-emerald-500/30 text-emerald-300 text-xs"
-                      >
-                        <span className="font-mono font-bold">{asset.ticker || asset.symbol}</span>
-                        <span className="text-[10px] text-emerald-400/70 uppercase px-1.5 py-0.5 rounded bg-emerald-500/10 font-sans">
-                          {asset.inferred_asset_class || asset.asset_class || 'stock'}
-                        </span>
-                        {(asset.name || asset.description) && (
-                          <span className="text-slate-300 text-[11px] max-w-xs truncate font-sans">
-                            {asset.name || asset.description}
-                          </span>
-                        )}
+                  <div className="space-y-3 max-h-56 overflow-y-auto pr-1">
+                    {groupedNewAssets.map((grp) => (
+                      <div key={grp.key} className="space-y-1.5">
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-emerald-300/90">
+                          {grp.label} ({grp.items.length})
+                        </div>
+                        <div className="space-y-1">
+                          {grp.items.map((asset, idx) => (
+                            <div
+                              key={asset._sym || idx}
+                              className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-900/80 border border-emerald-500/20 text-xs"
+                            >
+                              <div className="flex items-center gap-2 min-w-0 flex-1">
+                                <span className="font-mono font-bold text-white">{asset._sym}</span>
+                                {asset.listing_exchange && (
+                                  <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
+                                    {asset.listing_exchange}
+                                  </span>
+                                )}
+                                {asset.currency && (
+                                  <span className="text-[10px] font-mono text-emerald-300/90">
+                                    {asset.currency}
+                                  </span>
+                                )}
+                                {(asset.name || asset.description) && (
+                                  <span className="text-slate-300 text-[11px] truncate">
+                                    {asset.name || asset.description}
+                                  </span>
+                                )}
+                              </div>
+                              <select
+                                value={asset._cls}
+                                onChange={(e) =>
+                                  setAssetClassOverrides((prev) => ({
+                                    ...prev,
+                                    [asset._sym]: e.target.value
+                                  }))
+                                }
+                                className="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-slate-100 focus:outline-none focus:ring-1 focus:ring-emerald-500/50"
+                                title="Cambiar tipo de activo"
+                              >
+                                {ASSET_CLASSES.map((cls) => (
+                                  <option key={cls.value} value={cls.value}>
+                                    {cls.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          ))}
+                        </div>
                       </div>
                     ))}
                   </div>

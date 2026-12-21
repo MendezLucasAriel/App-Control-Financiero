@@ -226,21 +226,22 @@ function cleanNumberStr(val) {
   return str;
 }
 
+const ETF_WORD_REGEX = /\b(ETF|ETN|ETC|ISHARES|ISHR|VANGUARD|VANG|INVESCO|SPDR|UCITS|INDEX|MSCI|FTSE|XTRACKERS|AMUNDI|WISDOMTREE|LYXOR)\b/i;
+
 /**
- * Infers whether an asset is an ETF or a Stock based on its description and symbol.
- * If description or symbol contains "ETF", "ISHARES", "VANGUARD", "INVESCO", "SPDR", "UCITS", or "INDEX",
- * returns 'etf'; otherwise 'stock'. Case-insensitive.
+ * Infers whether an asset is an ETF or a Stock based on its description, symbol and listing exchange.
+ * Uses word boundaries so tickers/names like "NETFLIX INC" do not falsely match "ETF".
  * @param {string | null | undefined} description
  * @param {string | null | undefined} symbol
+ * @param {string | null | undefined} [listingExchange=null]
  * @returns {'etf' | 'stock'}
  */
-export function inferAssetClass(description, symbol) {
-  const target = `${description || ''} ${symbol || ''}`.toUpperCase();
-  const keywords = ['ETF', 'ISHARES', 'VANGUARD', 'INVESCO', 'SPDR', 'UCITS', 'INDEX'];
-  for (const kw of keywords) {
-    if (target.includes(kw)) {
-      return 'etf';
-    }
+export function inferAssetClass(description, symbol, listingExchange = null) {
+  const ex = typeof listingExchange === 'string' ? listingExchange.trim().toUpperCase() : '';
+  if (ex === 'LSEETF') return 'etf';
+  const target = `${description || ''} ${symbol || ''}`;
+  if (ETF_WORD_REGEX.test(target)) {
+    return 'etf';
   }
   return 'stock';
 }
@@ -419,7 +420,7 @@ export function parseTradeRow(cells, colMapOrIndex = null, maybeIndex = 0) {
     figi: raw.figi && String(raw.figi).trim() !== '' ? String(raw.figi).trim() : null,
     listing_exchange: raw.listing_exchange ? String(raw.listing_exchange).trim() : null,
     description: raw.description ? String(raw.description).trim() : null,
-    inferred_asset_class: inferAssetClass(raw.description, symbol),
+    inferred_asset_class: inferAssetClass(raw.description, symbol, raw.listing_exchange),
   };
 
   return { ok: true, value, index: rowIndex };

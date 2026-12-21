@@ -9,7 +9,8 @@ import {
   Trash2,
   Check,
   X,
-  AlertTriangle
+  AlertTriangle,
+  RotateCcw
 } from 'lucide-react';
 import {
   inputClass,
@@ -43,7 +44,8 @@ import {
   fetchCarteraPortfolio,
   fetchAccounts,
   bulkUpdateCarteraAssets,
-  bulkDeleteCarteraAssets
+  bulkDeleteCarteraAssets,
+  bulkRepairCarteraAssets
 } from '../../services/api';
 import AssetSearchModal from './modals/AssetSearchModal';
 import AssetModal from './modals/AssetModal';
@@ -255,6 +257,33 @@ export default function CatalogView({ reloadToken = 0 }) {
     }
   };
 
+  const handleBulkRepair = async (idsToRepair = null) => {
+    const targetIds = Array.isArray(idsToRepair) && idsToRepair.length > 0 ? idsToRepair : undefined;
+    setBulkWorking(true);
+    setError(null);
+    setBulkFeedback(null);
+    try {
+      const res = await bulkRepairCarteraAssets(targetIds ? { asset_ids: targetIds } : {});
+      if (res.success) {
+        const count = res.data?.repaired_count ?? 0;
+        const warnCount = res.warnings?.length || 0;
+        setBulkFeedback(
+          count > 0
+            ? `Se repararon ${count} ficha(s) con Yahoo Finance${warnCount > 0 ? ` (${warnCount} aviso(s))` : ''}.`
+            : 'No había fichas pendientes de reparación.'
+        );
+        if (targetIds) setSelectedIds([]);
+        await loadData();
+      } else {
+        setError(res.error || 'Error al reparar fichas en lote.');
+      }
+    } catch (err) {
+      setError(err.message || 'Error de conexión.');
+    } finally {
+      setBulkWorking(false);
+    }
+  };
+
   const handleBulkDelete = async () => {
     if (activeSelectedIds.length === 0) return;
     if (
@@ -425,6 +454,16 @@ export default function CatalogView({ reloadToken = 0 }) {
           </button>
           <button
             type="button"
+            onClick={() => handleBulkRepair(null)}
+            disabled={bulkWorking}
+            className={`${secondaryButtonClass} text-xs flex items-center gap-1.5`}
+            title="Reparar fichas con bolsa genérica US o metadata incompleta usando Yahoo Finance"
+          >
+            {bulkWorking ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RotateCcw className="w-3.5 h-3.5 text-emerald-400" />}
+            Reparar fichas
+          </button>
+          <button
+            type="button"
             onClick={() => setFrameworkModalOpen(true)}
             className={`${secondaryButtonClass} text-xs flex items-center gap-1.5`}
             title="Configurar principios rectores de inversión y proveedor LLM"
@@ -572,6 +611,17 @@ export default function CatalogView({ reloadToken = 0 }) {
                 Aplicar
               </button>
             </div>
+
+            {/* Reparar fichas en lote */}
+            <button
+              type="button"
+              onClick={() => handleBulkRepair(activeSelectedIds)}
+              disabled={bulkWorking}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-200 border border-emerald-500/30 transition disabled:opacity-40"
+            >
+              {bulkWorking ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RotateCcw className="w-3.5 h-3.5" />}
+              Reparar fichas
+            </button>
 
             {/* Eliminar en lote */}
             <button

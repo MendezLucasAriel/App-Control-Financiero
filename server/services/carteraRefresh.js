@@ -11,7 +11,8 @@ import {
   OVERVIEW_COLUMNS, STATEMENTS_COLUMNS, overviewToSnapshot, finnhubMetricsToSnapshot,
   statementsToMetrics, needsStatements,
   isOverviewIncomplete, isStatementsIncomplete,
-  mergeOverviewSnapshots, mergeStatementsSnapshots
+  mergeOverviewSnapshots, mergeStatementsSnapshots,
+  convertStatementsCurrency
 } from './carteraFundamentals.js';
 import { getBinanceQuote } from './marketData/binance.js';
 import {
@@ -19,6 +20,7 @@ import {
   getYahooAssetProfile,
   resolveYahooSymbol,
   getYahooFundamentals,
+  getYahooFxRate,
   isUcitsEuropeanEtf,
   resolveYahooQuoteForListing,
   YAHOO_EXCHANGE_SUFFIX_MAP
@@ -264,26 +266,23 @@ export async function refreshPrices(arg = {}) {
       continue;
     }
 
-    // 3. Acciones y ETFs US: Feeder 1 Finnhub -> Feeder 2 inmediato Yahoo Finance
-    if (!hasFinnhubKey()) {
-      missing.push(listing);
-      continue;
-    }
-
+    // 3. Acciones y ETFs US: Feeder 1 Finnhub (si hay key) -> Feeder 2 inmediato Yahoo Finance
     let finnhubQuote = null;
-    let finnhubFailed = false;
-    try {
-      finnhubQuote = await getQuote(listing.provider_symbol || listing.ticker);
-      recordApiCall('finnhub', 'quote', listing.ticker, finnhubQuote ? 'ok' : 'empty');
-      if (!finnhubQuote || !(finnhubQuote.price > 0)) {
+    let finnhubFailed = !hasFinnhubKey();
+    if (hasFinnhubKey()) {
+      try {
+        finnhubQuote = await getQuote(listing.provider_symbol || listing.ticker);
+        recordApiCall('finnhub', 'quote', listing.ticker, finnhubQuote ? 'ok' : 'empty');
+        if (!finnhubQuote || !(finnhubQuote.price > 0)) {
+          finnhubFailed = true;
+        }
+      } catch (err) {
+        recordApiCall('finnhub', 'quote', listing.ticker, err instanceof ProviderError && err.status === 429 ? 'limit' : 'error');
+        if (err instanceof ProviderError && err.status === 429) {
+          warnings.push(err.message);
+        }
         finnhubFailed = true;
       }
-    } catch (err) {
-      recordApiCall('finnhub', 'quote', listing.ticker, err instanceof ProviderError && err.status === 429 ? 'limit' : 'error');
-      if (err instanceof ProviderError && err.status === 429) {
-        warnings.push(err.message);
-      }
-      finnhubFailed = true;
     }
 
     if (finnhubQuote && finnhubQuote.price > 0) {
@@ -292,7 +291,7 @@ export async function refreshPrices(arg = {}) {
       continue;
     }
 
-    // Feeder 2 Inmediato US ante fallo, price === 0 o 429 de Finnhub: Yahoo Finance
+    // Feeder 2 Inmediato US ante falta de key, fallo, price === 0 o 429 de Finnhub: Yahoo Finance
     if (finnhubFailed) {
       try {
         const yahooSym = resolveYahooSymbol(listing);
@@ -308,7 +307,7 @@ export async function refreshPrices(arg = {}) {
       }
     }
 
-    if (force) {
+    if (force || !hasFinnhubKey()) {
       missing.push(listing);
     } else {
       summary.failed++;
@@ -443,24 +442,51 @@ export function saveStatements(asset, metrics, source = 'alphavantage') {
 
 async function runRotation() {
   for (const asset of assetsDueForOverview()) {
-    const symbol = asset.provider_symbol || asset.ticker;
-    const listing = {
-      ticker: asset.ticker,
-      provider_symbol: asset.provider_symbol,
-      exchange: asset.exchange,
-      currency: asset.currency,
-      asset_class: asset.asset_class,
-      isin: asset.isin
-    };
+    // For CEDEARs, resolve underlying US ticker from cartera_cedear_ratios so fundamentals/DCF are fetched in USD
+    let cedearRatio = null;
+    if (asset.asset_class === 'cedear') {
+      cedearRatio = db.prepare('SELECT * FROM cartera_cedear_ratios WHERE ticker = ? COLLATE NOCASE').get(asset.ticker) || null;
+    }
+    const isCedearWithUnderlying = Boolean(asset.asset_class === 'cedear' && cedearRatio?.underlying_ticker);
+    const effectiveTicker = isCedearWithUnderlying ? cedearRatio.underlying_ticker.toUpperCase() : asset.ticker;
+    const symbol = isCedearWithUnderlying ? effectiveTicker : (asset.provider_symbol || asset.ticker);
+    const targetQuoteCurrency = isCedearWithUnderlying ? 'USD' : (asset.currency || 'USD').toUpperCase();
+
+    const listing = isCedearWithUnderlying
+      ? { ticker: effectiveTicker, provider_symbol: effectiveTicker, exchange: 'US', currency: 'USD', asset_class: 'stock', isin: null }
+      : {
+          ticker: asset.ticker,
+          provider_symbol: asset.provider_symbol,
+          exchange: asset.exchange,
+          currency: asset.currency,
+          asset_class: asset.asset_class,
+          isin: asset.isin
+        };
     const yahooSym = resolveYahooSymbol(listing);
 
     // Feeder 1: Yahoo Finance quoteSummary
     let yFunda = null;
     try {
       yFunda = await getYahooFundamentals(yahooSym);
-      recordApiCall('yahoo', 'quoteSummary.fundamentals', asset.ticker, yFunda ? 'ok' : 'empty');
+      recordApiCall('yahoo', 'quoteSummary.fundamentals', effectiveTicker, yFunda ? 'ok' : 'empty');
     } catch {
       // Continuar con siguientes alimentadores
+    }
+
+    // Bug #2 fix: normalize Yahoo statements from financialCurrency (e.g. TWD/EUR/CNY) into trading currency (e.g. USD)
+    let normalizedYahooStatements = yFunda?.statements || null;
+    if (normalizedYahooStatements?.financial_currency && targetQuoteCurrency) {
+      const finCur = String(normalizedYahooStatements.financial_currency).trim().toUpperCase();
+      if (finCur && finCur !== targetQuoteCurrency) {
+        try {
+          const fxRate = await getYahooFxRate(finCur, targetQuoteCurrency);
+          if (fxRate && fxRate > 0) {
+            normalizedYahooStatements = convertStatementsCurrency(normalizedYahooStatements, fxRate, targetQuoteCurrency);
+          }
+        } catch {
+          // Keep original statements if FX lookup fails
+        }
+      }
     }
 
     // Feeder 2: Finnhub (si hay clave)
@@ -480,11 +506,12 @@ async function runRotation() {
       }
     }
 
-    // Feeder 3: Alpha Vantage (solo si sigue incompleto y hay presupuesto)
+    // Feeder 3: Alpha Vantage (solo si sigue incompleto, no es ETF UCITS europeo y hay presupuesto)
+    const isUcits = isUcitsEuropeanEtf(listing);
     let avSnapshot = null;
     const prevOv = lastSnapshot(asset.id, 'overview');
     const currentMerged = mergeOverviewSnapshots(yFunda?.overview, fhSnapshot, null, prevOv);
-    if (isOverviewIncomplete(currentMerged, asset.asset_class) && hasAlphaVantageKey() && budgetLeft() > 0) {
+    if (!isUcits && isOverviewIncomplete(currentMerged, isCedearWithUnderlying ? 'stock' : asset.asset_class) && hasAlphaVantageKey() && budgetLeft() > 0) {
       try {
         avSnapshot = overviewToSnapshot(await avCall('OVERVIEW', symbol, getOverview));
         await sleep(AV_MIN_INTERVAL_MS);
@@ -500,14 +527,14 @@ async function runRotation() {
       rotation.updated++;
     }
 
-    // Statements para acciones (stocks)
-    if (asset.asset_class === 'stock') {
+    // Statements para acciones (stocks no-UCITS) y CEDEARs con subyacente registrado
+    if ((asset.asset_class === 'stock' && !isUcits) || isCedearWithUnderlying) {
       // Feeder 1: SEC EDGAR XBRL
       let secMetrics = null;
       try {
-        secMetrics = await getSecCompanyFacts(asset.ticker);
+        secMetrics = await getSecCompanyFacts(effectiveTicker);
         if (secMetrics) {
-          recordApiCall('sec_edgar', 'companyfacts', asset.ticker, 'ok');
+          recordApiCall('sec_edgar', 'companyfacts', effectiveTicker, 'ok');
         }
       } catch {
         // Continuar con los siguientes alimentadores
@@ -516,7 +543,7 @@ async function runRotation() {
       // Feeder 4: Alpha Vantage Statements (solo si sigue incompleto y hay presupuesto >= 3)
       let avStatements = null;
       const prevSt = lastSnapshot(asset.id, 'statements');
-      const interimSt = mergeStatementsSnapshots(secMetrics, yFunda?.statements, fhSnapshot, null, prevSt);
+      const interimSt = mergeStatementsSnapshots(secMetrics, normalizedYahooStatements, fhSnapshot, null, prevSt);
 
       if (isStatementsIncomplete(interimSt) && hasAlphaVantageKey() && budgetLeft() >= 3) {
         try {
@@ -529,22 +556,22 @@ async function runRotation() {
           avStatements = statementsToMetrics(income, balance, cashFlow);
         } catch (err) {
           if (err instanceof ProviderError && err.status === 429) throw err;
-          rotation.warnings.push(`No se pudieron actualizar los balances de ${asset.ticker}.`);
+          rotation.warnings.push(`No se pudieron actualizar los balances de ${effectiveTicker}.`);
         }
       }
 
-      const finalStatements = mergeStatementsSnapshots(secMetrics, yFunda?.statements, fhSnapshot, avStatements, prevSt);
+      const finalStatements = mergeStatementsSnapshots(secMetrics, normalizedYahooStatements, fhSnapshot, avStatements, prevSt);
       if (finalStatements) {
-        const stmtSource = secMetrics ? 'sec_edgar' : (yFunda?.statements ? 'yahoo' : (avStatements ? 'alphavantage' : 'finnhub'));
+        const stmtSource = secMetrics ? 'sec_edgar' : (normalizedYahooStatements ? 'yahoo' : (avStatements ? 'alphavantage' : 'finnhub'));
         saveStatements(asset, finalStatements, stmtSource);
       }
     }
   }
 }
 
-// Starts the fundamentals rotation in the background. Returns false if it is already running or there is no key.
+// Starts the fundamentals rotation in the background. Runs Yahoo + SEC EDGAR even without Alpha Vantage key.
 export function startFundamentalsRotation() {
-  if (rotation.running || !hasAlphaVantageKey()) return false;
+  if (rotation.running) return false;
   Object.assign(rotation, { running: true, started_at: new Date().toISOString(), finished_at: null, updated: 0, warnings: [] });
   runRotation()
     .catch((err) => {

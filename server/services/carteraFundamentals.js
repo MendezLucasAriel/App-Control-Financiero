@@ -9,7 +9,7 @@ export const OVERVIEW_COLUMNS = [
   'pe_trailing', 'pe_forward', 'peg', 'eps_ttm', 'shares_outstanding', 'beta', 'ev_to_ebitda',
   'roe', 'gross_margin', 'operating_margin', 'net_margin',
   'revenue_growth_yoy', 'earnings_growth_yoy', 'dividend_yield', 'week_52_high', 'week_52_low',
-  'market_cap', 'analyst_target', 'target_currency',
+  'market_cap', 'analyst_target', 'target_currency', 'financial_currency',
   'rec_strong_buy', 'rec_buy', 'rec_hold', 'rec_sell', 'rec_strong_sell', 'latest_quarter',
   'description'
 ];
@@ -18,8 +18,38 @@ export const STATEMENTS_COLUMNS = [
   'roic', 'fcf_ttm', 'ebitda_ttm', 'total_cash', 'total_debt',
   'interest_expense_ttm', 'effective_tax_rate', 'buyback_yield', 'statements_period',
   'revenue_ttm', 'nopat_ttm', 'depreciation_ttm', 'sbc_ttm',
-  'book_value_total', 'operating_cashflow_ttm', 'avg_operating_margin_5y'
+  'book_value_total', 'operating_cashflow_ttm', 'avg_operating_margin_5y',
+  'financial_currency'
 ];
+
+export const STATEMENT_MONETARY_FIELDS = [
+  'revenue_ttm', 'nopat_ttm', 'fcf_ttm', 'ebitda_ttm',
+  'operating_cashflow_ttm', 'depreciation_ttm', 'sbc_ttm',
+  'total_cash', 'total_debt', 'interest_expense_ttm', 'book_value_total'
+];
+
+/**
+ * Scales absolute monetary fields of a statements snapshot by fxRate (e.g. TWD -> USD)
+ * while leaving ratios (ROIC, margins, tax rate, buyback yield) and share counts untouched.
+ */
+export function convertStatementsCurrency(statements, fxRate, targetCurrency = null) {
+  if (!statements || typeof statements !== 'object') return statements;
+  const rate = Number(fxRate);
+  if (!Number.isFinite(rate) || rate <= 0 || rate === 1) return statements;
+
+  const converted = { ...statements };
+  for (const field of STATEMENT_MONETARY_FIELDS) {
+    if (converted[field] !== null && converted[field] !== undefined) {
+      const val = Number(converted[field]);
+      if (Number.isFinite(val)) {
+        converted[field] = val * rate;
+      }
+    }
+  }
+  if (targetCurrency) converted.converted_currency = String(targetCurrency).trim().toUpperCase();
+  converted.fx_rate_applied = rate;
+  return converted;
+}
 
 export const CRITICAL_OVERVIEW_FIELDS = [
   'market_cap',
@@ -181,6 +211,7 @@ export function overviewToSnapshot(body) {
     market_cap: n('MarketCapitalization'),
     analyst_target: n('AnalystTargetPrice'),
     target_currency: cleanString(body.Currency),
+    financial_currency: cleanString(body.Currency),
     rec_strong_buy: n('AnalystRatingStrongBuy'),
     rec_buy: n('AnalystRatingBuy'),
     rec_hold: n('AnalystRatingHold'),
@@ -251,6 +282,7 @@ export function finnhubMetricsToSnapshot(metricBody, profile = null, recommendat
     market_cap: marketCap,
     analyst_target: m ? num(m.targetMedianPrice ?? m.targetMeanPrice) : null,
     target_currency: cleanString(p?.currency) || 'USD',
+    financial_currency: cleanString(p?.currency) || null,
     rec_strong_buy: rec ? num(rec.strongBuy) : null,
     rec_buy: rec ? num(rec.buy) : null,
     rec_hold: rec ? num(rec.hold) : null,
@@ -310,7 +342,8 @@ export function statementsToMetrics(income, balance, cashFlow) {
     sbc_ttm: 0,
     book_value_total: null,
     operating_cashflow_ttm: null,
-    avg_operating_margin_5y: null
+    avg_operating_margin_5y: null,
+    financial_currency: cleanString(inc[0]?.reportedCurrency || bal?.reportedCurrency || cf[0]?.reportedCurrency) || null
   };
 
   if (cf.length === 4) {
@@ -545,11 +578,19 @@ export function buildRawAssetData(overview, statements, price, assetMetadata = {
   const shares = overview.shares_outstanding ?? statements.shares_outstanding ?? null;
   if (!(shares > 0)) return null;
 
+  let effectiveStatements = statements;
+  const finCur = statements.financial_currency ? String(statements.financial_currency).trim().toUpperCase() : null;
+  const priceCur = price.currency ? String(price.currency).trim().toUpperCase() : null;
+  const fxRate = assetMetadata.statement_fx_rate ?? statements.fx_rate_to_price_currency ?? null;
+  if (finCur && priceCur && finCur !== priceCur && !statements.fx_rate_applied && Number(fxRate) > 0) {
+    effectiveStatements = convertStatementsCurrency(statements, Number(fxRate), priceCur);
+  }
+
   const rawAssetData = {
     ...overview,
     ...assetMetadata,
-    sector: assetMetadata.sector || overview.sector || statements.sector || null,
-    industry: assetMetadata.industry || overview.industry || statements.industry || null,
+    sector: assetMetadata.sector || overview.sector || effectiveStatements.sector || null,
+    industry: assetMetadata.industry || overview.industry || effectiveStatements.industry || null,
     country: assetMetadata.country || overview.country || null,
     description: assetMetadata.description || overview.description || null,
     current_price: price.price,
@@ -557,7 +598,7 @@ export function buildRawAssetData(overview, statements, price, assetMetadata = {
   };
 
   // Merge non-null statements values so they don't overwrite overview fields (like pe_forward, growth) with null
-  for (const [k, v] of Object.entries(statements)) {
+  for (const [k, v] of Object.entries(effectiveStatements)) {
     if (v !== null && v !== undefined) {
       rawAssetData[k] = v;
     }
@@ -580,13 +621,19 @@ export function buildAutoValuation(overview, statements, price, assetMetadata = 
 export function buildFundamentals(overview, statements, price, assetMetadata = {}) {
   if (!overview && !statements) return null;
   const o = overview || {};
-  const s = statements || {};
+  let s = statements || {};
+  const finCur = s.financial_currency ? String(s.financial_currency).trim().toUpperCase() : null;
+  const priceCur = price?.currency ? String(price.currency).trim().toUpperCase() : null;
+  const fxRate = assetMetadata.statement_fx_rate ?? s.fx_rate_to_price_currency ?? null;
+  if (statements && finCur && priceCur && finCur !== priceCur && !s.fx_rate_applied && Number(fxRate) > 0) {
+    s = convertStatementsCurrency(s, Number(fxRate), priceCur);
+  }
   const samePriceCurrency = price && price.price > 0 && o.target_currency && price.currency === o.target_currency;
   const hasRecs = [o.rec_strong_buy, o.rec_buy, o.rec_hold, o.rec_sell, o.rec_strong_sell].some((v) => v !== null && v !== undefined);
   const hasDebtOrCash = s.total_debt !== null && s.total_debt !== undefined || s.total_cash !== null && s.total_cash !== undefined;
   const netDebt = hasDebtOrCash ? (s.total_debt ?? 0) - (s.total_cash ?? 0) : null;
   const netDebtToEbitda = netDebt !== null && s.ebitda_ttm > 0 ? netDebt / s.ebitda_ttm : null;
-  const valuation = buildAutoValuation(overview, statements, price, assetMetadata);
+  const valuation = buildAutoValuation(overview, statements ? s : null, price, assetMetadata);
 
   return {
     pe_trailing: o.pe_trailing ?? null,
@@ -608,6 +655,7 @@ export function buildFundamentals(overview, statements, price, assetMetadata = {
     market_cap: o.market_cap ?? null,
     analyst_target: o.analyst_target ?? null,
     target_currency: o.target_currency ?? null,
+    financial_currency: s.financial_currency ?? o.financial_currency ?? null,
     recommendations: hasRecs
       ? {
           strong_buy: o.rec_strong_buy ?? 0,

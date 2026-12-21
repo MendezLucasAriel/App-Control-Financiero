@@ -8,7 +8,11 @@ import {
   parseSymbolMarket,
   normalizeExchangeName,
   normalizeExchangeCode,
-  FINNHUB_SUFFIX_EXCHANGE_MAP
+  FINNHUB_SUFFIX_EXCHANGE_MAP,
+  LEDGER_TRADE_CURRENCIES,
+  CARTERA_CURRENCIES,
+  isTradeableCurrency,
+  normalizeIbkrExchange
 } from './carteraCatalog.js';
 
 test('normalizeTicker uppercases and validates', () => {
@@ -87,5 +91,28 @@ test('normalizeExchangeName normalizes strings from Finnhub profiles', () => {
   assert.equal(normalizeExchangeName(''), null);
   assert.equal(normalizeExchangeName(null), null);
   assert.equal(normalizeExchangeCode('NASDAQ NMS'), 'NASDAQ');
+});
+
+test('CARTERA_CURRENCIES vs LEDGER_TRADE_CURRENCIES and isTradeableCurrency', () => {
+  assert.deepEqual(LEDGER_TRADE_CURRENCIES, ['USD', 'ARS', 'USDT']);
+  assert.ok(CARTERA_CURRENCIES.includes('EUR'));
+  assert.ok(CARTERA_CURRENCIES.includes('GBP'));
+  assert.ok(CARTERA_CURRENCIES.includes('CHF'));
+  assert.equal(isTradeableCurrency('USD'), true);
+  assert.equal(isTradeableCurrency('ars'), true);
+  assert.equal(isTradeableCurrency('EUR'), false);
+  assert.equal(isTradeableCurrency('GBP'), false);
+  assert.equal(isTradeableCurrency(null), false);
+});
+
+test('normalizeIbkrExchange normalizes IBKR listing exchanges', () => {
+  assert.equal(normalizeIbkrExchange('NMS'), 'NASDAQ');
+  assert.equal(normalizeIbkrExchange('LSEETF'), 'LSE');
+  assert.equal(normalizeIbkrExchange('IBIS'), 'XETRA');
+  assert.equal(normalizeIbkrExchange('IBIS2'), 'XETRA');
+  assert.equal(normalizeIbkrExchange('AEB'), 'AMS');
+  assert.equal(normalizeIbkrExchange('SBF'), 'EPA');
+  assert.equal(normalizeIbkrExchange('EBS'), 'SIX');
+  assert.equal(normalizeIbkrExchange(''), null);
 });
 
