@@ -404,4 +404,59 @@ describe('C6-E3 HTTP integration (conviction, playbook, snapshot)', () => {
     const mdText = await mdRes.text();
     assert.ok(mdText.includes('# Snapshot de Cartera'));
   });
+
+  it('B2: sourceMode=model builds theoretical strategy snapshot with model weights, weighted multiples and strict privacy', () => {
+    const fixture = makeFixture();
+    const modelAssets = [
+      {
+        id: 10,
+        ticker: 'VWRA.L',
+        name: 'Vanguard FTSE All-World',
+        asset_class: 'etf',
+        sector: null,
+        sector_weights: { Technology: 25, Financials: 15 },
+        category: { id: 1, name: 'Core', parent_id: null, parent: null },
+        conviction_tier: 'tier_1',
+        my_call: 'BUY',
+        exit_rule: 'Hold',
+        model_weight_pct: 60,
+        fundamentals: { roic: null, pe_forward: 18 }
+      },
+      {
+        id: 11,
+        ticker: 'MSFT',
+        name: 'Microsoft Corp',
+        asset_class: 'stock',
+        sector: 'Technology',
+        sector_weights: null,
+        category: { id: 3, name: 'Compounders', parent_id: 2, parent: { id: 2, name: 'Satélite' } },
+        conviction_tier: 'tier_1',
+        my_call: 'HOLD',
+        exit_rule: 'Recortar >15%',
+        model_weight_pct: 40,
+        fundamentals: { roic: 0.30, pe_forward: 30 }
+      }
+    ];
+
+    const snap = buildPublicPortfolioSnapshot({
+      ...fixture,
+      includeAmounts: true, // Must be forced to private in model mode!
+      sourceMode: 'model',
+      modelAssets,
+      asOfDate: '2026-12-21'
+    });
+    assert.equal(snap.meta.source_mode, 'model');
+    assert.equal(snap.meta.mode, 'private');
+    assert.equal(snap.portfolio_metrics.positions_count, 2);
+    assert.equal(snap.portfolio_metrics.weighted_avg_roic_pct, 30);
+    assert.equal(snap.portfolio_metrics.weighted_avg_pe_forward, 22.8); // 0.6*18 + 0.4*30 = 22.8
+    assert.equal(snap.portfolio_metrics.sector_weights_pct.Technology, 55); // 40 direct + 60*0.25 = 55
+    assert.equal(snap.portfolio_metrics.total_value_base, undefined);
+
+    const md = renderSnapshotMarkdown(snap);
+    assert.ok(md.includes('# Snapshot de Estrategia Modelo'));
+    assert.ok(md.includes('## 4. Activos de la Estrategia Modelo'));
+    assert.ok(!md.includes('47381'));
+    assert.ok(!md.includes('IBKR Cuenta Secreta'));
+  });
 });

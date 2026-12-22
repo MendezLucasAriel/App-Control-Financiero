@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { Loader2, Check, AlertTriangle, Info, ArrowDownLeft, Layers } from 'lucide-react';
 import {
   ModalShell,
+  SegmentedControl,
   ErrorBox,
   primaryButtonClass,
   secondaryButtonClass
@@ -12,10 +13,12 @@ export default function SnapshotExportModal({
   base = 'USD',
   rateType = 'ccl',
   profileId = null,
+  profileName = null,
   excludeTactical = false,
   includeDiscarded = false,
   onClose
 }) {
+  const [sourceMode, setSourceMode] = useState('real'); // 'real' | 'model'
   const [includeAmounts, setIncludeAmounts] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -30,9 +33,10 @@ export default function SnapshotExportModal({
         base,
         rate_type: rateType,
         profile_id: profileId || undefined,
+        source_mode: sourceMode,
         exclude_tactical: excludeTactical,
         include_discarded: includeDiscarded,
-        include_amounts: includeAmounts
+        include_amounts: sourceMode === 'model' ? false : includeAmounts
       });
       if (res.success) {
         setData(res.data);
@@ -44,7 +48,7 @@ export default function SnapshotExportModal({
     } finally {
       setLoading(false);
     }
-  }, [base, rateType, profileId, excludeTactical, includeDiscarded, includeAmounts]);
+  }, [base, rateType, profileId, sourceMode, excludeTactical, includeDiscarded, includeAmounts]);
 
   useEffect(() => {
     loadSnapshot();
@@ -75,44 +79,71 @@ export default function SnapshotExportModal({
   };
 
   return (
-    <ModalShell title="Exportar Snapshot de Cartera (.md)" onClose={onClose} maxWidth="max-w-3xl">
+    <ModalShell
+      title={profileName ? `Exportar Snapshot (.md) · ${profileName}` : 'Exportar Snapshot de Cartera (.md)'}
+      onClose={onClose}
+      maxWidth="max-w-3xl"
+    >
       <div className="space-y-4">
         {error && <ErrorBox message={error} />}
 
+        {/* Source Mode Toggle: Real Portfolio under this Profile vs Pure Model Strategy */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <SegmentedControl
+            value={sourceMode}
+            onChange={setSourceMode}
+            options={[
+              { value: 'real', label: 'Cartera Real (bajo este perfil)' },
+              { value: 'model', label: 'Estrategia Modelo pura' }
+            ]}
+          />
+        </div>
+
         {/* Privacy Mode Control */}
         <div className="rounded-xl border border-slate-800 bg-slate-800/40 p-3.5 space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-xs font-semibold text-white">
-              <Layers className="w-4 h-4 text-emerald-400" />
+          {sourceMode === 'model' ? (
+            <div className="rounded-lg bg-sky-500/10 border border-sky-500/25 px-3 py-2 text-[11px] text-sky-200 flex items-start gap-2">
+              <Info className="w-3.5 h-3.5 text-sky-400 shrink-0 mt-0.5" />
               <span>
-                {includeAmounts ? 'Modo Completo (incluye montos y cantidades)' : 'Modo Privado (solo % y ratios · Recomendado)'}
-              </span>
-            </div>
-            <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={includeAmounts}
-                onChange={(e) => setIncludeAmounts(e.target.checked)}
-                className="rounded border-slate-600 bg-slate-800 text-amber-500 focus:ring-amber-500/40"
-              />
-              <span>Incluir montos en {base} y cantidades</span>
-            </label>
-          </div>
-
-          {includeAmounts ? (
-            <div className="rounded-lg bg-amber-500/10 border border-amber-500/30 px-3 py-2 text-[11px] text-amber-200 flex items-start gap-2">
-              <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
-              <span>
-                Este archivo incluirá montos reales en <strong>{base}</strong> y cantidades exactas. Revisalo antes de compartirlo con servicios externos. (La custodia de terceros sigue excluida).
+                Exporta la arquitectura teórica de <strong>{profileName || 'este perfil'}</strong>: bloques objetivo, activos asignados con su <strong>Peso Modelo %</strong>, múltiplos ponderados y su Playbook propio. Sin tenencias ni montos reales.
               </span>
             </div>
           ) : (
-            <div className="rounded-lg bg-emerald-500/10 border border-emerald-500/25 px-3 py-2 text-[11px] text-emerald-200 flex items-start gap-2">
-              <Info className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
-              <span>
-                Seguro para pegar en chats de IA o el futuro Comité Macro: solo incluye porcentajes, bandas, convicción, calls, reglas de salida, exposición sectorial y Playbook. Sin montos, sin cantidades, sin brokers ni terceros.
-              </span>
-            </div>
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-white">
+                  <Layers className="w-4 h-4 text-emerald-400" />
+                  <span>
+                    {includeAmounts ? 'Modo Completo (incluye montos y cantidades)' : 'Modo Privado (solo % y ratios · Recomendado)'}
+                  </span>
+                </div>
+                <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={includeAmounts}
+                    onChange={(e) => setIncludeAmounts(e.target.checked)}
+                    className="rounded border-slate-600 bg-slate-800 text-amber-500 focus:ring-amber-500/40"
+                  />
+                  <span>Incluir montos en {base} y cantidades</span>
+                </label>
+              </div>
+
+              {includeAmounts ? (
+                <div className="rounded-lg bg-amber-500/10 border border-amber-500/30 px-3 py-2 text-[11px] text-amber-200 flex items-start gap-2">
+                  <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+                  <span>
+                    Este archivo incluirá montos reales en <strong>{base}</strong> y cantidades exactas. Revisalo antes de compartirlo con servicios externos. (La custodia de terceros sigue excluida).
+                  </span>
+                </div>
+              ) : (
+                <div className="rounded-lg bg-emerald-500/10 border border-emerald-500/25 px-3 py-2 text-[11px] text-emerald-200 flex items-start gap-2">
+                  <Info className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                  <span>
+                    Seguro para pegar en chats de IA o el futuro Comité Macro: solo incluye porcentajes, bandas, convicción, calls, reglas de salida, exposición sectorial y Playbook. Sin montos, sin cantidades, sin brokers ni terceros.
+                  </span>
+                </div>
+              )}
+            </>
           )}
         </div>
 

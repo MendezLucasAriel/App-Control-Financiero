@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Loader2,
   Target,
@@ -14,7 +14,9 @@ import {
   PieChart,
   BarChart3,
   Info,
-  ArrowDownLeft
+  ArrowDownLeft,
+  Tags,
+  Calculator
 } from 'lucide-react';
 import {
   SegmentedControl,
@@ -31,6 +33,7 @@ import {
   fetchCarteraAssets,
   initCarteraStrategyTemplate,
   activateCarteraStrategyProfile,
+  deleteCarteraStrategyProfile,
   deleteCarteraCashReservation
 } from '../../services/api';
 import CategoriesModal from './modals/CategoriesModal';
@@ -38,6 +41,8 @@ import StrategyProfileModal from './modals/StrategyProfileModal';
 import CashReservationModal from './modals/CashReservationModal';
 import PlaybookModal from './modals/PlaybookModal';
 import SnapshotExportModal from './modals/SnapshotExportModal';
+import ProfileAssetsModal from './modals/ProfileAssetsModal';
+import ProfileTransitionModal from './modals/ProfileTransitionModal';
 import { roadmapStatusMeta } from './labels';
 
 const STATUS_META = {
@@ -84,7 +89,7 @@ function BandBar({ actualPct, minPct, maxPct }) {
   );
 }
 
-export default function StrategyView({ reloadToken = 0 }) {
+export default function StrategyView({ reloadToken = 0, onActiveProfileChanged = null }) {
   const [base, setBase] = useState('USD');
   const [rateType, setRateType] = useState('ccl');
   const [selectedProfileId, setSelectedProfileId] = useState('');
@@ -95,6 +100,7 @@ export default function StrategyView({ reloadToken = 0 }) {
   const [data, setData] = useState(null);
   const [capitalOrigin, setCapitalOrigin] = useState(null);
   const [warnings, setWarnings] = useState([]);
+  const [actionWarnings, setActionWarnings] = useState([]);
   const [categories, setCategories] = useState([]);
   const [assets, setAssets] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -104,19 +110,24 @@ export default function StrategyView({ reloadToken = 0 }) {
   const [cashExpanded, setCashExpanded] = useState(true);
   const [initLoading, setInitLoading] = useState(false);
   const [activating, setActivating] = useState(false);
+  const [deletingProfile, setDeletingProfile] = useState(false);
+  const [configMenuOpen, setConfigMenuOpen] = useState(false);
+  const configMenuRef = useRef(null);
 
   const [categoriesModalTab, setCategoriesModalTab] = useState('blocks');
   const [showCategoriesModal, setShowCategoriesModal] = useState(false);
-  const [profileModalState, setProfileModalState] = useState(null); // null | { profile }
+  const [profileModalState, setProfileModalState] = useState(null); // null | { profile, createMode? }
   const [reservationModalState, setReservationModalState] = useState(null); // null | { reservation }
   const [showPlaybookModal, setShowPlaybookModal] = useState(false);
   const [showSnapshotModal, setShowSnapshotModal] = useState(false);
+  const [showAssetsModal, setShowAssetsModal] = useState(false);
+  const [showTransitionModal, setShowTransitionModal] = useState(false);
 
   const loadData = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const [ovRes, portRes, catRes, assetRes] = await Promise.all([
+      const [ovRes, portRes, assetRes] = await Promise.all([
         fetchCarteraStrategyOverview({
           base,
           rate_type: rateType,
@@ -126,20 +137,25 @@ export default function StrategyView({ reloadToken = 0 }) {
           include_discarded: includeDiscarded
         }),
         fetchCarteraPortfolio({ base, rate_type: rateType }),
-        fetchCarteraCategories(),
         fetchCarteraAssets()
       ]);
 
+      let resolvedProfId = selectedProfileId ? Number(selectedProfileId) : null;
       if (ovRes.success) {
         setData(ovRes.data);
         setWarnings(ovRes.warnings || []);
+        if (!ovRes.data?.is_virtual_template && ovRes.data?.profile?.id > 0) {
+          resolvedProfId = ovRes.data.profile.id;
+        }
       } else {
         setError(ovRes.error || 'Error al cargar la estrategia.');
       }
+
+      const catRes = await fetchCarteraCategories(resolvedProfId);
+      if (catRes.success) setCategories(catRes.data || []);
       if (portRes?.success) {
         setCapitalOrigin(portRes.data?.summary?.capital_origin || null);
       }
-      if (catRes.success) setCategories(catRes.data || []);
       if (assetRes.success) setAssets(assetRes.data || []);
     } catch (err) {
       setError(err.message || 'Error de conexión.');
@@ -151,6 +167,24 @@ export default function StrategyView({ reloadToken = 0 }) {
   useEffect(() => {
     loadData();
   }, [loadData, reloadToken]);
+
+  useEffect(() => {
+    if (!configMenuOpen) return undefined;
+    const handleClickOutside = (e) => {
+      if (configMenuRef.current && !configMenuRef.current.contains(e.target)) {
+        setConfigMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') setConfigMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [configMenuOpen]);
 
   const handleInitTemplate = async (tplId = selectedTemplateId) => {
     setInitLoading(true);
@@ -173,9 +207,14 @@ export default function StrategyView({ reloadToken = 0 }) {
   const handleActivateProfile = async (profileId) => {
     setActivating(true);
     setError(null);
+    setActionWarnings([]);
     try {
       const res = await activateCarteraStrategyProfile(profileId);
       if (res.success) {
+        if (Array.isArray(res.warnings) && res.warnings.length > 0) {
+          setActionWarnings(res.warnings);
+        }
+        onActiveProfileChanged?.();
         await loadData();
       } else {
         setError(res.error || 'No se pudo activar el perfil.');
@@ -184,6 +223,34 @@ export default function StrategyView({ reloadToken = 0 }) {
       setError(err.message || 'Error de conexión.');
     } finally {
       setActivating(false);
+    }
+  };
+
+  const handleDeleteProfile = async (targetProfile) => {
+    if (!targetProfile || targetProfile.id <= 0) return;
+    const isAct = Boolean(targetProfile.is_active);
+    const msg = isAct
+      ? `¿Eliminar tu perfil ACTIVO «${targetProfile.name}» junto con sus bloques, bandas y Playbook? Si tenés otro perfil, pasará a ser el activo automáticamente.`
+      : `¿Eliminar el borrador «${targetProfile.name}» junto con sus bloques, pesos modelo y Playbook? Tu perfil activo no se verá afectado.`;
+    if (!window.confirm(msg)) return;
+
+    setDeletingProfile(true);
+    setError(null);
+    setActionWarnings([]);
+    setConfigMenuOpen(false);
+    try {
+      const res = await deleteCarteraStrategyProfile(targetProfile.id);
+      if (res.success) {
+        setSelectedProfileId('');
+        if (isAct) onActiveProfileChanged?.();
+        await loadData();
+      } else {
+        setError(res.error || 'No se pudo eliminar el perfil.');
+      }
+    } catch (err) {
+      setError(err.message || 'Error de conexión.');
+    } finally {
+      setDeletingProfile(false);
     }
   };
 
@@ -220,150 +287,267 @@ export default function StrategyView({ reloadToken = 0 }) {
   const sectorConc = overview?.concentrations?.sectors || null;
   const playbook = data?.playbook || { principles: '', rules: [], roadmap: [] };
 
+  const viewedProfileId = !isVirtualTemplate && profile?.id > 0 ? profile.id : null;
   const isComparingInactive = Boolean(!isVirtualTemplate && profile && !profile.is_active);
   const alertsCount = (singleAssetConc?.alerts?.length || 0) + (cashRow?.reservations?.filter((r) => r.exceeds_balance).length || 0);
+  const combinedWarnings = [...actionWarnings, ...warnings];
 
   return (
     <div className="space-y-5">
-      {/* Top Controls Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2.5">
-          {profiles.length > 0 && (
-            <div className="flex items-center gap-2">
-              <select
-                value={profile?.id ? String(profile.id) : ''}
-                onChange={(e) => setSelectedProfileId(e.target.value)}
-                className="bg-slate-900 border border-slate-700 rounded-xl px-3 py-1.5 text-xs font-semibold text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
-                title="Perfil de estrategia a visualizar o comparar"
-              >
-                {profiles.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.is_active ? `★ ${p.name} (Activo)` : `Comparar: ${p.name}`}
-                  </option>
-                ))}
-              </select>
-              {isComparingInactive && (
-                <button
-                  type="button"
-                  onClick={() => handleActivateProfile(profile.id)}
-                  disabled={activating}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-medium bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 transition"
+      {/* Compact 2-Row Controls Bar */}
+      <div className="space-y-2.5">
+        {/* Row 1: Profile Identity & Primary Actions | Base & FX Rate */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            {profiles.length > 0 && (
+              <>
+                <select
+                  value={profile?.id ? String(profile.id) : ''}
+                  onChange={(e) => {
+                    setActionWarnings([]);
+                    setSelectedProfileId(e.target.value);
+                  }}
+                  className="bg-slate-900 border border-slate-700 rounded-xl px-3 py-1.5 text-xs font-semibold text-white focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+                  title="Perfil de estrategia a visualizar o editar"
                 >
-                  {activating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-                  Activar este perfil
-                </button>
-              )}
-            </div>
-          )}
+                  {profiles.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.is_active ? `★ ${p.name} (Activo)` : `Borrador: ${p.name}`}
+                    </option>
+                  ))}
+                </select>
 
-          <button
-            type="button"
-            onClick={() => {
-              setCategoriesModalTab('blocks');
-              setShowCategoriesModal(true);
-            }}
-            className={secondaryButtonClass}
-          >
-            <Layers className="w-3.5 h-3.5 text-sky-400" />
-            Bloques y Roles
-          </button>
+                {!isVirtualTemplate && profile && (
+                  profile.is_active ? (
+                    <span
+                      className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+                      title="Este perfil rige Posiciones, Catálogo y Watchlists"
+                    >
+                      ★ Activo
+                    </span>
+                  ) : (
+                    <span
+                      className="inline-flex items-center px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-500/15 text-amber-300 border border-amber-500/30"
+                      title="Borrador aislado: no modifica tu perfil activo real"
+                    >
+                      Borrador
+                    </span>
+                  )
+                )}
 
-          {profile && !isVirtualTemplate && (
+                {isComparingInactive && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleActivateProfile(profile.id)}
+                      disabled={activating || deletingProfile}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-medium bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 transition disabled:opacity-50"
+                      title="Activar este perfil como estrategia principal"
+                    >
+                      {activating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                      Activar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteProfile(profile)}
+                      disabled={deletingProfile || activating}
+                      className="inline-flex items-center gap-1 px-2 py-1.5 rounded-xl text-xs font-medium bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/30 transition disabled:opacity-50"
+                      title="Eliminar este perfil borrador"
+                    >
+                      {deletingProfile ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                    </button>
+                  </>
+                )}
+              </>
+            )}
+
             <button
               type="button"
-              onClick={() => setProfileModalState({ profile })}
+              onClick={() => setProfileModalState({ profile: null, createMode: 'template' })}
               className={secondaryButtonClass}
+              title="Crear perfil desde plantilla, clonar uno existente o empezar en blanco"
             >
-              <Edit3 className="w-3.5 h-3.5 text-emerald-400" />
-              Editar bandas
+              <Plus className="w-3.5 h-3.5" />
+              Nuevo perfil
             </button>
-          )}
+          </div>
 
-          <button
-            type="button"
-            onClick={() => setProfileModalState({ profile: null })}
-            className={secondaryButtonClass}
-          >
-            <Plus className="w-3.5 h-3.5" />
-            Perfil
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setReservationModalState({ reservation: null })}
-            className={secondaryButtonClass}
-          >
-            <Wallet className="w-3.5 h-3.5 text-amber-400" />
-            Reservar Cash
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setShowPlaybookModal(true)}
-            className={secondaryButtonClass}
-          >
-            <Target className="w-3.5 h-3.5 text-indigo-400" />
-            Playbook
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setShowSnapshotModal(true)}
-            className={secondaryButtonClass}
-            title="Exportar Snapshot Markdown (Modo Privado por defecto)"
-          >
-            <ArrowDownLeft className="w-3.5 h-3.5 text-emerald-400" />
-            Exportar .md
-          </button>
+          <div className="flex items-center gap-2">
+            <SegmentedControl
+              value={base}
+              onChange={setBase}
+              options={[
+                { value: 'USD', label: 'USD' },
+                { value: 'ARS', label: 'ARS' }
+              ]}
+            />
+            <SegmentedControl
+              value={rateType}
+              onChange={setRateType}
+              options={[
+                { value: 'ccl', label: 'CCL' },
+                { value: 'cripto', label: 'Cripto' }
+              ]}
+            />
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-800">
-            <input
-              type="checkbox"
-              checked={excludeTactical}
-              onChange={(e) => setExcludeTactical(e.target.checked)}
-              className="rounded border-slate-700 bg-slate-800 text-indigo-500 focus:ring-indigo-500/50"
-            />
-            <span>Simular sin tácticos</span>
-          </label>
+        {/* Row 2: Grouped Config Menu + Key Tools | View Toggles */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative" ref={configMenuRef}>
+              <button
+                type="button"
+                onClick={() => setConfigMenuOpen((v) => !v)}
+                className={secondaryButtonClass}
+                aria-expanded={configMenuOpen}
+              >
+                <Edit3 className="w-3.5 h-3.5 text-emerald-400" />
+                Configurar perfil
+                <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+              </button>
 
-          <label className="inline-flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-800">
-            <input
-              type="checkbox"
-              checked={includeDiscarded}
-              onChange={(e) => setIncludeDiscarded(e.target.checked)}
-              className="rounded border-slate-700 bg-slate-800 text-slate-400"
-            />
-            <span>Ver descartados</span>
-            {(totals?.discarded_hidden_count || 0) > 0 && !includeDiscarded && (
-              <span className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-slate-800 text-slate-400">
-                {totals.discarded_hidden_count}
-              </span>
+              {configMenuOpen && (
+                <div className="absolute left-0 mt-1.5 w-60 rounded-xl bg-slate-900 border border-slate-700 shadow-2xl py-1.5 z-30 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfigMenuOpen(false);
+                      setCategoriesModalTab('blocks');
+                      setShowCategoriesModal(true);
+                    }}
+                    className="w-full px-3.5 py-2 text-left text-slate-200 hover:bg-slate-800 flex items-center gap-2.5 transition"
+                  >
+                    <Layers className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                    <span>Bloques y Roles</span>
+                  </button>
+
+                  {profile && !isVirtualTemplate && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfigMenuOpen(false);
+                          setProfileModalState({ profile });
+                        }}
+                        className="w-full px-3.5 py-2 text-left text-slate-200 hover:bg-slate-800 flex items-center gap-2.5 transition"
+                      >
+                        <Edit3 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                        <span>Editar bandas y topes</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfigMenuOpen(false);
+                          setShowAssetsModal(true);
+                        }}
+                        className="w-full px-3.5 py-2 text-left text-slate-200 hover:bg-slate-800 flex items-center gap-2.5 transition"
+                      >
+                        <Tags className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                        <span>Activos y Cartera Modelo</span>
+                      </button>
+                    </>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfigMenuOpen(false);
+                      setShowPlaybookModal(true);
+                    }}
+                    className="w-full px-3.5 py-2 text-left text-slate-200 hover:bg-slate-800 flex items-center gap-2.5 transition"
+                  >
+                    <Target className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                    <span>Playbook y Hoja de Ruta</span>
+                  </button>
+
+                  <div className="my-1 border-t border-slate-800" />
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfigMenuOpen(false);
+                      setReservationModalState({ reservation: null });
+                    }}
+                    className="w-full px-3.5 py-2 text-left text-slate-200 hover:bg-slate-800 flex items-center gap-2.5 transition"
+                  >
+                    <Wallet className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                    <span>Reservar Cash</span>
+                  </button>
+
+                  {profile && !isVirtualTemplate && (
+                    <>
+                      <div className="my-1 border-t border-slate-800" />
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteProfile(profile)}
+                        disabled={deletingProfile}
+                        className="w-full px-3.5 py-2 text-left text-rose-400 hover:bg-rose-500/10 flex items-center gap-2.5 transition disabled:opacity-50"
+                      >
+                        <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                        <span>Eliminar «{profile.name}»</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {profile && !isVirtualTemplate && (
+              <button
+                type="button"
+                onClick={() => setShowTransitionModal(true)}
+                className={secondaryButtonClass}
+                title="Simular compras y ventas necesarias desde tu cartera real hacia este perfil"
+              >
+                <Calculator className="w-3.5 h-3.5 text-sky-400" />
+                Simular transición
+              </button>
             )}
-          </label>
 
-          <SegmentedControl
-            value={base}
-            onChange={setBase}
-            options={[
-              { value: 'USD', label: 'USD' },
-              { value: 'ARS', label: 'ARS' }
-            ]}
-          />
-          <SegmentedControl
-            value={rateType}
-            onChange={setRateType}
-            options={[
-              { value: 'ccl', label: 'CCL' },
-              { value: 'cripto', label: 'Cripto' }
-            ]}
-          />
+            <button
+              type="button"
+              onClick={() => setShowSnapshotModal(true)}
+              className={secondaryButtonClass}
+              title="Exportar Snapshot Markdown (Cartera Real o Estrategia Modelo)"
+            >
+              <ArrowDownLeft className="w-3.5 h-3.5 text-emerald-400" />
+              Exportar .md
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="inline-flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer select-none px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-800">
+              <input
+                type="checkbox"
+                checked={excludeTactical}
+                onChange={(e) => setExcludeTactical(e.target.checked)}
+                className="rounded border-slate-700 bg-slate-800 text-indigo-500 focus:ring-indigo-500/50"
+              />
+              <span>Sin tácticos</span>
+            </label>
+
+            <label className="inline-flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer select-none px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-800">
+              <input
+                type="checkbox"
+                checked={includeDiscarded}
+                onChange={(e) => setIncludeDiscarded(e.target.checked)}
+                className="rounded border-slate-700 bg-slate-800 text-slate-400"
+              />
+              <span>Descartados</span>
+              {(totals?.discarded_hidden_count || 0) > 0 && !includeDiscarded && (
+                <span className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-slate-800 text-slate-400">
+                  {totals.discarded_hidden_count}
+                </span>
+              )}
+            </label>
+          </div>
         </div>
       </div>
 
       {error && <ErrorBox message={error} />}
-      <WarningBox items={warnings} />
+      <WarningBox items={combinedWarnings} />
 
       {loading && !data ? (
         <div className="bg-slate-900 border border-slate-800 rounded-2xl flex items-center justify-center py-16">
@@ -414,19 +598,19 @@ export default function StrategyView({ reloadToken = 0 }) {
           )}
 
           {isComparingInactive && (
-            <div className="rounded-xl border border-sky-500/30 bg-sky-500/10 px-4 py-2.5 text-xs text-sky-200 flex items-center justify-between gap-3">
+            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-100 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <Info className="w-4 h-4 text-sky-400 shrink-0" />
+                <Info className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                 <span>
-                  Estás comparando tu cartera real contra el perfil de referencia <strong>{profile.name}</strong> (tu plan activo sigue intacto).
+                  Editando borrador <strong>{profile.name}</strong> (aislado de tu perfil activo).
                 </span>
               </div>
               <button
                 type="button"
                 onClick={() => setSelectedProfileId('')}
-                className="text-sky-300 hover:text-white underline shrink-0"
+                className="text-amber-300 hover:text-white underline shrink-0"
               >
-                Volver a mi perfil activo
+                Volver al activo
               </button>
             </div>
           )}
@@ -1195,6 +1379,8 @@ export default function StrategyView({ reloadToken = 0 }) {
       {showCategoriesModal && (
         <CategoriesModal
           initialTab={categoriesModalTab}
+          profileId={viewedProfileId}
+          profileName={profile?.name || null}
           onClose={() => setShowCategoriesModal(false)}
           onSaved={loadData}
         />
@@ -1205,8 +1391,14 @@ export default function StrategyView({ reloadToken = 0 }) {
           profile={profileModalState.profile}
           categories={categories}
           roles={roles}
+          templates={templates}
+          profiles={profiles}
+          initialCreateMode={profileModalState.createMode || 'template'}
           onClose={() => setProfileModalState(null)}
-          onSaved={(savedId) => {
+          onSaved={(savedId, savedWarnings = []) => {
+            if (Array.isArray(savedWarnings) && savedWarnings.length > 0) {
+              setActionWarnings(savedWarnings);
+            }
             if (savedId) setSelectedProfileId(String(savedId));
             else setSelectedProfileId('');
             loadData();
@@ -1228,6 +1420,8 @@ export default function StrategyView({ reloadToken = 0 }) {
       {showPlaybookModal && (
         <PlaybookModal
           playbook={playbook}
+          profileId={viewedProfileId}
+          profileName={profile?.name || null}
           onClose={() => setShowPlaybookModal(false)}
           onSaved={loadData}
         />
@@ -1237,10 +1431,36 @@ export default function StrategyView({ reloadToken = 0 }) {
         <SnapshotExportModal
           base={base}
           rateType={rateType}
-          profileId={profile?.id || null}
+          profileId={viewedProfileId}
+          profileName={profile?.name || null}
           excludeTactical={excludeTactical}
           includeDiscarded={includeDiscarded}
           onClose={() => setShowSnapshotModal(false)}
+        />
+      )}
+
+      {showAssetsModal && viewedProfileId && (
+        <ProfileAssetsModal
+          profileId={viewedProfileId}
+          profileName={profile?.name || ''}
+          isActive={Boolean(profile?.is_active)}
+          profiles={profiles}
+          base={base}
+          rateType={rateType}
+          onClose={() => setShowAssetsModal(false)}
+          onSaved={loadData}
+        />
+      )}
+
+      {showTransitionModal && viewedProfileId && (
+        <ProfileTransitionModal
+          profileId={viewedProfileId}
+          profileName={profile?.name || ''}
+          base={base}
+          rateType={rateType}
+          excludeTactical={excludeTactical}
+          includeDiscarded={includeDiscarded}
+          onClose={() => setShowTransitionModal(false)}
         />
       )}
     </div>

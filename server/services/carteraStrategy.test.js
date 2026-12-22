@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   evaluateStatus,
   computeStrategyOverview,
+  computeProfileTransition,
   buildVirtualTemplateState,
   listStrategyTemplates
 } from './carteraStrategy.js';
@@ -277,4 +278,73 @@ test('buildVirtualTemplateState builds pure in-memory templates and custom roles
   assert.equal(noTac.totals.tactical_excluded_base, 200);
   assert.equal(noTac.blocks.length, 1);
   assert.equal(noTac.blocks[0].actual_pct, 100);
+});
+
+test('B2: computeProfileTransition computes block deltas, unclassified holdings, model asset deltas and turnover', () => {
+  const portfolio = {
+    summary: { base: 'USD', total_value: 1000, cash_base: 0 },
+    rows: [
+      { asset_id: 1, ticker: 'VWRA', name: 'All-World', value_base: 700 },
+      { asset_id: 2, ticker: 'GLD', name: 'Gold ETF', value_base: 100 },
+      { asset_id: 3, ticker: 'OLD', name: 'Unclassified Stock', value_base: 200 }
+    ]
+  };
+  const targetOverview = {
+    totals: { base: 'USD', denominator_base: 1000 },
+    blocks: [
+      { id: 10, name: 'Acciones', color: '#3b82f6', role_group: 'risk', role_behavior: 'structural', value_base: 700, actual_pct: 70, min_pct: 45, target_pct: 50, max_pct: 55 },
+      { id: 11, name: 'Oro', color: '#eab308', role_group: 'defense', role_behavior: 'structural', value_base: 100, actual_pct: 10, min_pct: 25, target_pct: 30, max_pct: 35 },
+      { id: 12, name: 'Bonos', color: '#10b981', role_group: 'defense', role_behavior: 'structural', value_base: 0, actual_pct: 0, min_pct: 15, target_pct: 20, max_pct: 25 }
+    ],
+    unclassified: {
+      value_base: 200,
+      actual_pct: 20,
+      assets: [{ asset_id: 3, ticker: 'OLD', name: 'Unclassified Stock', value_base: 200 }]
+    }
+  };
+  const targetProfile = { id: 9, name: 'All-Weather', is_active: false, band_margin_pct: 0.5 };
+  const profileAssets = [
+    { asset_id: 1, ticker: 'VWRA', name: 'All-World', category_id: 10, category_name: 'Acciones', model_weight_pct: 50 },
+    { asset_id: 2, ticker: 'GLD', name: 'Gold ETF', category_id: 11, category_name: 'Oro', model_weight_pct: 30 },
+    { asset_id: 4, ticker: 'TLT', name: 'Long Bonds', category_id: 12, category_name: 'Bonos', model_weight_pct: 20 }
+  ];
+
+  const tr = computeProfileTransition({ portfolio, targetOverview, targetProfile, profileAssets });
+  assert.equal(tr.summary.total_value_base, 1000);
+  assert.equal(tr.summary.total_buy_base, 400); // +200 Oro + 200 Bonos
+  assert.equal(tr.summary.total_sell_base, 400); // -200 Acciones - 200 Unclassified
+  assert.equal(tr.summary.turnover_base, 400);
+  assert.equal(tr.summary.turnover_pct, 40);
+  assert.equal(tr.summary.has_model_weights, true);
+  assert.equal(tr.summary.sum_model_weight_pct, 100);
+
+  const accRow = tr.blocks.find((b) => b.id === 10);
+  assert.equal(accRow.status, 'overweight');
+  assert.equal(accRow.action, 'sell');
+  assert.equal(accRow.delta_amount_base, -200);
+
+  const oroRow = tr.blocks.find((b) => b.id === 11);
+  assert.equal(oroRow.status, 'underweight');
+  assert.equal(oroRow.action, 'buy');
+  assert.equal(oroRow.delta_amount_base, 200);
+
+  const uncRow = tr.blocks.find((b) => b.is_unclassified);
+  assert.ok(uncRow);
+  assert.equal(uncRow.delta_amount_base, -200);
+
+  const tltAsset = tr.assets.find((a) => a.ticker === 'TLT');
+  assert.equal(tltAsset.actual_pct, 0);
+  assert.equal(tltAsset.model_weight_pct, 20);
+  assert.equal(tltAsset.delta_amount_base, 200);
+  assert.equal(tltAsset.action, 'buy');
+
+  // Empty portfolio edge case
+  const emptyTr = computeProfileTransition({
+    portfolio: { summary: { base: 'USD', total_value: 0 }, rows: [] },
+    targetOverview: { totals: { base: 'USD', denominator_base: 0 }, blocks: targetOverview.blocks, unclassified: null },
+    targetProfile,
+    profileAssets: []
+  });
+  assert.equal(emptyTr.summary.turnover_base, 0);
+  assert.equal(emptyTr.summary.has_model_weights, false);
 });

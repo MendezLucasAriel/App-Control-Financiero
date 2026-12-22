@@ -4,7 +4,7 @@ import { roundMoney } from '../utils/decimal.js';
 import { parseBoolInt } from '../utils/validation.js';
 import { getAllBalances } from '../utils/ledger.js';
 import { resolveRateType, getLatestRate, getUsdtUsdRate } from '../services/accountQueries.js';
-import { loadCarteraPositions, listCarteraAssets, loadCustodyExclusionsMap } from '../services/carteraQueries.js';
+import { loadCarteraPositions, listCarteraAssets, loadCustodyExclusionsMap, getActiveStrategyProfileId } from '../services/carteraQueries.js';
 import { aggregatePortfolio } from '../services/carteraPortfolio.js';
 import { computeStrategyOverview } from '../services/carteraStrategy.js';
 import { buildPublicPortfolioSnapshot, renderSnapshotMarkdown } from '../services/carteraSnapshot.js';
@@ -25,7 +25,7 @@ import { loadStrategyPlaybook } from './carteraStrategy.js';
 
 const router = Router();
 
-export function buildPortfolioContext(base, rateType) {
+export function buildPortfolioContext(base, rateType, { profileId } = {}) {
   const rate = getLatestRate(rateType);
 
   // Cash = balances of the active broker/exchange accounts (D4).
@@ -56,7 +56,7 @@ export function buildPortfolioContext(base, rateType) {
   const exclusionsMap = loadCustodyExclusionsMap();
   const arsPerUsd = rate ? rate.ars_per_usd : null;
   const usdtRate = getUsdtUsdRate();
-  const assets = listCarteraAssets({ includeInactive: true });
+  const assets = listCarteraAssets({ includeInactive: true, profileId });
 
   const result = aggregatePortfolio({
     positions: loadCarteraPositions({ includeClosed: true }),
@@ -89,7 +89,7 @@ export function buildPortfolioContext(base, rateType) {
   return { result, rate, arsPerUsd, usdtRate, assets };
 }
 
-// GET /api/cartera/portfolio/snapshot?base=USD|ARS&include_amounts=0|1&profile_id=&exclude_tactical=0|1&format=json|md
+// GET /api/cartera/portfolio/snapshot?base=USD|ARS&include_amounts=0|1&profile_id=&source_mode=real|model&exclude_tactical=0|1&format=json|md
 router.get('/snapshot', (req, res) => {
   try {
     const base = req.query.base === 'ARS' ? 'ARS' : 'USD';
@@ -97,11 +97,10 @@ router.get('/snapshot', (req, res) => {
     const includeAmounts = parseBoolInt(req.query.include_amounts, 0) === 1;
     const excludeTactical = parseBoolInt(req.query.exclude_tactical, 0) === 1;
     const includeDiscarded = parseBoolInt(req.query.include_discarded, 0) === 1;
+    const sourceMode = req.query.source_mode === 'model' ? 'model' : 'real';
     const format = req.query.format === 'md' ? 'md' : 'json';
 
-    const { result, arsPerUsd, usdtRate, assets } = buildPortfolioContext(base, rateType);
-
-    // Strategy profile & overview
+    // Strategy profile resolution first so portfolio & categories match selectedProfile
     const profiles = db.prepare('SELECT * FROM cartera_strategy_profiles ORDER BY is_active DESC, id ASC').all();
     let selectedProfile = null;
     if (req.query.profile_id !== undefined && req.query.profile_id !== '') {
@@ -114,14 +113,29 @@ router.get('/snapshot', (req, res) => {
       selectedProfile = profiles.find((p) => p.is_active) || profiles[0] || null;
     }
 
+    const { result, arsPerUsd, usdtRate, assets } = buildPortfolioContext(base, rateType, {
+      profileId: selectedProfile ? selectedProfile.id : undefined
+    });
+
     const targets = selectedProfile
       ? db.prepare('SELECT * FROM cartera_strategy_targets WHERE profile_id = ?').all(selectedProfile.id)
       : [];
-    const categories = db.prepare(`
-      SELECT id, name, color, parent_id, role_group, sort_order, exit_rule
-      FROM cartera_categories
-      ORDER BY sort_order ASC, name COLLATE NOCASE ASC
-    `).all();
+    const categories = selectedProfile
+      ? db.prepare(`
+          SELECT id, name, color, parent_id, role_group, sort_order, exit_rule
+          FROM cartera_categories
+          WHERE profile_id = ?
+          ORDER BY sort_order ASC, name COLLATE NOCASE ASC
+        `).all(selectedProfile.id)
+      : [];
+    const roles = selectedProfile
+      ? db.prepare(`
+          SELECT id, slug, name, color, behavior, sort_order
+          FROM cartera_role_groups
+          WHERE profile_id = ?
+          ORDER BY sort_order ASC, name COLLATE NOCASE ASC
+        `).all(selectedProfile.id)
+      : [];
     const reservations = db.prepare(`
       SELECT r.*, ac.name AS account_name, a.category_id AS target_asset_category_id
       FROM cartera_cash_reservations r
@@ -132,6 +146,7 @@ router.get('/snapshot', (req, res) => {
     const strategyOverview = computeStrategyOverview({
       portfolio: result,
       categories,
+      roles,
       profile: selectedProfile,
       targets,
       reservations,
@@ -141,6 +156,18 @@ router.get('/snapshot', (req, res) => {
       excludeTactical,
       includeDiscarded
     });
+
+    // Model assets (for source_mode === 'model')
+    let modelAssets = [];
+    if (sourceMode === 'model' && selectedProfile) {
+      const assignedIds = new Set(
+        db.prepare(`
+          SELECT asset_id FROM cartera_profile_assets
+          WHERE profile_id = ? AND (category_id IS NOT NULL OR model_weight_pct IS NOT NULL)
+        `).all(selectedProfile.id).map((r) => r.asset_id)
+      );
+      modelAssets = assets.filter((a) => a.is_active && assignedIds.has(a.id));
+    }
 
     // Watchlists enriched with catalog assets
     const assetsById = new Map(assets.map((a) => [a.id, a]));
@@ -155,7 +182,7 @@ router.get('/snapshot', (req, res) => {
     }
     const watchlists = wlRows.map((w) => ({ id: w.id, name: w.name, items: itemsByWl.get(w.id) || [] }));
 
-    const playbook = loadStrategyPlaybook();
+    const playbook = loadStrategyPlaybook(selectedProfile?.id ?? null);
     const asOfDate = new Date().toISOString().slice(0, 10);
 
     const snapshot = buildPublicPortfolioSnapshot({
@@ -165,10 +192,13 @@ router.get('/snapshot', (req, res) => {
       watchlists,
       playbook,
       includeAmounts,
-      asOfDate
+      asOfDate,
+      sourceMode,
+      modelAssets
     });
     const markdown = renderSnapshotMarkdown(snapshot);
-    const filename = `cartera-snapshot-${includeAmounts ? 'completo' : 'privado'}-${asOfDate}.md`;
+    const fileTag = sourceMode === 'model' ? 'modelo' : (includeAmounts ? 'completo' : 'privado');
+    const filename = `cartera-snapshot-${fileTag}-${asOfDate}.md`;
 
     if (format === 'md') {
       res.setHeader('Content-Type', 'text/markdown; charset=utf-8');
@@ -255,11 +285,15 @@ router.get('/performance', (req, res) => {
       WHERE is_active = 1 AND type IN ('broker', 'exchange')
       ORDER BY display_order ASC, name COLLATE NOCASE ASC
     `).all();
-    const filterCategories = db.prepare(`
-      SELECT id, name, color, parent_id, role_group
-      FROM cartera_categories
-      ORDER BY COALESCE(parent_id, id) ASC, parent_id IS NOT NULL ASC, sort_order ASC, name COLLATE NOCASE ASC
-    `).all();
+    const activeProfId = getActiveStrategyProfileId();
+    const filterCategories = activeProfId !== null
+      ? db.prepare(`
+          SELECT id, name, color, parent_id, role_group
+          FROM cartera_categories
+          WHERE profile_id = ?
+          ORDER BY COALESCE(parent_id, id) ASC, parent_id IS NOT NULL ASC, sort_order ASC, name COLLATE NOCASE ASC
+        `).all(activeProfId)
+      : [];
 
     let categoryIdsSet = null;
     if (categoryId !== null && Number.isFinite(categoryId)) {

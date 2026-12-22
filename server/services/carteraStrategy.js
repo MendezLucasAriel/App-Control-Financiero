@@ -972,3 +972,198 @@ export function computeStrategyOverview({
     warnings
   };
 }
+
+// Pure transition simulator: compares real portfolio against target profile's blocks and optional model asset weights.
+export function computeProfileTransition({
+  portfolio,
+  targetOverview,
+  targetProfile = null,
+  profileAssets = []
+} = {}) {
+  const base = targetOverview?.totals?.base || portfolio?.summary?.base || 'USD';
+  const totalBase = Number.isFinite(targetOverview?.totals?.denominator_base)
+    ? targetOverview.totals.denominator_base
+    : (Number.isFinite(portfolio?.summary?.total_value) ? portfolio.summary.total_value : 0);
+  const rawMargin = Math.max(0, Number.isFinite(targetProfile?.band_margin_pct) ? targetProfile.band_margin_pct : 0.5);
+
+  const blockRows = [];
+  let totalBuyBase = 0;
+  let totalSellBase = 0;
+  let blocksUnderweight = 0;
+  let blocksInBand = 0;
+  let blocksOverweight = 0;
+
+  for (const b of targetOverview?.blocks || []) {
+    const actualVal = Number.isFinite(b.value_base) ? b.value_base : 0;
+    const actualPct = Number.isFinite(b.actual_pct) ? b.actual_pct : 0;
+    const minPct = Number.isFinite(b.min_pct) ? b.min_pct : 0;
+    const targetPct = Number.isFinite(b.target_pct) ? b.target_pct : 0;
+    const maxPct = Number.isFinite(b.max_pct) ? b.max_pct : 0;
+
+    if (b.role_behavior === 'discarded' && actualVal <= 0.0001 && targetPct <= 0) continue;
+
+    const halfSpan = Math.max(0, (maxPct - minPct) / 2 - 0.01);
+    const m = Math.min(rawMargin, halfSpan);
+    const bandMinEff = round2(Math.max(0, minPct - m));
+    const bandMaxEff = round2(Math.min(100, maxPct + m));
+
+    let status = 'in_band';
+    if (maxPct <= 0 && minPct <= 0 && targetPct <= 0) {
+      status = actualPct > 0.01 ? 'overweight' : 'in_band';
+    } else if (actualPct < bandMinEff - 0.0001) {
+      status = 'underweight';
+    } else if (actualPct > bandMaxEff + 0.0001) {
+      status = 'overweight';
+    }
+
+    if (status === 'underweight') blocksUnderweight += 1;
+    else if (status === 'overweight') blocksOverweight += 1;
+    else blocksInBand += 1;
+
+    const deltaPct = round2(targetPct - actualPct);
+    const deltaAmount = totalBase > 0 ? round2((targetPct / 100) * totalBase - actualVal) : 0;
+    const action = deltaAmount > 0.01 ? 'buy' : (deltaAmount < -0.01 ? 'sell' : 'hold');
+    if (deltaAmount > 0) totalBuyBase += deltaAmount;
+    else if (deltaAmount < 0) totalSellBase += Math.abs(deltaAmount);
+
+    blockRows.push({
+      id: b.id,
+      name: b.name,
+      color: b.color,
+      role_group: b.role_group,
+      role_name: b.role_name,
+      is_unclassified: false,
+      actual_value_base: round2(actualVal),
+      actual_pct: round2(actualPct),
+      min_pct: round2(minPct),
+      target_pct: round2(targetPct),
+      max_pct: round2(maxPct),
+      band_min_eff: bandMinEff,
+      band_max_eff: bandMaxEff,
+      status,
+      delta_pct_to_target: deltaPct,
+      delta_amount_base: deltaAmount,
+      action
+    });
+  }
+
+  let unclassifiedVal = 0;
+  let unclassifiedPct = 0;
+  if (targetOverview?.unclassified && (targetOverview.unclassified.value_base > 0.0001 || (targetOverview.unclassified.assets || []).length > 0)) {
+    unclassifiedVal = Number.isFinite(targetOverview.unclassified.value_base) ? targetOverview.unclassified.value_base : 0;
+    unclassifiedPct = Number.isFinite(targetOverview.unclassified.actual_pct) ? targetOverview.unclassified.actual_pct : 0;
+    if (unclassifiedVal > 0.01) {
+      totalSellBase += unclassifiedVal;
+      blocksOverweight += 1;
+    }
+    blockRows.push({
+      id: null,
+      name: 'Sin clasificar en este perfil',
+      color: '#64748b',
+      role_group: 'unclassified',
+      role_name: 'Sin clasificar',
+      is_unclassified: true,
+      actual_value_base: round2(unclassifiedVal),
+      actual_pct: round2(unclassifiedPct),
+      min_pct: 0,
+      target_pct: 0,
+      max_pct: 0,
+      band_min_eff: 0,
+      band_max_eff: 0,
+      status: unclassifiedPct > 0.01 ? 'overweight' : 'in_band',
+      delta_pct_to_target: round2(-unclassifiedPct),
+      delta_amount_base: round2(-unclassifiedVal),
+      action: unclassifiedVal > 0.01 ? 'sell' : 'hold'
+    });
+  }
+
+  // Asset-level comparison when model_weight_pct is defined on profileAssets
+  const realByAssetId = new Map();
+  for (const r of portfolio?.rows || []) {
+    const val = Number.isFinite(r.value_base) ? r.value_base : 0;
+    const pct = totalBase > 0 ? (val / totalBase) * 100 : 0;
+    realByAssetId.set(r.asset_id, {
+      asset_id: r.asset_id,
+      ticker: r.ticker,
+      name: r.name,
+      actual_value_base: val,
+      actual_pct: pct
+    });
+  }
+
+  const profileAssetById = new Map();
+  let sumModelWeightPct = 0;
+  let hasModelWeights = false;
+  for (const pa of profileAssets || []) {
+    const aid = pa.asset_id ?? pa.id;
+    if (!aid) continue;
+    const mw = pa.model_weight_pct !== null && pa.model_weight_pct !== undefined && Number.isFinite(Number(pa.model_weight_pct))
+      ? Number(pa.model_weight_pct)
+      : null;
+    if (mw !== null && mw > 0) {
+      hasModelWeights = true;
+      sumModelWeightPct += mw;
+    }
+    profileAssetById.set(aid, { ...pa, asset_id: aid, model_weight_pct: mw });
+  }
+
+  const assetRows = [];
+  if (hasModelWeights) {
+    const allAssetIds = new Set([...profileAssetById.keys(), ...realByAssetId.keys()]);
+    for (const aid of allAssetIds) {
+      const pa = profileAssetById.get(aid);
+      const real = realByAssetId.get(aid);
+      const modelPct = pa?.model_weight_pct ?? 0;
+      const actualVal = real?.actual_value_base ?? 0;
+      const actualPct = real?.actual_pct ?? 0;
+      if (modelPct <= 0 && actualVal <= 0.0001) continue;
+
+      const deltaPct = round2(modelPct - actualPct);
+      const deltaAmount = totalBase > 0 ? round2((modelPct / 100) * totalBase - actualVal) : 0;
+      const action = deltaAmount > 0.01 ? 'buy' : (deltaAmount < -0.01 ? 'sell' : 'hold');
+      let status = 'in_band';
+      if (deltaPct > 0.5) status = 'underweight';
+      else if (deltaPct < -0.5) status = 'overweight';
+
+      assetRows.push({
+        asset_id: aid,
+        ticker: pa?.ticker || real?.ticker || `#${aid}`,
+        name: pa?.name || real?.name || '',
+        category_id: pa?.category_id ?? pa?.category?.id ?? null,
+        category_name: pa?.category_name || pa?.category?.name || 'Sin clasificar',
+        actual_value_base: round2(actualVal),
+        actual_pct: round2(actualPct),
+        model_weight_pct: round2(modelPct),
+        delta_pct_to_target: deltaPct,
+        delta_amount_base: deltaAmount,
+        status,
+        action
+      });
+    }
+    assetRows.sort((a, b) => Math.abs(b.delta_amount_base || 0) - Math.abs(a.delta_amount_base || 0));
+  }
+
+  const turnoverBase = round2((totalBuyBase + totalSellBase) / 2);
+  const turnoverPct = totalBase > 0 ? round2((turnoverBase / totalBase) * 100) : 0;
+
+  return {
+    profile: targetProfile ? { id: targetProfile.id, name: targetProfile.name, is_active: Boolean(targetProfile.is_active) } : null,
+    summary: {
+      base,
+      total_value_base: round2(totalBase),
+      total_buy_base: round2(totalBuyBase),
+      total_sell_base: round2(totalSellBase),
+      turnover_base: turnoverBase,
+      turnover_pct: turnoverPct,
+      unclassified_value_base: round2(unclassifiedVal),
+      unclassified_pct: round2(unclassifiedPct),
+      blocks_underweight: blocksUnderweight,
+      blocks_in_band: blocksInBand,
+      blocks_overweight: blocksOverweight,
+      has_model_weights: hasModelWeights,
+      sum_model_weight_pct: round2(sumModelWeightPct)
+    },
+    blocks: blockRows,
+    assets: assetRows
+  };
+}

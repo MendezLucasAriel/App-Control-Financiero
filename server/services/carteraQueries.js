@@ -218,8 +218,53 @@ function withRelations(rows) {
   });
 }
 
-const ASSET_SELECT = `
+export function getActiveStrategyProfileId() {
+  const active = db.prepare('SELECT id FROM cartera_strategy_profiles WHERE is_active = 1 ORDER BY id ASC LIMIT 1').get();
+  if (active) return active.id;
+  const first = db.prepare('SELECT id FROM cartera_strategy_profiles ORDER BY id ASC LIMIT 1').get();
+  return first ? first.id : null;
+}
+
+export function ensureActiveStrategyProfileId() {
+  const existing = getActiveStrategyProfileId();
+  if (existing !== null) return existing;
+  const info = db.prepare(`
+    INSERT INTO cartera_strategy_profiles (name, is_active, band_margin_pct, cash_min_pct, cash_max_pct)
+    VALUES ('Principal', 1, 0.5, 0, 0)
+  `).run();
+  return Number(info.lastInsertRowid);
+}
+
+export function upsertProfileAsset(profileId, assetId, fields = {}) {
+  if (!profileId || !assetId) return;
+  const existing = db.prepare(`
+    SELECT category_id, model_weight_pct, conviction_tier, exit_rule, notes
+    FROM cartera_profile_assets
+    WHERE profile_id = ? AND asset_id = ?
+  `).get(Number(profileId), Number(assetId));
+
+  const categoryId = fields.category_id !== undefined ? fields.category_id : (existing?.category_id ?? null);
+  const modelWeightPct = fields.model_weight_pct !== undefined ? fields.model_weight_pct : (existing?.model_weight_pct ?? null);
+  const convictionTier = fields.conviction_tier !== undefined ? fields.conviction_tier : (existing?.conviction_tier ?? null);
+  const exitRule = fields.exit_rule !== undefined ? fields.exit_rule : (existing?.exit_rule ?? null);
+  const notes = fields.notes !== undefined ? fields.notes : (existing?.notes ?? null);
+
+  db.prepare(`
+    INSERT INTO cartera_profile_assets (profile_id, asset_id, category_id, model_weight_pct, conviction_tier, exit_rule, notes, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now'))
+    ON CONFLICT(profile_id, asset_id) DO UPDATE SET
+      category_id = excluded.category_id,
+      model_weight_pct = excluded.model_weight_pct,
+      conviction_tier = excluded.conviction_tier,
+      exit_rule = excluded.exit_rule,
+      notes = excluded.notes,
+      updated_at = datetime('now')
+  `).run(Number(profileId), Number(assetId), categoryId, modelWeightPct, convictionTier, exitRule, notes);
+}
+
+const ASSET_SELECT_LEGACY = `
   SELECT a.*,
+         NULL AS model_weight_pct,
          c.name AS category_name,
          c.color AS category_color,
          c.parent_id AS category_parent_id,
@@ -233,10 +278,33 @@ const ASSET_SELECT = `
   LEFT JOIN cartera_categories pc ON pc.id = c.parent_id
 `;
 
-// filters: { q, categoryId (number | 'none'), assetClass, includeInactive, watchlistId }
-export function listCarteraAssets({ q = null, categoryId = null, assetClass = null, includeInactive = false, watchlistId = null } = {}) {
+const ASSET_SELECT_BY_PROFILE = `
+  SELECT a.*,
+         pa.category_id AS category_id,
+         pa.conviction_tier AS conviction_tier,
+         pa.exit_rule AS exit_rule,
+         pa.model_weight_pct AS model_weight_pct,
+         c.name AS category_name,
+         c.color AS category_color,
+         c.parent_id AS category_parent_id,
+         c.role_group AS category_role_group,
+         c.sort_order AS category_sort_order,
+         pc.name AS parent_category_name,
+         pc.color AS parent_category_color,
+         pc.role_group AS parent_category_role_group
+  FROM cartera_assets a
+  LEFT JOIN cartera_profile_assets pa ON pa.profile_id = ? AND pa.asset_id = a.id
+  LEFT JOIN cartera_categories c ON c.id = pa.category_id
+  LEFT JOIN cartera_categories pc ON pc.id = c.parent_id
+`;
+
+// filters: { q, categoryId (number | 'none'), assetClass, includeInactive, watchlistId, profileId }
+export function listCarteraAssets({ q = null, categoryId = null, assetClass = null, includeInactive = false, watchlistId = null, profileId } = {}) {
+  const effectiveProfileId = profileId !== undefined ? profileId : getActiveStrategyProfileId();
+  const useProfile = effectiveProfileId !== null && effectiveProfileId !== undefined;
   const where = [];
-  const params = [];
+  const params = useProfile ? [Number(effectiveProfileId)] : [];
+
   if (!includeInactive) where.push('a.is_active = 1');
   if (q) {
     where.push(`(a.name LIKE ? OR a.isin LIKE ? OR EXISTS (
@@ -244,8 +312,9 @@ export function listCarteraAssets({ q = null, categoryId = null, assetClass = nu
     const like = `%${q}%`;
     params.push(like, like, like);
   }
-  if (categoryId === 'none') where.push('a.category_id IS NULL');
-  else if (categoryId) { where.push('a.category_id = ?'); params.push(categoryId); }
+  const catExpr = useProfile ? 'pa.category_id' : 'a.category_id';
+  if (categoryId === 'none') where.push(`${catExpr} IS NULL`);
+  else if (categoryId) { where.push(`${catExpr} = ?`); params.push(categoryId); }
   if (assetClass) { where.push('a.asset_class = ?'); params.push(assetClass); }
   if (watchlistId === 'any') {
     where.push('EXISTS (SELECT 1 FROM cartera_watchlist_items i WHERE i.asset_id = a.id)');
@@ -253,12 +322,17 @@ export function listCarteraAssets({ q = null, categoryId = null, assetClass = nu
     where.push('EXISTS (SELECT 1 FROM cartera_watchlist_items i WHERE i.asset_id = a.id AND i.watchlist_id = ?)');
     params.push(watchlistId);
   }
-  const sql = `${ASSET_SELECT} ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY a.name COLLATE NOCASE ASC`;
+  const baseSql = useProfile ? ASSET_SELECT_BY_PROFILE : ASSET_SELECT_LEGACY;
+  const sql = `${baseSql} ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY a.name COLLATE NOCASE ASC`;
   return withRelations(db.prepare(sql).all(...params));
 }
 
-export function getCarteraAsset(id) {
-  const row = db.prepare(`${ASSET_SELECT} WHERE a.id = ?`).get(Number(id));
+export function getCarteraAsset(id, { profileId } = {}) {
+  const effectiveProfileId = profileId !== undefined ? profileId : getActiveStrategyProfileId();
+  const useProfile = effectiveProfileId !== null && effectiveProfileId !== undefined;
+  const row = useProfile
+    ? db.prepare(`${ASSET_SELECT_BY_PROFILE} WHERE a.id = ?`).get(Number(effectiveProfileId), Number(id))
+    : db.prepare(`${ASSET_SELECT_LEGACY} WHERE a.id = ?`).get(Number(id));
   return row ? withRelations([row])[0] : null;
 }
 

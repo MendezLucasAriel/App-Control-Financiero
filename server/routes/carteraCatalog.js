@@ -18,7 +18,10 @@ import {
   listCarteraAssets,
   getCarteraAsset,
   getListingByTicker,
-  getCarteraCategory
+  getCarteraCategory,
+  getActiveStrategyProfileId,
+  ensureActiveStrategyProfileId,
+  upsertProfileAsset
 } from '../services/carteraQueries.js';
 import { hasFinnhubKey, searchSymbols, getCompanyProfile } from '../services/marketData/finnhub.js';
 import { mapUsTicker } from '../services/marketData/openfigi.js';
@@ -176,10 +179,29 @@ async function invokeAiSearchLlm(query, timeoutMs = 4500) {
 const DEFAULT_ROLE_SLUGS = ['risk', 'defense', 'tactical', 'discarded'];
 const CONVICTION_TIERS = ['tier_1', 'tier_2', 'tier_3'];
 
-function isValidRoleSlug(slug) {
+function resolveCatalogProfileId(req, { ensureForWrite = false } = {}) {
+  const raw = req.query?.profile_id ?? req.body?.profile_id;
+  if (raw !== undefined && raw !== null && raw !== '') {
+    const pid = Number(raw);
+    if (!Number.isInteger(pid) || pid <= 0) {
+      return { ok: false, status: 400, error: 'ID de perfil inválido.' };
+    }
+    const exists = db.prepare('SELECT id FROM cartera_strategy_profiles WHERE id = ?').get(pid);
+    if (!exists) {
+      return { ok: false, status: 404, error: 'Perfil de estrategia no encontrado.' };
+    }
+    return { ok: true, profileId: pid };
+  }
+  const activeId = ensureForWrite ? ensureActiveStrategyProfileId() : getActiveStrategyProfileId();
+  return { ok: true, profileId: activeId };
+}
+
+function isValidRoleSlug(slug, profileId = null) {
   if (!slug || typeof slug !== 'string') return false;
   if (DEFAULT_ROLE_SLUGS.includes(slug)) return true;
-  const row = db.prepare('SELECT 1 FROM cartera_role_groups WHERE slug = ? COLLATE NOCASE').get(slug);
+  const row = profileId
+    ? db.prepare('SELECT 1 FROM cartera_role_groups WHERE profile_id = ? AND slug = ? COLLATE NOCASE').get(profileId, slug)
+    : db.prepare('SELECT 1 FROM cartera_role_groups WHERE slug = ? COLLATE NOCASE').get(slug);
   return Boolean(row);
 }
 
@@ -222,17 +244,25 @@ function parseSectorWeightsInput(raw) {
 // Categorías (literales antes que parametrizadas)
 // -------------------------------------------------------------
 
-// GET /categories - Listado de categorías (2 niveles) con conteo de activos
+// GET /categories - Listado de categorías (2 niveles) del perfil indicado (o activo) con conteo de activos
 router.get('/categories', (req, res) => {
   try {
+    const resolved = resolveCatalogProfileId(req, { ensureForWrite: false });
+    if (!resolved.ok) {
+      return res.status(resolved.status).json({ success: false, error: resolved.error });
+    }
+    if (resolved.profileId === null) {
+      return res.json({ success: true, data: [] });
+    }
     const rows = db.prepare(`
-      SELECT c.id, c.name, c.color, c.parent_id, c.role_group, c.sort_order, c.exit_rule,
-             COUNT(a.id) AS asset_count
+      SELECT c.id, c.profile_id, c.name, c.color, c.parent_id, c.role_group, c.sort_order, c.exit_rule,
+             COUNT(pa.asset_id) AS asset_count
       FROM cartera_categories c
-      LEFT JOIN cartera_assets a ON a.category_id = c.id
-      GROUP BY c.id, c.name, c.color, c.parent_id, c.role_group, c.sort_order, c.exit_rule
+      LEFT JOIN cartera_profile_assets pa ON pa.category_id = c.id AND pa.profile_id = c.profile_id
+      WHERE c.profile_id = ?
+      GROUP BY c.id, c.profile_id, c.name, c.color, c.parent_id, c.role_group, c.sort_order, c.exit_rule
       ORDER BY c.sort_order ASC, c.name COLLATE NOCASE ASC
-    `).all();
+    `).all(resolved.profileId);
 
     return res.json({ success: true, data: rows });
   } catch (err) {
@@ -240,9 +270,15 @@ router.get('/categories', (req, res) => {
   }
 });
 
-// POST /categories - Crear categoría o sub-bloque (máximo 2 niveles)
+// POST /categories - Crear categoría o sub-bloque (máximo 2 niveles) dentro del perfil indicado (o activo)
 router.post('/categories', (req, res) => {
   try {
+    const resolved = resolveCatalogProfileId(req, { ensureForWrite: true });
+    if (!resolved.ok) {
+      return res.status(resolved.status).json({ success: false, error: resolved.error });
+    }
+    const profileId = resolved.profileId;
+
     const rawName = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
     if (!rawName || rawName.length > 40) {
       return res.status(400).json({ success: false, error: 'El nombre es obligatorio y debe tener hasta 40 caracteres.' });
@@ -261,15 +297,15 @@ router.post('/categories', (req, res) => {
         return res.status(400).json({ success: false, error: 'ID de bloque padre inválido.' });
       }
       const parent = getCarteraCategory(parsedParent);
-      if (!parent) {
-        return res.status(400).json({ success: false, error: 'El bloque padre no existe.' });
+      if (!parent || parent.profile_id !== profileId) {
+        return res.status(400).json({ success: false, error: 'El bloque padre no existe en este perfil.' });
       }
       if (parent.parent_id !== null && parent.parent_id !== undefined) {
         return res.status(400).json({ success: false, error: 'Un sub-bloque no puede tener hijos (máximo 2 niveles).' });
       }
       parentId = parent.id;
       roleGroup = parent.role_group || 'risk';
-    } else if (!isValidRoleSlug(roleGroup)) {
+    } else if (!isValidRoleSlug(roleGroup, profileId)) {
       return res.status(400).json({ success: false, error: 'Rol de bloque inválido.' });
     }
 
@@ -284,20 +320,20 @@ router.post('/categories', (req, res) => {
 
     const exitRule = cleanText(req.body?.exit_rule, 500);
 
-    const existing = db.prepare('SELECT id FROM cartera_categories WHERE name = ? COLLATE NOCASE').get(rawName);
+    const existing = db.prepare('SELECT id FROM cartera_categories WHERE profile_id = ? AND name = ? COLLATE NOCASE').get(profileId, rawName);
     if (existing) {
-      return res.status(409).json({ success: false, error: 'Ya existe una categoría con ese nombre.' });
+      return res.status(409).json({ success: false, error: 'Ya existe una categoría con ese nombre en este perfil.' });
     }
 
     const info = db.prepare(`
-      INSERT INTO cartera_categories (name, color, parent_id, role_group, sort_order, exit_rule)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `).run(rawName, color, parentId, roleGroup, sortOrder, exitRule);
+      INSERT INTO cartera_categories (profile_id, name, color, parent_id, role_group, sort_order, exit_rule)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(profileId, rawName, color, parentId, roleGroup, sortOrder, exitRule);
     const id = Number(info.lastInsertRowid);
 
     return res.status(201).json({
       success: true,
-      data: { id, name: rawName, color, parent_id: parentId, role_group: roleGroup, sort_order: sortOrder, exit_rule: exitRule }
+      data: { id, profile_id: profileId, name: rawName, color, parent_id: parentId, role_group: roleGroup, sort_order: sortOrder, exit_rule: exitRule }
     });
   } catch (err) {
     return res.status(500).json({ success: false, error: err.message });
@@ -319,9 +355,9 @@ router.put('/categories/:id', (req, res) => {
       if (!rawName || rawName.length > 40) {
         return res.status(400).json({ success: false, error: 'El nombre es obligatorio y debe tener hasta 40 caracteres.' });
       }
-      const clash = db.prepare('SELECT id FROM cartera_categories WHERE name = ? COLLATE NOCASE AND id != ?').get(rawName, id);
+      const clash = db.prepare('SELECT id FROM cartera_categories WHERE profile_id = ? AND name = ? COLLATE NOCASE AND id != ?').get(cat.profile_id, rawName, id);
       if (clash) {
-        return res.status(409).json({ success: false, error: 'Ya existe una categoría con ese nombre.' });
+        return res.status(409).json({ success: false, error: 'Ya existe una categoría con ese nombre en este perfil.' });
       }
       newName = rawName;
     }
@@ -350,8 +386,8 @@ router.put('/categories/:id', (req, res) => {
           return res.status(400).json({ success: false, error: 'Un bloque no puede ser padre de sí mismo.' });
         }
         const parent = getCarteraCategory(parsedParent);
-        if (!parent) {
-          return res.status(400).json({ success: false, error: 'El bloque padre no existe.' });
+        if (!parent || parent.profile_id !== cat.profile_id) {
+          return res.status(400).json({ success: false, error: 'El bloque padre no existe en este perfil.' });
         }
         if (parent.parent_id !== null && parent.parent_id !== undefined) {
           return res.status(400).json({ success: false, error: 'Un sub-bloque no puede tener hijos (máximo 2 niveles).' });
@@ -370,7 +406,7 @@ router.put('/categories/:id', (req, res) => {
       newRoleGroup = parent?.role_group || 'risk';
     } else if (req.body?.role_group !== undefined) {
       const rg = String(req.body.role_group).trim();
-      if (!isValidRoleSlug(rg)) {
+      if (!isValidRoleSlug(rg, cat.profile_id)) {
         return res.status(400).json({ success: false, error: 'Rol de bloque inválido.' });
       }
       newRoleGroup = rg;
@@ -964,6 +1000,12 @@ router.post('/assets', async (req, res) => {
             notes
           );
           targetAssetId = Number(info.lastInsertRowid);
+          if (categoryId !== null) {
+            const activeProfileId = getActiveStrategyProfileId();
+            if (activeProfileId !== null) {
+              upsertProfileAsset(activeProfileId, targetAssetId, { category_id: categoryId });
+            }
+          }
           const lInfo = db.prepare(`
             INSERT INTO cartera_listings (asset_id, ticker, exchange, currency, figi, provider_symbol, is_primary, default_account_id)
             VALUES (?, ?, ?, ?, ?, ?, 1, ?)
@@ -1148,10 +1190,25 @@ router.post('/assets/bulk-update', (req, res) => {
 
     let updatedCount = 0;
     const placeholders = assetIds.map(() => '?').join(', ');
+    const profileFields = {};
+    if (req.body?.category_id !== undefined) {
+      profileFields.category_id = req.body.category_id === null || req.body.category_id === '' ? null : Number(req.body.category_id);
+    }
+    if (req.body?.conviction_tier !== undefined) {
+      profileFields.conviction_tier = req.body.conviction_tier === null || req.body.conviction_tier === '' ? null : req.body.conviction_tier;
+    }
     withTransaction(() => {
       const info = db.prepare(`UPDATE cartera_assets SET ${updates.join(', ')} WHERE id IN (${placeholders})`)
         .run(...params, ...assetIds);
       updatedCount = Number(info.changes);
+      if (Object.keys(profileFields).length > 0) {
+        const activeProfileId = getActiveStrategyProfileId();
+        if (activeProfileId !== null) {
+          for (const aid of assetIds) {
+            upsertProfileAsset(activeProfileId, aid, profileFields);
+          }
+        }
+      }
     });
 
     return res.json({
@@ -1634,8 +1691,27 @@ router.put('/assets/:id', (req, res) => {
     updates.push("updated_at = datetime('now')");
     params.push(current.id);
 
+    const profileFields = {};
+    if (req.body?.category_id !== undefined) {
+      profileFields.category_id = req.body.category_id === null || req.body.category_id === '' ? null : Number(req.body.category_id);
+    }
+    if (req.body?.conviction_tier !== undefined) {
+      profileFields.conviction_tier = req.body.conviction_tier === null || req.body.conviction_tier === '' ? null : req.body.conviction_tier;
+    }
+    if (req.body?.exit_rule !== undefined) {
+      profileFields.exit_rule = cleanText(req.body.exit_rule, 1000);
+    }
+
     try {
-      db.prepare(`UPDATE cartera_assets SET ${updates.join(', ')} WHERE id = ?`).run(...params);
+      withTransaction(() => {
+        db.prepare(`UPDATE cartera_assets SET ${updates.join(', ')} WHERE id = ?`).run(...params);
+        if (Object.keys(profileFields).length > 0) {
+          const activeProfileId = getActiveStrategyProfileId();
+          if (activeProfileId !== null) {
+            upsertProfileAsset(activeProfileId, current.id, profileFields);
+          }
+        }
+      });
     } catch (err) {
       if (err.message && err.message.includes('UNIQUE')) {
         return res.status(409).json({ success: false, error: 'Ya hay otro activo con ese ISIN.' });

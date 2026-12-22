@@ -431,8 +431,9 @@ export const classifyImportRowsWithAi = (items) => sendJson('POST', `${API_BASE}
 export const confirmCsvImport = (transactions) => sendJson('POST', `${API_BASE}/import/confirm`, { transactions });
 
 // ---------------- Cartera (C1) ----------------
-export async function fetchCarteraCategories() {
-  const res = await fetch(`${API_BASE}/cartera/categories`);
+export async function fetchCarteraCategories(profileId = null) {
+  const qs = profileId ? `?profile_id=${encodeURIComponent(profileId)}` : '';
+  const res = await fetch(`${API_BASE}/cartera/categories${qs}`);
   return res.json();
 }
 export const createCarteraCategory = (data) => sendJson('POST', `${API_BASE}/cartera/categories`, data);
@@ -618,8 +619,9 @@ export async function fetchCarteraStrategyTemplates() {
   return res.json();
 }
 
-export async function fetchCarteraStrategyRoles() {
-  const res = await fetch(`${API_BASE}/cartera/strategy/roles`);
+export async function fetchCarteraStrategyRoles(profileId = null) {
+  const qs = profileId ? `?profile_id=${encodeURIComponent(profileId)}` : '';
+  const res = await fetch(`${API_BASE}/cartera/strategy/roles${qs}`);
   return res.json();
 }
 export const createCarteraStrategyRole = (data) => sendJson('POST', `${API_BASE}/cartera/strategy/roles`, data);
@@ -634,12 +636,38 @@ export async function fetchCarteraStrategyProfiles() {
   return res.json();
 }
 export const createCarteraStrategyProfile = (data) => sendJson('POST', `${API_BASE}/cartera/strategy/profiles`, data);
+export const createCarteraStrategyProfileFromTemplate = (data) =>
+  sendJson('POST', `${API_BASE}/cartera/strategy/profiles/from-template`, data);
+export const cloneCarteraStrategyProfile = (id, data) =>
+  sendJson('POST', `${API_BASE}/cartera/strategy/profiles/${id}/clone`, data);
 export const updateCarteraStrategyProfile = (id, data) => sendJson('PUT', `${API_BASE}/cartera/strategy/profiles/${id}`, data);
 export const deleteCarteraStrategyProfile = (id) => sendJson('DELETE', `${API_BASE}/cartera/strategy/profiles/${id}`);
 export const activateCarteraStrategyProfile = (id) => sendJson('POST', `${API_BASE}/cartera/strategy/profiles/${id}/activate`, {});
 export const updateCarteraStrategyTargets = (id, targets) => sendJson('PUT', `${API_BASE}/cartera/strategy/profiles/${id}/targets`, { targets });
 export const initCarteraStrategyTemplate = (templateId = 'core_satellite') =>
   sendJson('POST', `${API_BASE}/cartera/strategy/init-template`, { template_id: templateId });
+
+export async function fetchCarteraProfileAssets(profileId, params = {}) {
+  const qs = new URLSearchParams();
+  if (params.base) qs.set('base', params.base);
+  if (params.rate_type) qs.set('rate_type', params.rate_type);
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  const res = await fetch(`${API_BASE}/cartera/strategy/profiles/${profileId}/assets${suffix}`);
+  return res.json();
+}
+export const updateCarteraProfileAssets = (profileId, data) =>
+  sendJson('PUT', `${API_BASE}/cartera/strategy/profiles/${profileId}/assets`, data);
+
+export async function fetchCarteraProfileTransition(profileId, params = {}) {
+  const qs = new URLSearchParams();
+  if (params.base) qs.set('base', params.base);
+  if (params.rate_type) qs.set('rate_type', params.rate_type);
+  if (params.exclude_tactical) qs.set('exclude_tactical', '1');
+  if (params.include_discarded) qs.set('include_discarded', '1');
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  const res = await fetch(`${API_BASE}/cartera/strategy/profiles/${profileId}/transition${suffix}`);
+  return res.json();
+}
 
 // --- Cartera C6-E4: Catalog Bulk Actions ---
 export const bulkUpdateCarteraAssets = (data) => sendJson('POST', `${API_BASE}/cartera/assets/bulk-update`, data);
@@ -654,17 +682,22 @@ export const updateCarteraCashReservation = (id, data) => sendJson('PUT', `${API
 export const deleteCarteraCashReservation = (id) => sendJson('DELETE', `${API_BASE}/cartera/strategy/reservations/${id}`);
 
 // --- Cartera C6-E3: Playbook & Snapshot Exporter ---
-export async function fetchCarteraPlaybook() {
-  const res = await fetch(`${API_BASE}/cartera/strategy/playbook`);
+export async function fetchCarteraPlaybook(profileId = null) {
+  const qs = profileId ? `?profile_id=${encodeURIComponent(profileId)}` : '';
+  const res = await fetch(`${API_BASE}/cartera/strategy/playbook${qs}`);
   return res.json();
 }
-export const updateCarteraPlaybook = (data) => sendJson('PUT', `${API_BASE}/cartera/strategy/playbook`, data);
+export const updateCarteraPlaybook = (data, profileId = null) => {
+  const qs = profileId ? `?profile_id=${encodeURIComponent(profileId)}` : '';
+  return sendJson('PUT', `${API_BASE}/cartera/strategy/playbook${qs}`, data);
+};
 
 export async function fetchCarteraSnapshot(params = {}) {
   const qs = new URLSearchParams();
   if (params.base) qs.set('base', params.base);
   if (params.rate_type) qs.set('rate_type', params.rate_type);
   if (params.profile_id) qs.set('profile_id', String(params.profile_id));
+  if (params.source_mode) qs.set('source_mode', String(params.source_mode));
   if (params.exclude_tactical) qs.set('exclude_tactical', '1');
   if (params.include_discarded) qs.set('include_discarded', '1');
   if (params.include_amounts) qs.set('include_amounts', '1');

@@ -1,11 +1,43 @@
 import { Router } from 'express';
-import { db } from '../db.js';
+import { db, cloneLegacyStrategyDataToProfile } from '../db.js';
 
 const router = Router();
 
 // Tables of the "patrimonio" module in parent -> child order (insert order).
-// Later phases append their tables to this list.
-const PATRIMONIO_TABLES = ['accounts', 'fx_rates', 'account_transfers', 'currency_conversions', 'account_movements', 'investment_assets', 'asset_trades', 'asset_yields', 'investment_strategies', 'strategy_allocations', 'payment_method_accounts', 'cartera_role_groups', 'cartera_categories', 'cartera_assets', 'cartera_listings', 'cartera_watchlists', 'cartera_watchlist_items', 'cartera_prices', 'cartera_fundamentals', 'cartera_import_batches', 'cartera_trades', 'cartera_llm_suggestions', 'cartera_custody_groups', 'cartera_position_exclusions', 'cartera_strategy_profiles', 'cartera_strategy_targets', 'cartera_cash_reservations', 'cartera_correlation_sets', 'savings_goals', 'savings_goal_movements'];
+// cartera_strategy_profiles precedes cartera_role_groups, cartera_categories and cartera_profile_assets.
+const PATRIMONIO_TABLES = [
+  'accounts',
+  'fx_rates',
+  'account_transfers',
+  'currency_conversions',
+  'account_movements',
+  'investment_assets',
+  'asset_trades',
+  'asset_yields',
+  'investment_strategies',
+  'strategy_allocations',
+  'payment_method_accounts',
+  'cartera_strategy_profiles',
+  'cartera_role_groups',
+  'cartera_categories',
+  'cartera_assets',
+  'cartera_profile_assets',
+  'cartera_listings',
+  'cartera_watchlists',
+  'cartera_watchlist_items',
+  'cartera_prices',
+  'cartera_fundamentals',
+  'cartera_import_batches',
+  'cartera_trades',
+  'cartera_llm_suggestions',
+  'cartera_custody_groups',
+  'cartera_position_exclusions',
+  'cartera_strategy_targets',
+  'cartera_cash_reservations',
+  'cartera_correlation_sets',
+  'savings_goals',
+  'savings_goal_movements'
+];
 
 import { restartTelegramBot, getTelegramBotStatus, testTelegramToken } from '../services/telegramBot.js';
 import { diagnoseWhisper, getWhisperConfig } from '../services/whisperService.js';
@@ -199,7 +231,7 @@ router.get('/backup', (req, res) => {
     }
 
     const backupData = {
-      version: '1.13',
+      version: '1.14',
       exported_at: new Date().toISOString(),
       categories,
       subdivisions,
@@ -427,8 +459,96 @@ router.post('/restore', (req, res) => {
         for (const table of [...PATRIMONIO_TABLES].reverse()) {
           db.exec(`DELETE FROM ${table};`);
         }
-        for (const table of PATRIMONIO_TABLES) {
-          insertRows(table, backupData[table]);
+
+        const rawRoles = Array.isArray(backupData.cartera_role_groups) ? backupData.cartera_role_groups : [];
+        const rawCats = Array.isArray(backupData.cartera_categories) ? backupData.cartera_categories : [];
+        const rawAssets = Array.isArray(backupData.cartera_assets) ? backupData.cartera_assets : [];
+        const rawProfileAssets = Array.isArray(backupData.cartera_profile_assets) ? backupData.cartera_profile_assets : null;
+        const isLegacyStrategyBackup =
+          rawRoles.some((r) => r.profile_id == null)
+          || rawCats.some((c) => c.profile_id == null)
+          || (rawProfileAssets === null && (rawCats.length > 0 || rawAssets.some((a) => a.category_id != null || a.conviction_tier != null || a.exit_rule != null)));
+
+        if (!isLegacyStrategyBackup) {
+          for (const table of PATRIMONIO_TABLES) {
+            insertRows(table, backupData[table]);
+          }
+        } else {
+          // Insert all tables except profile-scoped ones that need legacy adaptation
+          const deferredTables = new Set(['cartera_role_groups', 'cartera_categories', 'cartera_profile_assets']);
+          for (const table of PATRIMONIO_TABLES) {
+            if (deferredTables.has(table)) continue;
+            insertRows(table, backupData[table]);
+          }
+
+          const profiles = db.prepare('SELECT * FROM cartera_strategy_profiles ORDER BY is_active DESC, id ASC').all();
+          const playbookSetting = Array.isArray(settings)
+            ? settings.find((s) => s.key === 'cartera_strategy_playbook')?.value
+            : null;
+          const hasLegacyData = rawRoles.length > 0 || rawCats.length > 0 || rawAssets.some((a) => a.category_id != null || a.conviction_tier != null || a.exit_rule != null) || Boolean(playbookSetting);
+
+          let activeProfileId = null;
+          if (profiles.length === 0) {
+            if (hasLegacyData) {
+              const info = db.prepare(`
+                INSERT INTO cartera_strategy_profiles (name, is_active, band_margin_pct, cash_min_pct, cash_max_pct, playbook_json)
+                VALUES ('Principal', 1, 0.5, 0, 0, ?)
+              `).run(playbookSetting ?? null);
+              activeProfileId = Number(info.lastInsertRowid);
+            }
+          } else {
+            const activeProf = profiles.find((p) => p.is_active === 1) || profiles[0];
+            activeProfileId = activeProf.id;
+            if (activeProf.is_active !== 1) {
+              db.prepare('UPDATE cartera_strategy_profiles SET is_active = 1 WHERE id = ?').run(activeProfileId);
+            }
+            if (playbookSetting && !activeProf.playbook_json) {
+              db.prepare('UPDATE cartera_strategy_profiles SET playbook_json = ? WHERE id = ?').run(playbookSetting, activeProfileId);
+            }
+          }
+
+          if (activeProfileId !== null) {
+            const adaptedRoles = rawRoles.map((r) => ({ ...r, profile_id: r.profile_id ?? activeProfileId }));
+            const adaptedCats = rawCats.map((c) => ({ ...c, profile_id: c.profile_id ?? activeProfileId }));
+            insertRows('cartera_role_groups', adaptedRoles);
+            insertRows('cartera_categories', adaptedCats);
+
+            const VALID_TIERS = new Set(['tier_1', 'tier_2', 'tier_3']);
+            const activeProfileAssets = [];
+            if (rawProfileAssets && rawProfileAssets.length > 0) {
+              insertRows('cartera_profile_assets', rawProfileAssets);
+            } else {
+              const insPA = db.prepare(`
+                INSERT OR IGNORE INTO cartera_profile_assets (profile_id, asset_id, category_id, conviction_tier, exit_rule)
+                VALUES (?, ?, ?, ?, ?)
+              `);
+              for (const a of rawAssets) {
+                if (a.category_id != null || a.conviction_tier != null || a.exit_rule != null) {
+                  const tier = VALID_TIERS.has(a.conviction_tier) ? a.conviction_tier : null;
+                  insPA.run(activeProfileId, a.id, a.category_id ?? null, tier, a.exit_rule ?? null);
+                  activeProfileAssets.push({
+                    asset_id: a.id,
+                    category_id: a.category_id ?? null,
+                    model_weight_pct: null,
+                    conviction_tier: tier,
+                    exit_rule: a.exit_rule ?? null,
+                    notes: null
+                  });
+                }
+              }
+            }
+
+            // Clone roles/categories/targets/profile_assets for any secondary profiles from legacy backup
+            for (const p of profiles) {
+              if (p.id === activeProfileId) continue;
+              cloneLegacyStrategyDataToProfile(db, {
+                targetProfileId: p.id,
+                sourceRoles: adaptedRoles,
+                sourceCategories: adaptedCats,
+                sourceProfileAssets: activeProfileAssets
+              });
+            }
+          }
         }
       }
 

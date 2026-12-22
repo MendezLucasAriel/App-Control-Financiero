@@ -1,9 +1,19 @@
 import React, { useState, useMemo } from 'react';
-import { Loader2, Save, Trash2, ChevronDown, ChevronRight } from 'lucide-react';
-import { ModalShell, Field, inputClass, primaryButtonClass, secondaryButtonClass, ErrorBox } from '../../common/ui';
+import { Loader2, Save, Trash2, ChevronDown, ChevronRight, Layers, Plus } from 'lucide-react';
+import {
+  ModalShell,
+  Field,
+  SegmentedControl,
+  inputClass,
+  primaryButtonClass,
+  secondaryButtonClass,
+  ErrorBox
+} from '../../common/ui';
 import { normalizeDecimalInput } from '../../../utils/format';
 import {
   createCarteraStrategyProfile,
+  createCarteraStrategyProfileFromTemplate,
+  cloneCarteraStrategyProfile,
   updateCarteraStrategyProfile,
   deleteCarteraStrategyProfile,
   updateCarteraStrategyTargets
@@ -78,8 +88,37 @@ function MiniBandBar({ min, target, max, color, marginPct }) {
   );
 }
 
-export default function StrategyProfileModal({ profile = null, categories = [], roles = [], onClose, onSaved }) {
+export default function StrategyProfileModal({
+  profile = null,
+  categories = [],
+  roles = [],
+  templates = [],
+  profiles = [],
+  initialCreateMode = 'template',
+  onClose,
+  onSaved
+}) {
   const isEdit = Boolean(profile?.id && profile.id > 0);
+  const existingRealProfiles = useMemo(
+    () => (profiles || []).filter((p) => p.id > 0),
+    [profiles]
+  );
+
+  const [createMode, setCreateMode] = useState(
+    !isEdit
+      ? (initialCreateMode === 'clone' && existingRealProfiles.length > 0 ? 'clone' : initialCreateMode)
+      : 'manual'
+  );
+  const [selectedTemplateId, setSelectedTemplateId] = useState(templates?.[0]?.id || 'all_weather');
+  const [templateName, setTemplateName] = useState('');
+  const [templateActivate, setTemplateActivate] = useState(false);
+  const [templateAutoAssign, setTemplateAutoAssign] = useState(true);
+  const [cloneSourceId, setCloneSourceId] = useState(
+    existingRealProfiles.find((p) => p.is_active)?.id
+      ? String(existingRealProfiles.find((p) => p.is_active).id)
+      : (existingRealProfiles[0]?.id ? String(existingRealProfiles[0].id) : '')
+  );
+  const [cloneName, setCloneName] = useState('');
 
   const [name, setName] = useState(profile?.name || '');
   const [bandMarginPct, setBandMarginPct] = useState(String(profile?.band_margin_pct ?? 0.5));
@@ -247,6 +286,57 @@ export default function StrategyProfileModal({ profile = null, categories = [], 
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [topBlocks, targetsState, roleBySlug, cashMinPct, cashMaxPct, globalTol]);
 
+  const handleCreateFromTemplate = async (e) => {
+    e.preventDefault();
+    setSaving(true);
+    setError(null);
+    try {
+      const res = await createCarteraStrategyProfileFromTemplate({
+        template_id: selectedTemplateId,
+        name: templateName.trim() || undefined,
+        activate: templateActivate,
+        auto_assign_open_positions: templateAutoAssign
+      });
+      if (!res.success) {
+        setError(res.error || 'No se pudo crear el perfil desde plantilla.');
+        setSaving(false);
+        return;
+      }
+      onSaved?.(res.data?.profile?.id || null, res.warnings || []);
+      onClose();
+    } catch (err) {
+      setError(err.message || 'Error de conexión.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleCloneSubmit = async (e) => {
+    e.preventDefault();
+    if (!cloneSourceId) {
+      setError('Elegí un perfil origen para clonar.');
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    try {
+      const res = await cloneCarteraStrategyProfile(Number(cloneSourceId), {
+        name: cloneName.trim() || undefined
+      });
+      if (!res.success) {
+        setError(res.error || 'No se pudo clonar el perfil.');
+        setSaving(false);
+        return;
+      }
+      onSaved?.(res.data?.id || null);
+      onClose();
+    } catch (err) {
+      setError(err.message || 'Error de conexión.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!name.trim()) {
@@ -341,12 +431,157 @@ export default function StrategyProfileModal({ profile = null, categories = [], 
       ? 'bg-rose-500/15 text-rose-300 border-rose-500/30'
       : 'bg-amber-500/15 text-amber-300 border-amber-500/30';
 
+  const selectedTplObj = templates.find((t) => t.id === selectedTemplateId) || null;
+
   return (
     <ModalShell
       title={isEdit ? `Editar perfil: ${profile.name}` : 'Nuevo perfil de estrategia'}
       onClose={onClose}
-      maxWidth="max-w-4xl"
+      maxWidth={isEdit ? 'max-w-4xl' : 'max-w-2xl'}
     >
+      {!isEdit && (
+        <div className="mb-4">
+          <SegmentedControl
+            value={createMode}
+            onChange={(next) => {
+              setCreateMode(next);
+              setError(null);
+            }}
+            options={[
+              { value: 'template', label: 'Desde plantilla' },
+              ...(existingRealProfiles.length > 0 ? [{ value: 'clone', label: 'Clonar existente' }] : []),
+              { value: 'manual', label: 'Manual (en blanco)' }
+            ]}
+          />
+        </div>
+      )}
+
+      {!isEdit && createMode === 'template' ? (
+        <form onSubmit={handleCreateFromTemplate} className="space-y-4">
+          {error && <ErrorBox message={error} />}
+          <p className="text-xs text-slate-400">
+            Cada perfil tiene sus <strong>propios bloques, roles, asignaciones de activos y Playbook</strong>. Podés probar cualquier plantilla sin alterar tu Perfil Activo.
+          </p>
+
+          <Field label="Elegí una plantilla">
+            <select
+              value={selectedTemplateId}
+              onChange={(e) => setSelectedTemplateId(e.target.value)}
+              className={inputClass}
+            >
+              {templates.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name} ({t.blocks_count} bloques)
+                </option>
+              ))}
+              <option value="blank">En blanco (sin bloques iniciales)</option>
+            </select>
+          </Field>
+
+          {selectedTplObj && (
+            <div className="rounded-xl bg-slate-950/70 border border-slate-800 p-3 space-y-1.5 text-xs">
+              <div className="font-semibold text-white">{selectedTplObj.name}</div>
+              <p className="text-slate-400">{selectedTplObj.description}</p>
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {(selectedTplObj.categories || []).map((c) => (
+                  <span
+                    key={c.name}
+                    className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-slate-900 border border-slate-700 text-[11px] text-slate-200"
+                  >
+                    <span className="w-2 h-2 rounded-full" style={{ backgroundColor: c.color }} />
+                    {c.name}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <Field label="Nombre del nuevo perfil (opcional)" hint="Si lo dejás vacío se genera automáticamente">
+            <input
+              type="text"
+              value={templateName}
+              onChange={(e) => setTemplateName(e.target.value)}
+              className={inputClass}
+              placeholder={selectedTplObj ? `Ej. ${selectedTplObj.name} 2027` : 'Ej. Mi Estrategia'}
+              maxLength={50}
+            />
+          </Field>
+
+          <div className="space-y-2 pt-1">
+            <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={templateAutoAssign}
+                onChange={(e) => setTemplateAutoAssign(e.target.checked)}
+                className="rounded border-slate-600 bg-slate-800 text-emerald-500"
+              />
+              <span>Mapear automáticamente activos del perfil activo si coincide el nombre del bloque</span>
+            </label>
+            <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={templateActivate}
+                onChange={(e) => setTemplateActivate(e.target.checked)}
+                className="rounded border-slate-600 bg-slate-800 text-emerald-500"
+              />
+              <span>Activar inmediatamente como mi perfil principal</span>
+            </label>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-3 border-t border-slate-800">
+            <button type="button" onClick={onClose} className={secondaryButtonClass}>
+              Cancelar
+            </button>
+            <button type="submit" disabled={saving} className={primaryButtonClass}>
+              {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+              Crear desde plantilla
+            </button>
+          </div>
+        </form>
+      ) : !isEdit && createMode === 'clone' ? (
+        <form onSubmit={handleCloneSubmit} className="space-y-4">
+          {error && <ErrorBox message={error} />}
+          <p className="text-xs text-slate-400">
+            Duplica atómicamente roles, bloques (Nivel 1 y 2), bandas, asignación de activos, pesos modelo y Playbook en un borrador aislado (<code>is_active = 0</code>).
+          </p>
+
+          <Field label="Perfil origen a clonar">
+            <select
+              value={cloneSourceId}
+              onChange={(e) => setCloneSourceId(e.target.value)}
+              className={inputClass}
+              required
+            >
+              {existingRealProfiles.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.is_active ? `★ ${p.name} (Activo)` : p.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+
+          <Field label="Nombre de la copia" hint="Si lo dejás vacío agrega «(Copia)»">
+            <input
+              type="text"
+              value={cloneName}
+              onChange={(e) => setCloneName(e.target.value)}
+              className={inputClass}
+              placeholder="Ej. Experimento 2027"
+              maxLength={50}
+            />
+          </Field>
+
+          <div className="flex justify-end gap-2 pt-3 border-t border-slate-800">
+            <button type="button" onClick={onClose} className={secondaryButtonClass}>
+              Cancelar
+            </button>
+            <button type="submit" disabled={saving} className={primaryButtonClass}>
+              {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Layers className="w-4 h-4" />}
+              Clonar perfil
+            </button>
+          </div>
+        </form>
+      ) : (
       <form onSubmit={handleSubmit} className="space-y-4">
         {error && <ErrorBox message={error} />}
 
@@ -690,6 +925,7 @@ export default function StrategyProfileModal({ profile = null, categories = [], 
           </div>
         </div>
       </form>
+      )}
     </ModalShell>
   );
 }

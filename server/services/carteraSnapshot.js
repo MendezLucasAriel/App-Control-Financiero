@@ -71,12 +71,16 @@ export function buildPublicPortfolioSnapshot({
   watchlists = [],
   playbook = null,
   includeAmounts = false,
-  asOfDate = null
+  asOfDate = null,
+  sourceMode = 'real',
+  modelAssets = []
 } = {}) {
+  const isModelMode = sourceMode === 'model';
+  const effectiveIncludeAmounts = isModelMode ? false : Boolean(includeAmounts);
   const base = portfolio?.summary?.base || strategyOverview?.totals?.base || 'USD';
   const rows = portfolio?.rows || [];
   const generatedAt = asOfDate || new Date().toISOString().slice(0, 10);
-  const mode = includeAmounts ? 'full' : 'private';
+  const mode = effectiveIncludeAmounts ? 'full' : 'private';
 
   // Strategy profile & target allocations
   const blocks = strategyOverview?.blocks || [];
@@ -108,29 +112,73 @@ export function buildPublicPortfolioSnapshot({
   } : null;
 
   // Sector weights map
-  const sectorRows = strategyOverview?.concentrations?.sectors?.rows || [];
+  let sectorRows = strategyOverview?.concentrations?.sectors?.rows || [];
   const sectorWeightsPct = {};
   const directSectorWeightsPct = {};
+
+  if (isModelMode) {
+    const modelSectorMap = new Map();
+    const addModelSector = (sec, directAdd, etfAdd) => {
+      const key = sec || 'Sin sector';
+      const cur = modelSectorMap.get(key) || { sector: key, direct_pct: 0, etf_lookthrough_pct: 0 };
+      cur.direct_pct += directAdd;
+      cur.etf_lookthrough_pct += etfAdd;
+      modelSectorMap.set(key, cur);
+    };
+    for (const a of modelAssets || []) {
+      const wPct = Number(a.model_weight_pct);
+      if (!Number.isFinite(wPct) || wPct <= 0) continue;
+      if (a.asset_class === 'etf' && a.sector_weights && typeof a.sector_weights === 'object') {
+        for (const [sec, sw] of Object.entries(a.sector_weights)) {
+          const num = Number(sw);
+          if (Number.isFinite(num) && num > 0) addModelSector(sec, 0, wPct * (num / 100));
+        }
+      } else if (a.asset_class === 'stock' || a.asset_class === 'cedear') {
+        addModelSector(a.sector || 'Sin sector', wPct, 0);
+      }
+    }
+    sectorRows = [...modelSectorMap.values()]
+      .map((s) => ({
+        sector: s.sector,
+        direct_pct: round2(s.direct_pct),
+        etf_lookthrough_pct: round2(s.etf_lookthrough_pct),
+        estimated_total_pct: round2(s.direct_pct + s.etf_lookthrough_pct)
+      }))
+      .sort((a, b) => (b.estimated_total_pct ?? 0) - (a.estimated_total_pct ?? 0));
+  }
+
   for (const s of sectorRows) {
     sectorWeightsPct[s.sector] = round2(s.estimated_total_pct);
     directSectorWeightsPct[s.sector] = round2(s.direct_pct);
   }
 
-  // Weighted fundamental metrics across own holdings
-  const weightedAvgRoicPct = computeWeightedAvg(rows, (r) => {
+  // Weighted fundamental metrics across own holdings (or model assets in model mode)
+  const metricSourceRows = isModelMode
+    ? (modelAssets || []).map((a) => ({
+      weight: Number.isFinite(Number(a.model_weight_pct)) && Number(a.model_weight_pct) > 0 ? Number(a.model_weight_pct) / 100 : 0,
+      fundamentals: a.fundamentals || {}
+    }))
+    : rows;
+  const weightedAvgRoicPct = computeWeightedAvg(metricSourceRows, (r) => {
     const roic = r.fundamentals?.roic;
     return roic !== null && roic !== undefined ? roic * 100 : null;
   });
-  const weightedAvgPeForward = computeWeightedAvg(rows, (r) => r.fundamentals?.pe_forward ?? null);
+  const weightedAvgPeForward = computeWeightedAvg(metricSourceRows, (r) => r.fundamentals?.pe_forward ?? null);
 
-  const cashWeightPct = cashRow?.actual_pct !== undefined
-    ? round2(cashRow.actual_pct)
-    : pctNum(portfolio?.summary?.cash_weight);
-  const freeCashWeightPct = cashRow?.free_pct !== undefined ? round2(cashRow.free_pct) : cashWeightPct;
-  const reservedCashWeightPct = cashRow?.reserved_pct !== undefined ? round2(cashRow.reserved_pct) : 0;
+  const cashWeightPct = isModelMode
+    ? (profile ? round2((Number(profile.cash_min_pct || 0) + Number(profile.cash_max_pct || 0)) / 2) : 0)
+    : (cashRow?.actual_pct !== undefined
+      ? round2(cashRow.actual_pct)
+      : pctNum(portfolio?.summary?.cash_weight));
+  const freeCashWeightPct = isModelMode
+    ? cashWeightPct
+    : (cashRow?.free_pct !== undefined ? round2(cashRow.free_pct) : cashWeightPct);
+  const reservedCashWeightPct = isModelMode
+    ? 0
+    : (cashRow?.reserved_pct !== undefined ? round2(cashRow.reserved_pct) : 0);
 
   const portfolioMetrics = {
-    positions_count: rows.length,
+    positions_count: isModelMode ? (modelAssets || []).length : rows.length,
     cash_weight_pct: cashWeightPct,
     free_cash_weight_pct: freeCashWeightPct,
     reserved_cash_weight_pct: reservedCashWeightPct,
@@ -140,7 +188,7 @@ export function buildPublicPortfolioSnapshot({
     direct_sector_weights_pct: directSectorWeightsPct
   };
 
-  if (includeAmounts) {
+  if (effectiveIncludeAmounts) {
     portfolioMetrics.total_value_base = round2(portfolio?.summary?.total_value);
     portfolioMetrics.positions_value_base = round2(portfolio?.summary?.positions_value);
     portfolioMetrics.cost_base = round2(portfolio?.summary?.cost);
@@ -149,41 +197,56 @@ export function buildPublicPortfolioSnapshot({
     portfolioMetrics.unrealized_return_pct = pctNum(portfolio?.summary?.unrealized_return);
   }
 
+  // Model weight sum per block/sub-block (used in model mode)
+  const modelWeightByCatId = new Map();
+  if (isModelMode) {
+    for (const a of modelAssets || []) {
+      const mw = Number(a.model_weight_pct);
+      if (!Number.isFinite(mw) || mw <= 0) continue;
+      const cid = a.category?.id ?? a.category_id ?? null;
+      const pid = a.category?.parent_id ?? null;
+      if (cid) modelWeightByCatId.set(cid, (modelWeightByCatId.get(cid) || 0) + mw);
+      if (pid) modelWeightByCatId.set(pid, (modelWeightByCatId.get(pid) || 0) + mw);
+    }
+  }
+
   // Strategy blocks (sanitized in private mode)
   const strategyBlocks = blocks.map((b) => {
+    const modelAssigned = isModelMode ? round2(modelWeightByCatId.get(b.id) || 0) : undefined;
     const entry = {
       name: b.name,
       role_group: b.role_group,
-      actual_pct: round2(b.actual_pct),
+      actual_pct: isModelMode ? round2(b.target_pct) : round2(b.actual_pct),
       min_pct: round2(b.min_pct),
       target_pct: round2(b.target_pct),
       max_pct: round2(b.max_pct),
-      status: b.status?.code || null,
-      status_label: b.status?.label || null,
+      ...(isModelMode ? { model_assigned_pct: modelAssigned } : {}),
+      status: isModelMode ? 'MODEL' : (b.status?.code || b.status || null),
+      status_label: isModelMode ? 'Estrategia Modelo' : (b.status?.label || b.status || null),
       exit_rule: b.exit_rule || null,
       sub_blocks: (b.sub_blocks || []).map((sb) => {
         const sub = {
           name: sb.name,
-          internal_pct: round2(sb.internal_pct),
-          portfolio_pct: round2(sb.portfolio_pct),
+          internal_pct: isModelMode ? round2(sb.target_pct) : round2(sb.internal_pct),
+          portfolio_pct: isModelMode ? round2(modelWeightByCatId.get(sb.id) || 0) : round2(sb.portfolio_pct),
           min_pct: round2(sb.min_pct),
           target_pct: round2(sb.target_pct),
           max_pct: round2(sb.max_pct),
-          status: sb.status?.code || null,
-          status_label: sb.status?.label || null
+          status: isModelMode ? 'MODEL' : (sb.status?.code || sb.status || null),
+          status_label: isModelMode ? 'Estrategia Modelo' : (sb.status?.label || sb.status || null)
         };
-        if (includeAmounts) sub.value_base = round2(sb.value_base);
+        if (effectiveIncludeAmounts) sub.value_base = round2(sb.value_base);
         return sub;
       })
     };
-    if (includeAmounts) {
+    if (effectiveIncludeAmounts) {
       entry.value_base = round2(b.value_base);
       entry.delta_to_target_base = round2(b.delta_to_target_base);
     }
     return entry;
   });
 
-  if (strategyOverview?.unclassified && (strategyOverview.unclassified.actual_pct > 0 || (strategyOverview.unclassified.assets || []).length > 0)) {
+  if (!isModelMode && strategyOverview?.unclassified && (strategyOverview.unclassified.actual_pct > 0 || (strategyOverview.unclassified.assets || []).length > 0)) {
     const u = strategyOverview.unclassified;
     const uEntry = {
       name: 'Sin clasificar',
@@ -197,69 +260,111 @@ export function buildPublicPortfolioSnapshot({
       exit_rule: null,
       sub_blocks: []
     };
-    if (includeAmounts) uEntry.value_base = round2(u.value_base);
+    if (effectiveIncludeAmounts) uEntry.value_base = round2(u.value_base);
     strategyBlocks.push(uEntry);
   }
 
   // Concentrations (never include value_base in private mode)
-  const singleAssetAlerts = (strategyOverview?.concentrations?.single_asset?.alerts || []).map((a) => ({
-    ticker: a.ticker,
-    name: a.name,
-    block_name: a.block_name,
-    weight_block_pct: round2(a.weight_block_pct),
-    weight_portfolio_pct: round2(a.weight_portfolio_pct),
-    exceeds_block_cap: Boolean(a.exceeds_block_cap),
-    exceeds_portfolio_cap: Boolean(a.exceeds_portfolio_cap)
-  }));
+  const singleAssetAlerts = isModelMode
+    ? []
+    : (strategyOverview?.concentrations?.single_asset?.alerts || []).map((a) => ({
+      ticker: a.ticker,
+      name: a.name,
+      block_name: a.block_name,
+      weight_block_pct: round2(a.weight_block_pct),
+      weight_portfolio_pct: round2(a.weight_portfolio_pct),
+      exceeds_block_cap: Boolean(a.exceeds_block_cap),
+      exceeds_portfolio_cap: Boolean(a.exceeds_portfolio_cap)
+    }));
 
-  const etfsMissingLookthrough = (strategyOverview?.concentrations?.sectors?.etfs_missing_lookthrough || []).map((e) => ({
-    ticker: e.ticker,
-    name: e.name,
-    weight_portfolio_pct: round2(e.weight_portfolio_pct)
-  }));
+  const etfsMissingLookthrough = isModelMode
+    ? (modelAssets || [])
+      .filter((a) => a.asset_class === 'etf' && (!a.sector_weights || Object.keys(a.sector_weights).length === 0))
+      .map((a) => ({
+        ticker: a.ticker || a.listings?.[0]?.ticker || a.name,
+        name: a.name,
+        weight_portfolio_pct: round2(a.model_weight_pct ?? 0)
+      }))
+    : (strategyOverview?.concentrations?.sectors?.etfs_missing_lookthrough || []).map((e) => ({
+      ticker: e.ticker,
+      name: e.name,
+      weight_portfolio_pct: round2(e.weight_portfolio_pct)
+    }));
 
-  // Own current holdings (never includes third_party)
+  // Own current holdings (or model assets in model mode; never includes third_party)
   const heldAssetIds = new Set(rows.map((r) => r.asset_id));
-  const currentHoldings = rows.map((r) => {
-    const f = r.fundamentals || {};
-    const llm = r.llm_suggestion || null;
-    const dcf = f.dcf || null;
-    const catName = r.category?.name || 'Sin clasificar';
-    const parentCatName = r.category?.parent?.name || null;
+  const currentHoldings = isModelMode
+    ? [...(modelAssets || [])]
+      .sort((a, b) => (Number(b.model_weight_pct) || 0) - (Number(a.model_weight_pct) || 0) || String(a.name || '').localeCompare(String(b.name || ''), 'es'))
+      .map((a) => {
+        const f = a.fundamentals || {};
+        const llm = a.llm_suggestion || null;
+        const dcf = f.dcf || null;
+        const primaryListing = (a.listings || []).find((l) => l.is_primary === 1) || (a.listings || [])[0] || null;
+        const catName = a.category?.name || 'Sin clasificar';
+        const parentCatName = a.category?.parent?.name || null;
+        return {
+          ticker: a.ticker || primaryListing?.ticker || a.name,
+          name: a.name,
+          asset_class: a.asset_class,
+          sector: a.sector || null,
+          category: parentCatName ? `${parentCatName} / ${catName}` : catName,
+          parent_category: parentCatName || (a.category ? catName : null),
+          sub_category: parentCatName ? catName : null,
+          conviction_tier: a.conviction_tier || null,
+          my_call: a.my_call || null,
+          exit_rule: a.exit_rule || null,
+          weight_total_pct: a.model_weight_pct !== null && a.model_weight_pct !== undefined ? round2(Number(a.model_weight_pct)) : null,
+          model_weight_pct: a.model_weight_pct !== null && a.model_weight_pct !== undefined ? round2(Number(a.model_weight_pct)) : null,
+          unrealized_return_pct: null,
+          level1_verdict: llm?.final_recommendation || llm?.verdict || null,
+          primary_lens: dcf?.primary_lens || null,
+          margin_of_safety_base_pct: dcf?.margin_of_safety !== undefined && dcf?.margin_of_safety !== null ? round2(dcf.margin_of_safety * 100) : null,
+          margin_of_safety_stressed_pct: null,
+          roic_pct: f.roic !== null && f.roic !== undefined ? round2(f.roic * 100) : null,
+          pe_forward: round2(f.pe_forward)
+        };
+      })
+    : rows.map((r) => {
+      const f = r.fundamentals || {};
+      const llm = r.llm_suggestion || null;
+      const dcf = f.dcf || null;
+      const catName = r.category?.name || 'Sin clasificar';
+      const parentCatName = r.category?.parent?.name || null;
 
-    const holding = {
-      ticker: r.ticker,
-      name: r.name,
-      asset_class: r.asset_class,
-      sector: r.sector || null,
-      category: parentCatName ? `${parentCatName} / ${catName}` : catName,
-      parent_category: parentCatName || (r.category ? catName : null),
-      sub_category: parentCatName ? catName : null,
-      conviction_tier: r.conviction_tier || null,
-      my_call: r.my_call || null,
-      exit_rule: r.exit_rule || null,
-      weight_total_pct: pctNum(r.weight),
-      unrealized_return_pct: pctNum(r.unrealized_return),
-      level1_verdict: llm?.final_recommendation || llm?.verdict || null,
-      primary_lens: dcf?.primary_lens || null,
-      margin_of_safety_base_pct: dcf?.margin_of_safety !== undefined && dcf?.margin_of_safety !== null ? round2(dcf.margin_of_safety * 100) : null,
-      margin_of_safety_stressed_pct: llm?.stressed_intrinsic_value && r.price?.price
-        ? round2(((llm.stressed_intrinsic_value - r.price.price) / llm.stressed_intrinsic_value) * 100)
-        : null,
-      roic_pct: f.roic !== null && f.roic !== undefined ? round2(f.roic * 100) : null,
-      pe_forward: round2(f.pe_forward)
-    };
+      const holding = {
+        ticker: r.ticker,
+        name: r.name,
+        asset_class: r.asset_class,
+        sector: r.sector || null,
+        category: parentCatName ? `${parentCatName} / ${catName}` : catName,
+        parent_category: parentCatName || (r.category ? catName : null),
+        sub_category: parentCatName ? catName : null,
+        conviction_tier: r.conviction_tier || null,
+        my_call: r.my_call || null,
+        exit_rule: r.exit_rule || null,
+        weight_total_pct: pctNum(r.weight),
+        unrealized_return_pct: pctNum(r.unrealized_return),
+        level1_verdict: llm?.final_recommendation || llm?.verdict || null,
+        primary_lens: dcf?.primary_lens || null,
+        margin_of_safety_base_pct: dcf?.margin_of_safety !== undefined && dcf?.margin_of_safety !== null ? round2(dcf.margin_of_safety * 100) : null,
+        margin_of_safety_stressed_pct: llm?.stressed_intrinsic_value && r.price?.price
+          ? round2(((llm.stressed_intrinsic_value - r.price.price) / llm.stressed_intrinsic_value) * 100)
+          : null,
+        roic_pct: f.roic !== null && f.roic !== undefined ? round2(f.roic * 100) : null,
+        pe_forward: round2(f.pe_forward)
+      };
 
-    if (includeAmounts) {
-      holding.quantity = r.quantity;
-      holding.avg_price_base = round2(r.avg_price_base);
-      holding.cost_base = round2(r.cost_base);
-      holding.value_base = round2(r.value_base);
-      holding.unrealized_pnl_base = round2(r.unrealized_pnl_base);
-    }
+      if (effectiveIncludeAmounts) {
+        holding.quantity = r.quantity;
+        holding.avg_price_base = round2(r.avg_price_base);
+        holding.cost_base = round2(r.cost_base);
+        holding.value_base = round2(r.value_base);
+        holding.unrealized_pnl_base = round2(r.unrealized_pnl_base);
+      }
 
-    return holding;
-  });
+      return holding;
+    });
 
   // Watchlist candidates (sanitized, public metrics only)
   const watchlistCandidates = [];
@@ -304,6 +409,7 @@ export function buildPublicPortfolioSnapshot({
     meta: {
       generated_at: generatedAt,
       mode,
+      source_mode: isModelMode ? 'model' : 'real',
       base,
       exclude_tactical: Boolean(strategyOverview?.totals?.exclude_tactical)
     },
@@ -328,13 +434,18 @@ export function buildPublicPortfolioSnapshot({
 
 // Renders a clean Markdown document from a built snapshot.
 export function renderSnapshotMarkdown(snapshot) {
-  const isFull = snapshot?.meta?.mode === 'full';
+  const isModel = snapshot?.meta?.source_mode === 'model';
+  const isFull = !isModel && snapshot?.meta?.mode === 'full';
   const base = snapshot?.meta?.base || 'USD';
   const lines = [];
 
-  lines.push(`# Snapshot de Cartera · Core-Satellite (${snapshot?.meta?.generated_at || 'Hoy'})`);
+  lines.push(`# ${isModel ? 'Snapshot de Estrategia Modelo' : 'Snapshot de Cartera'} · Core-Satellite (${snapshot?.meta?.generated_at || 'Hoy'})`);
   lines.push('');
-  lines.push(`- **Modo de exportación:** ${isFull ? `Completo (incluye montos en ${base})` : 'Privado (solo % y ratios, sin montos ni brokers)'}`);
+  if (isModel) {
+    lines.push('- **Origen:** Estrategia Modelo pura (pesos objetivo y activos asignados al perfil, sin montos reales ni brokers)');
+  } else {
+    lines.push(`- **Modo de exportación:** ${isFull ? `Completo (incluye montos en ${base})` : 'Privado (solo % y ratios, sin montos ni brokers)'}`);
+  }
   if (snapshot?.strategy_profile) {
     const sp = snapshot.strategy_profile;
     lines.push(`- **Perfil estratégico:** ${sp.name} (Margen banda: ±${sp.band_margin_pct ?? 0}% · Tope bloque: ${sp.max_single_asset_block_pct ?? '—'}% · Tope cartera: ${sp.max_single_asset_portfolio_pct ?? '—'}%)`);
@@ -426,14 +537,17 @@ export function renderSnapshotMarkdown(snapshot) {
     }
   }
 
-  // 4. Posiciones Propias
+  // 4. Posiciones Propias / Activos del Modelo
   const holdings = snapshot?.current_holdings || [];
-  lines.push('## 4. Posiciones Propias');
+  lines.push(isModel ? '## 4. Activos de la Estrategia Modelo' : '## 4. Posiciones Propias');
   lines.push('');
   if (holdings.length === 0) {
-    lines.push('*Sin posiciones propias abiertas.*');
+    lines.push(isModel ? '*Sin activos asignados a esta estrategia modelo.*' : '*Sin posiciones propias abiertas.*');
   } else {
-    if (isFull) {
+    if (isModel) {
+      lines.push('| Ticker | Bloque | Peso Modelo % | Convicción | Tu Call | Call IA | ROIC % | P/E Fwd | Regla de Salida |');
+      lines.push('| :--- | :--- | :---: | :--- | :---: | :---: | :---: | :---: | :--- |');
+    } else if (isFull) {
       lines.push(`| Ticker | Bloque | Peso % | Retorno % | Cantidad | PPP (${base}) | Valuación (${base}) | Convicción | Tu Call | Call IA | Regla de Salida |`);
       lines.push('| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :--- | :---: | :---: | :--- |');
     } else {
@@ -442,7 +556,10 @@ export function renderSnapshotMarkdown(snapshot) {
     }
     for (const h of holdings) {
       const conv = h.conviction_tier ? (CONVICTION_LABELS[h.conviction_tier] || h.conviction_tier) : '—';
-      if (isFull) {
+      if (isModel) {
+        const peStr = h.pe_forward !== null && h.pe_forward !== undefined ? `${h.pe_forward.toFixed(1)}x` : '—';
+        lines.push(`| **${escMd(h.ticker)}** | ${escMd(h.category)} | ${fmtPct(h.model_weight_pct ?? h.weight_total_pct)} | ${conv} | ${escMd(h.my_call)} | ${escMd(h.level1_verdict)} | ${fmtPct(h.roic_pct)} | ${peStr} | ${escMd(h.exit_rule)} |`);
+      } else if (isFull) {
         lines.push(`| **${escMd(h.ticker)}** | ${escMd(h.category)} | ${fmtPct(h.weight_total_pct)} | ${fmtSignedPct(h.unrealized_return_pct)} | ${escMd(h.quantity)} | ${fmtMoneyVal(h.avg_price_base, base)} | ${fmtMoneyVal(h.value_base, base)} | ${conv} | ${escMd(h.my_call)} | ${escMd(h.level1_verdict)} | ${escMd(h.exit_rule)} |`);
       } else {
         lines.push(`| **${escMd(h.ticker)}** | ${escMd(h.category)} | ${fmtPct(h.weight_total_pct)} | ${fmtSignedPct(h.unrealized_return_pct)} | ${conv} | ${escMd(h.my_call)} | ${escMd(h.level1_verdict)} | ${fmtPct(h.roic_pct)} | ${escMd(h.exit_rule)} |`);

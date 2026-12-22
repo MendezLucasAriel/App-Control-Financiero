@@ -450,10 +450,10 @@ test('E9-B1: GET /correlations, CRUD /correlation-sets y backup v1.13', async ()
     assert.ok(cdata.matrix[0][1].r > 0.9, `Expected high positive r, got ${cdata.matrix[0][1].r}`);
     assert.equal(cdata.top_correlated.length, 1);
 
-    // Backup v1.13 includes cartera_correlation_sets
+    // Backup v1.14 includes cartera_correlation_sets
     const backupRes = await req('GET', '/settings/backup');
     assert.equal(backupRes.status, 200);
-    assert.equal(backupRes.data.version, '1.13');
+    assert.equal(backupRes.data.version, '1.14');
     assert.ok(Array.isArray(backupRes.data.cartera_correlation_sets));
     assert.ok(backupRes.data.cartera_correlation_sets.some((s) => s.id === setId));
 

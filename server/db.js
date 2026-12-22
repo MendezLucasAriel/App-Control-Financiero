@@ -426,21 +426,47 @@ export function initDatabase() {
   }
 
   db.exec(`
+    CREATE TABLE IF NOT EXISTS cartera_strategy_profiles (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+      is_active INTEGER NOT NULL DEFAULT 0,
+      band_margin_pct REAL NOT NULL DEFAULT 0.5 CHECK(band_margin_pct >= 0 AND band_margin_pct <= 10),
+      max_single_asset_block_pct REAL CHECK(max_single_asset_block_pct IS NULL OR (max_single_asset_block_pct > 0 AND max_single_asset_block_pct <= 100)),
+      max_single_asset_portfolio_pct REAL CHECK(max_single_asset_portfolio_pct IS NULL OR (max_single_asset_portfolio_pct > 0 AND max_single_asset_portfolio_pct <= 100)),
+      cash_min_pct REAL NOT NULL DEFAULT 0 CHECK(cash_min_pct >= 0 AND cash_min_pct <= 100),
+      cash_max_pct REAL NOT NULL DEFAULT 0 CHECK(cash_max_pct >= 0 AND cash_max_pct <= 100),
+      notes TEXT,
+      playbook_json TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      updated_at TEXT DEFAULT (datetime('now'))
+    );
+
     CREATE TABLE IF NOT EXISTS cartera_role_groups (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
-      slug TEXT NOT NULL COLLATE NOCASE UNIQUE,
+      profile_id INTEGER NOT NULL,
+      slug TEXT NOT NULL COLLATE NOCASE,
       name TEXT NOT NULL,
       color TEXT NOT NULL DEFAULT '#3b82f6',
       behavior TEXT NOT NULL DEFAULT 'structural' CHECK(behavior IN ('structural', 'tactical', 'discarded')),
       sort_order INTEGER NOT NULL DEFAULT 0,
-      created_at TEXT DEFAULT (datetime('now'))
+      created_at TEXT DEFAULT (datetime('now')),
+      UNIQUE(profile_id, slug),
+      FOREIGN KEY (profile_id) REFERENCES cartera_strategy_profiles(id) ON DELETE CASCADE
     );
 
     CREATE TABLE IF NOT EXISTS cartera_categories (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
-      name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+      profile_id INTEGER NOT NULL,
+      name TEXT NOT NULL COLLATE NOCASE,
       color TEXT NOT NULL DEFAULT '#6366f1',
-      created_at TEXT DEFAULT (datetime('now'))
+      parent_id INTEGER,
+      role_group TEXT NOT NULL DEFAULT 'risk',
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      exit_rule TEXT,
+      created_at TEXT DEFAULT (datetime('now')),
+      UNIQUE(profile_id, name),
+      FOREIGN KEY (profile_id) REFERENCES cartera_strategy_profiles(id) ON DELETE CASCADE,
+      FOREIGN KEY (parent_id) REFERENCES cartera_categories(id) ON DELETE SET NULL
     );
 
     CREATE TABLE IF NOT EXISTS cartera_assets (
@@ -662,19 +688,21 @@ export function initDatabase() {
       FOREIGN KEY (custody_group_id) REFERENCES cartera_custody_groups(id) ON DELETE CASCADE
     );
 
-    CREATE TABLE IF NOT EXISTS cartera_strategy_profiles (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      name TEXT NOT NULL COLLATE NOCASE UNIQUE,
-      is_active INTEGER NOT NULL DEFAULT 0,
-      band_margin_pct REAL NOT NULL DEFAULT 0.5 CHECK(band_margin_pct >= 0 AND band_margin_pct <= 10),
-      max_single_asset_block_pct REAL CHECK(max_single_asset_block_pct IS NULL OR (max_single_asset_block_pct > 0 AND max_single_asset_block_pct <= 100)),
-      max_single_asset_portfolio_pct REAL CHECK(max_single_asset_portfolio_pct IS NULL OR (max_single_asset_portfolio_pct > 0 AND max_single_asset_portfolio_pct <= 100)),
-      cash_min_pct REAL NOT NULL DEFAULT 0 CHECK(cash_min_pct >= 0 AND cash_min_pct <= 100),
-      cash_max_pct REAL NOT NULL DEFAULT 0 CHECK(cash_max_pct >= 0 AND cash_max_pct <= 100),
+    CREATE TABLE IF NOT EXISTS cartera_profile_assets (
+      profile_id INTEGER NOT NULL,
+      asset_id INTEGER NOT NULL,
+      category_id INTEGER,
+      model_weight_pct REAL CHECK(model_weight_pct IS NULL OR (model_weight_pct >= 0 AND model_weight_pct <= 100)),
+      conviction_tier TEXT CHECK(conviction_tier IS NULL OR conviction_tier IN ('tier_1', 'tier_2', 'tier_3')),
+      exit_rule TEXT,
       notes TEXT,
-      created_at TEXT DEFAULT (datetime('now')),
-      updated_at TEXT DEFAULT (datetime('now'))
+      updated_at TEXT DEFAULT (datetime('now')),
+      PRIMARY KEY (profile_id, asset_id),
+      FOREIGN KEY (profile_id) REFERENCES cartera_strategy_profiles(id) ON DELETE CASCADE,
+      FOREIGN KEY (asset_id) REFERENCES cartera_assets(id) ON DELETE CASCADE,
+      FOREIGN KEY (category_id) REFERENCES cartera_categories(id) ON DELETE SET NULL
     );
+    CREATE INDEX IF NOT EXISTS idx_cartera_profile_assets_cat ON cartera_profile_assets(profile_id, category_id);
 
     CREATE TABLE IF NOT EXISTS cartera_strategy_targets (
       profile_id INTEGER NOT NULL,
@@ -853,8 +881,310 @@ export function initDatabase() {
   // Cartera: Financial reporting currency for ADR/non-US DCF FX normalization
   addColumnIfMissing('cartera_fundamentals', 'financial_currency', 'TEXT');
 
+  // Cartera: Per-profile strategy playbook & self-contained roles/categories/assets migration (Plan 02)
+  addColumnIfMissing('cartera_strategy_profiles', 'playbook_json', 'TEXT');
+  migrateStrategyToPerProfile(db);
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_cartera_role_groups_profile ON cartera_role_groups(profile_id, sort_order);
+    CREATE INDEX IF NOT EXISTS idx_cartera_categories_profile ON cartera_categories(profile_id, sort_order);
+  `);
+
   seedInitialData();
   seedDefaultCashAccount();
+}
+
+// Clones roles, 2-level categories (remapping parent_id), strategy targets and profile assets
+// from a source profile (or source arrays) into a target secondary profile.
+export function cloneLegacyStrategyDataToProfile(dbInstance, {
+  targetProfileId,
+  sourceRoles,
+  sourceCategories,
+  sourceProfileAssets
+}) {
+  const insRole = dbInstance.prepare(`
+    INSERT OR IGNORE INTO cartera_role_groups (profile_id, slug, name, color, behavior, sort_order, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const r of sourceRoles) {
+    insRole.run(
+      targetProfileId,
+      r.slug,
+      r.name,
+      r.color ?? '#3b82f6',
+      r.behavior ?? 'structural',
+      r.sort_order ?? 0,
+      r.created_at ?? new Date().toISOString()
+    );
+  }
+
+  const insCat = dbInstance.prepare(`
+    INSERT INTO cartera_categories (profile_id, name, color, parent_id, role_group, sort_order, exit_rule, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+  const oldToNewCatId = new Map();
+
+  // Pass 1: top-level categories (parent_id IS NULL)
+  for (const c of sourceCategories.filter((x) => x.parent_id == null)) {
+    const info = insCat.run(
+      targetProfileId,
+      c.name,
+      c.color ?? '#6366f1',
+      null,
+      c.role_group ?? 'risk',
+      c.sort_order ?? 0,
+      c.exit_rule ?? null,
+      c.created_at ?? new Date().toISOString()
+    );
+    oldToNewCatId.set(c.id, Number(info.lastInsertRowid));
+  }
+
+  // Pass 2: child categories (parent_id IS NOT NULL)
+  for (const c of sourceCategories.filter((x) => x.parent_id != null)) {
+    const mappedParent = oldToNewCatId.get(c.parent_id) ?? null;
+    const info = insCat.run(
+      targetProfileId,
+      c.name,
+      c.color ?? '#6366f1',
+      mappedParent,
+      c.role_group ?? 'risk',
+      c.sort_order ?? 0,
+      c.exit_rule ?? null,
+      c.created_at ?? new Date().toISOString()
+    );
+    oldToNewCatId.set(c.id, Number(info.lastInsertRowid));
+  }
+
+  // Remap cartera_strategy_targets for targetProfileId
+  const existingTargets = dbInstance.prepare('SELECT * FROM cartera_strategy_targets WHERE profile_id = ?').all(targetProfileId);
+  if (existingTargets.length > 0) {
+    dbInstance.prepare('DELETE FROM cartera_strategy_targets WHERE profile_id = ?').run(targetProfileId);
+    const insTarget = dbInstance.prepare(`
+      INSERT OR IGNORE INTO cartera_strategy_targets (profile_id, category_id, min_pct, target_pct, max_pct)
+      VALUES (?, ?, ?, ?, ?)
+    `);
+    for (const t of existingTargets) {
+      const mappedCat = oldToNewCatId.get(t.category_id);
+      if (mappedCat !== undefined) {
+        insTarget.run(targetProfileId, mappedCat, t.min_pct, t.target_pct, t.max_pct);
+      }
+    }
+  }
+
+  // Clone cartera_profile_assets with remapped category_id
+  const insProfAsset = dbInstance.prepare(`
+    INSERT OR IGNORE INTO cartera_profile_assets (profile_id, asset_id, category_id, model_weight_pct, conviction_tier, exit_rule, notes)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `);
+  for (const pa of sourceProfileAssets) {
+    const mappedCat = pa.category_id != null ? (oldToNewCatId.get(pa.category_id) ?? null) : null;
+    insProfAsset.run(
+      targetProfileId,
+      pa.asset_id,
+      mappedCat,
+      pa.model_weight_pct ?? null,
+      pa.conviction_tier ?? null,
+      pa.exit_rule ?? null,
+      pa.notes ?? null
+    );
+  }
+
+  return oldToNewCatId;
+}
+
+// Idempotent table-rebuild migration: scopes cartera_role_groups and cartera_categories by profile_id
+// (replacing global UNIQUE constraints with UNIQUE(profile_id, slug/name)) and populates cartera_profile_assets.
+export function migrateStrategyToPerProfile(dbInstance = db) {
+  const catCols = dbInstance.prepare('PRAGMA table_info(cartera_categories)').all();
+  const roleCols = dbInstance.prepare('PRAGMA table_info(cartera_role_groups)').all();
+  const catHasProfile = catCols.some((c) => c.name === 'profile_id');
+  const roleHasProfile = roleCols.some((c) => c.name === 'profile_id');
+
+  if (catHasProfile && roleHasProfile) {
+    return { migrated: false };
+  }
+
+  // Ensure playbook_json and cartera_profile_assets exist on legacy DBs
+  const profCols = dbInstance.prepare('PRAGMA table_info(cartera_strategy_profiles)').all();
+  if (!profCols.some((c) => c.name === 'playbook_json')) {
+    dbInstance.exec('ALTER TABLE cartera_strategy_profiles ADD COLUMN playbook_json TEXT');
+  }
+  dbInstance.exec(`
+    CREATE TABLE IF NOT EXISTS cartera_profile_assets (
+      profile_id INTEGER NOT NULL,
+      asset_id INTEGER NOT NULL,
+      category_id INTEGER,
+      model_weight_pct REAL CHECK(model_weight_pct IS NULL OR (model_weight_pct >= 0 AND model_weight_pct <= 100)),
+      conviction_tier TEXT CHECK(conviction_tier IS NULL OR conviction_tier IN ('tier_1', 'tier_2', 'tier_3')),
+      exit_rule TEXT,
+      notes TEXT,
+      updated_at TEXT DEFAULT (datetime('now')),
+      PRIMARY KEY (profile_id, asset_id),
+      FOREIGN KEY (profile_id) REFERENCES cartera_strategy_profiles(id) ON DELETE CASCADE,
+      FOREIGN KEY (asset_id) REFERENCES cartera_assets(id) ON DELETE CASCADE,
+      FOREIGN KEY (category_id) REFERENCES cartera_categories(id) ON DELETE SET NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_cartera_profile_assets_cat ON cartera_profile_assets(profile_id, category_id);
+  `);
+
+  const VALID_TIERS = new Set(['tier_1', 'tier_2', 'tier_3']);
+
+  dbInstance.exec('PRAGMA foreign_keys = OFF;');
+  dbInstance.exec('BEGIN;');
+  try {
+    const oldRoles = dbInstance.prepare('SELECT * FROM cartera_role_groups ORDER BY id ASC').all();
+    const oldCats = dbInstance.prepare('SELECT * FROM cartera_categories ORDER BY id ASC').all();
+    const profiles = dbInstance.prepare('SELECT * FROM cartera_strategy_profiles ORDER BY is_active DESC, id ASC').all();
+    const playbookRow = dbInstance.prepare("SELECT value FROM settings WHERE key = 'cartera_strategy_playbook'").get();
+    const classifiedAssets = dbInstance.prepare(`
+      SELECT id AS asset_id, category_id, conviction_tier, exit_rule
+      FROM cartera_assets
+      WHERE category_id IS NOT NULL OR conviction_tier IS NOT NULL OR exit_rule IS NOT NULL
+    `).all();
+
+    const hasPrevData = oldRoles.length > 0 || oldCats.length > 0 || classifiedAssets.length > 0 || Boolean(playbookRow?.value);
+    let activeProfileId = null;
+
+    if (profiles.length === 0) {
+      if (hasPrevData) {
+        const info = dbInstance.prepare(`
+          INSERT INTO cartera_strategy_profiles (name, is_active, band_margin_pct, cash_min_pct, cash_max_pct, playbook_json)
+          VALUES ('Principal', 1, 0.5, 0, 0, ?)
+        `).run(playbookRow?.value ?? null);
+        activeProfileId = Number(info.lastInsertRowid);
+      }
+    } else {
+      const activeProf = profiles.find((p) => p.is_active === 1) || profiles[0];
+      activeProfileId = activeProf.id;
+      if (activeProf.is_active !== 1) {
+        dbInstance.prepare('UPDATE cartera_strategy_profiles SET is_active = 1 WHERE id = ?').run(activeProfileId);
+      }
+      if (playbookRow?.value && !activeProf.playbook_json) {
+        dbInstance.prepare('UPDATE cartera_strategy_profiles SET playbook_json = ? WHERE id = ?').run(playbookRow.value, activeProfileId);
+      }
+    }
+
+    // Rebuild cartera_role_groups preserving exact IDs for activeProfileId
+    if (!roleHasProfile) {
+      dbInstance.exec(`
+        CREATE TABLE cartera_role_groups_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          profile_id INTEGER NOT NULL,
+          slug TEXT NOT NULL COLLATE NOCASE,
+          name TEXT NOT NULL,
+          color TEXT NOT NULL DEFAULT '#3b82f6',
+          behavior TEXT NOT NULL DEFAULT 'structural' CHECK(behavior IN ('structural', 'tactical', 'discarded')),
+          sort_order INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT DEFAULT (datetime('now')),
+          UNIQUE(profile_id, slug),
+          FOREIGN KEY (profile_id) REFERENCES cartera_strategy_profiles(id) ON DELETE CASCADE
+        );
+      `);
+      if (activeProfileId !== null && oldRoles.length > 0) {
+        const ins = dbInstance.prepare(`
+          INSERT INTO cartera_role_groups_new (id, profile_id, slug, name, color, behavior, sort_order, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `);
+        for (const r of oldRoles) {
+          ins.run(
+            r.id,
+            activeProfileId,
+            r.slug,
+            r.name,
+            r.color ?? '#3b82f6',
+            r.behavior ?? 'structural',
+            r.sort_order ?? 0,
+            r.created_at ?? new Date().toISOString()
+          );
+        }
+      }
+      dbInstance.exec('DROP TABLE cartera_role_groups;');
+      dbInstance.exec('ALTER TABLE cartera_role_groups_new RENAME TO cartera_role_groups;');
+      dbInstance.exec('CREATE INDEX IF NOT EXISTS idx_cartera_role_groups_profile ON cartera_role_groups(profile_id, sort_order);');
+    }
+
+    // Rebuild cartera_categories preserving exact IDs for activeProfileId
+    if (!catHasProfile) {
+      dbInstance.exec(`
+        CREATE TABLE cartera_categories_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          profile_id INTEGER NOT NULL,
+          name TEXT NOT NULL COLLATE NOCASE,
+          color TEXT NOT NULL DEFAULT '#6366f1',
+          parent_id INTEGER,
+          role_group TEXT NOT NULL DEFAULT 'risk',
+          sort_order INTEGER NOT NULL DEFAULT 0,
+          exit_rule TEXT,
+          created_at TEXT DEFAULT (datetime('now')),
+          UNIQUE(profile_id, name),
+          FOREIGN KEY (profile_id) REFERENCES cartera_strategy_profiles(id) ON DELETE CASCADE,
+          FOREIGN KEY (parent_id) REFERENCES cartera_categories(id) ON DELETE SET NULL
+        );
+      `);
+      if (activeProfileId !== null && oldCats.length > 0) {
+        const ins = dbInstance.prepare(`
+          INSERT INTO cartera_categories_new (id, profile_id, name, color, parent_id, role_group, sort_order, exit_rule, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `);
+        for (const c of oldCats) {
+          ins.run(
+            c.id,
+            activeProfileId,
+            c.name,
+            c.color ?? '#6366f1',
+            c.parent_id ?? null,
+            c.role_group ?? 'risk',
+            c.sort_order ?? 0,
+            c.exit_rule ?? null,
+            c.created_at ?? new Date().toISOString()
+          );
+        }
+      }
+      dbInstance.exec('DROP TABLE cartera_categories;');
+      dbInstance.exec('ALTER TABLE cartera_categories_new RENAME TO cartera_categories;');
+      dbInstance.exec('CREATE INDEX IF NOT EXISTS idx_cartera_categories_profile ON cartera_categories(profile_id, sort_order);');
+    }
+
+    // Populate cartera_profile_assets for activeProfileId
+    const activeProfileAssets = [];
+    if (activeProfileId !== null && classifiedAssets.length > 0) {
+      const insPA = dbInstance.prepare(`
+        INSERT OR IGNORE INTO cartera_profile_assets (profile_id, asset_id, category_id, conviction_tier, exit_rule)
+        VALUES (?, ?, ?, ?, ?)
+      `);
+      for (const a of classifiedAssets) {
+        const tier = VALID_TIERS.has(a.conviction_tier) ? a.conviction_tier : null;
+        insPA.run(activeProfileId, a.asset_id, a.category_id ?? null, tier, a.exit_rule ?? null);
+        activeProfileAssets.push({
+          asset_id: a.asset_id,
+          category_id: a.category_id ?? null,
+          model_weight_pct: null,
+          conviction_tier: tier,
+          exit_rule: a.exit_rule ?? null,
+          notes: null
+        });
+      }
+    }
+
+    // Clone roles, categories, remapped targets and profile assets for any secondary profiles
+    for (const p of profiles) {
+      if (p.id === activeProfileId) continue;
+      cloneLegacyStrategyDataToProfile(dbInstance, {
+        targetProfileId: p.id,
+        sourceRoles: oldRoles,
+        sourceCategories: oldCats,
+        sourceProfileAssets: activeProfileAssets
+      });
+    }
+
+    dbInstance.exec('COMMIT;');
+  } catch (err) {
+    dbInstance.exec('ROLLBACK;');
+    throw err;
+  } finally {
+    dbInstance.exec('PRAGMA foreign_keys = ON;');
+  }
+
+  return { migrated: true };
 }
 
 export function seedDefaultCashAccount(dbInstance = db) {

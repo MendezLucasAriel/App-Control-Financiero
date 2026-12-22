@@ -226,7 +226,12 @@ export default function CarteraView() {
 
       <WarningBox items={warnings} />
 
-      {view === 'strategy' && <StrategyView reloadToken={reloadToken} />}
+      {view === 'strategy' && (
+        <StrategyView
+          reloadToken={reloadToken}
+          onActiveProfileChanged={() => setReloadToken((t) => t + 1)}
+        />
+      )}
       {view === 'performance' && <PerformanceView reloadToken={reloadToken} />}
       {view === 'positions' && <PositionsView reloadToken={reloadToken} />}
       {view === 'catalog' && <CatalogView reloadToken={reloadToken} />}

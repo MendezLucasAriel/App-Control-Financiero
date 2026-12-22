@@ -11,7 +11,7 @@ import {
 import { ROADMAP_STATUSES } from '../labels';
 import { updateCarteraPlaybook } from '../../../services/api';
 
-export default function PlaybookModal({ playbook, onClose, onSaved }) {
+export default function PlaybookModal({ playbook, profileId = null, profileName = null, onClose, onSaved }) {
   const [principles, setPrinciples] = useState(playbook?.principles || '');
   const [rules, setRules] = useState(() =>
     Array.isArray(playbook?.rules)
@@ -78,7 +78,7 @@ export default function PlaybookModal({ playbook, onClose, onSaved }) {
             target_date: m.target_date.trim() || null,
             notes: m.notes.trim() || null
           }))
-      });
+      }, profileId);
       if (res.success) {
         onSaved?.(res.data);
         onClose();
@@ -93,7 +93,11 @@ export default function PlaybookModal({ playbook, onClose, onSaved }) {
   };
 
   return (
-    <ModalShell title="Playbook Estratégico y Hoja de Ruta" onClose={onClose} maxWidth="max-w-3xl">
+    <ModalShell
+      title={profileName ? `Playbook y Hoja de Ruta · ${profileName}` : 'Playbook Estratégico y Hoja de Ruta'}
+      onClose={onClose}
+      maxWidth="max-w-3xl"
+    >
       <form onSubmit={handleSubmit} className="space-y-5">
         {error && <ErrorBox message={error} />}
 

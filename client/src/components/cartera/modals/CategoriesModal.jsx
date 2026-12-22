@@ -165,7 +165,7 @@ function CategoryRow({ category, topBlocks, roles, isChild, onUpdated, onDeleted
   );
 }
 
-function RoleRow({ role, allRoles, onUpdated, onDeleted, onError }) {
+function RoleRow({ role, allRoles, profileId, onUpdated, onDeleted, onError }) {
   const [name, setName] = useState(role.name);
   const [color, setColor] = useState(role.color || '#3b82f6');
   const [behavior, setBehavior] = useState(role.behavior || 'structural');
@@ -188,7 +188,8 @@ function RoleRow({ role, allRoles, onUpdated, onDeleted, onError }) {
       const res = await updateCarteraStrategyRole(role.id, {
         name: name.trim(),
         color,
-        behavior
+        behavior,
+        ...(profileId ? { profile_id: profileId } : {})
       });
       if (res.success) {
         onUpdated();
@@ -286,7 +287,13 @@ function RoleRow({ role, allRoles, onUpdated, onDeleted, onError }) {
   );
 }
 
-export default function CategoriesModal({ onClose, onSaved, initialTab = 'blocks' }) {
+export default function CategoriesModal({
+  onClose,
+  onSaved,
+  initialTab = 'blocks',
+  profileId = null,
+  profileName = null
+}) {
   const [tab, setTab] = useState(initialTab); // 'blocks' | 'roles'
   const [categories, setCategories] = useState([]);
   const [roles, setRoles] = useState([]);
@@ -311,8 +318,8 @@ export default function CategoriesModal({ onClose, onSaved, initialTab = 'blocks
     setError(null);
     try {
       const [catRes, roleRes] = await Promise.all([
-        fetchCarteraCategories(),
-        fetchCarteraStrategyRoles()
+        fetchCarteraCategories(profileId),
+        fetchCarteraStrategyRoles(profileId)
       ]);
       if (catRes.success) {
         setCategories(catRes.data || []);
@@ -335,7 +342,7 @@ export default function CategoriesModal({ onClose, onSaved, initialTab = 'blocks
     } finally {
       setLoading(false);
     }
-  }, [newRoleGroup]);
+  }, [newRoleGroup, profileId]);
 
   useEffect(() => {
     loadAll();
@@ -367,7 +374,8 @@ export default function CategoriesModal({ onClose, onSaved, initialTab = 'blocks
       const payload = {
         name: newName.trim(),
         color: newColor,
-        parent_id: newParentId ? Number(newParentId) : null
+        parent_id: newParentId ? Number(newParentId) : null,
+        ...(profileId ? { profile_id: profileId } : {})
       };
       if (!newParentId) {
         payload.role_group = newRoleGroup;
@@ -401,7 +409,8 @@ export default function CategoriesModal({ onClose, onSaved, initialTab = 'blocks
       const res = await createCarteraStrategyRole({
         name: newRoleName.trim(),
         color: newRoleColor,
-        behavior: newRoleBehavior
+        behavior: newRoleBehavior,
+        ...(profileId ? { profile_id: profileId } : {})
       });
       if (res.success) {
         setNewRoleName('');
@@ -424,7 +433,11 @@ export default function CategoriesModal({ onClose, onSaved, initialTab = 'blocks
   };
 
   return (
-    <ModalShell title="Bloques estratégicos y Roles" onClose={handleClose} maxWidth="max-w-2xl">
+    <ModalShell
+      title={profileName ? `Bloques y Roles · ${profileName}` : 'Bloques estratégicos y Roles'}
+      onClose={handleClose}
+      maxWidth="max-w-2xl"
+    >
       <div className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <SegmentedControl
@@ -568,6 +581,7 @@ export default function CategoriesModal({ onClose, onSaved, initialTab = 'blocks
                   key={`${role.id}-${role.slug}-${role.name}-${role.color}-${role.behavior}`}
                   role={role}
                   allRoles={roles}
+                  profileId={profileId}
                   onUpdated={loadAll}
                   onDeleted={loadAll}
                   onError={setError}
