@@ -45,6 +45,46 @@ export const CONVICTION_TIERS = [
 ];
 export const convictionMeta = (v) => CONVICTION_TIERS.find((x) => x.value === v) || null;
 
+export const RISK_LEVELS = [
+  {
+    value: 'low',
+    label: 'Bajo',
+    shortLabel: 'Bajo',
+    barClass: 'bg-emerald-500',
+    dotClass: 'bg-emerald-400',
+    badgeClass: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
+    inheritedBadgeClass: 'bg-emerald-500/5 text-emerald-400/75 border-emerald-500/20'
+  },
+  {
+    value: 'moderate',
+    label: 'Moderado',
+    shortLabel: 'Mod',
+    barClass: 'bg-sky-500',
+    dotClass: 'bg-sky-400',
+    badgeClass: 'bg-sky-500/20 text-sky-300 border-sky-500/40',
+    inheritedBadgeClass: 'bg-sky-500/5 text-sky-400/75 border-sky-500/20'
+  },
+  {
+    value: 'high',
+    label: 'Alto',
+    shortLabel: 'Alto',
+    barClass: 'bg-amber-500',
+    dotClass: 'bg-amber-400',
+    badgeClass: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
+    inheritedBadgeClass: 'bg-amber-500/5 text-amber-400/75 border-amber-500/20'
+  },
+  {
+    value: 'very_high',
+    label: 'Muy Alto',
+    shortLabel: 'M. Alto',
+    barClass: 'bg-rose-500',
+    dotClass: 'bg-rose-400',
+    badgeClass: 'bg-rose-500/20 text-rose-300 border-rose-500/40',
+    inheritedBadgeClass: 'bg-rose-500/5 text-rose-400/75 border-rose-500/20'
+  }
+];
+export const riskLevelMeta = (v) => RISK_LEVELS.find((x) => x.value === v) || null;
+
 export const ROADMAP_STATUSES = [
   { value: 'pending', label: 'Pendiente', badgeClass: 'bg-slate-800 text-slate-300 border-slate-700' },
   { value: 'in_progress', label: 'En curso', badgeClass: 'bg-sky-500/15 text-sky-300 border-sky-500/30' },

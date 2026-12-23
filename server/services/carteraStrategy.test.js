@@ -5,7 +5,8 @@ import {
   computeStrategyOverview,
   computeProfileTransition,
   buildVirtualTemplateState,
-  listStrategyTemplates
+  listStrategyTemplates,
+  resolveEffectiveRiskLevel
 } from './carteraStrategy.js';
 
 test('evaluateStatus handles all states and symmetric band margin ±m', () => {
@@ -347,4 +348,92 @@ test('B2: computeProfileTransition computes block deltas, unclassified holdings,
   });
   assert.equal(emptyTr.summary.turnover_base, 0);
   assert.equal(emptyTr.summary.has_model_weights, false);
+});
+
+test('Plan 02b: resolveEffectiveRiskLevel cascade and concentrations.risk (override, cash separated, unclassified, combined cap, empty portfolio)', () => {
+  // 1. Cascade priority: asset > category > parent_category > unclassified
+  assert.deepEqual(
+    resolveEffectiveRiskLevel({ risk_level: 'very_high' }, { default_risk_level: 'moderate' }, { default_risk_level: 'low' }),
+    { level: 'very_high', source: 'asset' }
+  );
+  assert.deepEqual(
+    resolveEffectiveRiskLevel({ risk_level: null }, { default_risk_level: 'high' }, { default_risk_level: 'moderate' }),
+    { level: 'high', source: 'category' }
+  );
+  assert.deepEqual(
+    resolveEffectiveRiskLevel({ risk_level: null }, { default_risk_level: null }, { default_risk_level: 'low' }),
+    { level: 'low', source: 'parent_category' }
+  );
+  assert.deepEqual(
+    resolveEffectiveRiskLevel({ risk_level: null }, { default_risk_level: null }, null),
+    { level: null, source: 'unclassified' }
+  );
+
+  // 2. Real scenario: 2.5% speculative override inside a moderate block + cash separated + unclassified + combined cap alert without individual alert
+  const categories = [
+    { id: 1, name: 'Core', role_group: 'risk', parent_id: null, sort_order: 1, default_risk_level: 'moderate' },
+    { id: 2, name: 'Sub-Core', role_group: 'risk', parent_id: 1, sort_order: 2, default_risk_level: null },
+    { id: 3, name: 'Estabilizador', role_group: 'defense', parent_id: null, sort_order: 3, default_risk_level: 'low' },
+    { id: 4, name: 'Asimétrico', role_group: 'risk', parent_id: null, sort_order: 4, default_risk_level: 'high' },
+    { id: 5, name: 'Sin Default', role_group: 'risk', parent_id: null, sort_order: 5, default_risk_level: null }
+  ];
+  const portfolio = {
+    summary: { total_value: 1000, cash_base: 100 }, // 10% cash -> MUST NOT inflate 'low'
+    cash_by_account: [],
+    rows: [
+      { asset_id: 1, ticker: 'VWRA', name: 'All-World', asset_class: 'etf', category: { id: 1 }, risk_level: null, value_base: 420 }, // 42% moderate (category)
+      { asset_id: 2, ticker: 'SPEC', name: 'Speculative', asset_class: 'stock', category: { id: 2 }, risk_level: 'very_high', value_base: 45 }, // 4.5% very_high (asset override)
+      { asset_id: 3, ticker: 'BND', name: 'Bonds', asset_class: 'etf', category: { id: 3 }, risk_level: null, value_base: 260 }, // 26% low (category)
+      { asset_id: 4, ticker: 'BTC', name: 'Bitcoin', asset_class: 'crypto', category: { id: 4 }, risk_level: null, value_base: 125 }, // 12.5% high (category)
+      { asset_id: 5, ticker: 'MYST', name: 'Unclassified Risk', asset_class: 'stock', category: { id: 5 }, risk_level: null, value_base: 50 } // 5% unclassified
+    ],
+    warnings: []
+  };
+  const profile = {
+    band_margin_pct: 0.5,
+    risk_caps: {
+      low_max_pct: null,
+      moderate_max_pct: null,
+      high_max_pct: 15, // 12.5% <= 15% (OK)
+      very_high_max_pct: 5, // 4.5% <= 5% (OK)
+      high_and_very_high_max_pct: 15 // 12.5% + 4.5% = 17% > 15% (ALERT!)
+    }
+  };
+
+  const ov = computeStrategyOverview({ portfolio, categories, profile, base: 'USD' });
+  const risk = ov.concentrations.risk;
+  assert.ok(risk);
+  const byLevel = Object.fromEntries(risk.rows.map((r) => [r.level, r]));
+
+  assert.equal(byLevel.low.actual_pct, 26); // Cash 10% NOT included here
+  assert.equal(byLevel.moderate.actual_pct, 42);
+  assert.equal(byLevel.high.actual_pct, 12.5);
+  assert.equal(byLevel.high.exceeds_cap, false);
+  assert.equal(byLevel.very_high.actual_pct, 4.5);
+  assert.equal(byLevel.very_high.exceeds_cap, false);
+  assert.equal(byLevel.very_high.assets[0].risk_source, 'asset');
+
+  assert.equal(risk.unclassified.actual_pct, 5);
+  assert.equal(risk.unclassified.assets_count, 1);
+  assert.equal(risk.cash_row.actual_pct, 10);
+  assert.equal(risk.cash_row.value_base, 100);
+
+  // Combined high alert fires even though neither individual cap was exceeded
+  assert.equal(risk.combined_high.actual_pct, 17);
+  assert.equal(risk.combined_high.max_pct, 15);
+  assert.equal(risk.combined_high.exceeds_cap, true);
+  assert.equal(risk.alerts.length, 1);
+  assert.equal(risk.alerts[0].type, 'combined_high');
+
+  // 3. Empty portfolio edge case (total_value = 0)
+  const emptyOv = computeStrategyOverview({
+    portfolio: { summary: { total_value: 0, cash_base: 0 }, cash_by_account: [], rows: [], warnings: [] },
+    categories,
+    profile,
+    base: 'USD'
+  });
+  assert.equal(emptyOv.concentrations.risk.rows.length, 4);
+  assert.equal(emptyOv.concentrations.risk.combined_high.actual_pct, 0);
+  assert.equal(emptyOv.concentrations.risk.alerts.length, 0);
+  assert.equal(emptyOv.concentrations.risk.unclassified, null);
 });

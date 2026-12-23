@@ -7,7 +7,7 @@ import {
   secondaryButtonClass,
   ErrorBox
 } from '../../common/ui';
-import { DEFAULT_CATEGORY_COLOR } from '../labels';
+import { DEFAULT_CATEGORY_COLOR, RISK_LEVELS } from '../labels';
 import {
   fetchCarteraCategories,
   createCarteraCategory,
@@ -32,6 +32,7 @@ function CategoryRow({ category, topBlocks, roles, isChild, onUpdated, onDeleted
   const [name, setName] = useState(category.name);
   const [color, setColor] = useState(category.color || DEFAULT_CATEGORY_COLOR);
   const [roleGroup, setRoleGroup] = useState(category.role_group || 'risk');
+  const [defaultRiskLevel, setDefaultRiskLevel] = useState(category.default_risk_level || '');
   const [parentId, setParentId] = useState(category.parent_id ? String(category.parent_id) : '');
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -40,6 +41,7 @@ function CategoryRow({ category, topBlocks, roles, isChild, onUpdated, onDeleted
     name.trim() !== category.name ||
     color !== (category.color || DEFAULT_CATEGORY_COLOR) ||
     (!isChild && roleGroup !== (category.role_group || 'risk')) ||
+    (!isChild && (defaultRiskLevel || '') !== (category.default_risk_level || '')) ||
     (parentId || '') !== (category.parent_id ? String(category.parent_id) : '');
 
   const handleSave = async () => {
@@ -57,6 +59,7 @@ function CategoryRow({ category, topBlocks, roles, isChild, onUpdated, onDeleted
       };
       if (!parentId) {
         payload.role_group = roleGroup;
+        payload.default_risk_level = defaultRiskLevel || null;
       }
       const res = await updateCarteraCategory(category.id, payload);
       if (res.success) {
@@ -117,16 +120,29 @@ function CategoryRow({ category, topBlocks, roles, isChild, onUpdated, onDeleted
         maxLength={40}
       />
       {!parentId ? (
-        <select
-          value={roleGroup}
-          onChange={(e) => setRoleGroup(e.target.value)}
-          className={`${compactFieldClass} w-36 shrink-0`}
-          title="Rol estratégico"
-        >
-          {roles.map((r) => (
-            <option key={r.slug} value={r.slug}>{r.name}</option>
-          ))}
-        </select>
+        <>
+          <select
+            value={roleGroup}
+            onChange={(e) => setRoleGroup(e.target.value)}
+            className={`${compactFieldClass} w-32 shrink-0`}
+            title="Rol estratégico"
+          >
+            {roles.map((r) => (
+              <option key={r.slug} value={r.slug}>{r.name}</option>
+            ))}
+          </select>
+          <select
+            value={defaultRiskLevel}
+            onChange={(e) => setDefaultRiskLevel(e.target.value)}
+            className={`${compactFieldClass} w-28 shrink-0`}
+            title="Riesgo default del bloque (heredado por sus activos)"
+          >
+            <option value="">Riesgo: —</option>
+            {RISK_LEVELS.map((rl) => (
+              <option key={rl.value} value={rl.value}>{rl.label}</option>
+            ))}
+          </select>
+        </>
       ) : (
         <select
           value={parentId}
@@ -305,6 +321,7 @@ export default function CategoriesModal({
   const [newColor, setNewColor] = useState(DEFAULT_CATEGORY_COLOR);
   const [newParentId, setNewParentId] = useState('');
   const [newRoleGroup, setNewRoleGroup] = useState('risk');
+  const [newDefaultRiskLevel, setNewDefaultRiskLevel] = useState('');
   const [creating, setCreating] = useState(false);
 
   // New role state
@@ -379,11 +396,13 @@ export default function CategoriesModal({
       };
       if (!newParentId) {
         payload.role_group = newRoleGroup;
+        payload.default_risk_level = newDefaultRiskLevel || null;
       }
       const res = await createCarteraCategory(payload);
       if (res.success) {
         setNewName('');
         setNewParentId('');
+        setNewDefaultRiskLevel('');
         const roleColor = roles.find((r) => r.slug === newRoleGroup)?.color || DEFAULT_CATEGORY_COLOR;
         setNewColor(roleColor);
         await loadAll();
@@ -474,7 +493,7 @@ export default function CategoriesModal({
                     return (
                       <div key={cat.id} className="space-y-1.5">
                         <CategoryRow
-                          key={`${cat.id}-${cat.name}-${cat.color}-${cat.role_group}`}
+                          key={`${cat.id}-${cat.name}-${cat.color}-${cat.role_group}-${cat.default_risk_level || ''}`}
                           category={cat}
                           topBlocks={topBlocks}
                           roles={roles}
@@ -542,21 +561,34 @@ export default function CategoriesModal({
                   ))}
                 </select>
                 {!newParentId && (
-                  <select
-                    value={newRoleGroup}
-                    onChange={(e) => {
-                      const nextSlug = e.target.value;
-                      setNewRoleGroup(nextSlug);
-                      const role = roles.find((r) => r.slug === nextSlug);
-                      if (role?.color) setNewColor(role.color);
-                    }}
-                    className={`${compactFieldClass} w-36 shrink-0`}
-                    title="Rol estratégico"
-                  >
-                    {roles.map((r) => (
-                      <option key={r.slug} value={r.slug}>{r.name}</option>
-                    ))}
-                  </select>
+                  <>
+                    <select
+                      value={newRoleGroup}
+                      onChange={(e) => {
+                        const nextSlug = e.target.value;
+                        setNewRoleGroup(nextSlug);
+                        const role = roles.find((r) => r.slug === nextSlug);
+                        if (role?.color) setNewColor(role.color);
+                      }}
+                      className={`${compactFieldClass} w-32 shrink-0`}
+                      title="Rol estratégico"
+                    >
+                      {roles.map((r) => (
+                        <option key={r.slug} value={r.slug}>{r.name}</option>
+                      ))}
+                    </select>
+                    <select
+                      value={newDefaultRiskLevel}
+                      onChange={(e) => setNewDefaultRiskLevel(e.target.value)}
+                      className={`${compactFieldClass} w-28 shrink-0`}
+                      title="Riesgo default del bloque"
+                    >
+                      <option value="">Riesgo: —</option>
+                      {RISK_LEVELS.map((rl) => (
+                        <option key={rl.value} value={rl.value}>{rl.label}</option>
+                      ))}
+                    </select>
+                  </>
                 )}
                 <button
                   type="submit"

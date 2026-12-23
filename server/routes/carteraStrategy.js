@@ -19,6 +19,7 @@ import {
   computeProfileTransition,
   DEFAULT_ROLE_GROUPS,
   ROLE_BEHAVIORS,
+  normalizeRiskCaps,
   listStrategyTemplates,
   getStrategyTemplate,
   buildVirtualTemplateState
@@ -123,6 +124,7 @@ function loadProfilesWithTargets() {
   return profiles.map((p) => ({
     ...p,
     is_active: Boolean(p.is_active),
+    risk_caps: normalizeRiskCaps(p.risk_caps_json),
     targets: byProfile.get(p.id) || []
   }));
 }
@@ -130,7 +132,7 @@ function loadProfilesWithTargets() {
 function loadCategoriesForProfile(profileId) {
   if (!profileId) return [];
   return db.prepare(`
-    SELECT id, profile_id, name, color, parent_id, role_group, sort_order, exit_rule
+    SELECT id, profile_id, name, color, parent_id, role_group, sort_order, exit_rule, default_risk_level
     FROM cartera_categories
     WHERE profile_id = ?
     ORDER BY sort_order ASC, name COLLATE NOCASE ASC
@@ -242,9 +244,10 @@ function buildPortfolioForStrategy(base, rateType, profileId = undefined) {
   const usdtRate = getUsdtUsdRate();
   const arsPerUsd = rate ? rate.ars_per_usd : null;
 
+  const assets = listCarteraAssets({ includeInactive: true, profileId });
   const portfolio = aggregatePortfolio({
     positions: loadCarteraPositions({ includeClosed: true }),
-    assets: listCarteraAssets({ includeInactive: true, profileId }),
+    assets,
     cash,
     cashByAccount,
     exclusionsMap: loadCustodyExclusionsMap(),
@@ -252,6 +255,16 @@ function buildPortfolioForStrategy(base, rateType, profileId = undefined) {
     arsPerUsd,
     usdtRate
   });
+
+  const assetsById = new Map(assets.map((a) => [a.id, a]));
+  for (const row of portfolio.rows || []) {
+    const a = assetsById.get(row.asset_id);
+    if (a) {
+      row.risk_level = a.risk_level ?? null;
+      row.effective_risk_level = a.effective_risk_level ?? null;
+      row.risk_source = a.risk_source || 'unclassified';
+    }
+  }
 
   return { portfolio, rate, arsPerUsd, usdtRate };
 }
@@ -306,6 +319,31 @@ function parseOptionalCap(val, label) {
     return { ok: false, error: `${label} debe ser un número entre 0 y 100.` };
   }
   return { ok: true, value: Math.round(num * 100) / 100 };
+}
+
+function parseRiskCapsInput(raw) {
+  if (raw === null || raw === '') {
+    return { ok: true, json: null, value: normalizeRiskCaps(null) };
+  }
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, error: 'Los topes de riesgo (risk_caps) deben ser un objeto.' };
+  }
+  const fields = [
+    ['low_max_pct', 'El tope de riesgo Bajo'],
+    ['moderate_max_pct', 'El tope de riesgo Moderado'],
+    ['high_max_pct', 'El tope de riesgo Alto'],
+    ['very_high_max_pct', 'El tope de riesgo Muy Alto'],
+    ['high_and_very_high_max_pct', 'El tope acumulado Alto + Muy Alto']
+  ];
+  const out = {};
+  let hasAny = false;
+  for (const [key, label] of fields) {
+    const parsed = parseOptionalCap(raw[key], label);
+    if (!parsed.ok) return parsed;
+    out[key] = parsed.value;
+    if (parsed.value !== null) hasAny = true;
+  }
+  return { ok: true, json: hasAny ? JSON.stringify(out) : null, value: out };
 }
 
 function parsePctField(val, label, { min = 0, max = 100, defaultValue = 0 } = {}) {
@@ -827,6 +865,12 @@ router.post('/profiles', (req, res) => {
     }
 
     const notes = cleanText(req.body?.notes, 500);
+    let riskCapsJson = null;
+    if (req.body?.risk_caps !== undefined) {
+      const parsedCaps = parseRiskCapsInput(req.body.risk_caps);
+      if (!parsedCaps.ok) return res.status(400).json({ success: false, error: parsedCaps.error });
+      riskCapsJson = parsedCaps.json;
+    }
     const hasAny = db.prepare('SELECT COUNT(*) AS c FROM cartera_strategy_profiles').get().c > 0;
     const shouldActivate = !hasAny || parseBoolInt(req.body?.is_active, 0) === 1;
 
@@ -838,8 +882,8 @@ router.post('/profiles', (req, res) => {
       const info = db.prepare(`
         INSERT INTO cartera_strategy_profiles (
           name, is_active, band_margin_pct, max_single_asset_block_pct,
-          max_single_asset_portfolio_pct, cash_min_pct, cash_max_pct, notes
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+          max_single_asset_portfolio_pct, cash_min_pct, cash_max_pct, notes, risk_caps_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         name,
         shouldActivate ? 1 : 0,
@@ -848,7 +892,8 @@ router.post('/profiles', (req, res) => {
         maxPort.value,
         cashMin.value,
         cashMax.value,
-        notes
+        notes,
+        riskCapsJson
       );
       newId = Number(info.lastInsertRowid);
     });
@@ -911,14 +956,20 @@ router.put('/profiles/:id', (req, res) => {
     }
 
     const notes = req.body?.notes !== undefined ? cleanText(req.body.notes, 500) : current.notes;
+    let riskCapsJson = current.risk_caps_json ?? null;
+    if (req.body?.risk_caps !== undefined) {
+      const parsedCaps = parseRiskCapsInput(req.body.risk_caps);
+      if (!parsedCaps.ok) return res.status(400).json({ success: false, error: parsedCaps.error });
+      riskCapsJson = parsedCaps.json;
+    }
 
     db.prepare(`
       UPDATE cartera_strategy_profiles
       SET name = ?, band_margin_pct = ?, max_single_asset_block_pct = ?,
           max_single_asset_portfolio_pct = ?, cash_min_pct = ?, cash_max_pct = ?,
-          notes = ?, updated_at = datetime('now')
+          notes = ?, risk_caps_json = ?, updated_at = datetime('now')
       WHERE id = ?
-    `).run(name, margin.value, maxBlock.value, maxPort.value, cashMin.value, cashMax.value, notes, id);
+    `).run(name, margin.value, maxBlock.value, maxPort.value, cashMin.value, cashMax.value, notes, riskCapsJson, id);
 
     const updated = loadProfilesWithTargets().find((p) => p.id === id);
     return res.json({ success: true, data: updated });
@@ -974,8 +1025,8 @@ router.post('/profiles/:id/clone', (req, res) => {
       const info = db.prepare(`
         INSERT INTO cartera_strategy_profiles (
           name, is_active, band_margin_pct, max_single_asset_block_pct,
-          max_single_asset_portfolio_pct, cash_min_pct, cash_max_pct, notes, playbook_json
-        ) VALUES (?, 0, ?, ?, ?, ?, ?, ?, ?)
+          max_single_asset_portfolio_pct, cash_min_pct, cash_max_pct, notes, playbook_json, risk_caps_json
+        ) VALUES (?, 0, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         cloneName,
         source.band_margin_pct,
@@ -984,7 +1035,8 @@ router.post('/profiles/:id/clone', (req, res) => {
         source.cash_min_pct,
         source.cash_max_pct,
         source.notes,
-        source.playbook_json ?? null
+        source.playbook_json ?? null,
+        source.risk_caps_json ?? null
       );
       clonedId = Number(info.lastInsertRowid);
 
@@ -1001,16 +1053,16 @@ router.post('/profiles/:id/clone', (req, res) => {
       // Clone 2-level categories remapping parent_id
       const srcCats = db.prepare('SELECT * FROM cartera_categories WHERE profile_id = ? ORDER BY id ASC').all(sourceId);
       const insCat = db.prepare(`
-        INSERT INTO cartera_categories (profile_id, name, color, parent_id, role_group, sort_order, exit_rule)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO cartera_categories (profile_id, name, color, parent_id, role_group, sort_order, exit_rule, default_risk_level)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       `);
       const catIdMap = new Map();
       for (const c of srcCats.filter((x) => x.parent_id == null)) {
-        const cInfo = insCat.run(clonedId, c.name, c.color, null, c.role_group, c.sort_order, c.exit_rule ?? null);
+        const cInfo = insCat.run(clonedId, c.name, c.color, null, c.role_group, c.sort_order, c.exit_rule ?? null, c.default_risk_level ?? null);
         catIdMap.set(c.id, Number(cInfo.lastInsertRowid));
       }
       for (const c of srcCats.filter((x) => x.parent_id != null)) {
-        const cInfo = insCat.run(clonedId, c.name, c.color, catIdMap.get(c.parent_id) ?? null, c.role_group, c.sort_order, c.exit_rule ?? null);
+        const cInfo = insCat.run(clonedId, c.name, c.color, catIdMap.get(c.parent_id) ?? null, c.role_group, c.sort_order, c.exit_rule ?? null, c.default_risk_level ?? null);
         catIdMap.set(c.id, Number(cInfo.lastInsertRowid));
       }
 

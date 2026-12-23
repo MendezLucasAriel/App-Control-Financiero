@@ -43,6 +43,7 @@ import {
 } from '../services/llmAdapter.js';
 import { refreshPrices } from '../services/carteraRefresh.js';
 import { ProviderError } from '../services/marketData/providerError.js';
+import { RISK_LEVELS } from '../services/carteraStrategy.js';
 import { handleAnalyzeAsset } from './carteraLlm.js';
 
 const router = Router();
@@ -179,6 +180,18 @@ async function invokeAiSearchLlm(query, timeoutMs = 4500) {
 const DEFAULT_ROLE_SLUGS = ['risk', 'defense', 'tactical', 'discarded'];
 const CONVICTION_TIERS = ['tier_1', 'tier_2', 'tier_3'];
 
+function parseRiskLevelInput(raw, label = 'Nivel de riesgo') {
+  if (raw === null || raw === '') return { ok: true, value: null };
+  if (typeof raw !== 'string') {
+    return { ok: false, error: `${label} inválido (usá low, moderate, high o very_high).` };
+  }
+  const clean = raw.trim().toLowerCase();
+  if (!RISK_LEVELS.includes(clean)) {
+    return { ok: false, error: `${label} inválido (usá low, moderate, high o very_high).` };
+  }
+  return { ok: true, value: clean };
+}
+
 function resolveCatalogProfileId(req, { ensureForWrite = false } = {}) {
   const raw = req.query?.profile_id ?? req.body?.profile_id;
   if (raw !== undefined && raw !== null && raw !== '') {
@@ -255,12 +268,12 @@ router.get('/categories', (req, res) => {
       return res.json({ success: true, data: [] });
     }
     const rows = db.prepare(`
-      SELECT c.id, c.profile_id, c.name, c.color, c.parent_id, c.role_group, c.sort_order, c.exit_rule,
+      SELECT c.id, c.profile_id, c.name, c.color, c.parent_id, c.role_group, c.sort_order, c.exit_rule, c.default_risk_level,
              COUNT(pa.asset_id) AS asset_count
       FROM cartera_categories c
       LEFT JOIN cartera_profile_assets pa ON pa.category_id = c.id AND pa.profile_id = c.profile_id
       WHERE c.profile_id = ?
-      GROUP BY c.id, c.profile_id, c.name, c.color, c.parent_id, c.role_group, c.sort_order, c.exit_rule
+      GROUP BY c.id, c.profile_id, c.name, c.color, c.parent_id, c.role_group, c.sort_order, c.exit_rule, c.default_risk_level
       ORDER BY c.sort_order ASC, c.name COLLATE NOCASE ASC
     `).all(resolved.profileId);
 
@@ -319,6 +332,14 @@ router.post('/categories', (req, res) => {
     }
 
     const exitRule = cleanText(req.body?.exit_rule, 500);
+    let defaultRiskLevel = null;
+    if (req.body?.default_risk_level !== undefined) {
+      const parsedRisk = parseRiskLevelInput(req.body.default_risk_level, 'Nivel de riesgo default');
+      if (!parsedRisk.ok) {
+        return res.status(400).json({ success: false, error: parsedRisk.error });
+      }
+      defaultRiskLevel = parsedRisk.value;
+    }
 
     const existing = db.prepare('SELECT id FROM cartera_categories WHERE profile_id = ? AND name = ? COLLATE NOCASE').get(profileId, rawName);
     if (existing) {
@@ -326,14 +347,14 @@ router.post('/categories', (req, res) => {
     }
 
     const info = db.prepare(`
-      INSERT INTO cartera_categories (profile_id, name, color, parent_id, role_group, sort_order, exit_rule)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
-    `).run(profileId, rawName, color, parentId, roleGroup, sortOrder, exitRule);
+      INSERT INTO cartera_categories (profile_id, name, color, parent_id, role_group, sort_order, exit_rule, default_risk_level)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(profileId, rawName, color, parentId, roleGroup, sortOrder, exitRule, defaultRiskLevel);
     const id = Number(info.lastInsertRowid);
 
     return res.status(201).json({
       success: true,
-      data: { id, profile_id: profileId, name: rawName, color, parent_id: parentId, role_group: roleGroup, sort_order: sortOrder, exit_rule: exitRule }
+      data: { id, profile_id: profileId, name: rawName, color, parent_id: parentId, role_group: roleGroup, sort_order: sortOrder, exit_rule: exitRule, default_risk_level: defaultRiskLevel }
     });
   } catch (err) {
     return res.status(500).json({ success: false, error: err.message });
@@ -422,13 +443,21 @@ router.put('/categories/:id', (req, res) => {
     }
 
     const newExitRule = req.body?.exit_rule !== undefined ? cleanText(req.body.exit_rule, 500) : (cat.exit_rule ?? null);
+    let newDefaultRiskLevel = cat.default_risk_level ?? null;
+    if (req.body?.default_risk_level !== undefined) {
+      const parsedRisk = parseRiskLevelInput(req.body.default_risk_level, 'Nivel de riesgo default');
+      if (!parsedRisk.ok) {
+        return res.status(400).json({ success: false, error: parsedRisk.error });
+      }
+      newDefaultRiskLevel = parsedRisk.value;
+    }
 
     withTransaction(() => {
       db.prepare(`
         UPDATE cartera_categories
-        SET name = ?, color = ?, parent_id = ?, role_group = ?, sort_order = ?, exit_rule = ?
+        SET name = ?, color = ?, parent_id = ?, role_group = ?, sort_order = ?, exit_rule = ?, default_risk_level = ?
         WHERE id = ?
-      `).run(newName, newColor, newParentId, newRoleGroup, newSortOrder, newExitRule, id);
+      `).run(newName, newColor, newParentId, newRoleGroup, newSortOrder, newExitRule, newDefaultRiskLevel, id);
 
       // Propagate role_group to direct children when editing a top-level block
       if (newParentId === null) {
@@ -445,7 +474,8 @@ router.put('/categories/:id', (req, res) => {
         parent_id: newParentId,
         role_group: newRoleGroup,
         sort_order: newSortOrder,
-        exit_rule: newExitRule
+        exit_rule: newExitRule,
+        default_risk_level: newDefaultRiskLevel
       }
     });
   } catch (err) {
@@ -816,6 +846,14 @@ router.post('/assets', async (req, res) => {
     const enrich = parseBoolInt(req.body?.enrich, providerSymbol ? 1 : 0) === 1;
     const notes = cleanText(req.body?.notes, 500);
     const cleanName = cleanText(req.body?.name, 120);
+    let riskLevel = null;
+    if (req.body?.risk_level !== undefined) {
+      const parsedRisk = parseRiskLevelInput(req.body.risk_level, 'Nivel de riesgo');
+      if (!parsedRisk.ok) {
+        return res.status(400).json({ success: false, error: parsedRisk.error });
+      }
+      riskLevel = parsedRisk.value;
+    }
     const rawInitialPrice = req.body?.initial_price != null ? Number(req.body.initial_price) : NaN;
     const initialPrice = Number.isFinite(rawInitialPrice) && rawInitialPrice > 0 ? rawInitialPrice : null;
 
@@ -983,8 +1021,8 @@ router.post('/assets', async (req, res) => {
           createdListingId = Number(lInfo.lastInsertRowid);
         } else {
           const info = db.prepare(`
-            INSERT INTO cartera_assets (name, asset_class, category_id, isin, share_class_figi, country, sector, industry, description, description_yahoo, sector_weights_json, notes)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO cartera_assets (name, asset_class, category_id, isin, share_class_figi, country, sector, industry, description, description_yahoo, sector_weights_json, risk_level, notes)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           `).run(
             finalName,
             assetClass,
@@ -997,6 +1035,7 @@ router.post('/assets', async (req, res) => {
             finalDescription,
             yahooDescription,
             finalSectorWeightsJson,
+            riskLevel,
             notes
           );
           targetAssetId = Number(info.lastInsertRowid);
@@ -1175,6 +1214,15 @@ router.post('/assets/bulk-update', (req, res) => {
       updates.push('my_call = ?');
       params.push(callVal);
       updates.push("my_call_updated_at = datetime('now')");
+    }
+
+    if (req.body?.risk_level !== undefined) {
+      const parsedRisk = parseRiskLevelInput(req.body.risk_level, 'Nivel de riesgo');
+      if (!parsedRisk.ok) {
+        return res.status(400).json({ success: false, error: parsedRisk.error });
+      }
+      updates.push('risk_level = ?');
+      params.push(parsedRisk.value);
     }
 
     if (req.body?.is_active !== undefined) {
@@ -1666,6 +1714,15 @@ router.put('/assets/:id', (req, res) => {
     if (req.body?.exit_rule !== undefined) {
       updates.push('exit_rule = ?');
       params.push(cleanText(req.body.exit_rule, 1000));
+    }
+
+    if (req.body?.risk_level !== undefined) {
+      const parsedRisk = parseRiskLevelInput(req.body.risk_level, 'Nivel de riesgo');
+      if (!parsedRisk.ok) {
+        return res.status(400).json({ success: false, error: parsedRisk.error });
+      }
+      updates.push('risk_level = ?');
+      params.push(parsedRisk.value);
     }
 
     if (req.body?.notes !== undefined) {

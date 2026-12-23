@@ -13,6 +13,8 @@ import {
   ASSET_CLASSES,
   CALLS,
   CONVICTION_TIERS,
+  RISK_LEVELS,
+  riskLevelMeta,
   PRICE_SOURCE_LABELS,
   VALUATION_SIGNAL_LABELS,
   REGIME_LABELS,
@@ -78,6 +80,7 @@ export default function AssetModal({ asset, categories = [], onClose, onSaved })
   const [myCall, setMyCall] = useState(asset.my_call || '');
   const [myThesis, setMyThesis] = useState(asset.my_thesis || '');
   const [convictionTier, setConvictionTier] = useState(asset.conviction_tier || '');
+  const [riskLevel, setRiskLevel] = useState(asset.risk_level || '');
   const [exitRule, setExitRule] = useState(asset.exit_rule || '');
   const [notes, setNotes] = useState(asset.notes || '');
   const [isActive, setIsActive] = useState(Boolean(asset.is_active));
@@ -541,6 +544,7 @@ export default function AssetModal({ asset, categories = [], onClose, onSaved })
         my_call: myCall || null,
         my_thesis: myThesis.trim() || null,
         conviction_tier: convictionTier || null,
+        risk_level: riskLevel || null,
         exit_rule: exitRule.trim() || null,
         notes: notes.trim() || null,
         is_active: isActive ? 1 : 0,
@@ -1008,6 +1012,36 @@ export default function AssetModal({ asset, categories = [], onClose, onSaved })
                 </option>
               ))}
             </select>
+          </Field>
+
+          <Field
+            label="Nivel de riesgo"
+            hint="Dejalo en heredar para usar el default del bloque"
+          >
+            {(() => {
+              const selCat = categories.find((c) => String(c.id) === String(categoryId)) || null;
+              const parentCat = selCat?.parent_id
+                ? categories.find((c) => c.id === selCat.parent_id) || null
+                : null;
+              const inheritedCode = selCat?.default_risk_level || parentCat?.default_risk_level || null;
+              const inheritedLabel = inheritedCode
+                ? (riskLevelMeta(inheritedCode)?.label || inheritedCode)
+                : 'Sin clasificar';
+              return (
+                <select
+                  value={riskLevel}
+                  onChange={(e) => setRiskLevel(e.target.value)}
+                  className={inputClass}
+                >
+                  <option value="">Heredar del bloque ({inheritedLabel})</option>
+                  {RISK_LEVELS.map((rl) => (
+                    <option key={rl.value} value={rl.value}>
+                      {rl.label} (override propio)
+                    </option>
+                  ))}
+                </select>
+              );
+            })()}
           </Field>
 
           <div className="sm:col-span-2">

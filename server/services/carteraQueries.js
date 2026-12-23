@@ -2,6 +2,7 @@ import { db } from '../db.js';
 import { pickBestPrice, buildFundamentals } from './carteraFundamentals.js';
 import { replayPositions, valuatePosition } from './positions.js';
 import { getLatestRate } from './accountQueries.js';
+import { normalizeRiskLevel, resolveEffectiveRiskLevel } from './carteraStrategy.js';
 
 // Listings of several assets, grouped by asset id.
 function listingsByAsset(assetIds) {
@@ -145,9 +146,11 @@ function withRelations(rows) {
     category_parent_id,
     category_role_group,
     category_sort_order,
+    category_default_risk_level,
     parent_category_name,
     parent_category_color,
     parent_category_role_group,
+    parent_category_default_risk_level,
     ...a
   }) => {
     const assetListings = (listings[a.id] || []).map((l) => ({ ...l, price: pickBestPrice(prices[l.id]) }));
@@ -189,8 +192,17 @@ function withRelations(rows) {
       };
     }
 
+    const resolvedRisk = resolveEffectiveRiskLevel(
+      a,
+      { default_risk_level: category_default_risk_level },
+      { default_risk_level: parent_category_default_risk_level }
+    );
+
     return {
       ...a,
+      risk_level: normalizeRiskLevel(a.risk_level),
+      effective_risk_level: resolvedRisk.level,
+      risk_source: resolvedRisk.source,
       cedear_ratio: cedearRatio,
       sector_weights: safeParseJsonObj(a.sector_weights_json),
       category: a.category_id ? {
@@ -200,11 +212,13 @@ function withRelations(rows) {
         parent_id: category_parent_id ?? null,
         role_group: category_role_group || 'risk',
         sort_order: category_sort_order ?? 0,
+        default_risk_level: normalizeRiskLevel(category_default_risk_level),
         parent: category_parent_id ? {
           id: category_parent_id,
           name: parent_category_name,
           color: parent_category_color,
-          role_group: parent_category_role_group || category_role_group || 'risk'
+          role_group: parent_category_role_group || category_role_group || 'risk',
+          default_risk_level: normalizeRiskLevel(parent_category_default_risk_level)
         } : null
       } : null,
       listings: assetListings,
@@ -270,9 +284,11 @@ const ASSET_SELECT_LEGACY = `
          c.parent_id AS category_parent_id,
          c.role_group AS category_role_group,
          c.sort_order AS category_sort_order,
+         c.default_risk_level AS category_default_risk_level,
          pc.name AS parent_category_name,
          pc.color AS parent_category_color,
-         pc.role_group AS parent_category_role_group
+         pc.role_group AS parent_category_role_group,
+         pc.default_risk_level AS parent_category_default_risk_level
   FROM cartera_assets a
   LEFT JOIN cartera_categories c ON c.id = a.category_id
   LEFT JOIN cartera_categories pc ON pc.id = c.parent_id
@@ -289,9 +305,11 @@ const ASSET_SELECT_BY_PROFILE = `
          c.parent_id AS category_parent_id,
          c.role_group AS category_role_group,
          c.sort_order AS category_sort_order,
+         c.default_risk_level AS category_default_risk_level,
          pc.name AS parent_category_name,
          pc.color AS parent_category_color,
-         pc.role_group AS parent_category_role_group
+         pc.role_group AS parent_category_role_group,
+         pc.default_risk_level AS parent_category_default_risk_level
   FROM cartera_assets a
   LEFT JOIN cartera_profile_assets pa ON pa.profile_id = ? AND pa.asset_id = a.id
   LEFT JOIN cartera_categories c ON c.id = pa.category_id

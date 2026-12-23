@@ -131,6 +131,21 @@ export default function StrategyProfileModal({
   );
   const [cashMinPct, setCashMinPct] = useState(String(profile?.cash_min_pct ?? 0));
   const [cashMaxPct, setCashMaxPct] = useState(String(profile?.cash_max_pct ?? 0));
+  const [riskLowMax, setRiskLowMax] = useState(
+    profile?.risk_caps?.low_max_pct != null ? String(profile.risk_caps.low_max_pct) : ''
+  );
+  const [riskModerateMax, setRiskModerateMax] = useState(
+    profile?.risk_caps?.moderate_max_pct != null ? String(profile.risk_caps.moderate_max_pct) : ''
+  );
+  const [riskHighMax, setRiskHighMax] = useState(
+    profile?.risk_caps?.high_max_pct != null ? String(profile.risk_caps.high_max_pct) : ''
+  );
+  const [riskVeryHighMax, setRiskVeryHighMax] = useState(
+    profile?.risk_caps?.very_high_max_pct != null ? String(profile.risk_caps.very_high_max_pct) : ''
+  );
+  const [riskCombinedHighMax, setRiskCombinedHighMax] = useState(
+    profile?.risk_caps?.high_and_very_high_max_pct != null ? String(profile.risk_caps.high_and_very_high_max_pct) : ''
+  );
   const [notes, setNotes] = useState(profile?.notes || '');
 
   const initialTargetsMap = useMemo(() => {
@@ -347,6 +362,7 @@ export default function StrategyProfileModal({
     setSaving(true);
     setError(null);
     try {
+      const optCap = (raw) => (String(raw ?? '').trim() === '' ? null : toNum(raw));
       const payload = {
         name: name.trim(),
         band_margin_pct: toNum(bandMarginPct),
@@ -354,6 +370,13 @@ export default function StrategyProfileModal({
         max_single_asset_portfolio_pct: maxPortfolioPct.trim() === '' ? null : toNum(maxPortfolioPct),
         cash_min_pct: toNum(cashMinPct),
         cash_max_pct: toNum(cashMaxPct),
+        risk_caps: {
+          low_max_pct: optCap(riskLowMax),
+          moderate_max_pct: optCap(riskModerateMax),
+          high_max_pct: optCap(riskHighMax),
+          very_high_max_pct: optCap(riskVeryHighMax),
+          high_and_very_high_max_pct: optCap(riskCombinedHighMax)
+        },
         notes: notes.trim() || null
       };
 
@@ -656,6 +679,75 @@ export default function StrategyProfileModal({
               placeholder="15"
             />
           </Field>
+        </div>
+
+        {/* Topes de Riesgo (opcionales) */}
+        <div className="rounded-xl bg-slate-950/60 border border-slate-800 p-3 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-semibold uppercase tracking-wider text-slate-300">
+              Topes de Riesgo (opcionales)
+            </span>
+            <span className="text-[11px] text-slate-500">
+              Dejá vacío si no querés limitar ese nivel
+            </span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+            <Field label="Muy Alto máx %">
+              <input
+                type="text"
+                inputMode="decimal"
+                value={riskVeryHighMax}
+                onChange={(e) => setRiskVeryHighMax(e.target.value)}
+                onFocus={handleSelectAllOnFocus}
+                className={`${inputClass} font-mono text-xs`}
+                placeholder="Ej. 5"
+              />
+            </Field>
+            <Field label="Alto máx %">
+              <input
+                type="text"
+                inputMode="decimal"
+                value={riskHighMax}
+                onChange={(e) => setRiskHighMax(e.target.value)}
+                onFocus={handleSelectAllOnFocus}
+                className={`${inputClass} font-mono text-xs`}
+                placeholder="Ej. 15"
+              />
+            </Field>
+            <Field label="Alto + Muy Alto %" hint="Tope acumulado">
+              <input
+                type="text"
+                inputMode="decimal"
+                value={riskCombinedHighMax}
+                onChange={(e) => setRiskCombinedHighMax(e.target.value)}
+                onFocus={handleSelectAllOnFocus}
+                className={`${inputClass} font-mono text-xs`}
+                placeholder="Ej. 15"
+              />
+            </Field>
+            <Field label="Moderado máx %">
+              <input
+                type="text"
+                inputMode="decimal"
+                value={riskModerateMax}
+                onChange={(e) => setRiskModerateMax(e.target.value)}
+                onFocus={handleSelectAllOnFocus}
+                className={`${inputClass} font-mono text-xs`}
+                placeholder="Sin tope"
+              />
+            </Field>
+            <Field label="Bajo máx %">
+              <input
+                type="text"
+                inputMode="decimal"
+                value={riskLowMax}
+                onChange={(e) => setRiskLowMax(e.target.value)}
+                onFocus={handleSelectAllOnFocus}
+                className={`${inputClass} font-mono text-xs`}
+                placeholder="Sin tope"
+              />
+            </Field>
+          </div>
         </div>
 
         {/* Stacked Allocation Bar + Global Tolerance Controls (Variant A) */}

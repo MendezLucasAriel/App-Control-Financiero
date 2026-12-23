@@ -22,7 +22,13 @@ import {
   formatQuantity,
   formatPct
 } from '../../utils/format';
-import { assetClassLabel, convictionMeta, DEFAULT_CATEGORY_COLOR } from './labels';
+import {
+  assetClassLabel,
+  convictionMeta,
+  RISK_LEVELS,
+  riskLevelMeta,
+  DEFAULT_CATEGORY_COLOR
+} from './labels';
 import {
   CallBadge,
   PriceCell,
@@ -51,6 +57,7 @@ export default function PositionsView({ reloadToken = 0 }) {
   const [groupBy, setGroupBy] = useState('account'); // 'account' | 'class' | 'block'
   const [lens, setLens] = useState('financial'); // 'financial' | 'fundamental'
   const [density, setDensity] = useState('comfortable'); // 'compact' | 'comfortable'
+  const [riskFilter, setRiskFilter] = useState('all'); // 'all' | 'low' | 'moderate' | 'high' | 'very_high' | 'unclassified'
   const [showThirdParty, setShowThirdParty] = useState(false);
 
   const [portfolio, setPortfolio] = useState(null);
@@ -97,6 +104,13 @@ export default function PositionsView({ reloadToken = 0 }) {
 
   const summary = portfolio?.summary || null;
   const rows = useMemo(() => portfolio?.rows || [], [portfolio]);
+  const filteredRows = useMemo(() => {
+    if (riskFilter === 'all') return rows;
+    return rows.filter((r) => {
+      if (riskFilter === 'unclassified') return !r.effective_risk_level;
+      return r.effective_risk_level === riskFilter;
+    });
+  }, [rows, riskFilter]);
   const cashByAccount = useMemo(() => portfolio?.cash_by_account || [], [portfolio]);
   const thirdParty = portfolio?.third_party || { total_value_base: 0, groups: [] };
 
@@ -109,7 +123,7 @@ export default function PositionsView({ reloadToken = 0 }) {
         items: []
       });
     }
-    for (const row of rows) {
+    for (const row of filteredRows) {
       for (const sp of row.positions || []) {
         if (!byAcc.has(sp.account_id)) {
           byAcc.set(sp.account_id, {
@@ -129,18 +143,20 @@ export default function PositionsView({ reloadToken = 0 }) {
       }
     }
     return [...byAcc.values()]
-      .filter((card) => card.items.length > 0 || card.ARS !== 0 || card.USD !== 0 || card.USDT !== 0)
+      .filter((card) => (riskFilter === 'all'
+        ? (card.items.length > 0 || card.ARS !== 0 || card.USD !== 0 || card.USDT !== 0)
+        : card.items.length > 0))
       .map((card) => ({
         ...card,
         items: [...card.items].sort((a, b) => (b.sp.value_base ?? -Infinity) - (a.sp.value_base ?? -Infinity))
       }))
       .sort((a, b) => (b.account_total_base ?? -Infinity) - (a.account_total_base ?? -Infinity) || a.account_name.localeCompare(b.account_name, 'es'));
-  }, [cashByAccount, rows]);
+  }, [cashByAccount, filteredRows, riskFilter]);
 
   // Build class groups for groupBy === 'class'
   const classGroups = useMemo(() => {
     const map = new Map();
-    for (const row of rows) {
+    for (const row of filteredRows) {
       const cls = row.asset_class || 'other';
       if (!map.has(cls)) {
         map.set(cls, { asset_class: cls, label: assetClassLabel(cls), rows: [], value_base: 0, hasNull: false });
@@ -157,12 +173,12 @@ export default function PositionsView({ reloadToken = 0 }) {
         weight: !g.hasNull && summary?.total_value ? g.value_base / summary.total_value : null
       }))
       .sort((a, b) => (b.value_base ?? -Infinity) - (a.value_base ?? -Infinity));
-  }, [rows, summary?.total_value]);
+  }, [filteredRows, summary?.total_value]);
 
   // Build strategic block groups (Level-1 parent roll-up) for groupBy === 'block'
   const blockGroups = useMemo(() => {
     const map = new Map();
-    for (const row of rows) {
+    for (const row of filteredRows) {
       const topCat = row.category?.parent || row.category || null;
       const key = topCat ? `cat-${topCat.id}` : 'unclassified';
       if (!map.has(key)) {
@@ -191,7 +207,7 @@ export default function PositionsView({ reloadToken = 0 }) {
         if (a.isUnclassified !== b.isUnclassified) return a.isUnclassified ? 1 : -1;
         return (b.value_base ?? -Infinity) - (a.value_base ?? -Infinity);
       });
-  }, [rows, summary?.total_value]);
+  }, [filteredRows, summary?.total_value]);
 
   const handleQuickAssignCustody = async (listingId, accountId, groupId) => {
     const key = `${listingId}:${accountId}`;
@@ -266,6 +282,20 @@ export default function PositionsView({ reloadToken = 0 }) {
           >
             ≡ {density === 'compact' ? 'Compacta' : 'Cómoda'}
           </button>
+          <select
+            value={riskFilter}
+            onChange={(e) => setRiskFilter(e.target.value)}
+            className="bg-slate-900 border border-slate-800 rounded-xl px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:ring-2 focus:ring-emerald-500/40"
+            title="Filtrar posiciones por nivel de riesgo"
+          >
+            <option value="all">Riesgo: Todos</option>
+            {RISK_LEVELS.map((rl) => (
+              <option key={rl.value} value={rl.value}>
+                Riesgo: {rl.label}
+              </option>
+            ))}
+            <option value="unclassified">Riesgo: Sin clasificar</option>
+          </select>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
@@ -486,6 +516,21 @@ export default function PositionsView({ reloadToken = 0 }) {
                                         {cm.shortLabel}
                                       </span>
                                     ) : null;
+                                  })()}
+                                  {(() => {
+                                    const rm = riskLevelMeta(row.effective_risk_level);
+                                    if (!rm) return null;
+                                    const isOv = row.risk_source === 'asset';
+                                    return (
+                                      <span
+                                        className={`text-[10px] px-1.5 py-0.5 rounded font-semibold border ${
+                                          isOv ? rm.badgeClass : rm.inheritedBadgeClass
+                                        }`}
+                                        title={`Riesgo ${rm.label} (${isOv ? 'override propio' : 'heredado del bloque'})`}
+                                      >
+                                        {rm.shortLabel}
+                                      </span>
+                                    );
                                   })()}
                                   <span className="text-xs text-slate-300 truncate max-w-[200px]">{row.name}</span>
                                   {sp.price_missing && (
@@ -736,6 +781,21 @@ export default function PositionsView({ reloadToken = 0 }) {
                                       {cm.shortLabel}
                                     </span>
                                   ) : null;
+                                })()}
+                                {(() => {
+                                  const rm = riskLevelMeta(row.effective_risk_level);
+                                  if (!rm) return null;
+                                  const isOv = row.risk_source === 'asset';
+                                  return (
+                                    <span
+                                      className={`text-[10px] px-1.5 py-0.5 rounded font-semibold border ${
+                                        isOv ? rm.badgeClass : rm.inheritedBadgeClass
+                                      }`}
+                                      title={`Riesgo ${rm.label} (${isOv ? 'override propio' : 'heredado del bloque'})`}
+                                    >
+                                      {rm.shortLabel}
+                                    </span>
+                                  );
                                 })()}
                                 <span className="text-xs text-slate-300 truncate max-w-[200px]">{row.name}</span>
                               </div>

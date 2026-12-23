@@ -43,7 +43,7 @@ import PlaybookModal from './modals/PlaybookModal';
 import SnapshotExportModal from './modals/SnapshotExportModal';
 import ProfileAssetsModal from './modals/ProfileAssetsModal';
 import ProfileTransitionModal from './modals/ProfileTransitionModal';
-import { roadmapStatusMeta } from './labels';
+import { roadmapStatusMeta, riskLevelMeta } from './labels';
 
 const STATUS_META = {
   SIN_IMPLEMENTAR: { label: 'Sin implementar', cls: 'bg-slate-800 text-slate-300 border-slate-700' },
@@ -107,6 +107,7 @@ export default function StrategyView({ reloadToken = 0, onActiveProfileChanged =
   const [error, setError] = useState(null);
 
   const [expandedBlocks, setExpandedBlocks] = useState({});
+  const [expandedRiskLevels, setExpandedRiskLevels] = useState({});
   const [cashExpanded, setCashExpanded] = useState(true);
   const [initLoading, setInitLoading] = useState(false);
   const [activating, setActivating] = useState(false);
@@ -285,11 +286,15 @@ export default function StrategyView({ reloadToken = 0, onActiveProfileChanged =
   const cashRow = overview?.cash_row || null;
   const singleAssetConc = overview?.concentrations?.single_asset || null;
   const sectorConc = overview?.concentrations?.sectors || null;
+  const riskConc = overview?.concentrations?.risk || null;
   const playbook = data?.playbook || { principles: '', rules: [], roadmap: [] };
 
   const viewedProfileId = !isVirtualTemplate && profile?.id > 0 ? profile.id : null;
   const isComparingInactive = Boolean(!isVirtualTemplate && profile && !profile.is_active);
-  const alertsCount = (singleAssetConc?.alerts?.length || 0) + (cashRow?.reservations?.filter((r) => r.exceeds_balance).length || 0);
+  const alertsCount =
+    (singleAssetConc?.alerts?.length || 0)
+    + (riskConc?.alerts?.length || 0)
+    + (cashRow?.reservations?.filter((r) => r.exceeds_balance).length || 0);
   const combinedWarnings = [...actionWarnings, ...warnings];
 
   return (
@@ -1259,6 +1264,293 @@ export default function StrategyView({ reloadToken = 0, onActiveProfileChanged =
               </div>
             </div>
           </div>
+
+          {/* Transverse Risk Exposure Card (Plan 02b) */}
+          {riskConc && (
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
+              <div className="px-5 py-3.5 bg-slate-800/40 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <PieChart className="w-4 h-4 text-amber-400" />
+                  <h3 className="text-sm font-bold text-white">Exposición por Nivel de Riesgo</h3>
+                  {(riskConc.alerts?.length || 0) > 0 && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-rose-500/15 text-rose-300 border border-rose-500/30">
+                      <AlertTriangle className="w-3 h-3" />
+                      {riskConc.alerts.length} {riskConc.alerts.length === 1 ? 'alerta' : 'alertas'}
+                    </span>
+                  )}
+                </div>
+                <span className="text-[11px] text-slate-400">
+                  Herencia de bloque + overrides por activo · Cash separado al pie
+                </span>
+              </div>
+
+              <div className="p-4 space-y-4">
+                {/* Stacked horizontal bar (4 levels + unclassified + cash) */}
+                {(() => {
+                  const segments = [
+                    ...(riskConc.rows || []).map((r) => ({
+                      key: r.level,
+                      label: r.label,
+                      pct: r.actual_pct || 0,
+                      cls: riskLevelMeta(r.level)?.barClass || 'bg-slate-500'
+                    })),
+                    ...(riskConc.unclassified?.actual_pct > 0
+                      ? [{ key: 'unclassified', label: 'Sin clasificar', pct: riskConc.unclassified.actual_pct, cls: 'bg-slate-600' }]
+                      : []),
+                    ...(riskConc.cash_row?.actual_pct > 0
+                      ? [{ key: 'cash', label: 'Efectivo / Liquidez', pct: riskConc.cash_row.actual_pct, cls: 'bg-slate-400/70' }]
+                      : [])
+                  ].filter((s) => s.pct > 0);
+                  const totalBar = segments.reduce((acc, s) => acc + s.pct, 0) || 100;
+
+                  return (
+                    <div className="space-y-1.5">
+                      <div className="h-3 w-full rounded-full bg-slate-800 overflow-hidden flex">
+                        {segments.map((s) => (
+                          <div
+                            key={s.key}
+                            className={`${s.cls} h-full transition-all`}
+                            style={{ width: `${(s.pct / totalBar) * 100}%` }}
+                            title={`${s.label}: ${s.pct.toFixed(2)}%`}
+                          />
+                        ))}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-400">
+                        {segments.map((s) => (
+                          <span key={s.key} className="inline-flex items-center gap-1.5">
+                            <span className={`w-2 h-2 rounded-full ${s.cls}`} />
+                            <span>{s.label}:</span>
+                            <strong className="font-mono text-slate-200">{formatPct(s.pct, { signed: false })}</strong>
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })()}
+
+                {/* Combined High + Very High Summary Banner */}
+                {riskConc.combined_high && (
+                  <div
+                    className={`rounded-xl border px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs ${
+                      riskConc.combined_high.exceeds_cap
+                        ? 'bg-rose-500/10 border-rose-500/35 text-rose-200'
+                        : 'bg-slate-800/40 border-slate-800 text-slate-200'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2">
+                      {riskConc.combined_high.exceeds_cap ? (
+                        <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+                      ) : (
+                        <Info className="w-4 h-4 text-amber-400 shrink-0" />
+                      )}
+                      <span>
+                        <strong>Acumulado Alto + Muy Alto:</strong>{' '}
+                        <span className="font-mono font-bold">
+                          {formatPct(riskConc.combined_high.actual_pct, { signed: false })}
+                        </span>
+                        {riskConc.combined_high.value_base != null && (
+                          <span className="text-slate-400 font-mono ml-1.5">
+                            ({formatMoney(riskConc.combined_high.value_base, base)})
+                          </span>
+                        )}
+                      </span>
+                    </div>
+                    <div className="font-mono text-xs">
+                      {riskConc.combined_high.max_pct != null ? (
+                        riskConc.combined_high.exceeds_cap ? (
+                          <span className="text-rose-300 font-semibold">
+                            Supera tope máx {formatPct(riskConc.combined_high.max_pct, { signed: false })} (+
+                            {formatPct((riskConc.combined_high.actual_pct || 0) - riskConc.combined_high.max_pct, { signed: false })})
+                          </span>
+                        ) : (
+                          <span className="text-emerald-300">
+                            Tope {formatPct(riskConc.combined_high.max_pct, { signed: false })} · Margen disponible:{' '}
+                            <strong>
+                              {formatPct(Math.max(0, riskConc.combined_high.max_pct - (riskConc.combined_high.actual_pct || 0)), { signed: false })}
+                            </strong>
+                          </span>
+                        )
+                      ) : (
+                        <span className="text-slate-500">Sin tope acumulado configurado</span>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Risk breakdown table */}
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs text-slate-300">
+                    <thead className="text-[11px] uppercase text-slate-400 border-b border-slate-800">
+                      <tr>
+                        <th className="py-2 pr-2">Nivel de Riesgo</th>
+                        <th className="py-2 px-2 text-right">Actual %</th>
+                        <th className="py-2 px-2 text-right">Tope Máx</th>
+                        <th className="py-2 px-2 text-right">Valuación ({base})</th>
+                        <th className="py-2 px-2 text-right">Activos</th>
+                        <th className="py-2 pl-2 text-right">Estado</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/60">
+                      {(riskConc.rows || []).map((row) => {
+                        const meta = riskLevelMeta(row.level);
+                        const isOpen = Boolean(expandedRiskLevels[row.level]);
+                        const hasAssets = (row.assets?.length || 0) > 0;
+                        return (
+                          <React.Fragment key={row.level}>
+                            <tr
+                              onClick={() => hasAssets && setExpandedRiskLevels((prev) => ({ ...prev, [row.level]: !prev[row.level] }))}
+                              className={hasAssets ? 'cursor-pointer hover:bg-slate-800/40 transition' : ''}
+                            >
+                              <td className="py-2.5 pr-2 font-medium text-white">
+                                <div className="flex items-center gap-2">
+                                  {hasAssets ? (
+                                    isOpen ? <ChevronDown className="w-3.5 h-3.5 text-slate-400" /> : <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                                  ) : (
+                                    <span className="w-3.5" />
+                                  )}
+                                  <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${meta?.dotClass || 'bg-slate-500'}`} />
+                                  <span>{row.label}</span>
+                                </div>
+                              </td>
+                              <td className={`py-2.5 px-2 text-right font-mono font-bold ${row.exceeds_cap ? 'text-rose-400' : 'text-white'}`}>
+                                {formatPct(row.actual_pct, { signed: false })}
+                              </td>
+                              <td className="py-2.5 px-2 text-right font-mono text-slate-400">
+                                {row.max_pct != null ? formatPct(row.max_pct, { signed: false }) : '—'}
+                              </td>
+                              <td className="py-2.5 px-2 text-right font-mono text-slate-300">
+                                {formatMoney(row.value_base, base)}
+                              </td>
+                              <td className="py-2.5 px-2 text-right font-mono text-slate-400">
+                                {row.assets_count}
+                              </td>
+                              <td className="py-2.5 pl-2 text-right">
+                                {row.exceeds_cap ? (
+                                  <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-300 border border-rose-500/30 text-[10px] font-semibold">
+                                    Supera tope
+                                  </span>
+                                ) : row.max_pct != null ? (
+                                  <span className="text-emerald-400 text-[11px] font-medium">OK</span>
+                                ) : (
+                                  <span className="text-slate-500">—</span>
+                                )}
+                              </td>
+                            </tr>
+                            {isOpen && hasAssets && (
+                              <tr className="bg-slate-950/60">
+                                <td colSpan={6} className="px-4 py-2.5">
+                                  <div className="flex flex-wrap gap-1.5">
+                                    {row.assets.map((a) => {
+                                      const isOv = a.risk_source === 'asset';
+                                      return (
+                                        <span
+                                          key={a.asset_id}
+                                          className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11px] border ${
+                                            isOv
+                                              ? (meta?.badgeClass || 'bg-slate-800 text-white border-slate-700')
+                                              : 'bg-slate-900 text-slate-300 border-slate-800'
+                                          }`}
+                                          title={`${a.name} · Bloque: ${a.block_name} · ${isOv ? 'Override propio del activo' : 'Heredado del bloque'}`}
+                                        >
+                                          <strong className="font-mono">{a.ticker}</strong>
+                                          <span className="font-mono opacity-85">{formatPct(a.weight_portfolio_pct, { signed: false })}</span>
+                                          {isOv && (
+                                            <span className="text-[9px] uppercase tracking-wider px-1 rounded bg-slate-950/50">
+                                              override
+                                            </span>
+                                          )}
+                                        </span>
+                                      );
+                                    })}
+                                  </div>
+                                </td>
+                              </tr>
+                            )}
+                          </React.Fragment>
+                        );
+                      })}
+
+                      {riskConc.unclassified && riskConc.unclassified.assets_count > 0 && (
+                        <>
+                          <tr
+                            onClick={() => setExpandedRiskLevels((prev) => ({ ...prev, unclassified: !prev.unclassified }))}
+                            className="cursor-pointer hover:bg-slate-800/40 transition bg-slate-900/50"
+                          >
+                            <td className="py-2.5 pr-2 font-medium text-slate-400">
+                              <div className="flex items-center gap-2">
+                                {expandedRiskLevels.unclassified
+                                  ? <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
+                                  : <ChevronRight className="w-3.5 h-3.5 text-slate-500" />}
+                                <span className="w-2.5 h-2.5 rounded-full shrink-0 bg-slate-600" />
+                                <span>Sin clasificar</span>
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-2 text-right font-mono text-slate-300">
+                              {formatPct(riskConc.unclassified.actual_pct, { signed: false })}
+                            </td>
+                            <td className="py-2.5 px-2 text-right text-slate-500">—</td>
+                            <td className="py-2.5 px-2 text-right font-mono text-slate-400">
+                              {formatMoney(riskConc.unclassified.value_base, base)}
+                            </td>
+                            <td className="py-2.5 px-2 text-right font-mono text-slate-400">
+                              {riskConc.unclassified.assets_count}
+                            </td>
+                            <td className="py-2.5 pl-2 text-right">
+                              <span className="text-[10px] text-amber-300">Asignar riesgo</span>
+                            </td>
+                          </tr>
+                          {expandedRiskLevels.unclassified && (
+                            <tr className="bg-slate-950/60">
+                              <td colSpan={6} className="px-4 py-2.5">
+                                <div className="flex flex-wrap gap-1.5">
+                                  {(riskConc.unclassified.assets || []).map((a) => (
+                                    <span
+                                      key={a.asset_id}
+                                      className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg text-[11px] bg-slate-900 text-slate-300 border border-slate-800"
+                                      title={`${a.name} · Bloque: ${a.block_name}`}
+                                    >
+                                      <strong className="font-mono">{a.ticker}</strong>
+                                      <span className="font-mono text-slate-400">{formatPct(a.weight_portfolio_pct, { signed: false })}</span>
+                                    </span>
+                                  ))}
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                        </>
+                      )}
+
+                      {/* Separate Cash / Liquidity footer row */}
+                      {riskConc.cash_row && (
+                        <tr className="bg-slate-800/30 border-t border-slate-700/80">
+                          <td className="py-2.5 pr-2 font-medium text-slate-200">
+                            <div className="flex items-center gap-2 pl-5">
+                              <Wallet className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                              <span>Efectivo / Liquidez</span>
+                              <span className="text-[10px] text-slate-400 font-normal">
+                                (Sin riesgo de mercado)
+                              </span>
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-2 text-right font-mono font-semibold text-slate-200">
+                            {formatPct(riskConc.cash_row.actual_pct, { signed: false })}
+                          </td>
+                          <td className="py-2.5 px-2 text-right text-slate-500">—</td>
+                          <td className="py-2.5 px-2 text-right font-mono text-slate-300">
+                            {formatMoney(riskConc.cash_row.value_base, base)}
+                          </td>
+                          <td className="py-2.5 px-2 text-right text-slate-500">—</td>
+                          <td className="py-2.5 pl-2 text-right text-[11px] text-slate-400">
+                            Separado
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* Playbook & Roadmap Panel (C6-E3) */}
           <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">

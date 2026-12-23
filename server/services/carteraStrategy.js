@@ -5,6 +5,61 @@ import { toBase } from './fx.js';
 
 export const ROLE_GROUPS = ['risk', 'defense', 'tactical', 'discarded'];
 export const ROLE_BEHAVIORS = ['structural', 'tactical', 'discarded'];
+export const RISK_LEVELS = ['low', 'moderate', 'high', 'very_high'];
+export const RISK_LEVEL_LABELS = {
+  low: 'Bajo',
+  moderate: 'Moderado',
+  high: 'Alto',
+  very_high: 'Muy Alto'
+};
+
+export function normalizeRiskLevel(val) {
+  if (typeof val !== 'string') return null;
+  const clean = val.trim().toLowerCase();
+  return RISK_LEVELS.includes(clean) ? clean : null;
+}
+
+// Deterministic cascade: asset override -> category default -> parent category default -> unclassified.
+export function resolveEffectiveRiskLevel(asset, category = null, parentCategory = null) {
+  const assetRisk = normalizeRiskLevel(asset?.risk_level);
+  if (assetRisk) return { level: assetRisk, source: 'asset' };
+
+  const catRisk = normalizeRiskLevel(category?.default_risk_level ?? asset?.category?.default_risk_level);
+  if (catRisk) return { level: catRisk, source: 'category' };
+
+  const parentRisk = normalizeRiskLevel(
+    parentCategory?.default_risk_level
+    ?? category?.parent?.default_risk_level
+    ?? asset?.category?.parent?.default_risk_level
+  );
+  if (parentRisk) return { level: parentRisk, source: 'parent_category' };
+
+  return { level: null, source: 'unclassified' };
+}
+
+export function normalizeRiskCaps(raw) {
+  let obj = raw;
+  if (typeof raw === 'string') {
+    try {
+      obj = JSON.parse(raw);
+    } catch {
+      obj = null;
+    }
+  }
+  const pick = (key) => {
+    const v = obj && typeof obj === 'object' ? obj[key] : null;
+    if (v === undefined || v === null || v === '') return null;
+    const n = Number(v);
+    return Number.isFinite(n) && n > 0 && n <= 100 ? Math.round(n * 100) / 100 : null;
+  };
+  return {
+    low_max_pct: pick('low_max_pct'),
+    moderate_max_pct: pick('moderate_max_pct'),
+    high_max_pct: pick('high_max_pct'),
+    very_high_max_pct: pick('very_high_max_pct'),
+    high_and_very_high_max_pct: pick('high_and_very_high_max_pct')
+  };
+}
 
 export const DEFAULT_ROLE_GROUPS = [
   { id: -1, slug: 'risk', name: 'Riesgo / Crecimiento', color: '#3b82f6', behavior: 'structural', sort_order: 1 },
@@ -281,7 +336,8 @@ export function buildVirtualTemplateState(templateId = 'core_satellite') {
       parent_id: null,
       role_group: top.role_group,
       sort_order: top.sort_order,
-      exit_rule: null
+      exit_rule: null,
+      default_risk_level: null
     });
     if (Array.isArray(top.children)) {
       for (const ch of top.children) {
@@ -294,7 +350,8 @@ export function buildVirtualTemplateState(templateId = 'core_satellite') {
           parent_id: id,
           role_group: top.role_group,
           sort_order: ch.sort_order,
-          exit_rule: null
+          exit_rule: null,
+          default_risk_level: null
         });
         childTargets.push({
           category_id: chId,
@@ -328,6 +385,7 @@ export function buildVirtualTemplateState(templateId = 'core_satellite') {
       max_single_asset_portfolio_pct: p.max_single_asset_portfolio_pct,
       cash_min_pct: p.cash_min_pct,
       cash_max_pct: p.cash_max_pct,
+      risk_caps: normalizeRiskCaps(null),
       notes: p.notes,
       targets
     };
@@ -437,7 +495,8 @@ export function computeStrategyOverview({
       parent_id: c.parent_id ?? null,
       role_group: c.role_group || 'risk',
       sort_order: c.sort_order ?? 0,
-      exit_rule: c.exit_rule ?? null
+      exit_rule: c.exit_rule ?? null,
+      default_risk_level: normalizeRiskLevel(c.default_risk_level)
     };
     catById.set(item.id, item);
   }
@@ -882,6 +941,120 @@ export function computeStrategyOverview({
     }))
     .sort((a, b) => (b.estimated_total_pct ?? 0) - (a.estimated_total_pct ?? 0));
 
+  // Concentrations 3: Risk exposure (4 closed levels + unclassified + separate cash row + combined high cap)
+  const riskCaps = normalizeRiskCaps(profile?.risk_caps ?? profile?.risk_caps_json ?? null);
+  const riskBuckets = {};
+  for (const lvl of RISK_LEVELS) {
+    riskBuckets[lvl] = { value_base: 0, has_null_value: false, assets: [] };
+  }
+  const uncRiskBucket = { value_base: 0, has_null_value: false, assets: [] };
+
+  for (const r of ownRows) {
+    const catId = r.category?.id ?? null;
+    const topId = resolveTopBlockId(catId);
+    const topCat = topId ? catById.get(topId) : null;
+    if (excludeTactical && topCat && getBehavior(topCat.role_group) === 'tactical') continue;
+
+    const catObj = catId ? (catById.get(catId) || r.category || null) : null;
+    const parentObj = catObj?.parent_id ? (catById.get(catObj.parent_id) || r.category?.parent || null) : null;
+    const resolved = resolveEffectiveRiskLevel(r, catObj, parentObj);
+    const targetBucket = resolved.level ? riskBuckets[resolved.level] : uncRiskBucket;
+
+    if (r.value_base === null || r.value_base === undefined) {
+      targetBucket.has_null_value = true;
+    } else {
+      targetBucket.value_base += r.value_base;
+    }
+
+    targetBucket.assets.push({
+      asset_id: r.asset_id,
+      ticker: r.ticker,
+      name: r.name,
+      value_base: round2(r.value_base),
+      weight_portfolio_pct: round2(pctOfDenom(r.value_base)),
+      risk_source: resolved.source,
+      block_name: topCat ? topCat.name : 'Sin clasificar'
+    });
+  }
+
+  const riskAlerts = [];
+  const riskRows = RISK_LEVELS.map((level) => {
+    const b = riskBuckets[level];
+    const valBase = b.has_null_value ? null : b.value_base;
+    const actualPct = round2(pctOfDenom(valBase));
+    const maxPct = riskCaps[`${level}_max_pct`] ?? null;
+    const exceedsCap = maxPct !== null && actualPct !== null && actualPct > maxPct + 0.0001;
+    b.assets.sort((a, x) => (x.weight_portfolio_pct ?? -Infinity) - (a.weight_portfolio_pct ?? -Infinity));
+
+    if (exceedsCap) {
+      riskAlerts.push({
+        type: 'level',
+        level,
+        label: RISK_LEVEL_LABELS[level],
+        actual_pct: actualPct,
+        max_pct: maxPct,
+        excess_pct: round2(actualPct - maxPct)
+      });
+    }
+
+    return {
+      level,
+      label: RISK_LEVEL_LABELS[level],
+      value_base: round2(valBase),
+      actual_pct: actualPct,
+      max_pct: maxPct,
+      exceeds_cap: exceedsCap,
+      assets_count: b.assets.length,
+      assets: b.assets
+    };
+  });
+
+  let unclassifiedRisk = null;
+  if (uncRiskBucket.assets.length > 0) {
+    const uncValBase = uncRiskBucket.has_null_value ? null : uncRiskBucket.value_base;
+    uncRiskBucket.assets.sort((a, x) => (x.weight_portfolio_pct ?? -Infinity) - (a.weight_portfolio_pct ?? -Infinity));
+    unclassifiedRisk = {
+      value_base: round2(uncValBase),
+      actual_pct: round2(pctOfDenom(uncValBase)),
+      assets_count: uncRiskBucket.assets.length,
+      assets: uncRiskBucket.assets
+    };
+  }
+
+  const highValRaw = riskBuckets.high.has_null_value ? null : riskBuckets.high.value_base;
+  const veryHighValRaw = riskBuckets.very_high.has_null_value ? null : riskBuckets.very_high.value_base;
+  const combinedHighValRaw = (highValRaw !== null && veryHighValRaw !== null) ? highValRaw + veryHighValRaw : null;
+  const combinedHighPct = round2(pctOfDenom(combinedHighValRaw));
+  const combinedHighMax = riskCaps.high_and_very_high_max_pct ?? null;
+  const combinedHighExceeds = combinedHighMax !== null && combinedHighPct !== null && combinedHighPct > combinedHighMax + 0.0001;
+  if (combinedHighExceeds) {
+    riskAlerts.push({
+      type: 'combined_high',
+      level: 'high_and_very_high',
+      label: 'Alto + Muy Alto',
+      actual_pct: combinedHighPct,
+      max_pct: combinedHighMax,
+      excess_pct: round2(combinedHighPct - combinedHighMax)
+    });
+  }
+
+  const riskConcentration = {
+    caps: riskCaps,
+    rows: riskRows,
+    unclassified: unclassifiedRisk,
+    cash_row: {
+      value_base: round2(totalCashBase),
+      actual_pct: round2(cashActualPct)
+    },
+    combined_high: {
+      actual_pct: combinedHighPct,
+      value_base: round2(combinedHighValRaw),
+      max_pct: combinedHighMax,
+      exceeds_cap: combinedHighExceeds
+    },
+    alerts: riskAlerts
+  };
+
   // Dynamic role summary (aggregates visible blocks by their role slug)
   const roleSummaryMap = new Map();
   for (const r of effectiveRoles) {
@@ -967,7 +1140,8 @@ export function computeStrategyOverview({
       sectors: {
         rows: sectorRows,
         etfs_missing_lookthrough: etfsMissingLookthrough
-      }
+      },
+      risk: riskConcentration
     },
     warnings
   };

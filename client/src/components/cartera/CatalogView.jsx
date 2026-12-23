@@ -23,6 +23,7 @@ import { formatMoney, formatPct, formatDecimal } from '../../utils/format';
 import {
   ASSET_CLASSES,
   CONVICTION_TIERS,
+  RISK_LEVELS,
   DEFAULT_CATEGORY_COLOR,
   PRICE_SOURCE_LABELS,
   STALE_PRICE_MS,
@@ -34,6 +35,7 @@ import {
   callLabel,
   callClass,
   convictionMeta,
+  riskLevelMeta,
   ageLabel,
   valuationSignalClass
 } from './labels';
@@ -74,6 +76,7 @@ export default function CatalogView({ reloadToken = 0 }) {
   const [selectedCategory, setSelectedCategory] = useState('');
   const [selectedClass, setSelectedClass] = useState('');
   const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'portfolio' | 'watchlist' | 'untracked'
+  const [riskFilter, setRiskFilter] = useState('all'); // 'all' | 'low' | 'moderate' | 'high' | 'very_high' | 'unclassified'
   const [includeInactive, setIncludeInactive] = useState(false);
   const [viewMode, setViewMode] = useState('operative'); // 'operative' | 'analysis'
   const [density, setDensity] = useState('comfortable'); // 'compact' | 'comfortable'
@@ -82,6 +85,7 @@ export default function CatalogView({ reloadToken = 0 }) {
   const [selectedIds, setSelectedIds] = useState([]);
   const [bulkCategoryId, setBulkCategoryId] = useState('');
   const [bulkConviction, setBulkConviction] = useState('');
+  const [bulkRiskLevel, setBulkRiskLevel] = useState('');
   const [bulkWorking, setBulkWorking] = useState(false);
   const [protectedSkipped, setProtectedSkipped] = useState([]);
   const [bulkFeedback, setBulkFeedback] = useState(null);
@@ -178,9 +182,18 @@ export default function CatalogView({ reloadToken = 0 }) {
   );
 
   const visibleAssets = useMemo(() => {
-    if (statusFilter === 'all') return assets;
-    return assets.filter((a) => getAssetStatus(a).key === statusFilter);
-  }, [assets, statusFilter, getAssetStatus]);
+    return assets.filter((a) => {
+      if (statusFilter !== 'all' && getAssetStatus(a).key !== statusFilter) return false;
+      if (riskFilter !== 'all') {
+        if (riskFilter === 'unclassified') {
+          if (a.effective_risk_level) return false;
+        } else if (a.effective_risk_level !== riskFilter) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }, [assets, statusFilter, riskFilter, getAssetStatus]);
 
   // Keep selectedIds pruned to visibleAssets
   const visibleIdSet = useMemo(() => new Set(visibleAssets.map((a) => a.id)), [visibleAssets]);
@@ -249,6 +262,32 @@ export default function CatalogView({ reloadToken = 0 }) {
         await loadData();
       } else {
         setError(res.error || 'Error al asignar convicción en lote.');
+      }
+    } catch (err) {
+      setError(err.message || 'Error de conexión.');
+    } finally {
+      setBulkWorking(false);
+    }
+  };
+
+  const handleBulkAssignRisk = async () => {
+    if (activeSelectedIds.length === 0 || bulkRiskLevel === '') return;
+    setBulkWorking(true);
+    setError(null);
+    setBulkFeedback(null);
+    try {
+      const val = bulkRiskLevel === '__inherit__' ? null : bulkRiskLevel;
+      const res = await bulkUpdateCarteraAssets({
+        asset_ids: activeSelectedIds,
+        risk_level: val
+      });
+      if (res.success) {
+        setBulkFeedback(`Nivel de riesgo actualizado en ${res.data.updated_count} activo(s).`);
+        setBulkRiskLevel('');
+        setSelectedIds([]);
+        await loadData();
+      } else {
+        setError(res.error || 'Error al asignar riesgo en lote.');
       }
     } catch (err) {
       setError(err.message || 'Error de conexión.');
@@ -352,7 +391,7 @@ export default function CatalogView({ reloadToken = 0 }) {
   };
 
   const hasActiveFilters = Boolean(
-    appliedSearch.trim() || selectedCategory || selectedClass || statusFilter !== 'all' || includeInactive
+    appliedSearch.trim() || selectedCategory || selectedClass || statusFilter !== 'all' || riskFilter !== 'all' || includeInactive
   );
 
   const cellPad = density === 'compact' ? 'px-3 py-1.5' : 'px-4 py-3';
@@ -421,6 +460,23 @@ export default function CatalogView({ reloadToken = 0 }) {
               <option value="portfolio">En Cartera</option>
               <option value="watchlist">En Watchlist</option>
               <option value="untracked">Sin seguimiento</option>
+            </select>
+          </div>
+
+          <div className="w-full sm:w-36">
+            <select
+              value={riskFilter}
+              onChange={(e) => setRiskFilter(e.target.value)}
+              className={inputClass}
+              title="Filtrar por nivel de riesgo efectivo"
+            >
+              <option value="all">Todos los riesgos</option>
+              {RISK_LEVELS.map((rl) => (
+                <option key={rl.value} value={rl.value}>
+                  Riesgo: {rl.label}
+                </option>
+              ))}
+              <option value="unclassified">Sin clasificar</option>
             </select>
           </div>
 
@@ -598,7 +654,7 @@ export default function CatalogView({ reloadToken = 0 }) {
                 <option value="__none__">Quitar convicción</option>
                 {CONVICTION_TIERS.map((t) => (
                   <option key={t.value} value={t.value}>
-                    {t.short} · {t.label}
+                    {t.shortLabel} · {t.label}
                   </option>
                 ))}
               </select>
@@ -607,6 +663,31 @@ export default function CatalogView({ reloadToken = 0 }) {
                 onClick={handleBulkAssignConviction}
                 disabled={bulkWorking || bulkConviction === ''}
                 className="px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-sky-500/20 hover:bg-sky-500/30 text-sky-200 border border-sky-500/30 transition disabled:opacity-40"
+              >
+                Aplicar
+              </button>
+            </div>
+
+            {/* Asignar Riesgo */}
+            <div className="flex items-center gap-1">
+              <select
+                value={bulkRiskLevel}
+                onChange={(e) => setBulkRiskLevel(e.target.value)}
+                className="bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-500/40"
+              >
+                <option value="">Asignar riesgo…</option>
+                <option value="__inherit__">Heredar del bloque</option>
+                {RISK_LEVELS.map((rl) => (
+                  <option key={rl.value} value={rl.value}>
+                    {rl.label} (override)
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={handleBulkAssignRisk}
+                disabled={bulkWorking || bulkRiskLevel === ''}
+                className="px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/30 transition disabled:opacity-40"
               >
                 Aplicar
               </button>
@@ -701,6 +782,8 @@ export default function CatalogView({ reloadToken = 0 }) {
                 const isSelected = activeSelectedIds.includes(asset.id);
                 const status = getAssetStatus(asset);
                 const conv = convictionMeta(asset.conviction_tier);
+                const riskMeta = riskLevelMeta(asset.effective_risk_level);
+                const isRiskOverride = asset.risk_source === 'asset';
 
                 return (
                   <tr
@@ -788,16 +871,28 @@ export default function CatalogView({ reloadToken = 0 }) {
                         </td>
 
                         <td className={`${cellPad} whitespace-nowrap`}>
-                          {conv ? (
-                            <span
-                              className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold border ${conv.badgeClass}`}
-                              title={conv.label}
-                            >
-                              {conv.short}
-                            </span>
-                          ) : (
-                            <span className="text-slate-500">—</span>
-                          )}
+                          <div className="flex items-center gap-1.5">
+                            {conv ? (
+                              <span
+                                className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold border ${conv.badgeClass}`}
+                                title={conv.label}
+                              >
+                                {conv.shortLabel}
+                              </span>
+                            ) : (
+                              <span className="text-slate-500">—</span>
+                            )}
+                            {riskMeta && (
+                              <span
+                                className={`inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-semibold border ${
+                                  isRiskOverride ? riskMeta.badgeClass : riskMeta.inheritedBadgeClass
+                                }`}
+                                title={`Riesgo ${riskMeta.label} (${isRiskOverride ? 'override propio' : 'heredado del bloque'})`}
+                              >
+                                {riskMeta.shortLabel}
+                              </span>
+                            )}
+                          </div>
                         </td>
 
                         <td className={`${cellPad} whitespace-nowrap text-right`}>

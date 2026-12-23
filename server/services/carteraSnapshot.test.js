@@ -459,4 +459,64 @@ describe('C6-E3 HTTP integration (conviction, playbook, snapshot)', () => {
     assert.ok(!md.includes('47381'));
     assert.ok(!md.includes('IBKR Cuenta Secreta'));
   });
+
+  it('Plan 02b: Snapshot includes risk_exposure in both Real (Private) and Model modes without leaking monetary amounts', () => {
+    const fixture = makeFixture();
+    fixture.strategyOverview.concentrations.risk = {
+      caps: { low_max_pct: null, moderate_max_pct: null, high_max_pct: 15, very_high_max_pct: 5, high_and_very_high_max_pct: 15 },
+      rows: [
+        { level: 'low', label: 'Bajo', value_base: 10000, actual_pct: 20, max_pct: null, exceeds_cap: false, assets_count: 1, assets: [] },
+        { level: 'moderate', label: 'Moderado', value_base: 22000, actual_pct: 44, max_pct: null, exceeds_cap: false, assets_count: 2, assets: [] },
+        { level: 'high', label: 'Alto', value_base: 6000, actual_pct: 12, max_pct: 15, exceeds_cap: false, assets_count: 1, assets: [] },
+        { level: 'very_high', label: 'Muy Alto', value_base: 2500, actual_pct: 5, max_pct: 5, exceeds_cap: false, assets_count: 1, assets: [] }
+      ],
+      unclassified: null,
+      cash_row: { value_base: 9500, actual_pct: 19 },
+      combined_high: { actual_pct: 17, value_base: 8500, max_pct: 15, exceeds_cap: true },
+      alerts: [{ type: 'combined_high', level: 'high_and_very_high', label: 'Alto + Muy Alto', actual_pct: 17, max_pct: 15, excess_pct: 2 }]
+    };
+
+    const realPrivate = buildPublicPortfolioSnapshot({ ...fixture, includeAmounts: false, asOfDate: '2026-12-22' });
+    assert.ok(realPrivate.concentrations.risk_exposure);
+    assert.equal(realPrivate.concentrations.risk_exposure.combined_high.actual_pct, 17);
+    assert.equal(realPrivate.concentrations.risk_exposure.combined_high.value_base, undefined);
+    assert.equal(realPrivate.concentrations.risk_exposure.rows[0].value_base, undefined);
+    assert.equal(realPrivate.concentrations.risk_exposure.cash_row.value_base, undefined);
+
+    const realMd = renderSnapshotMarkdown(realPrivate);
+    assert.ok(realMd.includes('### Exposición por Nivel de Riesgo'));
+    assert.ok(realMd.includes('Efectivo / Liquidez'));
+    assert.ok(realMd.includes('Acumulado Alto + Muy Alto'));
+    assert.ok(!realMd.includes('22,000'));
+    assert.ok(!realMd.includes('10,000'));
+
+    // Model mode risk exposure weighted by model_weight_pct
+    const modelProfile = {
+      ...fixture.profile,
+      risk_caps: { low_max_pct: null, moderate_max_pct: null, high_max_pct: 20, very_high_max_pct: 5, high_and_very_high_max_pct: 15 }
+    };
+    const modelAssets = [
+      { id: 1, ticker: 'VWRA', name: 'All-World', asset_class: 'etf', effective_risk_level: 'moderate', model_weight_pct: 70, category: { id: 1, name: 'Core' } },
+      { id: 2, ticker: 'BTC', name: 'Bitcoin', asset_class: 'crypto', effective_risk_level: 'high', model_weight_pct: 12, category: { id: 2, name: 'Asimétrico' } },
+      { id: 3, ticker: 'SPEC', name: 'Spec Stock', asset_class: 'stock', effective_risk_level: 'very_high', model_weight_pct: 8, category: { id: 2, name: 'Asimétrico' } }
+    ];
+    const modelSnap = buildPublicPortfolioSnapshot({
+      ...fixture,
+      profile: modelProfile,
+      includeAmounts: true,
+      sourceMode: 'model',
+      modelAssets,
+      asOfDate: '2026-12-22'
+    });
+    const mRisk = modelSnap.concentrations.risk_exposure;
+    assert.ok(mRisk);
+    assert.equal(mRisk.rows.find((r) => r.level === 'moderate').actual_pct, 70);
+    assert.equal(mRisk.rows.find((r) => r.level === 'very_high').exceeds_cap, true);
+    assert.equal(mRisk.combined_high.actual_pct, 20);
+    assert.equal(mRisk.combined_high.exceeds_cap, true);
+    assert.equal(mRisk.alerts.length, 2);
+    const modelMd = renderSnapshotMarkdown(modelSnap);
+    assert.ok(modelMd.includes('### Exposición por Nivel de Riesgo'));
+    assert.ok(modelMd.includes('Alerta de Riesgo'));
+  });
 });

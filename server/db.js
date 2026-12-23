@@ -889,6 +889,11 @@ export function initDatabase() {
     CREATE INDEX IF NOT EXISTS idx_cartera_categories_profile ON cartera_categories(profile_id, sort_order);
   `);
 
+  // Cartera: Asset-level risk model (Plan 02b)
+  addColumnIfMissing('cartera_assets', 'risk_level', 'TEXT');
+  addColumnIfMissing('cartera_categories', 'default_risk_level', 'TEXT');
+  addColumnIfMissing('cartera_strategy_profiles', 'risk_caps_json', 'TEXT');
+
   seedInitialData();
   seedDefaultCashAccount();
 }

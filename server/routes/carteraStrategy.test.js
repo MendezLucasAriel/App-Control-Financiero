@@ -681,3 +681,74 @@ test('B2: self-contained profiles lifecycle (from-template, clone, assets/model 
   await req('DELETE', `/cartera/strategy/profiles/${blankId}`);
   await req('DELETE', `/cartera/strategy/profiles/${expId}`);
 });
+
+test('Plan 02b: profile risk_caps validation, clone preserves risk_caps_json & default_risk_level, and overview returns concentrations.risk', async () => {
+  // Invalid risk_caps -> 400
+  const badProf = await req('POST', '/cartera/strategy/profiles', {
+    name: 'Bad Risk Caps Profile',
+    risk_caps: { high_max_pct: 150 }
+  });
+  assert.equal(badProf.status, 400);
+
+  // Create valid profile with risk_caps
+  const createRes = await req('POST', '/cartera/strategy/profiles', {
+    name: 'Risk Model Test Profile',
+    risk_caps: {
+      high_max_pct: 15,
+      very_high_max_pct: 5,
+      high_and_very_high_max_pct: 15
+    }
+  });
+  assert.equal(createRes.status, 201, JSON.stringify(createRes.data));
+  const profId = createRes.data.data.id;
+  assert.equal(createRes.data.data.risk_caps.high_max_pct, 15);
+  assert.equal(createRes.data.data.risk_caps.very_high_max_pct, 5);
+  assert.equal(createRes.data.data.risk_caps.high_and_very_high_max_pct, 15);
+  assert.equal(createRes.data.data.risk_caps.low_max_pct, null);
+
+  // Add category with default_risk_level in this profile
+  const catRes = await req('POST', '/cartera/categories', {
+    profile_id: profId,
+    name: 'Core Riesgo Moderado',
+    color: '#3b82f6',
+    role_group: 'risk',
+    default_risk_level: 'moderate'
+  });
+  assert.equal(catRes.status, 201, JSON.stringify(catRes.data));
+  assert.equal(catRes.data.data.default_risk_level, 'moderate');
+
+  // Clone profile -> preserves risk_caps and category default_risk_level
+  const cloneRes = await req('POST', `/cartera/strategy/profiles/${profId}/clone`, {
+    name: 'Risk Model Clone Profile'
+  });
+  assert.equal(cloneRes.status, 201, JSON.stringify(cloneRes.data));
+  const cloneId = cloneRes.data.data.id;
+  assert.equal(cloneRes.data.data.risk_caps.high_and_very_high_max_pct, 15);
+  assert.equal(cloneRes.data.data.risk_caps.very_high_max_pct, 5);
+
+  const clonedCatsRes = await req('GET', `/cartera/categories?profile_id=${cloneId}`);
+  assert.equal(clonedCatsRes.status, 200);
+  const clonedCat = clonedCatsRes.data.data.find((c) => c.name === 'Core Riesgo Moderado');
+  assert.ok(clonedCat);
+  assert.equal(clonedCat.default_risk_level, 'moderate');
+
+  // Overview returns concentrations.risk with caps
+  const ovRes = await req('GET', `/cartera/strategy/overview?profile_id=${profId}`);
+  assert.equal(ovRes.status, 200);
+  assert.ok(ovRes.data.data.overview.concentrations.risk);
+  assert.equal(ovRes.data.data.overview.concentrations.risk.caps.high_and_very_high_max_pct, 15);
+  assert.equal(ovRes.data.data.overview.concentrations.risk.rows.length, 4);
+
+  // Update risk_caps via PUT
+  const putRes = await req('PUT', `/cartera/strategy/profiles/${profId}`, {
+    risk_caps: { high_max_pct: 20, very_high_max_pct: null, high_and_very_high_max_pct: 22 }
+  });
+  assert.equal(putRes.status, 200);
+  assert.equal(putRes.data.data.risk_caps.high_max_pct, 20);
+  assert.equal(putRes.data.data.risk_caps.very_high_max_pct, null);
+  assert.equal(putRes.data.data.risk_caps.high_and_very_high_max_pct, 22);
+
+  // Clean up
+  await req('DELETE', `/cartera/strategy/profiles/${cloneId}`);
+  await req('DELETE', `/cartera/strategy/profiles/${profId}`);
+});

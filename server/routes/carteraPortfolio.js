@@ -6,7 +6,7 @@ import { getAllBalances } from '../utils/ledger.js';
 import { resolveRateType, getLatestRate, getUsdtUsdRate } from '../services/accountQueries.js';
 import { loadCarteraPositions, listCarteraAssets, loadCustodyExclusionsMap, getActiveStrategyProfileId } from '../services/carteraQueries.js';
 import { aggregatePortfolio } from '../services/carteraPortfolio.js';
-import { computeStrategyOverview } from '../services/carteraStrategy.js';
+import { computeStrategyOverview, normalizeRiskCaps } from '../services/carteraStrategy.js';
 import { buildPublicPortfolioSnapshot, renderSnapshotMarkdown } from '../services/carteraSnapshot.js';
 import { loadBrokerExternalMovements, computeExternalCapitalFlows, computeCapitalOrigin } from '../services/carteraCapital.js';
 import {
@@ -69,6 +69,16 @@ export function buildPortfolioContext(base, rateType, { profileId } = {}) {
     usdtRate
   });
 
+  const assetsById = new Map(assets.map((a) => [a.id, a]));
+  for (const row of result.rows || []) {
+    const a = assetsById.get(row.asset_id);
+    if (a) {
+      row.risk_level = a.risk_level ?? null;
+      row.effective_risk_level = a.effective_risk_level ?? null;
+      row.risk_source = a.risk_source || 'unclassified';
+    }
+  }
+
   const { brokerAccountIds, movements } = loadBrokerExternalMovements();
   const flows = computeExternalCapitalFlows({
     movements,
@@ -122,12 +132,15 @@ router.get('/snapshot', (req, res) => {
       : [];
     const categories = selectedProfile
       ? db.prepare(`
-          SELECT id, name, color, parent_id, role_group, sort_order, exit_rule
+          SELECT id, name, color, parent_id, role_group, sort_order, exit_rule, default_risk_level
           FROM cartera_categories
           WHERE profile_id = ?
           ORDER BY sort_order ASC, name COLLATE NOCASE ASC
         `).all(selectedProfile.id)
       : [];
+    const normalizedProfile = selectedProfile
+      ? { ...selectedProfile, risk_caps: normalizeRiskCaps(selectedProfile.risk_caps_json) }
+      : null;
     const roles = selectedProfile
       ? db.prepare(`
           SELECT id, slug, name, color, behavior, sort_order
@@ -147,7 +160,7 @@ router.get('/snapshot', (req, res) => {
       portfolio: result,
       categories,
       roles,
-      profile: selectedProfile,
+      profile: normalizedProfile,
       targets,
       reservations,
       arsPerUsd,
@@ -188,7 +201,7 @@ router.get('/snapshot', (req, res) => {
     const snapshot = buildPublicPortfolioSnapshot({
       portfolio: result,
       strategyOverview,
-      profile: selectedProfile,
+      profile: normalizedProfile,
       watchlists,
       playbook,
       includeAmounts,

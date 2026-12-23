@@ -1027,3 +1027,86 @@ test('Plan 01 B2: ETF auto sector look-through, repair-metadata (currency protec
     db.prepare("DELETE FROM cartera_cedear_ratios WHERE ticker = 'ZZCED1'").run();
   }
 });
+
+// 13. Plan 02b: Risk model CRUD (categories default_risk_level, asset risk_level override, inheritance & bulk-update)
+test('Plan 02b: risk_level CRUD, category inheritance, validation and bulk-update reset', async () => {
+  let parentCatId;
+  let childCatId;
+  let assetId;
+  try {
+    // Reject invalid default_risk_level on category
+    const badCat = await fetch(`${baseUrl}/categories`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Bad Risk Cat', default_risk_level: 'extreme' })
+    });
+    assert.equal(badCat.status, 400);
+
+    // Create parent category with default_risk_level = 'moderate'
+    const pCatRes = await fetch(`${baseUrl}/categories`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Parent Risk Cat 02b', default_risk_level: 'moderate' })
+    });
+    assert.equal(pCatRes.status, 201);
+    parentCatId = (await pCatRes.json()).data.id;
+
+    // Create child category without default_risk_level (inherits from parent)
+    const cCatRes = await fetch(`${baseUrl}/categories`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Child Risk Cat 02b', parent_id: parentCatId })
+    });
+    assert.equal(cCatRes.status, 201);
+    childCatId = (await cCatRes.json()).data.id;
+
+    // Reject invalid risk_level on asset creation
+    const badAsset = await fetch(`${baseUrl}/assets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ticker: 'ZZRSK0', asset_class: 'stock', name: 'Bad Risk Asset', risk_level: 'ultra', enrich: false })
+    });
+    assert.equal(badAsset.status, 400);
+
+    // Create asset in child category without override -> inherits 'moderate' from parent_category
+    const aRes = await fetch(`${baseUrl}/assets`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ticker: 'ZZRSK1', asset_class: 'stock', name: 'Risk Inherited Asset', category_id: childCatId, enrich: false })
+    });
+    assert.equal(aRes.status, 201);
+    const aBody = (await aRes.json()).data;
+    assetId = aBody.id;
+    assert.equal(aBody.risk_level, null);
+    assert.equal(aBody.effective_risk_level, 'moderate');
+    assert.equal(aBody.risk_source, 'parent_category');
+
+    // Override asset risk_level to 'very_high' via PUT
+    const putAsset = await fetch(`${baseUrl}/assets/${assetId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ risk_level: 'very_high' })
+    });
+    assert.equal(putAsset.status, 200);
+    const putBody = (await putAsset.json()).data;
+    assert.equal(putBody.risk_level, 'very_high');
+    assert.equal(putBody.effective_risk_level, 'very_high');
+    assert.equal(putBody.risk_source, 'asset');
+
+    // Bulk-update resets risk_level to null (inherit again)
+    const bulkRes = await fetch(`${baseUrl}/assets/bulk-update`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ asset_ids: [assetId], risk_level: null })
+    });
+    assert.equal(bulkRes.status, 200);
+    const afterBulk = (await (await fetch(`${baseUrl}/assets/${assetId}`)).json()).data;
+    assert.equal(afterBulk.risk_level, null);
+    assert.equal(afterBulk.effective_risk_level, 'moderate');
+    assert.equal(afterBulk.risk_source, 'parent_category');
+  } finally {
+    if (assetId) db.prepare('DELETE FROM cartera_assets WHERE id = ?').run(assetId);
+    if (childCatId) db.prepare('DELETE FROM cartera_categories WHERE id = ?').run(childCatId);
+    if (parentCatId) db.prepare('DELETE FROM cartera_categories WHERE id = ?').run(parentCatId);
+  }
+});

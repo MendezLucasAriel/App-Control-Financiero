@@ -1,5 +1,12 @@
 // Pure builder for sanitized portfolio snapshots (JSON + Markdown) aligned with
 // C6_comite_estrategias_llm.md (`publicPortfolioSnapshot`). No DB access.
+import {
+  RISK_LEVELS,
+  RISK_LEVEL_LABELS,
+  normalizeRiskCaps,
+  normalizeRiskLevel,
+  resolveEffectiveRiskLevel
+} from './carteraStrategy.js';
 
 const round2 = (n) => (n === null || n === undefined || !Number.isFinite(n) ? null : Math.round(n * 100) / 100);
 
@@ -291,6 +298,121 @@ export function buildPublicPortfolioSnapshot({
       weight_portfolio_pct: round2(e.weight_portfolio_pct)
     }));
 
+  // Risk exposure (real mode from strategyOverview.concentrations.risk; model mode weighted by model_weight_pct)
+  let riskExposure = null;
+  if (isModelMode) {
+    const caps = normalizeRiskCaps(profile?.risk_caps ?? profile?.risk_caps_json ?? null);
+    const buckets = {};
+    for (const lvl of RISK_LEVELS) buckets[lvl] = { actual_pct: 0, assets_count: 0 };
+    const unc = { actual_pct: 0, assets_count: 0 };
+
+    for (const a of modelAssets || []) {
+      const mw = Number(a.model_weight_pct);
+      if (!Number.isFinite(mw) || mw <= 0) continue;
+      const effLvl = normalizeRiskLevel(a.effective_risk_level)
+        ?? resolveEffectiveRiskLevel(a, a.category, a.category?.parent).level;
+      if (effLvl) {
+        buckets[effLvl].actual_pct += mw;
+        buckets[effLvl].assets_count += 1;
+      } else {
+        unc.actual_pct += mw;
+        unc.assets_count += 1;
+      }
+    }
+
+    const alerts = [];
+    const riskRows = RISK_LEVELS.map((level) => {
+      const actualPct = round2(buckets[level].actual_pct);
+      const maxPct = caps[`${level}_max_pct`] ?? null;
+      const exceedsCap = maxPct !== null && actualPct !== null && actualPct > maxPct + 0.0001;
+      if (exceedsCap) {
+        alerts.push({
+          type: 'level',
+          level,
+          label: RISK_LEVEL_LABELS[level],
+          actual_pct: actualPct,
+          max_pct: maxPct,
+          excess_pct: round2(actualPct - maxPct)
+        });
+      }
+      return {
+        level,
+        label: RISK_LEVEL_LABELS[level],
+        actual_pct: actualPct,
+        max_pct: maxPct,
+        exceeds_cap: exceedsCap,
+        assets_count: buckets[level].assets_count
+      };
+    });
+
+    const combinedPct = round2(buckets.high.actual_pct + buckets.very_high.actual_pct);
+    const combinedMax = caps.high_and_very_high_max_pct ?? null;
+    const combinedExceeds = combinedMax !== null && combinedPct !== null && combinedPct > combinedMax + 0.0001;
+    if (combinedExceeds) {
+      alerts.push({
+        type: 'combined_high',
+        level: 'high_and_very_high',
+        label: 'Alto + Muy Alto',
+        actual_pct: combinedPct,
+        max_pct: combinedMax,
+        excess_pct: round2(combinedPct - combinedMax)
+      });
+    }
+
+    riskExposure = {
+      caps,
+      rows: riskRows,
+      unclassified: unc.assets_count > 0 ? { actual_pct: round2(unc.actual_pct), assets_count: unc.assets_count } : null,
+      cash_row: { actual_pct: cashWeightPct ?? 0 },
+      combined_high: {
+        actual_pct: combinedPct,
+        max_pct: combinedMax,
+        exceeds_cap: combinedExceeds
+      },
+      alerts
+    };
+  } else if (strategyOverview?.concentrations?.risk) {
+    const r = strategyOverview.concentrations.risk;
+    riskExposure = {
+      caps: r.caps || normalizeRiskCaps(null),
+      rows: (r.rows || []).map((row) => {
+        const item = {
+          level: row.level,
+          label: row.label,
+          actual_pct: round2(row.actual_pct),
+          max_pct: row.max_pct ?? null,
+          exceeds_cap: Boolean(row.exceeds_cap),
+          assets_count: row.assets_count ?? 0
+        };
+        if (effectiveIncludeAmounts) item.value_base = round2(row.value_base);
+        return item;
+      }),
+      unclassified: r.unclassified ? {
+        actual_pct: round2(r.unclassified.actual_pct),
+        assets_count: r.unclassified.assets_count ?? 0,
+        ...(effectiveIncludeAmounts ? { value_base: round2(r.unclassified.value_base) } : {})
+      } : null,
+      cash_row: {
+        actual_pct: round2(r.cash_row?.actual_pct),
+        ...(effectiveIncludeAmounts ? { value_base: round2(r.cash_row?.value_base) } : {})
+      },
+      combined_high: {
+        actual_pct: round2(r.combined_high?.actual_pct),
+        max_pct: r.combined_high?.max_pct ?? null,
+        exceeds_cap: Boolean(r.combined_high?.exceeds_cap),
+        ...(effectiveIncludeAmounts ? { value_base: round2(r.combined_high?.value_base) } : {})
+      },
+      alerts: (r.alerts || []).map((al) => ({
+        type: al.type,
+        level: al.level,
+        label: al.label,
+        actual_pct: round2(al.actual_pct),
+        max_pct: round2(al.max_pct),
+        excess_pct: round2(al.excess_pct)
+      }))
+    };
+  }
+
   // Own current holdings (or model assets in model mode; never includes third_party)
   const heldAssetIds = new Set(rows.map((r) => r.asset_id));
   const currentHoldings = isModelMode
@@ -424,7 +546,8 @@ export function buildPublicPortfolioSnapshot({
         etf_lookthrough_pct: round2(s.etf_lookthrough_pct),
         estimated_total_pct: round2(s.estimated_total_pct)
       })),
-      etfs_missing_lookthrough: etfsMissingLookthrough
+      etfs_missing_lookthrough: etfsMissingLookthrough,
+      risk_exposure: riskExposure
     },
     current_holdings: currentHoldings,
     watchlist_candidates: watchlistCandidates,
@@ -510,8 +633,9 @@ export function renderSnapshotMarkdown(snapshot) {
   const alerts = snapshot?.concentrations?.single_asset_alerts || [];
   const sectors = snapshot?.concentrations?.sector_exposure || [];
   const missingEtfs = snapshot?.concentrations?.etfs_missing_lookthrough || [];
-  if (alerts.length > 0 || sectors.length > 0) {
-    lines.push('## 3. Concentración y Exposición Sectorial');
+  const riskExp = snapshot?.concentrations?.risk_exposure || null;
+  if (alerts.length > 0 || sectors.length > 0 || riskExp) {
+    lines.push('## 3. Concentración, Riesgo y Exposición Sectorial');
     lines.push('');
     if (alerts.length > 0) {
       lines.push('### Alertas de Concentración Individual');
@@ -523,7 +647,55 @@ export function renderSnapshotMarkdown(snapshot) {
       }
       lines.push('');
     }
+    if (riskExp) {
+      lines.push('### Exposición por Nivel de Riesgo');
+      lines.push('');
+      if (isFull) {
+        lines.push(`| Nivel de Riesgo | Actual % | Tope Máx % | Activos | Valuación (${base}) | Estado |`);
+        lines.push('| :--- | :---: | :---: | :---: | :---: | :--- |');
+      } else {
+        lines.push('| Nivel de Riesgo | Actual % | Tope Máx % | Activos | Estado |');
+        lines.push('| :--- | :---: | :---: | :---: | :--- |');
+      }
+      for (const row of riskExp.rows || []) {
+        const capStr = row.max_pct !== null && row.max_pct !== undefined ? fmtPct(row.max_pct) : '—';
+        const statusStr = row.exceeds_cap ? 'Supera tope' : (row.max_pct !== null && row.max_pct !== undefined ? 'OK' : '—');
+        if (isFull) {
+          lines.push(`| ${escMd(row.label)} | ${fmtPct(row.actual_pct)} | ${capStr} | ${row.assets_count ?? 0} | ${fmtMoneyVal(row.value_base, base)} | ${statusStr} |`);
+        } else {
+          lines.push(`| ${escMd(row.label)} | ${fmtPct(row.actual_pct)} | ${capStr} | ${row.assets_count ?? 0} | ${statusStr} |`);
+        }
+      }
+      if (riskExp.unclassified && riskExp.unclassified.assets_count > 0) {
+        if (isFull) {
+          lines.push(`| Sin clasificar | ${fmtPct(riskExp.unclassified.actual_pct)} | — | ${riskExp.unclassified.assets_count} | ${fmtMoneyVal(riskExp.unclassified.value_base, base)} | Pendiente |`);
+        } else {
+          lines.push(`| Sin clasificar | ${fmtPct(riskExp.unclassified.actual_pct)} | — | ${riskExp.unclassified.assets_count} | Pendiente |`);
+        }
+      }
+      if (riskExp.cash_row) {
+        if (isFull) {
+          lines.push(`| **Efectivo / Liquidez** *(Sin riesgo de mercado)* | ${fmtPct(riskExp.cash_row.actual_pct)} | — | — | ${fmtMoneyVal(riskExp.cash_row.value_base, base)} | Separado |`);
+        } else {
+          lines.push(`| **Efectivo / Liquidez** *(Sin riesgo de mercado)* | ${fmtPct(riskExp.cash_row.actual_pct)} | — | — | Separado |`);
+        }
+      }
+      lines.push('');
+      if (riskExp.combined_high) {
+        const ch = riskExp.combined_high;
+        const chCap = ch.max_pct !== null && ch.max_pct !== undefined ? ` / Tope máx: ${fmtPct(ch.max_pct)} (${ch.exceeds_cap ? 'Supera tope' : 'OK'})` : '';
+        lines.push(`- **Acumulado Alto + Muy Alto:** ${fmtPct(ch.actual_pct)}${chCap}`);
+      }
+      if (Array.isArray(riskExp.alerts) && riskExp.alerts.length > 0) {
+        for (const al of riskExp.alerts) {
+          lines.push(`- **Alerta de Riesgo (${escMd(al.label)}):** ${fmtPct(al.actual_pct)} supera el tope de ${fmtPct(al.max_pct)} (+${fmtPct(al.excess_pct)}).`);
+        }
+      }
+      lines.push('');
+    }
     if (sectors.length > 0) {
+      lines.push('### Exposición Sectorial');
+      lines.push('');
       lines.push('| Sector | Exposición Directa % | Look-through ETF % | Total Estimado % |');
       lines.push('| :--- | :---: | :---: | :---: |');
       for (const s of sectors) {
